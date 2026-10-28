@@ -861,6 +861,7 @@ async fn call_tool(
                     &args.query,
                     args.limit,
                     args.include_quarantine,
+                    None,
                 )
                 .await?;
             if views.is_empty() {

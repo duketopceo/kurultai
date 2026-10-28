@@ -213,6 +213,7 @@ mod tests {
                 agent_id: "agent".into(),
                 team_id: "red".into(),
                 key_prefix: "kt_test".into(),
+                role: crate::hub::HubRole::Viewer,
             });
             let (status, _) = send(&app, req).await;
             assert_eq!(status, expected, "{id}");
@@ -293,6 +294,7 @@ mod tests {
                 agent_id: "agent".into(),
                 team_id: red.clone(),
                 key_prefix: "kt_test".into(),
+                role: crate::hub::HubRole::Viewer,
             });
             let (status, body) = send(&app, req).await;
             assert_eq!(status, StatusCode::OK, "{body}");

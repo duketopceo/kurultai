@@ -26,6 +26,7 @@ _None._
 
 ## Recent
 
+- 2026-12-25 — `mod.rs`: `SearchFilter::admits` Rust-side hub lane predicate (#115); `postgres.rs`: `hub_api_keys.role` DDL
 - 2026-12-25 — `mod.rs`: agent key lookup defaults to no agent, so an unknown bearer is 401 on Postgres
 - 2026-12-25 — `mod.rs`: superseded repo chunk coverage
 - 2026-12-22 — MCP OAuth server (`feat/mcp-oauth`): per-approver seats, stable grace refresh, DCR cap eviction, Cursor callback
