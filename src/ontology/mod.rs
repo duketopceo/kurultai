@@ -1007,8 +1007,7 @@ mod tests {
         .await
         .unwrap();
 
-        let summary =
-            decide_proposals_bulk(&store, vec![ok.clone(), ok], true, "human:luke").await;
+        let summary = decide_proposals_bulk(&store, vec![ok.clone(), ok], true, "human:luke").await;
         assert_eq!(summary.approved, 1);
         assert_eq!(summary.failed, 1);
         assert!(summary.items.iter().any(|i| i.error.is_some()));
