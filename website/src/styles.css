@@ -1423,8 +1423,43 @@ header.topbar {
 
 /* ── O3 ontology review queue (#118) ────────────────────────────────────── */
 .proposals-panel .proposals-caption { margin: 0 0 .6rem; font-size: .8rem; }
+.proposals-panel .proposals-filters {
+  display: grid;
+  grid-template-columns: 1fr 5.5rem 6.5rem 6.5rem;
+  gap: .35rem;
+  margin-bottom: .45rem;
+  font-size: .72rem;
+}
+.proposals-panel .proposals-filter { display: flex; flex-direction: column; gap: .15rem; }
+.proposals-panel .proposals-filter input,
+.proposals-panel .proposals-filter select {
+  font-size: .75rem;
+  padding: .2rem .35rem;
+  border: 1px solid var(--line, #222);
+  border-radius: 4px;
+  background: var(--bg-soft, #111);
+  color: inherit;
+}
+.proposals-panel .proposals-bulk-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .4rem;
+  align-items: center;
+  margin-bottom: .4rem;
+  font-size: .78rem;
+}
+.proposals-panel .proposals-select-all { display: flex; align-items: center; gap: .35rem; }
+.proposals-panel .proposals-bulk-summary { font-size: .78rem; margin: 0 0 .35rem; opacity: .85; }
 .proposals-panel .proposals-list { list-style: none; margin: 0; padding: 0; max-height: 14rem; overflow: auto; }
-.proposals-panel .proposal { padding: .45rem 0; border-bottom: 1px solid var(--line, #222); }
+.proposals-panel .proposal {
+  display: flex;
+  gap: .4rem;
+  align-items: flex-start;
+  padding: .45rem 0;
+  border-bottom: 1px solid var(--line, #222);
+}
+.proposals-panel .proposal-select { margin-top: .25rem; flex-shrink: 0; }
+.proposals-panel .proposal-body { flex: 1; min-width: 0; }
 .proposals-panel .proposal-head { display: flex; gap: .5rem; align-items: baseline; }
 .proposals-panel .proposal-kind {
   font-size: .65rem; letter-spacing: .08em; text-transform: uppercase;

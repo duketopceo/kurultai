@@ -399,19 +399,40 @@ export async function deleteHeyMessage(
 
 // ── O3: ontology proposal queue (#118) ───────────────────────────────────────
 
+export type OntologyProposalListFilters = {
+  proposer?: string;
+  seat?: string;
+  kind?: string;
+  createdAfter?: string;
+  createdBefore?: string;
+};
+
 export async function fetchOntologyProposals(
   status?: 'pending' | 'approved' | 'rejected',
   limit = 50,
   signal?: AbortSignal,
+  filters: OntologyProposalListFilters = {},
 ): Promise<OntologyProposal[]> {
   const params = new URLSearchParams({ limit: String(limit) });
   if (status) params.set('status', status);
+  if (filters.proposer) params.set('proposer', filters.proposer);
+  if (filters.seat) params.set('seat', filters.seat);
+  if (filters.kind) params.set('kind', filters.kind);
+  if (filters.createdAfter) params.set('created_after', filters.createdAfter);
+  if (filters.createdBefore) params.set('created_before', filters.createdBefore);
   const data = await getJson<{ proposals?: OntologyProposal[] }>(
     `/api/ontology/proposals?${params}`,
     signal,
   );
   return Array.isArray(data.proposals) ? data.proposals : [];
 }
+
+export type BulkDecideSummary = {
+  approved: number;
+  rejected: number;
+  failed: number;
+  results: Array<{ id: string; outcome: string; error?: string | null }>;
+};
 
 /** Human decision on a pending proposal. Agent keys are refused server-side. */
 export async function decideOntologyProposal(
@@ -432,6 +453,44 @@ export async function decideOntologyProposal(
   }
   const data = await r.json();
   return (data.proposal ?? data) as OntologyProposal;
+}
+
+/** Human bulk decision on pending proposals (agent keys refused server-side). */
+export async function decideOntologyProposalsBulk(
+  input: {
+    action: 'approve' | 'reject';
+    ids?: string[];
+    filter?: OntologyProposalListFilters;
+    note?: string;
+  },
+  signal?: AbortSignal,
+): Promise<BulkDecideSummary> {
+  const r = await fetch('/api/ontology/proposals/decide-bulk', {
+    method: 'POST',
+    headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify({
+      action: input.action,
+      ids: input.ids ?? [],
+      filter:
+        input.filter && Object.keys(input.filter).length > 0
+          ? {
+              proposer: input.filter.proposer,
+              seat: input.filter.seat,
+              kind: input.filter.kind,
+              created_after: input.filter.createdAfter,
+              created_before: input.filter.createdBefore,
+            }
+          : undefined,
+      note: input.note,
+    }),
+    signal,
+  });
+  if (!r.ok) {
+    maybeUnauthorized(r.status);
+    const detail = await r.text().catch(() => '');
+    throw new Error(detail || `proposal bulk decide failed (${r.status})`);
+  }
+  return (await r.json()) as BulkDecideSummary;
 }
 
 // ── #316: human-lane board writes (agents are refused server-side) ────────────

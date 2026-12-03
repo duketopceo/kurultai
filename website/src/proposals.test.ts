@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { describeProposal, type OntologyProposal } from './proposals.ts';
+import { describeProposal, proposalApplyTier, type OntologyProposal } from './proposals.ts';
 
 const base = {
   id: 'prop:1',
@@ -13,6 +13,13 @@ const prop = (
   kind: string,
   payload: Record<string, unknown>,
 ): OntologyProposal => ({ ...base, kind, payload });
+
+test('proposalApplyTier maps proposal kinds to class, entity, and link', () => {
+  assert.equal(proposalApplyTier(prop('promote_atom', {})), 'class');
+  assert.equal(proposalApplyTier(prop('new_link', {})), 'link');
+  assert.equal(proposalApplyTier(prop('new_entity', { entity_kind: 'class' })), 'class');
+  assert.equal(proposalApplyTier(prop('new_entity', { entity_kind: 'instance' })), 'entity');
+});
 
 test('describeProposal renders each kind as a one-line summary', () => {
   assert.equal(

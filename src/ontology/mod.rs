@@ -386,6 +386,155 @@ pub async fn decide_proposal(
         .await
 }
 
+/// Semantic tier for filters and bulk ordering: class → entity → link.
+pub fn proposal_apply_tier(p: &OntologyProposal) -> &'static str {
+    match p.kind.as_str() {
+        PROPOSAL_PROMOTE_ATOM => "class",
+        PROPOSAL_NEW_LINK => "link",
+        PROPOSAL_NEW_ENTITY => {
+            if p.payload
+                .get("entity_kind")
+                .and_then(|v| v.as_str())
+                .is_some_and(|k| k == "class")
+            {
+                "class"
+            } else {
+                "entity"
+            }
+        }
+        _ => "other",
+    }
+}
+
+/// Bulk decide ordering: class proposals first, then entity, then link.
+pub fn proposal_decide_rank(p: &OntologyProposal) -> u8 {
+    match proposal_apply_tier(p) {
+        "class" => 0,
+        "entity" => 1,
+        "link" => 2,
+        _ => 3,
+    }
+}
+
+#[derive(Debug, Clone, Default, serde::Deserialize)]
+pub struct ProposalListFilter {
+    pub proposer: Option<String>,
+    pub seat: Option<String>,
+    pub kind: Option<String>,
+    pub created_after: Option<String>,
+    pub created_before: Option<String>,
+}
+
+pub fn proposal_matches_filter(p: &OntologyProposal, f: &ProposalListFilter) -> bool {
+    if let Some(ref proposer) = f.proposer {
+        let needle = proposer.trim();
+        if needle.is_empty() || !p.proposed_by.contains(needle) {
+            return false;
+        }
+    }
+    if let Some(ref seat) = f.seat {
+        let exact = seat.trim();
+        if exact.is_empty() || p.proposed_by != exact {
+            return false;
+        }
+    }
+    if let Some(ref kind) = f.kind {
+        let k = kind.trim();
+        if !k.is_empty() {
+            let matches = match k {
+                "class" | "entity" | "link" => proposal_apply_tier(p) == k,
+                other => p.kind == other,
+            };
+            if !matches {
+                return false;
+            }
+        }
+    }
+    if let Some(ref after) = f.created_after {
+        let a = after.trim();
+        if !a.is_empty() && p.created_at.as_str() < a {
+            return false;
+        }
+    }
+    if let Some(ref before) = f.created_before {
+        let b = before.trim();
+        if !b.is_empty() && p.created_at.as_str() > b {
+            return false;
+        }
+    }
+    true
+}
+
+pub fn sort_proposals_for_decide(proposals: &mut [OntologyProposal]) {
+    proposals.sort_by(|a, b| {
+        proposal_decide_rank(a)
+            .cmp(&proposal_decide_rank(b))
+            .then_with(|| a.created_at.cmp(&b.created_at))
+            .then_with(|| a.id.cmp(&b.id))
+    });
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct BulkDecideItem {
+    pub id: String,
+    pub outcome: String,
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct BulkDecideSummary {
+    pub approved: usize,
+    pub rejected: usize,
+    pub failed: usize,
+    pub items: Vec<BulkDecideItem>,
+}
+
+/// Apply the same per-proposal decide path to many pending proposals, ordered
+/// so class mutations land before entities and links within one call.
+pub async fn decide_proposals_bulk(
+    store: &dyn Store,
+    mut proposals: Vec<OntologyProposal>,
+    approve: bool,
+    decided_by: &str,
+) -> BulkDecideSummary {
+    sort_proposals_for_decide(&mut proposals);
+    let mut approved = 0usize;
+    let mut rejected = 0usize;
+    let mut failed = 0usize;
+    let mut items = Vec::with_capacity(proposals.len());
+    for p in proposals {
+        let id = p.id.clone();
+        match decide_proposal(store, &id, approve, decided_by).await {
+            Ok(decided) => {
+                if approve {
+                    approved += 1;
+                } else {
+                    rejected += 1;
+                }
+                items.push(BulkDecideItem {
+                    id,
+                    outcome: decided.status,
+                    error: None,
+                });
+            }
+            Err(e) => {
+                failed += 1;
+                items.push(BulkDecideItem {
+                    id,
+                    outcome: "failed".into(),
+                    error: Some(e.to_string()),
+                });
+            }
+        }
+    }
+    BulkDecideSummary {
+        approved,
+        rejected,
+        failed,
+        items,
+    }
+}
+
 /// Human-lane direct entity write (#316). Validates like a `new_entity`
 /// proposal but applies immediately — the board user is the approver.
 /// `entity_kind` must be `class` | `instance` | `metric`; `atom_id` is an
@@ -813,6 +962,95 @@ mod tests {
             .await
             .unwrap()
             .is_empty());
+    }
+
+    #[test]
+    fn bulk_decide_order_class_entity_link() {
+        let mk = |kind: &str, ek: Option<&str>, id: &str| OntologyProposal {
+            id: id.into(),
+            kind: kind.into(),
+            payload: serde_json::json!({
+                "entity_kind": ek,
+            }),
+            status: PROPOSAL_PENDING.into(),
+            proposed_by: "agent:x".into(),
+            reason: None,
+            created_at: "2026-01-01 00:00:00".into(),
+            decided_by: None,
+            decided_at: None,
+        };
+        let mut proposals = vec![
+            mk(PROPOSAL_NEW_LINK, None, "prop:link"),
+            mk(PROPOSAL_NEW_ENTITY, Some("instance"), "prop:ent"),
+            mk(PROPOSAL_PROMOTE_ATOM, None, "prop:class"),
+            mk(PROPOSAL_NEW_ENTITY, Some("class"), "prop:class-ent"),
+        ];
+        sort_proposals_for_decide(&mut proposals);
+        let ids: Vec<_> = proposals.iter().map(|p| p.id.as_str()).collect();
+        assert_eq!(
+            ids,
+            &["prop:class", "prop:class-ent", "prop:ent", "prop:link"]
+        );
+    }
+
+    #[tokio::test]
+    async fn bulk_decide_reports_partial_failures() {
+        let store = temp_store();
+        store.upsert(&sample_atom("bulk-ok")).await.unwrap();
+        let ok = submit_proposal(
+            &store,
+            PROPOSAL_PROMOTE_ATOM,
+            serde_json::json!({"atom_id": "bulk-ok", "class_id": CLASS_NOTE}),
+            "agent:a",
+            None,
+        )
+        .await
+        .unwrap();
+
+        let summary =
+            decide_proposals_bulk(&store, vec![ok.clone(), ok], true, "human:luke").await;
+        assert_eq!(summary.approved, 1);
+        assert_eq!(summary.failed, 1);
+        assert!(summary.items.iter().any(|i| i.error.is_some()));
+    }
+
+    #[tokio::test]
+    async fn bulk_decide_approves_multiple_proposals() {
+        let store = temp_store();
+        store.upsert(&sample_atom("bulk-a")).await.unwrap();
+        store.upsert(&sample_atom("bulk-b")).await.unwrap();
+        let a = submit_proposal(
+            &store,
+            PROPOSAL_PROMOTE_ATOM,
+            serde_json::json!({"atom_id": "bulk-a", "class_id": CLASS_NOTE}),
+            "agent:a",
+            None,
+        )
+        .await
+        .unwrap();
+        let b = submit_proposal(
+            &store,
+            PROPOSAL_PROMOTE_ATOM,
+            serde_json::json!({"atom_id": "bulk-b", "class_id": CLASS_CODE}),
+            "agent:a",
+            None,
+        )
+        .await
+        .unwrap();
+
+        let summary = decide_proposals_bulk(&store, vec![b, a], true, "human:luke").await;
+        assert_eq!(summary.approved, 2);
+        assert_eq!(summary.failed, 0);
+        assert!(store
+            .get_ontology_entity("ent:bulk-a")
+            .await
+            .unwrap()
+            .is_some());
+        assert!(store
+            .get_ontology_entity("ent:bulk-b")
+            .await
+            .unwrap()
+            .is_some());
     }
 
     #[tokio::test]

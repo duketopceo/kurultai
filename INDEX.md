@@ -79,6 +79,7 @@ Live product queue: [`docs/plans/phase-6-next-work-orders.md`](docs/plans/phase-
 
 ## Recent
 
+- 2026-12-03 — O3 ontology proposal bulk approve/reject: `POST /api/ontology/proposals/decide-bulk`, review queue multi-select (see `src/http/proposals.rs`, `website/`)
 - 2026-11-09 — Brain ribbon-field background + lane default themes (see website/)
 - 2026-11-09 — Connect an agent panel + live OpenRouter key reload (see src/, website/)
 - 2026-11-07 — repo cleanup: ACCEPTANCE_REPORT/INSTALL_REPORT/hey.md moved to `docs/archive/`; root AGENT_SETUP_PROMPT.md removed (use `docs/AGENT_SETUP_PROMPT.md`); plan statuses stamped; FEATURE_MATRIX de-privatized
