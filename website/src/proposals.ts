@@ -17,6 +17,20 @@ export type OntologyProposal = {
   decided_at?: string | null;
 };
 
+/** Semantic tier for UI filters (mirrors server `proposal_apply_tier`). */
+export function proposalApplyTier(p: OntologyProposal): string {
+  switch (p.kind) {
+    case 'promote_atom':
+      return 'class';
+    case 'new_link':
+      return 'link';
+    case 'new_entity':
+      return p.payload?.entity_kind === 'class' ? 'class' : 'entity';
+    default:
+      return 'other';
+  }
+}
+
 /** One-line human summary of a proposal payload for the review queue. */
 export function describeProposal(p: OntologyProposal): string {
   const pl = p.payload ?? {};
