@@ -13,7 +13,9 @@ mod device_auth;
 mod hey;
 mod hub_listen;
 mod mcp;
+mod onboarding;
 mod ontology_write;
+mod openrouter;
 mod proposals;
 mod ui;
 
@@ -184,6 +186,7 @@ pub async fn serve_with(
     };
     let mut app = router(state);
     if let Some(secret) = mcp::resolve_mcp_http_secret(opts.mcp_http_secret.as_deref()) {
+        mcp::mark_mounted();
         tracing::info!("mcp HTTP/SSE enabled at POST /mcp and GET /mcp/sse (bearer auth)");
         app = app.merge(mcp::routes(mcp::McpHttpState::new(
             Arc::clone(&brain),
@@ -255,7 +258,9 @@ fn router(state: AppState) -> Router {
         .merge(hey::routes())
         .merge(proposals::routes())
         .merge(ontology_write::routes())
+        .merge(onboarding::routes())
         .merge(ui::routes())
+        .merge(openrouter::routes())
         .merge(device_auth::routes(state.clone()))
         .merge(device::routes(state.clone()))
         .layer(middleware::from_fn_with_state(
