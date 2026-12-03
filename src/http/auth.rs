@@ -320,10 +320,11 @@ fn is_ontology_write_route(path: &str) -> bool {
     path.starts_with("/api/ontology/entity/") || path.starts_with("/api/ontology/link/")
 }
 
-/// `/api/ontology/proposals/{id}/decide` mutates ontology state on approve —
-/// guarded like the other write routes under `SharedClosed` (#118).
+/// Ontology proposal decide routes mutate state on approve — guarded like the
+/// other write routes under `SharedClosed` (#118).
 fn is_decide_route(path: &str) -> bool {
-    path.starts_with("/api/ontology/proposals/") && path.ends_with("/decide")
+    path == "/api/ontology/proposals/decide-bulk"
+        || (path.starts_with("/api/ontology/proposals/") && path.ends_with("/decide"))
 }
 
 pub fn resolve_admin_token() -> Option<String> {

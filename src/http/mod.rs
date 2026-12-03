@@ -1602,6 +1602,163 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn ontology_decide_bulk_refuses_agent_bearer() {
+        let brain = Arc::new(test_brain());
+        seed_atom(&brain, "bulk-agent-atom").await;
+        let (_id, key) = brain.store().register_agent("bulk-proposer").await.unwrap();
+        let app = proposal_app(Arc::clone(&brain));
+
+        let resp = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/ontology/proposals")
+                    .header("content-type", "application/json")
+                    .header("authorization", format!("Bearer {key}"))
+                    .body(Body::from(
+                        r#"{"kind":"promote_atom","payload":{"atom_id":"bulk-agent-atom","class_id":"class:note"}}"#,
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let bytes = axum::body::to_bytes(resp.into_body(), 1024 * 1024)
+            .await
+            .unwrap();
+        let v: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        let pid = v["proposal"]["id"].as_str().unwrap().to_string();
+
+        let resp = app
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/ontology/proposals/decide-bulk")
+                    .header("content-type", "application/json")
+                    .header("authorization", format!("Bearer {key}"))
+                    .body(Body::from(format!(
+                        r#"{{"action":"approve","ids":["{pid}"]}}"#
+                    )))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::FORBIDDEN);
+    }
+
+    #[tokio::test]
+    async fn ontology_decide_bulk_human_approve_reports_counts() {
+        let brain = Arc::new(test_brain());
+        seed_atom(&brain, "bulk-h-1").await;
+        seed_atom(&brain, "bulk-h-2").await;
+        let (_id, key) = brain.store().register_agent("bulk-human").await.unwrap();
+        let app = proposal_app(Arc::clone(&brain));
+        let mut ids = Vec::new();
+        for atom in ["bulk-h-1", "bulk-h-2"] {
+            let resp = app
+                .clone()
+                .oneshot(
+                    Request::builder()
+                        .method("POST")
+                        .uri("/api/ontology/proposals")
+                        .header("content-type", "application/json")
+                        .header("authorization", format!("Bearer {key}"))
+                        .body(Body::from(format!(
+                            r#"{{"kind":"promote_atom","payload":{{"atom_id":"{atom}","class_id":"class:note"}}}}"#,
+                        )))
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            let bytes = axum::body::to_bytes(resp.into_body(), 1024 * 1024)
+                .await
+                .unwrap();
+            let v: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+            ids.push(v["proposal"]["id"].as_str().unwrap().to_string());
+        }
+
+        let body = serde_json::json!({ "action": "approve", "ids": ids });
+        let resp = app
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/ontology/proposals/decide-bulk")
+                    .header("content-type", "application/json")
+                    .body(Body::from(body.to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        let bytes = axum::body::to_bytes(resp.into_body(), 1024 * 1024)
+            .await
+            .unwrap();
+        let v: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(v["approved"], 2);
+        assert_eq!(v["failed"], 0);
+        assert!(brain
+            .store()
+            .get_ontology_entity("ent:bulk-h-1")
+            .await
+            .unwrap()
+            .is_some());
+    }
+
+    #[tokio::test]
+    async fn ontology_decide_bulk_partial_failure_in_results() {
+        let brain = Arc::new(test_brain());
+        seed_atom(&brain, "bulk-partial").await;
+        let (_id, key) = brain.store().register_agent("bulk-partial").await.unwrap();
+        let app = proposal_app(Arc::clone(&brain));
+
+        let resp = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/ontology/proposals")
+                    .header("content-type", "application/json")
+                    .header("authorization", format!("Bearer {key}"))
+                    .body(Body::from(
+                        r#"{"kind":"promote_atom","payload":{"atom_id":"bulk-partial","class_id":"class:note"}}"#,
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let bytes = axum::body::to_bytes(resp.into_body(), 1024 * 1024)
+            .await
+            .unwrap();
+        let v: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        let ok_id = v["proposal"]["id"].as_str().unwrap().to_string();
+
+        let body = serde_json::json!({
+            "action": "approve",
+            "ids": [ok_id.clone(), "prop:missing"]
+        });
+        let resp = app
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/ontology/proposals/decide-bulk")
+                    .header("content-type", "application/json")
+                    .body(Body::from(body.to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        let bytes = axum::body::to_bytes(resp.into_body(), 1024 * 1024)
+            .await
+            .unwrap();
+        let v: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(v["approved"], 1);
+        assert_eq!(v["failed"], 1);
+        let results = v["results"].as_array().unwrap();
+        assert_eq!(results.len(), 2);
+    }
+
+    #[tokio::test]
     async fn api_activity_empty_then_after_search() {
         let brain = Arc::new(test_brain());
         let app = router(AppState {
