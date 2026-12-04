@@ -40,10 +40,7 @@ fn is_thin_or_boilerplate(content: &str) -> bool {
     let words: Vec<&str> = trimmed.split_whitespace().collect();
     // Extremely low lexical diversity (e.g. same word repeated).
     let unique: std::collections::HashSet<&str> = words.iter().copied().collect();
-    if words.len() >= 12 && unique.len() * 4 <= words.len() {
-        return true;
-    }
-    false
+    words.len() >= 12 && unique.len() * 4 <= words.len()
 }
 
 /// Evaluate the sync quality gate (no embed / near-dupe / LLM).
