@@ -14,6 +14,7 @@ mod device_auth;
 mod hey;
 mod hub_listen;
 mod mcp;
+mod oauth;
 mod onboarding;
 mod ontology_write;
 mod openrouter;
@@ -185,14 +186,22 @@ pub async fn serve_with(
         state.hub_activity = hub_activity;
         state
     };
-    let mut app = router(state);
+    let mut app = router(state.clone());
     if let Some(secret) = mcp::resolve_mcp_http_secret(opts.mcp_http_secret.as_deref()) {
         mcp::mark_mounted();
         tracing::info!("mcp HTTP/SSE enabled at POST /mcp and GET /mcp/sse (bearer auth)");
-        app = app.merge(mcp::routes(mcp::McpHttpState::new(
-            Arc::clone(&brain),
-            secret,
-        )));
+        let oauth_on = oauth::oauth_enabled_from_env();
+        if oauth_on {
+            // Self-gated (consent page uses the /connect approver gate), so
+            // mounted outside `hub_api_auth` like /mcp itself.
+            tracing::info!(
+                "mcp OAuth enabled: /.well-known/oauth-*, /oauth/register|authorize|token"
+            );
+            app = app.merge(oauth::routes(oauth::OAuthState::new(state, &secret)));
+        }
+        app = app.merge(mcp::routes(
+            mcp::McpHttpState::new(Arc::clone(&brain), secret).with_oauth(oauth_on),
+        ));
     } else {
         tracing::info!(
             "mcp HTTP/SSE disabled (set KURULTAI_MCP_HTTP_SECRET or [runtime].mcp_http_secret)"

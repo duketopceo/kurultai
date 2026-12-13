@@ -74,6 +74,31 @@ kurultai connect http://127.0.0.1:8421          # browser-approved device key + 
 
 or point an MCP client at `http://<host>/mcp` with `KURULTAI_MCP_HTTP_SECRET` (read-only).
 
+### MCP OAuth sign-in (Claude, Macro, Cursor, ...)
+
+When `/mcp` is enabled, clients that speak standard MCP OAuth can also just add
+`https://<api-host>/mcp` and click **Connect**. No secret to paste:
+
+1. An unauthenticated `/mcp` answers 401 with
+   `WWW-Authenticate: Bearer resource_metadata=".../.well-known/oauth-protected-resource/mcp"`.
+2. Discovery: `/.well-known/oauth-protected-resource` and
+   `/.well-known/oauth-authorization-server` (on the API host).
+3. The client registers at `/oauth/register`. This is stateless: the `client_id`
+   is signed with a key derived from `KURULTAI_MCP_HTTP_SECRET`, so rotating that
+   secret makes clients register again.
+4. The browser opens `/oauth/authorize` on the **human** host (`api-` stripped, or
+   `KURULTAI_AUTH_HOST`). The page uses the same sign-in gate as `/connect`
+   (Cloudflare Access, then a hub key, then loopback-only), and the person there approves.
+5. `/oauth/token` checks PKCE (S256) and returns an agent seat key. The codename
+   comes from the client name (`Macro` becomes `macro`), and the seat is `oauth:<approver>`.
+   Revoke it like any other agent key.
+
+The shared secret and `kurultai connect` keys keep working unchanged. Set
+`KURULTAI_MCP_OAUTH=off` to disable discovery and the `/oauth/*` routes. If the API
+host sits behind Cloudflare Access with path-scoped bypass rules, also bypass
+`/.well-known/oauth-*` and `/oauth/register|token`. Leave `/oauth/authorize` on the
+human host, behind Access.
+
 ## Backups and restore
 
 All state is in the `kurultai-data` volume (SQLite store, config, key, model cache).
