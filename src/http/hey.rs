@@ -197,7 +197,7 @@ pub(crate) struct HeyPrincipal {
 
 /// Emails allowed to write as admin, from `KURULTAI_ADMIN_EMAILS`
 /// (comma-separated, case-insensitive).
-fn admin_emails_from_env() -> Vec<String> {
+pub(crate) fn admin_emails_from_env() -> Vec<String> {
     std::env::var(ENV_ADMIN_EMAILS)
         .unwrap_or_default()
         .split(',')
@@ -206,7 +206,7 @@ fn admin_emails_from_env() -> Vec<String> {
         .collect()
 }
 
-fn email_in_admin_list(email: Option<&str>, admins: &[String]) -> bool {
+pub(crate) fn email_in_admin_list(email: Option<&str>, admins: &[String]) -> bool {
     let Some(email) = email else { return false };
     let email = email.trim().to_ascii_lowercase();
     !email.is_empty() && admins.iter().any(|e| e == &email)

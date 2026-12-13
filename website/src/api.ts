@@ -504,3 +504,81 @@ export async function deleteOntologyLink(id: string, signal?: AbortSignal): Prom
   await deleteOntology(`/api/ontology/link/${encodeURIComponent(id)}`, signal);
 }
 
+export type RegisteredAgent = {
+  id: string;
+  codename: string;
+  created_at: string;
+};
+
+export type MintTokenResponse = {
+  ok: boolean;
+  codename: string;
+  instance_id: string;
+  token: string;
+  mcp_path: string;
+};
+
+export type RevokeAgentResponse = {
+  ok: boolean;
+  codename: string;
+  instance_id?: string | null;
+  revoked: number;
+};
+
+async function parseError(r: Response, fallback: string): Promise<string> {
+  const textBody = await r.text().catch(() => '');
+  if (!textBody) return fallback;
+  try {
+    const body = JSON.parse(textBody) as { error?: string; hint?: string };
+    return body.error || body.hint || fallback;
+  } catch {
+    return textBody;
+  }
+}
+
+export async function fetchAgents(signal?: AbortSignal): Promise<RegisteredAgent[]> {
+  const data = await getJson<{ ok?: boolean; agents?: RegisteredAgent[] }>('/api/agents', signal);
+  return Array.isArray(data.agents) ? data.agents : [];
+}
+
+export async function mintAgentToken(
+  codename: string,
+  instanceId: string,
+  signal?: AbortSignal,
+): Promise<MintTokenResponse> {
+  const r = await fetch('/api/agents/token', {
+    method: 'POST',
+    credentials: 'same-origin',
+    headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify({ codename, instance_id: instanceId }),
+    signal,
+  });
+  if (!r.ok) {
+    throw new Error(await parseError(r, `mint failed (${r.status})`));
+  }
+  return r.json() as Promise<MintTokenResponse>;
+}
+
+export async function revokeAgentToken(
+  codename: string,
+  instanceId?: string,
+  allSeats = false,
+  signal?: AbortSignal,
+): Promise<RevokeAgentResponse> {
+  const r = await fetch('/api/agents/revoke', {
+    method: 'POST',
+    credentials: 'same-origin',
+    headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify({
+      codename,
+      instance_id: instanceId || undefined,
+      all_seats: allSeats,
+    }),
+    signal,
+  });
+  if (!r.ok) {
+    throw new Error(await parseError(r, `revoke failed (${r.status})`));
+  }
+  return r.json() as Promise<RevokeAgentResponse>;
+}
+

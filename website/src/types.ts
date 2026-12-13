@@ -91,6 +91,11 @@ export interface OntologyResponse {
 export interface StatusResponse {
   ok: boolean;
   version?: string;
+  instance?: string | null;
+  auth?: {
+    mode?: 'cloudflare' | 'token' | 'open';
+    cf_access?: boolean;
+  };
   atom_count?: number;
   indexed_at?: string;
 }

@@ -2,8 +2,8 @@
 index: kurultai/v1
 folder: src/http
 parent: src/INDEX.md
-updated: 2026-11-07
-version: 9
+updated: 2026-12-13
+version: 10
 ---
 
 # `src/http`
@@ -19,9 +19,10 @@ _None._
 
 | File | Does | Needs | Touches | Stamp | Ver | Changelog |
 |------|------|-------|---------|-------|-----|-----------|
+| [`agents.rs`](agents.rs) | Browser/operator endpoints (`GET /api/agents`, `POST /api/agents/token`, `POST /api/agents/revoke`) self-gated by human approver | `src/http/device` · `src/http/auth` · `src/store` | `src/http/mod.rs` | 2026-12-13 | 1 | 2026-12-13 added — in-UI seat token minting + revocation |
 | [`auth.rs`](auth.rs) | Hub API-key / admin token gate + CF Access fallback | `src/hashutil` · `src/hub/keys.rs` · `src/http/cf_access.rs` | `src/daemon/mod.rs` | 2026-11-07 | 9 | 2026-11-07 `/api/openrouter/key` in WRITE_ROUTES · 2026-09-16 exempt `/api/device/*` + `/connect` (self-gated); 401 JSON hint `run kurultai connect` · 2026-09-14 `/api/ontology/entity` + `/link` join WRITE_ROUTES (#316) · 2026-09-11 proposals decide route joins SharedClosed write guard (#118) · 2026-09-06 CF Access JWT fallback in `hub_api_auth` · 2026-09-06 exempt `/auth/*` from hub API-key middleware · 2026-08-31 resolve token first; 500 on DB errors · 2026-08-16 indexed (v1 seed) |
 | [`cf_access.rs`](cf_access.rs) | Verify Cloudflare Access JWTs (`CF_Authorization` cookie / `Cf-Access-Jwt-Assertion`) for human browser auth | `jsonwebtoken` · `reqwest` | `src/http/auth.rs` | 2026-09-06 | 1 | 2026-09-06 added — Google/OTP Access login satisfies `/api/*` auth |
-| [`device.rs`](device.rs) | `kurultai connect` endpoints: `POST /api/device/code`, `/api/device/token`, `GET/POST /connect` approval page (CF Access → hub key → loopback gate) | `src/http` · `src/store` · `src/hashutil` | `src/http/mod.rs` | 2026-09-16 | 1 | 2026-09-16 added — seat-scoped agent keys |
+| [`device.rs`](device.rs) | `kurultai connect` endpoints: `POST /api/device/code`, `/api/device/token`, `GET/POST /connect` approval page (CF Access → hub key → loopback gate) | `src/http` · `src/store` · `src/hashutil` | `src/http/mod.rs` · `src/http/agents.rs` | 2026-12-13 | 2 | 2026-12-13 export `approver_identity` for `agents.rs` · 2026-09-16 added — seat-scoped agent keys |
 | [`device_auth.rs`](device_auth.rs) | Device-code login endpoints (`/auth/device/*`) for hosted agent tokens | `src/http` · `src/store` · `src/hashutil` | `src/http/mod.rs` | 2026-09-16 | 2 | 2026-09-16 `create_device_flow` gains `instance_id`; `human_base_url` shared with `device.rs` · 2026-09-06 added |
 | [`hey.rs`](hey.rs) | Multi-agent message board REST (`/api/hey/...`) | `src/store` · `src/brain` · `src/error` | `src/daemon/mod.rs` · `src/http/mod.rs` · `src/http/proposals.rs` · `src/http/ontology_write.rs` | 2026-09-19 | 5 | 2026-09-19 `resolve_thread_id` prefers `get_thread(id)` over name — path ids no longer hop to threads named with that UUID · 2026-09-17 zero-auth solo path: `require_writer` posts as `luke`/local when no auth surface configured · 2026-09-14 `require_agent` reused by ontology_write agent-refusal (#316) · 2026-09-11 `require_agent` now pub(crate) for proposal submit auth (#118) 2026-09-11 `require_agent` now pub(crate) for proposal submit auth (#118) · 2026-09-04 message board endpoints + clamp cleanup |
 | [`proposals.rs`](proposals.rs) | O3 ontology proposal queue REST (`/api/ontology/proposals`, decide) — agent bearer submits, humans decide | `src/http/hey.rs` · `src/http/auth.rs` · `src/ontology` | `src/http/mod.rs` | 2026-09-11 | 1 | 2026-09-11 added (#118) |
@@ -31,11 +32,13 @@ _None._
 | [`hub_listen.rs`](hub_listen.rs) | Pure bind × auth start-fail (HUB-3) | `src/http/auth.rs` · `src/error` | `src/http/mod.rs` · `src/main.rs` | 2026-09-15 | 2 | 2026-09-15 `resolve_listen_socket_flag` + `resolve_tailscale_ip` for `--bind` (#329) |
 | [`ingest.rs`](ingest.rs) | Opt-in POST /ingest dump; `remote_ingest` flag admits secret-authenticated non-loopback callers | `src/embed` · `src/hashutil` · `src/ingest` · `src/quality` · `src/store` · `src/features` | `src/daemon/mod.rs` · `src/connectors/inbox.rs` · `src/connectors/json.rs` · `src/connectors/markdown.rs` · `src/query/hybrid.rs` | 2026-10-03 | 2 | 2026-10-03 remote_ingest flag + peer audit log · 2026-08-16 indexed (v1 seed) |
 | [`mcp.rs`](mcp.rs) | MCP HTTP/SSE transport — shared secret → read-only; seat token → full surface + stamped WriteContext | `src/mcp` · `src/write_policy` | `src/daemon/mod.rs` · `src/doctor.rs` · `src/http/mod.rs` · `src/mcp/server.rs` | 2026-11-09 | 3 | 2026-11-09 `mcp_http_enabled()` flag helper · 2026-09-30 `McpAuth` seat-token auth via `resolve_agent_by_key_hash` + `X-Kurultai-*` stamp headers (plan 2026-09-28-001 U4) · 2026-08-16 indexed (v1 seed) |
-| [`mod.rs`](mod.rs) | Axum daemon: /api/*, /ui/, /auth/*, /connect, optional /mcp SSE | `src/brain` · `src/daemon` · `src/error` · `src/mcp` · `src/metrics` · `src/http/hub_listen.rs` · `src/http/device_auth.rs` · `src/http/device.rs` | `src/daemon/mod.rs` | 2026-11-09 | 7 | 2026-11-09 serve marks MCP mounted · 2026-10-03 `remote` flag plumbed into IngestState + warn log · 2026-09-23 `/api/graph` prepared payload — `graph_cache` keyed by params, invalidated via `Store::atom_epoch`, nodes spliced byte-for-byte (#324) |
+| [`mod.rs`](mod.rs) | Axum daemon: /api/*, /ui/, /auth/*, /connect, optional /mcp SSE | `src/brain` · `src/daemon` · `src/error` · `src/mcp` · `src/metrics` · `src/http/agents.rs` · `src/http/hub_listen.rs` · `src/http/device_auth.rs` · `src/http/device.rs` | `src/daemon/mod.rs` | 2026-12-13 | 8 | 2026-12-13 mount `agents::routes`; `/api/status` adds `instance` + `auth` metadata · 2026-11-09 serve marks MCP mounted · 2026-10-03 `remote` flag plumbed into IngestState + warn log · 2026-09-23 `/api/graph` prepared payload — `graph_cache` keyed by params, invalidated via `Store::atom_epoch`, nodes spliced byte-for-byte (#324) |
 | [`ui.rs`](ui.rs) | Embedded ui/ static; `/ui/` serves ui-next (new surface), `brain.html` still reachable | — | `src/daemon/mod.rs` | 2026-09-30 | 2 | 2026-09-30 default route → ui-next.html · 2026-08-16 indexed (v1 seed) |
 | [`openrouter.rs`](openrouter.rs) | `POST /api/openrouter/connect` + `GET /api/openrouter/callback` — hosted OpenRouter PKCE connect | `src/openrouter_connect` · `src/http/device_auth.rs` | `src/http/mod.rs` | 2026-11-09 | 3 | 2026-11-09 `set_key` swaps live holder, `restart_required:false` · 2026-11-07 add `POST /api/openrouter/key` (browser SDK flow hands over key; restart required) · 2026-11-07 added |
 
 ## Recent
+
+- 2026-12-13 — `agents.rs` + `mod.rs`: in-UI agent seat token mint/revoke routes and `/api/status` auth/instance metadata
 
 - 2026-11-09 — `mod.rs`: serve marks MCP mounted for onboarding flag
 - 2026-11-09 — `mcp.rs`: `mcp_http_enabled()` for the Connect-an-agent panel

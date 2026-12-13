@@ -127,8 +127,8 @@ fn approver_gate(cf_configured: bool, auth: HubAuth) -> ApproverGate {
     }
 }
 
-/// Resolve the approving human identity for a `/connect` request, or a 401.
-async fn approver_identity(
+/// Resolve the approving human identity for a `/connect` or agent-token request, or a 401.
+pub(crate) async fn approver_identity(
     state: &AppState,
     headers: &axum::http::HeaderMap,
     peer: Option<SocketAddr>,

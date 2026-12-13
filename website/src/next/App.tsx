@@ -36,8 +36,7 @@ import WorkSurface, {
   type Task,
   type TaskStatus,
 } from './gen/worksurface/worksurface';
-import { SettingsPanel } from './gen/settings-access/settings-access';
-import type { AccessMode } from './gen/settings-access/settings-access';
+import { SettingsPanel, type AccessMode, type PresenceSeat } from './gen/settings-access/settings-access';
 
 // Per-surface stylesheets (self-scoped classes — no global collisions).
 import './gen/brain-hero/brain-hero.css';
@@ -72,7 +71,13 @@ const CLASS_IDS = ['entity', 'source', 'event', 'concept', 'project', 'person'] 
 export function NextApp() {
   const authMode = useAuthMode();
   // ── daemon + graph state ──────────────────────────────────────────
-  const [daemon, setDaemon] = useState<{ status: 'online' | 'connecting' | 'offline'; apiVersion?: string | null }>({ status: 'connecting' });
+  const [daemon, setDaemon] = useState<{
+    status: 'online' | 'connecting' | 'offline';
+    apiVersion?: string | null;
+    instance?: string | null;
+    authMode?: AccessMode | null;
+    cfAccess?: boolean;
+  }>({ status: 'connecting' });
   const [nav, setNav] = useState<NavKey>('brain');
   const [layout, setLayout] = useState<'brain' | 'ontology'>('brain');
   const [tier, setTier] = useState<LoadTier>(brainVersion() === 'v2' ? 'mid' : 'low');
@@ -144,6 +149,7 @@ export function NextApp() {
   const [conversations, setConversations] = useState<Record<string, L<readonly import('./gen/worksurface/worksurface').Message[]> | undefined>>({});
   const [activeThread, setActiveThread] = useState<string | null>(null);
   const [presence, setPresence] = useState<import('./gen/worksurface/worksurface').HeyProps['presence']>(null);
+  const [presenceSeats, setPresenceSeats] = useState<PresenceSeat[] | null>(null);
   const [pulse, setPulse] = useState<L<PulseSnapshot>>(loading);
   const [classes, setClasses] = useState<L<SixClasses>>(loading);
   const [proposals, setProposals] = useState<L<readonly { id: string; description: string; status: 'pending' | 'approved' | 'rejected' }[]>>(loading);
@@ -181,7 +187,13 @@ export function NextApp() {
   const loadStatus = useCallback(async () => {
     try {
       const s = await api.fetchStatus();
-      setDaemon({ status: 'online', apiVersion: s.version ?? null });
+      setDaemon({
+        status: 'online',
+        apiVersion: s.version ?? null,
+        instance: s.instance ?? null,
+        authMode: s.auth?.mode ?? null,
+        cfAccess: s.auth?.cf_access ?? false,
+      });
     } catch {
       setDaemon({ status: 'offline' });
     }
@@ -245,6 +257,22 @@ export function NextApp() {
   const loadPresence = useCallback(async () => {
     try {
       const seats = await api.fetchHeyPresence(50);
+      const bySeat = new Map<string, PresenceSeat>();
+      for (const s of seats) {
+        const seatId = s.instance_id || 'default';
+        const key = `${s.agent_codename}@${seatId}`;
+        const prev = bySeat.get(key);
+        const curMs = s.created_at ? Date.parse(s.created_at) : 0;
+        const prevMs = prev?.last_seen ? Date.parse(String(prev.last_seen)) : 0;
+        if (!prev || curMs >= prevMs) {
+          bySeat.set(key, {
+            codename: s.agent_codename,
+            instance_id: seatId,
+            last_seen: s.created_at || null,
+          });
+        }
+      }
+      setPresenceSeats([...bySeat.values()]);
       const latest = seats[0];
       setPresence(latest ? {
         codename: latest.agent_codename,
@@ -252,7 +280,10 @@ export function NextApp() {
         status: 'online',
         workspace: latest.repo,
       } : null);
-    } catch { setPresence(null); }
+    } catch {
+      setPresence(null);
+      setPresenceSeats(null);
+    }
   }, []);
 
   const loadPulse = useCallback(async () => {
@@ -479,6 +510,7 @@ export function NextApp() {
           orMessage={orMessage}
           onConnectOpenRouter={connectOpenRouter}
           mcpInfo={mcpInfo}
+          instanceName={daemon.instance ?? null}
           daemonStatus={daemon.status}
           query={query}
           onQueryChange={setQuery}
@@ -571,9 +603,14 @@ export function NextApp() {
           >
             <div style={{ maxWidth: 720, margin: '8vh auto', maxHeight: '84vh', overflow: 'auto' }}>
               <SettingsPanel
-                daemon={{ online: daemon.status === 'online', version: daemon.apiVersion ?? null }}
-                presence={null}
-                mode={(authMode === 'locked' ? 'token' : 'open') as AccessMode}
+                daemon={{
+                  online: daemon.status === 'online',
+                  version: daemon.apiVersion ?? null,
+                  instance: daemon.instance ?? null,
+                }}
+                presence={presenceSeats}
+                mode={(daemon.authMode ?? (authMode === 'locked' ? 'token' : 'open')) as AccessMode}
+                cfAccess={Boolean(daemon.cfAccess)}
                 onLogin={async () => setSettingsOpen(false)}
               />
             </div>
@@ -681,9 +718,14 @@ export function NextApp() {
         >
           <div style={{ maxWidth: 720, margin: '8vh auto', maxHeight: '84vh', overflow: 'auto' }}>
             <SettingsPanel
-              daemon={{ online: daemon.status === 'online', version: daemon.apiVersion ?? null }}
-              presence={null}
-              mode={(authMode === 'locked' ? 'token' : 'open') as AccessMode}
+              daemon={{
+                online: daemon.status === 'online',
+                version: daemon.apiVersion ?? null,
+                instance: daemon.instance ?? null,
+              }}
+              presence={presenceSeats}
+              mode={(daemon.authMode ?? (authMode === 'locked' ? 'token' : 'open')) as AccessMode}
+              cfAccess={Boolean(daemon.cfAccess)}
               onLogin={async () => setSettingsOpen(false)}
             />
           </div>
