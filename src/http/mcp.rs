@@ -22,6 +22,9 @@ use std::sync::Arc;
 pub(crate) struct McpHttpState {
     pub brain: Arc<BrainService>,
     pub secret: Arc<str>,
+    /// When true, 401s carry an RFC 9728 `WWW-Authenticate` challenge pointing
+    /// MCP OAuth clients at `/.well-known/oauth-protected-resource/mcp`.
+    pub oauth: bool,
 }
 
 impl McpHttpState {
@@ -29,13 +32,19 @@ impl McpHttpState {
         Self {
             brain,
             secret: Arc::from(secret),
+            oauth: false,
         }
+    }
+
+    pub(crate) fn with_oauth(mut self, enabled: bool) -> Self {
+        self.oauth = enabled;
+        self
     }
 }
 
 pub(crate) fn routes(state: McpHttpState) -> Router {
     Router::new()
-        .route("/mcp", post(mcp_post))
+        .route("/mcp", post(mcp_post).get(mcp_get))
         .route("/mcp/sse", get(mcp_sse))
         .with_state(state)
 }
@@ -73,6 +82,17 @@ pub(crate) enum McpAuth {
     Seat(String),
 }
 
+/// 401/500 for `/mcp`; a 401 carries the OAuth challenge when enabled.
+fn auth_failure(status: StatusCode, headers: &HeaderMap, state: &McpHttpState) -> Response {
+    let mut res = status.into_response();
+    if status == StatusCode::UNAUTHORIZED && state.oauth {
+        if let Ok(v) = HeaderValue::from_str(&super::oauth::mcp_challenge(headers)) {
+            res.headers_mut().insert(header::WWW_AUTHENTICATE, v);
+        }
+    }
+    res
+}
+
 async fn authorize(headers: &HeaderMap, state: &McpHttpState) -> Result<McpAuth, StatusCode> {
     match extract_bearer(headers) {
         Some(token) if secrets_equal(&token, &state.secret) => Ok(McpAuth::Secret),
@@ -88,12 +108,36 @@ async fn authorize(headers: &HeaderMap, state: &McpHttpState) -> Result<McpAuth,
     }
 }
 
+/// `GET /mcp` — this server has no standalone SSE stream on `/mcp`, but OAuth
+/// clients probe it for the 401 challenge, so authenticate before the 405.
+async fn mcp_get(State(state): State<McpHttpState>, headers: HeaderMap) -> Response {
+    match authorize(&headers, &state).await {
+        Ok(_) => StatusCode::METHOD_NOT_ALLOWED.into_response(),
+        Err(status) => auth_failure(status, &headers, &state),
+    }
+}
+
 async fn mcp_post(
     State(state): State<McpHttpState>,
     headers: HeaderMap,
-    Json(msg): Json<Value>,
-) -> Result<Response, StatusCode> {
-    let auth = authorize(&headers, &state).await?;
+    body: axum::body::Bytes,
+) -> Response {
+    // Authenticate before parsing so unauthenticated clients always get the
+    // 401 challenge, whatever they sent.
+    let auth = match authorize(&headers, &state).await {
+        Ok(auth) => auth,
+        Err(status) => return auth_failure(status, &headers, &state),
+    };
+    let msg: Value = match serde_json::from_slice(&body) {
+        Ok(msg) => msg,
+        Err(e) => {
+            return (
+                StatusCode::BAD_REQUEST,
+                format!("invalid JSON-RPC body: {e}"),
+            )
+                .into_response()
+        }
+    };
     let id = msg.get("id").cloned().unwrap_or(Value::Null);
     let (surface, ctx) = match auth {
         McpAuth::Secret => (
@@ -120,23 +164,22 @@ async fn mcp_post(
         }
     };
     match handle_message_with(&state.brain, msg, surface, &ctx).await {
-        Ok(Some(response)) => Ok(Json(response).into_response()),
-        Ok(None) => Ok(StatusCode::ACCEPTED.into_response()),
-        Err(e) => Ok(Json(serde_json::json!({
+        Ok(Some(response)) => Json(response).into_response(),
+        Ok(None) => StatusCode::ACCEPTED.into_response(),
+        Err(e) => Json(serde_json::json!({
             "jsonrpc": "2.0",
             "id": id,
             "error": { "code": -32000, "message": e.to_string() }
         }))
-        .into_response()),
+        .into_response(),
     }
 }
 
 /// Classic MCP SSE bootstrap: one `endpoint` event advertising `POST /mcp`.
-async fn mcp_sse(
-    State(state): State<McpHttpState>,
-    headers: HeaderMap,
-) -> Result<Response, StatusCode> {
-    authorize(&headers, &state).await?;
+async fn mcp_sse(State(state): State<McpHttpState>, headers: HeaderMap) -> Response {
+    if let Err(status) = authorize(&headers, &state).await {
+        return auth_failure(status, &headers, &state);
+    }
     // Keep-alive comment + endpoint event. Clients then POST JSON-RPC to /mcp.
     let body = "event: endpoint\ndata: /mcp\n\n: ping\n\n";
     let mut response = Response::new(body.to_string().into());
@@ -148,7 +191,7 @@ async fn mcp_sse(
     response
         .headers_mut()
         .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-cache"));
-    Ok(response)
+    response
 }
 
 /// Set by `serve` once the MCP routes are mounted from a config-file secret,
