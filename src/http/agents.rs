@@ -1,0 +1,435 @@
+//! Browser/operator endpoints for listing, minting, and revoking agent seat keys.
+//!
+//! - `GET /api/agents` — list registered agent identities (metadata only; no hashes/tokens).
+//! - `POST /api/agents/token` — mint a seat-scoped token via `Store::issue_agent_seat_token`.
+//! - `POST /api/agents/revoke` — revoke an agent seat (or all seats for a codename).
+//!
+//! Writes self-gate with the same human-approver check as `/connect` (Cloudflare
+//! Access JWT when configured, else hub/admin bearer, else non-proxied loopback),
+//! plus an `admin-token` bearer override so operator automation works without a browser.
+//! Agent seat keys are explicitly refused by the human-approver gate.
+
+use super::AppState;
+use axum::extract::{ConnectInfo, State};
+use axum::http::{HeaderMap, StatusCode};
+use axum::response::{IntoResponse, Response};
+use axum::routing::{get, post};
+use axum::{Extension, Json, Router};
+use serde::Deserialize;
+use std::net::SocketAddr;
+
+pub(crate) fn routes(state: AppState) -> Router<AppState> {
+    Router::new()
+        .route("/api/agents", get(list_agents))
+        .route("/api/agents/token", post(mint_agent_token))
+        .route("/api/agents/revoke", post(revoke_agent_token))
+        .with_state(state)
+}
+
+#[derive(Debug, Deserialize)]
+struct MintTokenRequest {
+    codename: String,
+    #[serde(default)]
+    instance_id: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct RevokeRequest {
+    codename: String,
+    #[serde(default)]
+    instance_id: Option<String>,
+}
+
+fn json_error(status: StatusCode, msg: &str) -> Response {
+    (
+        status,
+        Json(serde_json::json!({ "ok": false, "error": msg })),
+    )
+        .into_response()
+}
+
+fn validate_codename(raw: &str) -> Result<String, &'static str> {
+    let codename = raw.trim().to_ascii_lowercase();
+    if codename.is_empty() || codename.len() > 32 {
+        return Err("codename must be 1–32 characters");
+    }
+    let valid_start = codename
+        .chars()
+        .next()
+        .is_some_and(|c| c.is_ascii_alphanumeric());
+    let valid_chars = codename
+        .chars()
+        .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '_');
+    if !valid_start || !valid_chars {
+        return Err("codename may only use lowercase letters, digits, '-' and '_'");
+    }
+    if super::device::RESERVED_CODENAMES
+        .iter()
+        .any(|r| codename.eq_ignore_ascii_case(r))
+    {
+        return Err("codename is reserved for a human admin identity");
+    }
+    Ok(codename)
+}
+
+fn validate_instance_id(raw: &str) -> Result<String, &'static str> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Ok("default".to_string());
+    }
+    if trimmed.len() > 64 {
+        return Err("instance_id must be 64 characters or fewer");
+    }
+    if !trimmed
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+    {
+        return Err("instance_id may only use letters, digits, '.', '-' and '_'");
+    }
+    Ok(trimmed.to_string())
+}
+
+async fn require_human_approver(
+    state: &AppState,
+    headers: &HeaderMap,
+    peer: Option<SocketAddr>,
+) -> Result<String, (StatusCode, Json<serde_json::Value>)> {
+    if let Some(token) = super::auth::extract_bearer(headers) {
+        if let Some(admin) = super::auth::resolve_admin_token() {
+            if super::auth::token_accepted(&token, &[admin]) {
+                return Ok("admin-token".to_string());
+            }
+        }
+    }
+    super::device::approver_identity(state, headers, peer).await
+}
+
+async fn list_agents(State(state): State<AppState>) -> Response {
+    match state.brain.store().list_agents().await {
+        Ok(agents) => Json(serde_json::json!({
+            "ok": true,
+            "agents": agents,
+        }))
+        .into_response(),
+        Err(e) => json_error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            &format!("list agents failed: {e}"),
+        ),
+    }
+}
+
+async fn mint_agent_token(
+    State(state): State<AppState>,
+    peer: Option<Extension<ConnectInfo<SocketAddr>>>,
+    headers: HeaderMap,
+    Json(body): Json<MintTokenRequest>,
+) -> Response {
+    if !super::device::same_origin_form_post(&headers) {
+        return json_error(StatusCode::FORBIDDEN, "cross-origin request rejected");
+    }
+    let approver =
+        match require_human_approver(&state, &headers, peer.map(|Extension(c)| c.0)).await {
+            Ok(a) => a,
+            Err((st, body)) => return (st, body).into_response(),
+        };
+    let codename = match validate_codename(&body.codename) {
+        Ok(c) => c,
+        Err(msg) => return json_error(StatusCode::BAD_REQUEST, msg),
+    };
+    let instance_id = match validate_instance_id(&body.instance_id) {
+        Ok(s) => s,
+        Err(msg) => return json_error(StatusCode::BAD_REQUEST, msg),
+    };
+
+    match state
+        .brain
+        .store()
+        .issue_agent_seat_token(&codename, &instance_id, &approver)
+        .await
+    {
+        Ok((agent, token)) => Json(serde_json::json!({
+            "ok": true,
+            "codename": agent.codename,
+            "instance_id": instance_id,
+            "token": token,
+            "mcp_path": "/mcp",
+        }))
+        .into_response(),
+        Err(e) => json_error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            &format!("issue agent token failed: {e}"),
+        ),
+    }
+}
+
+async fn revoke_agent_token(
+    State(state): State<AppState>,
+    peer: Option<Extension<ConnectInfo<SocketAddr>>>,
+    headers: HeaderMap,
+    Json(body): Json<RevokeRequest>,
+) -> Response {
+    if !super::device::same_origin_form_post(&headers) {
+        return json_error(StatusCode::FORBIDDEN, "cross-origin request rejected");
+    }
+    if let Err((st, body)) =
+        require_human_approver(&state, &headers, peer.map(|Extension(c)| c.0)).await
+    {
+        return (st, body).into_response();
+    }
+    let codename = match validate_codename(&body.codename) {
+        Ok(c) => c,
+        Err(msg) => return json_error(StatusCode::BAD_REQUEST, msg),
+    };
+    let seat = match body.instance_id.as_deref() {
+        Some(raw) if !raw.trim().is_empty() => match validate_instance_id(raw) {
+            Ok(s) => Some(s),
+            Err(msg) => return json_error(StatusCode::BAD_REQUEST, msg),
+        },
+        _ => None,
+    };
+
+    match state
+        .brain
+        .store()
+        .revoke_agent(&codename, seat.as_deref())
+        .await
+    {
+        Ok(revoked) => Json(serde_json::json!({
+            "ok": true,
+            "codename": codename,
+            "instance_id": seat,
+            "revoked": revoked,
+        }))
+        .into_response(),
+        Err(e) => json_error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            &format!("revoke agent failed: {e}"),
+        ),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::embed::{Embedder, NullEmbedder};
+    use crate::hashutil::sha256_hex;
+    use crate::http::auth::{HubAuth, HubGate};
+    use crate::mcp::brain::BrainService;
+    use crate::metrics::MetricsRegistry;
+    use crate::rerank::NullReranker;
+    use crate::store::{SqliteVecStore, Store};
+    use crate::synthesize::{ExtractiveSynthesizer, Synthesizer};
+    use axum::body::Body;
+    use axum::http::Request;
+    use std::sync::Arc;
+    use tower::ServiceExt;
+
+    fn test_state(hub: HubGate) -> (AppState, tempfile::TempDir) {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Arc::new(SqliteVecStore::open(dir.path().join("store.db"), 4).unwrap());
+        let embedder: Arc<dyn Embedder> = Arc::new(NullEmbedder::new(4));
+        let synth: Arc<dyn Synthesizer> = Arc::new(ExtractiveSynthesizer::new());
+        let brain = BrainService::new(store, embedder, Arc::new(NullReranker::new()), synth);
+        let state = AppState {
+            brain: Arc::new(brain),
+            status: Arc::new(crate::daemon::DaemonStatus::default()),
+            metrics: MetricsRegistry::shared(),
+            #[cfg(feature = "postgres")]
+            hub_activity: None,
+            graph_cache: Arc::new(std::sync::Mutex::new(std::collections::HashMap::new())),
+            hub,
+        };
+        (state, dir)
+    }
+
+    fn loopback_post(uri: &str, body: &str) -> Request<Body> {
+        let mut req = Request::builder()
+            .method("POST")
+            .uri(uri)
+            .header("content-type", "application/json")
+            .body(Body::from(body.to_string()))
+            .unwrap();
+        let addr: SocketAddr = "127.0.0.1:41234".parse().unwrap();
+        req.extensions_mut().insert(ConnectInfo(addr));
+        req
+    }
+
+    #[tokio::test]
+    async fn mint_list_resolve_and_revoke_seat_token() {
+        let (state, _dir) = test_state(HubGate::default());
+        let app = routes(state.clone()).with_state(state.clone());
+
+        let resp = app
+            .clone()
+            .oneshot(loopback_post(
+                "/api/agents/token",
+                r#"{"codename":"Codex","instance_id":"laptop-a"}"#,
+            ))
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        let bytes = axum::body::to_bytes(resp.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let v: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(v["ok"], true);
+        assert_eq!(v["codename"], "codex");
+        assert_eq!(v["instance_id"], "laptop-a");
+        assert_eq!(v["mcp_path"], "/mcp");
+        let token = v["token"].as_str().unwrap().to_string();
+        assert!(!token.is_empty());
+
+        // Minted token resolves cleanly via key hash.
+        let resolved = state
+            .brain
+            .store()
+            .resolve_agent_by_key_hash(&sha256_hex(&token))
+            .await
+            .unwrap()
+            .expect("minted seat token must resolve");
+        assert_eq!(resolved.codename, "codex");
+
+        // List returns metadata only, never the plaintext token.
+        let list_resp = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/api/agents")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(list_resp.status(), StatusCode::OK);
+        let list_bytes = axum::body::to_bytes(list_resp.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let list_text = String::from_utf8(list_bytes.to_vec()).unwrap();
+        assert!(!list_text.contains(&token));
+        let lv: serde_json::Value = serde_json::from_str(&list_text).unwrap();
+        assert_eq!(lv["agents"][0]["codename"], "codex");
+
+        // Revoke removes active seat resolution.
+        let rev_resp = app
+            .oneshot(loopback_post(
+                "/api/agents/revoke",
+                r#"{"codename":"codex","instance_id":"laptop-a"}"#,
+            ))
+            .await
+            .unwrap();
+        assert_eq!(rev_resp.status(), StatusCode::OK);
+        let rev_bytes = axum::body::to_bytes(rev_resp.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let rv: serde_json::Value = serde_json::from_slice(&rev_bytes).unwrap();
+        assert_eq!(rv["revoked"], 1);
+        assert!(state
+            .brain
+            .store()
+            .resolve_agent_by_key_hash(&sha256_hex(&token))
+            .await
+            .unwrap()
+            .is_none());
+    }
+
+    #[tokio::test]
+    async fn mint_rejects_reserved_and_invalid_codenames() {
+        let (state, _dir) = test_state(HubGate::default());
+        let app = routes(state.clone()).with_state(state);
+
+        for bad in [
+            r#"{"codename":"luke"}"#,
+            r#"{"codename":"  "}"#,
+            r#"{"codename":"bad name!"}"#,
+            r#"{"codename":"claude","instance_id":"bad/seat"}"#,
+        ] {
+            let resp = app
+                .clone()
+                .oneshot(loopback_post("/api/agents/token", bad))
+                .await
+                .unwrap();
+            assert_eq!(resp.status(), StatusCode::BAD_REQUEST, "input={bad}");
+        }
+    }
+
+    #[tokio::test]
+    async fn hub_mode_rejects_agent_bearer_and_unauthenticated_mint_or_revoke() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Arc::new(SqliteVecStore::open(dir.path().join("store.db"), 4).unwrap());
+        let (_, agent_token) = store
+            .issue_agent_seat_token("cursor", "seat-1", "test")
+            .await
+            .unwrap();
+        let embedder: Arc<dyn Embedder> = Arc::new(NullEmbedder::new(4));
+        let synth: Arc<dyn Synthesizer> = Arc::new(ExtractiveSynthesizer::new());
+        let brain = BrainService::new(
+            Arc::clone(&store) as Arc<dyn Store>,
+            embedder,
+            Arc::new(NullReranker::new()),
+            synth,
+        );
+        let hub = HubGate {
+            auth: HubAuth::ApiKey,
+            api_keys: vec!["hub-master-secret".into()],
+            agent_store: Some(store),
+            cf_access: None,
+            #[cfg(feature = "postgres")]
+            key_store: None,
+        };
+        let state = AppState {
+            brain: Arc::new(brain),
+            status: Arc::new(crate::daemon::DaemonStatus::default()),
+            metrics: MetricsRegistry::shared(),
+            #[cfg(feature = "postgres")]
+            hub_activity: None,
+            graph_cache: Arc::new(std::sync::Mutex::new(std::collections::HashMap::new())),
+            hub: hub.clone(),
+        };
+        let app = crate::http::build_app(
+            BrainService::new(
+                Arc::clone(&state.brain.store()),
+                Arc::new(NullEmbedder::new(4)),
+                Arc::new(NullReranker::new()),
+                Arc::new(ExtractiveSynthesizer::new()),
+            ),
+            Arc::clone(&state.status),
+            hub,
+        );
+
+        // Unauthenticated POST is refused with 401.
+        let r = app
+            .clone()
+            .oneshot(loopback_post(
+                "/api/agents/token",
+                r#"{"codename":"claude"}"#,
+            ))
+            .await
+            .unwrap();
+        assert_eq!(r.status(), StatusCode::UNAUTHORIZED);
+
+        // Agent bearer passes hub_api_auth for reads, MUST fail 401 on mint & revoke.
+        let mut agent_mint = loopback_post("/api/agents/token", r#"{"codename":"claude"}"#);
+        agent_mint.headers_mut().insert(
+            "authorization",
+            format!("Bearer {agent_token}").parse().unwrap(),
+        );
+        let r = app.clone().oneshot(agent_mint).await.unwrap();
+        assert_eq!(r.status(), StatusCode::UNAUTHORIZED);
+
+        let mut agent_revoke = loopback_post("/api/agents/revoke", r#"{"codename":"cursor"}"#);
+        agent_revoke.headers_mut().insert(
+            "authorization",
+            format!("Bearer {agent_token}").parse().unwrap(),
+        );
+        let r = app.clone().oneshot(agent_revoke).await.unwrap();
+        assert_eq!(r.status(), StatusCode::UNAUTHORIZED);
+
+        // Hub API key IS allowed to mint.
+        let mut hub_mint = loopback_post("/api/agents/token", r#"{"codename":"claude"}"#);
+        hub_mint
+            .headers_mut()
+            .insert("authorization", "Bearer hub-master-secret".parse().unwrap());
+        let r = app.oneshot(hub_mint).await.unwrap();
+        assert_eq!(r.status(), StatusCode::OK);
+    }
+}

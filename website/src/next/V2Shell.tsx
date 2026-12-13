@@ -10,6 +10,7 @@ import type { SearchResult, SearchState } from './gen/chrome/chrome';
 import { PALETTE_COMMANDS, filterCommands, type PaletteCommand, type SurfaceKey, type ViewKey } from '../brain/v2/palette';
 import type { ChainStep } from '../brain/v2/why';
 import type { ThemePref } from '../brain/v2/theme';
+import { AgentConnectModal } from './AgentConnectModal';
 import './v2shell.css';
 
 export type PanelTab = 'inspect' | Exclude<SurfaceKey, 'ontology'>;
@@ -65,6 +66,7 @@ export interface V2ShellProps {
   orMessage?: { ok: boolean; text: string } | null;
   onConnectOpenRouter?: () => void;
   mcpInfo?: { enabled: boolean; path: string } | null;
+  instanceName?: string | null;
 }
 
 export function V2Shell(p: V2ShellProps) {
@@ -73,6 +75,7 @@ export function V2Shell(p: V2ShellProps) {
   const [width, setWidth] = useState<number>(() => readPanelW());
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [agentOpen, setAgentOpen] = useState(false);
+  const [agentTab, setAgentTab] = useState<'mint' | 'oauth'>('mint');
   const [menuOpen, setMenuOpen] = useState(false);
   const [pq, setPq] = useState('');
   const [answer, setAnswer] = useState<{ id: string; text: string } | { id: string; error: string } | null>(null);
@@ -88,6 +91,7 @@ export function V2Shell(p: V2ShellProps) {
       } else if (e.key === 'Escape') {
         setPaletteOpen(false);
         setMenuOpen(false);
+        setAgentOpen(false);
         setPanel(null);
       }
     };
@@ -191,6 +195,46 @@ export function V2Shell(p: V2ShellProps) {
           </button>
           {menuOpen && (
             <div className="v2-menu-pop" role="menu">
+              <div className="v2-menu-sect">Connect</div>
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => { setMenuOpen(false); setAgentTab('mint'); setAgentOpen(true); }}
+              >
+                <span>Agents &amp; tokens</span>
+                <span className="v2-meta">mint</span>
+              </button>
+              <a
+                className="v2-menu-link"
+                role="menuitem"
+                href="/connect"
+                target="_blank"
+                rel="noreferrer"
+                onClick={() => setMenuOpen(false)}
+              >
+                <span>Approve device</span>
+                <span className="v2-meta">/connect</span>
+              </a>
+              {p.onConnectOpenRouter && (
+                <button type="button" role="menuitem" disabled={p.orConnected} onClick={() => { setMenuOpen(false); p.onConnectOpenRouter?.(); }}>
+                  <span>{p.orConnected ? 'OpenRouter connected' : 'Connect OpenRouter'}</span>
+                </button>
+              )}
+              {p.orMessage && <span className={p.orMessage.ok ? 'v2-meta' : 'v2-meta v2-err'} role="status">{p.orMessage.text}</span>}
+
+              <div className="v2-menu-sep" role="separator" />
+              <div className="v2-menu-sect">Daemon</div>
+              <button type="button" role="menuitem" onClick={() => { setMenuOpen(false); p.onOpenSettings(); }}>
+                <span>Access &amp; status</span>
+                {p.instanceName && <span className="v2-meta">{p.instanceName}</span>}
+              </button>
+              <button type="button" role="menuitem" onClick={() => { setMenuOpen(false); setPaletteOpen(true); }}>
+                <span>Command palette</span>
+                <span className="v2-meta">ctrl+k</span>
+              </button>
+
+              <div className="v2-menu-sep" role="separator" />
+              <div className="v2-menu-sect">Display</div>
               <div className="v2-themes" role="group" aria-label="Theme">
                 {(['light', 'dark', 'system'] as ThemePref[]).map((t) => (
                   <button key={t} type="button" aria-pressed={p.themePref === t} className={p.themePref === t ? 'on' : ''} onClick={() => p.onThemePref(t)}>{t}</button>
@@ -204,18 +248,6 @@ export function V2Shell(p: V2ShellProps) {
                 <input type="checkbox" checked={p.mode32} onChange={(e) => p.onMode32(e.target.checked)} />
                 <span>32-bit mode</span>
               </label>
-              {p.onConnectOpenRouter && (
-                <button type="button" role="menuitem" disabled={p.orConnected} onClick={() => { setMenuOpen(false); p.onConnectOpenRouter?.(); }}>
-                  {p.orConnected ? 'OpenRouter connected' : 'Connect OpenRouter'}
-                </button>
-              )}
-              {p.mcpInfo && (
-                <button type="button" role="menuitem" onClick={() => { setMenuOpen(false); setAgentOpen(true); }}>Connect an agent</button>
-              )}
-              {p.orMessage && <span className={p.orMessage.ok ? 'v2-meta' : 'v2-meta v2-err'} role="status">{p.orMessage.text}</span>}
-              <button type="button" role="menuitem" onClick={() => { setMenuOpen(false); p.onOpenSettings(); }}>Access settings</button>
-              <button type="button" role="menuitem" onClick={() => { setMenuOpen(false); setPaletteOpen(true); }}>Command palette</button>
-              <span className="v2-meta">ctrl+k opens the palette</span>
             </div>
           )}
         </div>
@@ -270,29 +302,14 @@ export function V2Shell(p: V2ShellProps) {
         </aside>
       )}
 
-      {agentOpen && p.mcpInfo && (
-        <div className="v2-scrim" onClick={(e) => { if (e.target === e.currentTarget) setAgentOpen(false); }}>
-          <div className="v2-palette" role="dialog" aria-label="Connect an agent">
-            {p.mcpInfo.enabled ? (() => {
-              const url = `${window.location.origin}${p.mcpInfo.path}`;
-              return (
-                <>
-                  <span className="v2-meta">MCP endpoint</span>
-                  <pre className="v2-meta">{url}</pre>
-                  <span className="v2-meta">Claude Code</span>
-                  <pre className="v2-meta">{`claude mcp add --transport http kurultai ${url} --header "Authorization: Bearer <your token>"`}</pre>
-                  <span className="v2-meta">Codex / generic JSON</span>
-                  <pre className="v2-meta">{JSON.stringify({ url, headers: { Authorization: 'Bearer <your token>' } }, null, 2)}</pre>
-                  <span className="v2-meta">Replace {'<your token>'} with your own token. It is never shown here.</span>
-                  <a className="v2-meta" href="https://github.com/duketopceo/kurultai/blob/main/docs/AGENT_CONNECTION_PROMPT.md" target="_blank" rel="noreferrer">Agent connection guide</a>
-                </>
-              );
-            })() : (
-              <span className="v2-meta">MCP over HTTP is off. Set KURULTAI_MCP_HTTP_SECRET on the server to enable it.</span>
-            )}
-            <button type="button" onClick={() => setAgentOpen(false)}>Close</button>
-          </div>
-        </div>
+      {agentOpen && (
+        <AgentConnectModal
+          mcpPath={p.mcpInfo?.path ?? '/mcp'}
+          mcpEnabled={p.mcpInfo?.enabled ?? true}
+          instanceName={p.instanceName}
+          initialTab={agentTab}
+          onClose={() => setAgentOpen(false)}
+        />
       )}
 
       {paletteOpen && (

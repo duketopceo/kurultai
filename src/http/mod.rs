@@ -6,6 +6,7 @@
 //! Loopback dump ingest (`POST /ingest`) is **opt-in** when `KURULTAI_INGEST_SECRET` is set.
 //! Brain UI: single surface at `GET /ui` (embedded `ui/` assets — see `ui` module).
 
+mod agents;
 mod auth;
 pub mod cf_access;
 mod device;
@@ -263,6 +264,7 @@ fn router(state: AppState) -> Router {
         .merge(openrouter::routes())
         .merge(device_auth::routes(state.clone()))
         .merge(device::routes(state.clone()))
+        .merge(agents::routes(state.clone()))
         .layer(middleware::from_fn_with_state(
             state.hub.clone(),
             hub_api_auth,
@@ -412,10 +414,27 @@ async fn api_status(
                     Err(_) => serde_json::Value::Null,
                 };
                 let inbox = state.status.inbox_summary();
+                let instance = std::env::var("KURULTAI_INSTANCE_NAME")
+                    .ok()
+                    .map(|s| s.trim().to_string())
+                    .filter(|s| !s.is_empty());
+                let cf_access = state.hub.cf_access.is_some();
+                let auth_mode = if cf_access {
+                    "cloudflare"
+                } else if state.hub.auth == HubAuth::ApiKey {
+                    "token"
+                } else {
+                    "open"
+                };
                 Ok(Json(serde_json::json!({
                     "ok": true,
                     "service": "kurultai",
                     "version": env!("CARGO_PKG_VERSION"),
+                    "instance": instance,
+                    "auth": {
+                        "mode": auth_mode,
+                        "cf_access": cf_access,
+                    },
                     "atoms": atoms,
                     "request_id": &request_id,
                     "brain": {
