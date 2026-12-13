@@ -526,12 +526,13 @@ export type RevokeAgentResponse = {
 };
 
 async function parseError(r: Response, fallback: string): Promise<string> {
+  const textBody = await r.text().catch(() => '');
+  if (!textBody) return fallback;
   try {
-    const body = (await r.json()) as { error?: string; hint?: string };
+    const body = JSON.parse(textBody) as { error?: string; hint?: string };
     return body.error || body.hint || fallback;
   } catch {
-    const textBody = await r.text().catch(() => '');
-    return textBody || fallback;
+    return textBody;
   }
 }
 
@@ -561,13 +562,18 @@ export async function mintAgentToken(
 export async function revokeAgentToken(
   codename: string,
   instanceId?: string,
+  allSeats = false,
   signal?: AbortSignal,
 ): Promise<RevokeAgentResponse> {
   const r = await fetch('/api/agents/revoke', {
     method: 'POST',
     credentials: 'same-origin',
     headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
-    body: JSON.stringify({ codename, instance_id: instanceId || undefined }),
+    body: JSON.stringify({
+      codename,
+      instance_id: instanceId || undefined,
+      all_seats: allSeats,
+    }),
     signal,
   });
   if (!r.ok) {

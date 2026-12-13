@@ -257,11 +257,22 @@ export function NextApp() {
   const loadPresence = useCallback(async () => {
     try {
       const seats = await api.fetchHeyPresence(50);
-      setPresenceSeats(seats.map((s) => ({
-        codename: s.agent_codename,
-        instance_id: s.instance_id || 'default',
-        last_seen: s.created_at || null,
-      })));
+      const bySeat = new Map<string, PresenceSeat>();
+      for (const s of seats) {
+        const seatId = s.instance_id || 'default';
+        const key = `${s.agent_codename}@${seatId}`;
+        const prev = bySeat.get(key);
+        const curMs = s.created_at ? Date.parse(s.created_at) : 0;
+        const prevMs = prev?.last_seen ? Date.parse(String(prev.last_seen)) : 0;
+        if (!prev || curMs >= prevMs) {
+          bySeat.set(key, {
+            codename: s.agent_codename,
+            instance_id: seatId,
+            last_seen: s.created_at || null,
+          });
+        }
+      }
+      setPresenceSeats([...bySeat.values()]);
       const latest = seats[0];
       setPresence(latest ? {
         codename: latest.agent_codename,

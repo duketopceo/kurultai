@@ -2,12 +2,11 @@
 //!
 //! - `GET /api/agents` — list registered agent identities (metadata only; no hashes/tokens).
 //! - `POST /api/agents/token` — mint a seat-scoped token via `Store::issue_agent_seat_token`.
-//! - `POST /api/agents/revoke` — revoke an agent seat (or all seats for a codename).
+//! - `POST /api/agents/revoke` — revoke an agent seat (or all seats when `all_seats: true`).
 //!
-//! Writes self-gate with the same human-approver check as `/connect` (Cloudflare
-//! Access JWT when configured, else hub/admin bearer, else non-proxied loopback),
-//! plus an `admin-token` bearer override so operator automation works without a browser.
-//! Agent seat keys are explicitly refused by the human-approver gate.
+//! All routes require a human approver (CF Access verified identity — constrained to
+//! `KURULTAI_ADMIN_EMAILS` when configured — or `KURULTAI_ADMIN_TOKEN` / hub key /
+//! non-proxied loopback). Agent seat keys are explicitly refused.
 
 use super::AppState;
 use axum::extract::{ConnectInfo, State};
@@ -38,6 +37,8 @@ struct RevokeRequest {
     codename: String,
     #[serde(default)]
     instance_id: Option<String>,
+    #[serde(default)]
+    all_seats: bool,
 }
 
 fn json_error(status: StatusCode, msg: &str) -> Response {
@@ -101,20 +102,44 @@ async fn require_human_approver(
             }
         }
     }
-    super::device::approver_identity(state, headers, peer).await
+    let approver = super::device::approver_identity(state, headers, peer).await?;
+    // When CF Access and KURULTAI_ADMIN_EMAILS are both configured, restrict
+    // token mint/list/revoke to emails on the admin allowlist (matches Hey admin lane).
+    if state.hub.cf_access.is_some() {
+        let admins = super::hey::admin_emails_from_env();
+        if !admins.is_empty() && !super::hey::email_in_admin_list(Some(&approver), &admins) {
+            return Err((
+                StatusCode::FORBIDDEN,
+                Json(serde_json::json!({
+                    "ok": false,
+                    "error": "verified Cloudflare Access identity is not in KURULTAI_ADMIN_EMAILS"
+                })),
+            ));
+        }
+    }
+    Ok(approver)
 }
 
-async fn list_agents(State(state): State<AppState>) -> Response {
+async fn list_agents(
+    State(state): State<AppState>,
+    peer: Option<Extension<ConnectInfo<SocketAddr>>>,
+    headers: HeaderMap,
+) -> Response {
+    if let Err((st, body)) =
+        require_human_approver(&state, &headers, peer.map(|Extension(c)| c.0)).await
+    {
+        return (st, body).into_response();
+    }
     match state.brain.store().list_agents().await {
         Ok(agents) => Json(serde_json::json!({
             "ok": true,
             "agents": agents,
         }))
         .into_response(),
-        Err(e) => json_error(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            &format!("list agents failed: {e}"),
-        ),
+        Err(e) => {
+            tracing::warn!(error = %e, "list_agents failed");
+            json_error(StatusCode::INTERNAL_SERVER_ERROR, "failed to list agents")
+        }
     }
 }
 
@@ -147,18 +172,29 @@ async fn mint_agent_token(
         .issue_agent_seat_token(&codename, &instance_id, &approver)
         .await
     {
-        Ok((agent, token)) => Json(serde_json::json!({
-            "ok": true,
-            "codename": agent.codename,
-            "instance_id": instance_id,
-            "token": token,
-            "mcp_path": "/mcp",
-        }))
-        .into_response(),
-        Err(e) => json_error(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            &format!("issue agent token failed: {e}"),
-        ),
+        Ok((agent, token)) => {
+            tracing::info!(
+                approver = %approver,
+                codename = %agent.codename,
+                instance_id = %instance_id,
+                "agent seat token minted"
+            );
+            Json(serde_json::json!({
+                "ok": true,
+                "codename": agent.codename,
+                "instance_id": instance_id,
+                "token": token,
+                "mcp_path": "/mcp",
+            }))
+            .into_response()
+        }
+        Err(e) => {
+            tracing::warn!(error = %e, codename = %codename, "issue_agent_seat_token failed");
+            json_error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "failed to issue agent token",
+            )
+        }
     }
 }
 
@@ -171,21 +207,27 @@ async fn revoke_agent_token(
     if !super::device::same_origin_form_post(&headers) {
         return json_error(StatusCode::FORBIDDEN, "cross-origin request rejected");
     }
-    if let Err((st, body)) =
-        require_human_approver(&state, &headers, peer.map(|Extension(c)| c.0)).await
-    {
-        return (st, body).into_response();
-    }
+    let approver =
+        match require_human_approver(&state, &headers, peer.map(|Extension(c)| c.0)).await {
+            Ok(a) => a,
+            Err((st, body)) => return (st, body).into_response(),
+        };
     let codename = match validate_codename(&body.codename) {
         Ok(c) => c,
         Err(msg) => return json_error(StatusCode::BAD_REQUEST, msg),
     };
-    let seat = match body.instance_id.as_deref() {
-        Some(raw) if !raw.trim().is_empty() => match validate_instance_id(raw) {
+    let seat = match body.instance_id.as_deref().map(str::trim) {
+        Some(raw) if !raw.is_empty() => match validate_instance_id(raw) {
             Ok(s) => Some(s),
             Err(msg) => return json_error(StatusCode::BAD_REQUEST, msg),
         },
-        _ => None,
+        _ if body.all_seats => None,
+        _ => {
+            return json_error(
+                StatusCode::BAD_REQUEST,
+                "specify instance_id or set all_seats=true",
+            );
+        }
     };
 
     match state
@@ -194,17 +236,26 @@ async fn revoke_agent_token(
         .revoke_agent(&codename, seat.as_deref())
         .await
     {
-        Ok(revoked) => Json(serde_json::json!({
-            "ok": true,
-            "codename": codename,
-            "instance_id": seat,
-            "revoked": revoked,
-        }))
-        .into_response(),
-        Err(e) => json_error(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            &format!("revoke agent failed: {e}"),
-        ),
+        Ok(revoked) => {
+            tracing::info!(
+                approver = %approver,
+                codename = %codename,
+                seat = ?seat,
+                revoked,
+                "agent seat token revoked"
+            );
+            Json(serde_json::json!({
+                "ok": true,
+                "codename": codename,
+                "instance_id": seat,
+                "revoked": revoked,
+            }))
+            .into_response()
+        }
+        Err(e) => {
+            tracing::warn!(error = %e, codename = %codename, "revoke_agent failed");
+            json_error(StatusCode::INTERNAL_SERVER_ERROR, "failed to revoke agent")
+        }
     }
 }
 
@@ -240,6 +291,13 @@ mod tests {
             hub,
         };
         (state, dir)
+    }
+
+    fn loopback_get(uri: &str) -> Request<Body> {
+        let mut req = Request::builder().uri(uri).body(Body::empty()).unwrap();
+        let addr: SocketAddr = "127.0.0.1:41234".parse().unwrap();
+        req.extensions_mut().insert(ConnectInfo(addr));
+        req
     }
 
     fn loopback_post(uri: &str, body: &str) -> Request<Body> {
@@ -292,12 +350,7 @@ mod tests {
         // List returns metadata only, never the plaintext token.
         let list_resp = app
             .clone()
-            .oneshot(
-                Request::builder()
-                    .uri("/api/agents")
-                    .body(Body::empty())
-                    .unwrap(),
-            )
+            .oneshot(loopback_get("/api/agents"))
             .await
             .unwrap();
         assert_eq!(list_resp.status(), StatusCode::OK);
@@ -308,6 +361,17 @@ mod tests {
         assert!(!list_text.contains(&token));
         let lv: serde_json::Value = serde_json::from_str(&list_text).unwrap();
         assert_eq!(lv["agents"][0]["codename"], "codex");
+
+        // Revoking without instance_id AND without all_seats=true fails 400.
+        let bad_rev = app
+            .clone()
+            .oneshot(loopback_post(
+                "/api/agents/revoke",
+                r#"{"codename":"codex"}"#,
+            ))
+            .await
+            .unwrap();
+        assert_eq!(bad_rev.status(), StatusCode::BAD_REQUEST);
 
         // Revoke removes active seat resolution.
         let rev_resp = app
@@ -353,7 +417,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn hub_mode_rejects_agent_bearer_and_unauthenticated_mint_or_revoke() {
+    async fn hub_mode_rejects_agent_bearer_and_unauthenticated_calls() {
         let dir = tempfile::tempdir().unwrap();
         let store = Arc::new(SqliteVecStore::open(dir.path().join("store.db"), 4).unwrap());
         let (_, agent_token) = store
@@ -407,7 +471,15 @@ mod tests {
             .unwrap();
         assert_eq!(r.status(), StatusCode::UNAUTHORIZED);
 
-        // Agent bearer passes hub_api_auth for reads, MUST fail 401 on mint & revoke.
+        // Agent bearer passes hub_api_auth for reads, MUST fail 401 on list, mint & revoke.
+        let mut agent_list = loopback_get("/api/agents");
+        agent_list.headers_mut().insert(
+            "authorization",
+            format!("Bearer {agent_token}").parse().unwrap(),
+        );
+        let r = app.clone().oneshot(agent_list).await.unwrap();
+        assert_eq!(r.status(), StatusCode::UNAUTHORIZED);
+
         let mut agent_mint = loopback_post("/api/agents/token", r#"{"codename":"claude"}"#);
         agent_mint.headers_mut().insert(
             "authorization",
@@ -416,7 +488,10 @@ mod tests {
         let r = app.clone().oneshot(agent_mint).await.unwrap();
         assert_eq!(r.status(), StatusCode::UNAUTHORIZED);
 
-        let mut agent_revoke = loopback_post("/api/agents/revoke", r#"{"codename":"cursor"}"#);
+        let mut agent_revoke = loopback_post(
+            "/api/agents/revoke",
+            r#"{"codename":"cursor","all_seats":true}"#,
+        );
         agent_revoke.headers_mut().insert(
             "authorization",
             format!("Bearer {agent_token}").parse().unwrap(),

@@ -305,7 +305,7 @@ export function V2Shell(p: V2ShellProps) {
       {agentOpen && (
         <AgentConnectModal
           mcpPath={p.mcpInfo?.path ?? '/mcp'}
-          mcpEnabled={p.mcpInfo?.enabled ?? true}
+          mcpEnabled={p.mcpInfo?.enabled ?? false}
           instanceName={p.instanceName}
           initialTab={agentTab}
           onClose={() => setAgentOpen(false)}

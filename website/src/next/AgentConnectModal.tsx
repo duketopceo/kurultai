@@ -73,6 +73,7 @@ export function AgentConnectModal({
   const [error, setError] = useState<string | null>(null);
   const [agents, setAgents] = useState<RegisteredAgent[]>([]);
   const [agentsError, setAgentsError] = useState<string | null>(null);
+  const [confirmRevoke, setConfirmRevoke] = useState<string | null>(null);
   const [revoking, setRevoking] = useState<string | null>(null);
   const [copied, setCopied] = useState<string | null>(null);
 
@@ -127,10 +128,15 @@ export function AgentConnectModal({
   };
 
   const handleRevoke = async (targetCodename: string) => {
+    if (confirmRevoke !== targetCodename) {
+      setConfirmRevoke(targetCodename);
+      return;
+    }
+    setConfirmRevoke(null);
     setRevoking(targetCodename);
     setError(null);
     try {
-      await api.revokeAgentToken(targetCodename);
+      await api.revokeAgentToken(targetCodename, undefined, true);
       if (minted?.codename === targetCodename) {
         setMinted(null);
       }
@@ -143,7 +149,7 @@ export function AgentConnectModal({
   };
 
   const previewCodename = codename.trim().toLowerCase() || 'claude';
-  const previewSeat = instanceId.trim() || 'laptop-a';
+  const previewSeat = instanceId.trim() || 'default';
   const connectCmd = `kurultai connect ${apiOrigin} --codename ${previewCodename} --instance-id ${previewSeat}`;
 
   return (
@@ -306,7 +312,11 @@ export function AgentConnectModal({
                         disabled={revoking === a.codename}
                         onClick={() => void handleRevoke(a.codename)}
                       >
-                        {revoking === a.codename ? 'revoking...' : 'revoke'}
+                        {revoking === a.codename
+                          ? 'revoking...'
+                          : confirmRevoke === a.codename
+                            ? 'confirm revoke all'
+                            : 'revoke'}
                       </button>
                     </li>
                   ))}
