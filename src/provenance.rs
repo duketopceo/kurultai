@@ -3,6 +3,14 @@
 //! Provenance is stored in `knowledge_atoms.provenance_json` and stamped on writes.
 //! Legacy rows migrate to `capture_kind: "legacy"`; new agent/index paths fill device,
 //! agent, conversation (chat), and message ids when the transport supplies them.
+//!
+//! ## Trust boundary
+//!
+//! `x-kurultai-device` / `x-kurultai-chat` / `x-kurultai-message-id` are **hints** on
+//! loopback ingest and stdio MCP. On **authenticated** paths (MCP HTTP seat, hub API
+//! key), caller identity (`agent_id`, namespace) comes from the token/seat — headers
+//! may only fill missing device/chat/message fields, never override `agent_id`.
+//! Scope filtering (`KURULTAI_FEATURE_PROVENANCE_SCOPE`) is opt-in and off by default.
 
 use crate::types::{AtomProvenance, KnowledgeAtom};
 use crate::write_policy::{
@@ -49,16 +57,13 @@ pub fn hints_from_headers(headers: &HeaderMap) -> ProvenanceHints {
     }
 }
 
-/// Merge header hints into a write context (conversation defaults to existing namespace).
+/// Merge self-asserted header hints into a write context (gaps only).
 pub fn apply_hints(ctx: &mut WriteContext, hints: &ProvenanceHints) {
     if ctx.device_id.is_none() {
         ctx.device_id = hints.device_id.clone();
     }
     if ctx.conversation_id.is_none() {
-        ctx.conversation_id = hints
-            .conversation_id
-            .clone()
-            .or_else(|| ctx.namespace.clone());
+        ctx.conversation_id = hints.conversation_id.clone();
     }
     if ctx.message_id.is_none() {
         ctx.message_id = hints.message_id.clone();
@@ -108,10 +113,7 @@ fn build_from_context(ctx: &WriteContext, capture_kind: &str) -> AtomProvenance 
         capture_kind: capture_kind.into(),
         device_id: ctx.device_id.clone(),
         agent_id: ctx.agent_id.clone(),
-        conversation_id: ctx
-            .conversation_id
-            .clone()
-            .or_else(|| ctx.namespace.clone()),
+        conversation_id: ctx.conversation_id.clone(),
         message_id: ctx.message_id.clone(),
         write_transport: Some(ctx.transport.as_str().to_string()),
         captured_at: Some(Utc::now().to_rfc3339()),
@@ -135,22 +137,31 @@ pub fn atom_matches_scope(atom: &KnowledgeAtom, scope: &ProvenanceScope) -> bool
         return true;
     }
     let p = &atom.provenance;
-    if let Some(want_agent) = scope.agent_id.as_deref().filter(|s| !s.is_empty()) {
-        match p.agent_id.as_deref() {
-            Some(have) if have == want_agent => {}
-            _ => return false,
+    let agent_want = scope.agent_id.as_deref().filter(|s| !s.is_empty());
+    let device_want = scope.device_id.as_deref().filter(|s| !s.is_empty());
+    if agent_want.is_none() && device_want.is_none() {
+        return true;
+    }
+    if let Some(want) = agent_want {
+        if p.agent_id.as_deref() != Some(want) {
+            return false;
         }
     }
-    if let Some(want_device) = scope.device_id.as_deref().filter(|s| !s.is_empty()) {
-        match p.device_id.as_deref() {
-            Some(have) if have == want_device => {}
-            None => {
-                // Legacy rows: no device stamp — allow agent-only match above.
-            }
-            Some(_) => return false,
-        }
+    if let Some(want) = device_want {
+        return p.device_id.as_deref() == Some(want);
     }
     true
+}
+
+/// Whether a stored `provenance_json` row still needs legacy enrichment.
+pub fn needs_legacy_provenance_enrichment(raw: &str) -> bool {
+    if raw.is_empty() || raw == "{}" {
+        return true;
+    }
+    let Ok(p) = serde_json::from_str::<AtomProvenance>(raw) else {
+        return false;
+    };
+    p.capture_kind == "legacy" && p.source.is_none()
 }
 
 /// Build legacy provenance JSON from an existing atom row (idempotent).
@@ -163,7 +174,7 @@ pub fn legacy_provenance_from_parts(
         capture_kind: "legacy".into(),
         device_id: None,
         agent_id: metadata.get(META_AGENT_ID).cloned(),
-        conversation_id: metadata.get(META_PROJECT_ID).cloned(),
+        conversation_id: None,
         message_id: None,
         write_transport: metadata.get(META_WRITE_TRANSPORT).cloned(),
         captured_at: None,
@@ -191,10 +202,7 @@ pub fn backfill_legacy_provenance_sqlite(conn: &Connection) -> crate::error::Res
         .collect();
 
     for (id, source, source_id, metadata_json, raw_prov) in rows {
-        let needs = raw_prov.is_empty()
-            || raw_prov == "{}"
-            || (raw_prov.contains("\"legacy\"") && !raw_prov.contains("\"source\""));
-        if !needs {
+        if !needs_legacy_provenance_enrichment(&raw_prov) {
             continue;
         }
         let metadata: HashMap<String, String> =
@@ -332,6 +340,32 @@ mod tests {
             agent_id: Some("a1".into()),
         };
         assert!(!atom_matches_scope(&atom, &other));
+    }
+
+    #[test]
+    fn atom_matches_scope_device_only_excludes_legacy_without_device() {
+        use crate::testutil::EnvGuard;
+        let _g = EnvGuard::set("KURULTAI_FEATURE_PROVENANCE_SCOPE", "1");
+        let mut atom = KnowledgeAtom::default();
+        atom.provenance.agent_id = Some("a1".into());
+        let scope = ProvenanceScope {
+            device_id: Some("d1".into()),
+            agent_id: None,
+        };
+        assert!(!atom_matches_scope(&atom, &scope));
+        atom.provenance.device_id = Some("d1".into());
+        assert!(atom_matches_scope(&atom, &scope));
+    }
+
+    #[test]
+    fn needs_legacy_enrichment_parses_json() {
+        assert!(needs_legacy_provenance_enrichment("{}"));
+        assert!(needs_legacy_provenance_enrichment(
+            r#"{"capture_kind":"legacy"}"#
+        ));
+        assert!(!needs_legacy_provenance_enrichment(
+            r#"{"capture_kind":"legacy","source":"markdown"}"#
+        ));
     }
 
     #[test]

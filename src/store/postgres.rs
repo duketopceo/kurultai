@@ -470,8 +470,16 @@ impl PostgresStore {
                 END,
                 corpus_tier = excluded.corpus_tier,
                 visibility_labels_json = excluded.visibility_labels_json,
-                superseded_at = excluded.superseded_at,
-                superseded_by = excluded.superseded_by,
+                superseded_at = CASE
+                    WHEN knowledge_atoms.content_hash = excluded.content_hash
+                    THEN knowledge_atoms.superseded_at
+                    ELSE excluded.superseded_at
+                END,
+                superseded_by = CASE
+                    WHEN knowledge_atoms.content_hash = excluded.content_hash
+                    THEN knowledge_atoms.superseded_by
+                    ELSE excluded.superseded_by
+                END,
                 provenance_json = CASE
                     WHEN knowledge_atoms.content_hash = excluded.content_hash
                     THEN knowledge_atoms.provenance_json
@@ -570,15 +578,12 @@ async fn backfill_legacy_provenance_postgres(
     let rows: Vec<(String, String, String, String, String)> = sqlx::query_as(
         "SELECT id, source, source_id, metadata_json, provenance_json FROM knowledge_atoms",
     )
-    .fetch_all(conn)
+    .fetch_all(&mut *conn)
     .await
     .map_err(|e| KurultaiError::Store(format!("legacy provenance select: {e}")))?;
 
     for (id, source, source_id, metadata_json, raw_prov) in rows {
-        let needs = raw_prov.is_empty()
-            || raw_prov == "{}"
-            || (raw_prov.contains("\"legacy\"") && !raw_prov.contains("\"source\""));
-        if !needs {
+        if !crate::provenance::needs_legacy_provenance_enrichment(&raw_prov) {
             continue;
         }
         let metadata: std::collections::HashMap<String, String> =
@@ -589,7 +594,7 @@ async fn backfill_legacy_provenance_postgres(
         sqlx::query("UPDATE knowledge_atoms SET provenance_json = $1 WHERE id = $2")
             .bind(&json)
             .bind(&id)
-            .execute(conn)
+            .execute(&mut *conn)
             .await
             .map_err(|e| KurultaiError::Store(format!("legacy provenance update: {e}")))?;
     }

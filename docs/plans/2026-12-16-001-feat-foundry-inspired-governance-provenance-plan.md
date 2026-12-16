@@ -108,7 +108,7 @@ Facts cannot be traced to **exact** chat message lineage across MCP, ingest, and
   | `write_transport` | `mcp` \| `http` \| `ingest` \| `index` |
   | `captured_at` | RFC3339 stamp at capture |
 
-- **SQLite:** migration 018 column + backfill `capture_kind: legacy`.
+- **SQLite:** migration 018 column; v19 enriched legacy backfill. (Note: multi-vector plan draft also mentions v18 — solo SQLite v18/v19 here is **provenance**, not `atoms_multivec`; renumber multivec if both land.)
 - **Postgres hub:** `ALTER TABLE … ADD COLUMN IF NOT EXISTS provenance_json` + same backfill.
 - **Backward compatible:** empty/missing → `legacy` on migration; upsert preserves provenance when `content_hash` unchanged.
 

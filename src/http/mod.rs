@@ -913,6 +913,9 @@ async fn api_remember(
     );
     let hints = crate::provenance::hints_from_headers(&headers);
     crate::provenance::apply_hints(&mut ctx, &hints);
+    if let Some(seat_agent) = principal.agent_id() {
+        ctx.agent_id = Some(seat_agent.to_string());
+    }
     crate::provenance::apply_remember_lineage(
         &mut ctx,
         body.conversation_id.as_deref(),
@@ -939,11 +942,15 @@ async fn api_remember(
                 "atom_id": id,
             })))
         }
-        Err(e) => Err(json_error(
-            StatusCode::BAD_REQUEST,
-            e.to_string(),
-            &request_id,
-        )),
+        Err(e) => {
+            let status = match &e {
+                KurultaiError::Config(_) => StatusCode::BAD_REQUEST,
+                KurultaiError::Store(_) => StatusCode::INTERNAL_SERVER_ERROR,
+                KurultaiError::Other(_) => StatusCode::INTERNAL_SERVER_ERROR,
+                _ => StatusCode::BAD_REQUEST,
+            };
+            Err(json_error(status, e.to_string(), &request_id))
+        }
     }
 }
 
