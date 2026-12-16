@@ -31,6 +31,7 @@ const TOOL_ONTOLOGY_GET: &str = "ontology_get";
 const TOOL_ONTOLOGY_PROMOTE: &str = "ontology_promote";
 const TOOL_ONTOLOGY_PROPOSE: &str = "ontology_propose";
 const TOOL_ONTOLOGY_PROPOSALS: &str = "ontology_proposals";
+const TOOL_PROPOSE_MEMORY_LINK: &str = "propose_memory_link";
 const TOOL_RECALL: &str = "recall";
 const TOOL_HEY_THREADS: &str = "hey_threads";
 const TOOL_HEY_READ: &str = "hey_read";
@@ -336,7 +337,9 @@ fn tool_defs_for(surface: ToolSurface) -> &'static [Value] {
                             "items": { "type": "string" },
                             "default": []
                         },
-                        "project": { "type": "string", "description": "Namespace, e.g. crew-itdash. Defaults to $KURULTAI_PROJECT." }
+                        "project": { "type": "string", "description": "Namespace, e.g. crew-itdash. Defaults to $KURULTAI_PROJECT." },
+                        "conversation_id": { "type": "string", "description": "App-native chat/thread id. Overrides x-kurultai-chat when set." },
+                        "message_id": { "type": "string", "description": "App-native source message id. Overrides x-kurultai-message-id when set." }
                     },
                     "required": ["title", "summary"]
                 }
@@ -405,11 +408,25 @@ fn tool_defs_for(surface: ToolSurface) -> &'static [Value] {
                 "inputSchema": {
                     "type": "object",
                     "properties": {
-                        "kind": { "type": "string", "enum": ["promote_atom", "new_link", "new_entity"] },
+                        "kind": { "type": "string", "enum": ["promote_atom", "new_link", "new_entity", "propose_memory_link"] },
                         "payload": { "type": "object" },
                         "reason": { "type": "string" }
                     },
                     "required": ["kind", "payload"]
+                }
+            }),
+            json!({
+                "name": TOOL_PROPOSE_MEMORY_LINK,
+                "description": "Propose a typed link between two memory atoms. Creates a pending proposal only — the link is invisible to search/graph until a human approves via ontology_decide or the Brain review panel.",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "from_atom_id": { "type": "string" },
+                        "to_atom_id": { "type": "string" },
+                        "rel": { "type": "string", "description": "associates_with|references|contradicts|… (default associates_with)" },
+                        "reason": { "type": "string" }
+                    },
+                    "required": ["from_atom_id", "to_atom_id"]
                 }
             }),
             json!({
@@ -588,6 +605,20 @@ struct RememberArgs {
     /// Project namespace; falls back to `$KURULTAI_PROJECT`, then `"default"`.
     #[serde(default)]
     project: Option<String>,
+    #[serde(default)]
+    conversation_id: Option<String>,
+    #[serde(default)]
+    message_id: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct ProposeMemoryLinkArgs {
+    from_atom_id: String,
+    to_atom_id: String,
+    #[serde(default)]
+    rel: Option<String>,
+    #[serde(default)]
+    reason: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -716,6 +747,7 @@ async fn call_tool(
                 | TOOL_PROMOTE
                 | TOOL_ONTOLOGY_PROMOTE
                 | TOOL_ONTOLOGY_PROPOSE
+                | TOOL_PROPOSE_MEMORY_LINK
                 | TOOL_HEY_POST
                 | TOOL_HEY_REACT
         )
@@ -764,13 +796,19 @@ async fn call_tool(
             let args: RememberArgs = serde_json::from_value(call.arguments)
                 .map_err(|e| KurultaiError::Other(anyhow::anyhow!("bad remember args: {e}")))?;
             let project = resolve_project(args.project.as_deref());
+            let mut write_ctx = ctx.clone();
+            crate::provenance::apply_remember_lineage(
+                &mut write_ctx,
+                args.conversation_id.as_deref(),
+                args.message_id.as_deref(),
+            );
             let id = brain
                 .remember_with(
                     &args.title,
                     &args.summary,
                     &args.tags,
                     &[(PROJECT_METADATA_KEY, project.as_str())],
-                    ctx,
+                    &write_ctx,
                 )
                 .await?;
             let lane = brain
@@ -838,6 +876,23 @@ async fn call_tool(
             )
             .await?;
             serde_json::to_string(&entity)
+                .map_err(|e| KurultaiError::Other(anyhow::anyhow!("{e}")))?
+        }
+        TOOL_PROPOSE_MEMORY_LINK => {
+            let args: ProposeMemoryLinkArgs =
+                serde_json::from_value(call.arguments).map_err(|e| {
+                    KurultaiError::Other(anyhow::anyhow!("bad propose_memory_link args: {e}"))
+                })?;
+            let proposal = ontology::submit_memory_link_proposal(
+                brain.store().as_ref(),
+                &args.from_atom_id,
+                &args.to_atom_id,
+                args.rel.as_deref(),
+                &ctx.actor(),
+                args.reason,
+            )
+            .await?;
+            serde_json::to_string(&proposal)
                 .map_err(|e| KurultaiError::Other(anyhow::anyhow!("{e}")))?
         }
         TOOL_ONTOLOGY_PROPOSE => {

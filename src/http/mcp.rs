@@ -101,21 +101,18 @@ async fn mcp_post(
             WriteContext::from_env(WriteTransport::Mcp),
         ),
         McpAuth::Seat(codename) => {
-            // X-Kurultai-* stamps from the broker override the seat defaults.
-            let h = |n: &str| {
-                headers
-                    .get(n)
-                    .and_then(|v| v.to_str().ok())
-                    .map(str::trim)
-                    .filter(|v| !v.is_empty())
-                    .map(str::to_string)
-            };
-            let ctx = WriteContext {
-                agent_id: Some(h("x-kurultai-agent").unwrap_or(codename)),
-                namespace: h("x-kurultai-chat"),
+            // Seat identity is authenticated; headers only fill device/chat/message gaps.
+            let mut ctx = WriteContext {
+                agent_id: Some(codename.clone()),
+                namespace: None,
                 transport: WriteTransport::Mcp,
                 mode: crate::write_policy::WriteMode::from_env(),
+                device_id: None,
+                conversation_id: None,
+                message_id: None,
             };
+            let hints = crate::provenance::hints_from_headers(&headers);
+            crate::provenance::apply_hints(&mut ctx, &hints);
             (ToolSurface::Full, ctx)
         }
     };

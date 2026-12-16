@@ -181,6 +181,7 @@ impl IndexPipeline {
             if atom.trust_lane == crate::types::TrustLane::Quarantine {
                 atom.embedding = None;
             }
+            crate::provenance::stamp_indexed(atom);
         }
 
         let mut skipped_embed = 0usize;

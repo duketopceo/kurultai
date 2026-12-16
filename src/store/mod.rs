@@ -133,7 +133,7 @@ pub struct AddReactionInput {
 const ATOM_COLUMNS: &str = "id, source, source_id, title, summary, content, question, resolution, \
      tags_json, source_updated_at, indexed_at, metadata_json, trust_lane, quarantine_reason, \
      last_accessed_at, visibility, corpus_tier, visibility_labels_json, \
-     superseded_at, superseded_by";
+     superseded_at, superseded_by, provenance_json";
 
 /// Read-only browse query for the `/ui/db` table view (`GET /api/db/{table}`).
 /// `table` selects a whitelist arm; `sort` is whitelisted per arm; `q` is a
@@ -175,6 +175,9 @@ pub struct SearchFilter {
     pub as_of: Option<chrono::DateTime<chrono::Utc>>,
     /// Include superseded atoms in results (default: excluded entirely).
     pub include_superseded: bool,
+    /// When set and `provenance_scope` feature is on, drop atoms that do not
+    /// match caller device/agent provenance (Foundry-inspired visibility v1).
+    pub provenance_scope: Option<crate::provenance::ProvenanceScope>,
 }
 
 impl Default for SearchFilter {
@@ -187,6 +190,7 @@ impl Default for SearchFilter {
             exclude_source: None,
             as_of: None,
             include_superseded: false,
+            provenance_scope: None,
         }
     }
 }
@@ -209,6 +213,36 @@ impl SearchFilter {
             exclude_source: None,
             as_of: None,
             include_superseded: false,
+            provenance_scope: None,
+        }
+    }
+
+    /// When `KURULTAI_FEATURE_PROVENANCE_SCOPE=1`, scope search to env device+agent.
+    pub fn with_caller_provenance_from_env(mut self) -> Self {
+        if !crate::features::enabled(crate::provenance::FEATURE_PROVENANCE_SCOPE) {
+            return self;
+        }
+        let device_id = std::env::var(crate::provenance::ENV_DEVICE_ID)
+            .ok()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
+        let agent_id = std::env::var(crate::write_policy::ENV_AGENT_ID)
+            .ok()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
+        if device_id.is_some() || agent_id.is_some() {
+            self.provenance_scope = Some(crate::provenance::ProvenanceScope {
+                device_id,
+                agent_id,
+            });
+        }
+        self
+    }
+
+    pub fn atom_visible(&self, atom: &KnowledgeAtom) -> bool {
+        match &self.provenance_scope {
+            Some(scope) => crate::provenance::atom_matches_scope(atom, scope),
+            None => true,
         }
     }
 
@@ -1394,6 +1428,8 @@ impl SqliteVecStore {
         let corpus_tier = atom.corpus_tier.as_str();
         let visibility_labels_json = serde_json::to_string(&atom.visibility_labels)
             .map_err(|e| KurultaiError::Store(format!("visibility_labels serialize: {e}")))?;
+        let provenance_json = serde_json::to_string(&atom.provenance)
+            .map_err(|e| KurultaiError::Store(format!("provenance serialize: {e}")))?;
         let last_accessed = if atom.last_accessed_at.timestamp() == 0 {
             atom.indexed_at
         } else {
@@ -1406,8 +1442,8 @@ impl SqliteVecStore {
                 question, resolution, tags_json,
                 source_updated_at, indexed_at, metadata_json, content_hash,
                 trust_lane, quarantine_reason, last_accessed_at, visibility,
-                corpus_tier, visibility_labels_json
-            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19)
+                corpus_tier, visibility_labels_json, provenance_json
+            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20)
             ON CONFLICT(id) DO UPDATE SET
                 source = excluded.source,
                 source_id = excluded.source_id,
@@ -1429,7 +1465,12 @@ impl SqliteVecStore {
                 quarantine_reason = excluded.quarantine_reason,
                 visibility = excluded.visibility,
                 corpus_tier = excluded.corpus_tier,
-                visibility_labels_json = excluded.visibility_labels_json
+                visibility_labels_json = excluded.visibility_labels_json,
+                provenance_json = CASE
+                    WHEN knowledge_atoms.content_hash = excluded.content_hash
+                    THEN knowledge_atoms.provenance_json
+                    ELSE excluded.provenance_json
+                END
             "#,
             params![
                 atom.id,
@@ -1451,6 +1492,7 @@ impl SqliteVecStore {
                 visibility,
                 corpus_tier,
                 visibility_labels_json,
+                provenance_json,
             ],
         )
         .map_err(|e| KurultaiError::Store(format!("upsert atom failed: {e}")))?;
@@ -2513,7 +2555,8 @@ impl Store for SqliteVecStore {
             None => {
                 let mut stmt = conn
                     .prepare(
-                        "SELECT id, from_id, to_id, rel, confidence, status, actor FROM ontology_links ORDER BY id",
+                        "SELECT id, from_id, to_id, rel, confidence, status, actor FROM ontology_links \
+                         WHERE status = 'approved' ORDER BY id",
                     )
                     .map_err(|e| KurultaiError::Store(format!("list_ontology_links prepare: {e}")))?;
                 let rows = stmt
@@ -2536,8 +2579,9 @@ impl Store for SqliteVecStore {
                         FROM ontology_links l
                         LEFT JOIN ontology_entities e_from ON e_from.id = l.from_id
                         LEFT JOIN ontology_entities e_to ON e_to.id = l.to_id
-                        WHERE l.from_id = ?1 OR l.to_id = ?1
-                           OR e_from.atom_id = ?1 OR e_to.atom_id = ?1
+                        WHERE l.status = 'approved'
+                          AND (l.from_id = ?1 OR l.to_id = ?1
+                           OR e_from.atom_id = ?1 OR e_to.atom_id = ?1)
                         ORDER BY l.id
                         "#,
                     )
@@ -3734,6 +3778,11 @@ fn row_to_atom(row: &rusqlite::Row<'_>) -> rusqlite::Result<KnowledgeAtom> {
             .as_deref()
             .map(parse_dt),
         superseded_by: row.get(19).unwrap_or(None),
+        provenance: row
+            .get::<_, String>(20)
+            .ok()
+            .and_then(|raw| serde_json::from_str(&raw).ok())
+            .unwrap_or_default(),
     })
 }
 

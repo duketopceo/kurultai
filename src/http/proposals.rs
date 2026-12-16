@@ -22,6 +22,10 @@ pub fn routes() -> Router<AppState> {
             "/api/ontology/proposals",
             get(list_proposals).post(submit_proposal),
         )
+        .route(
+            "/api/ontology/proposals/memory-link",
+            post(submit_memory_link),
+        )
         .route("/api/ontology/proposals/{id}/decide", post(decide))
 }
 
@@ -82,6 +86,50 @@ struct ProposeBody {
     #[serde(default)]
     payload: serde_json::Value,
     reason: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct MemoryLinkBody {
+    from_atom_id: String,
+    to_atom_id: String,
+    #[serde(default)]
+    rel: Option<String>,
+    #[serde(default)]
+    reason: Option<String>,
+}
+
+/// Propose a link between two memory atoms (pending until human approve).
+async fn submit_memory_link(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(body): Json<MemoryLinkBody>,
+) -> Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
+    let request_id = Uuid::new_v4().to_string();
+    state.status.touch_client_activity();
+    let agent = require_agent(&state, &headers)
+        .await
+        .map_err(|s| json_error(s, "agent bearer required", &request_id))?;
+    match crate::ontology::submit_memory_link_proposal(
+        state.brain.store().as_ref(),
+        body.from_atom_id.trim(),
+        body.to_atom_id.trim(),
+        body.rel.as_deref(),
+        &agent.codename,
+        body.reason,
+    )
+    .await
+    {
+        Ok(p) => Ok(Json(serde_json::json!({
+            "ok": true,
+            "request_id": request_id,
+            "proposal": p,
+        }))),
+        Err(e) => Err(json_error(
+            StatusCode::BAD_REQUEST,
+            e.to_string(),
+            &request_id,
+        )),
+    }
 }
 
 /// Agent-only draft submission. Bearer must resolve to a registered agent;

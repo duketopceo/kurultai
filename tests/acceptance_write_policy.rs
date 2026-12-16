@@ -69,6 +69,9 @@ fn ctx(mode: WriteMode, transport: WriteTransport, agent: &str, ns: &str) -> Wri
         namespace: Some(ns.to_string()),
         transport,
         mode,
+        device_id: None,
+        conversation_id: None,
+        message_id: None,
     }
 }
 
@@ -103,6 +106,49 @@ async fn remember_stamps_agent_and_namespace_provenance() {
         Some("mcp")
     );
     assert_eq!(atom.project_id(), "proj-a");
+    assert_eq!(atom.provenance.capture_kind, "agent_write");
+    assert_eq!(atom.provenance.agent_id.as_deref(), Some("session-3"));
+    assert_eq!(atom.provenance.write_transport.as_deref(), Some("mcp"));
+}
+
+#[tokio::test]
+async fn remember_explicit_message_id_overrides_header_stamps() {
+    let (store, _d) = temp_db();
+    let brain = brain_over(Arc::clone(&store));
+    let mut ctx = ctx(WriteMode::Solo, WriteTransport::Mcp, "session-3", "proj-a");
+    ctx.message_id = Some("from-header".into());
+    ctx.conversation_id = Some("hdr-chat".into());
+    let id = brain
+        .remember_with(
+            "Msg prov",
+            &good_summary("MSGPROVMARKER"),
+            &["ops".to_string()],
+            &[],
+            &ctx,
+        )
+        .await
+        .unwrap();
+    // Simulate param override path (MCP merges via apply_remember_lineage before remember_with).
+    let mut ctx2 = ctx.clone();
+    kurultai::provenance::apply_remember_lineage(&mut ctx2, Some("param-chat"), Some("param-msg"));
+    let id2 = brain
+        .remember_with(
+            "Msg prov param",
+            &good_summary("MSGPROVPARAM"),
+            &["ops".to_string()],
+            &[],
+            &ctx2,
+        )
+        .await
+        .unwrap();
+    let atom2 = store.get(&id2).await.unwrap().unwrap();
+    assert_eq!(atom2.provenance.message_id.as_deref(), Some("param-msg"));
+    assert_eq!(
+        atom2.provenance.conversation_id.as_deref(),
+        Some("param-chat")
+    );
+    let atom = store.get(&id).await.unwrap().unwrap();
+    assert_eq!(atom.provenance.message_id.as_deref(), Some("from-header"));
 }
 
 #[tokio::test]

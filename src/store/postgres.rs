@@ -19,7 +19,7 @@ use sqlx::{Row, Transaction};
 const ATOM_SELECT: &str = "id, source, source_id, title, summary, content, question, resolution, \
      tags_json, source_updated_at, indexed_at, metadata_json, trust_lane, quarantine_reason, \
      last_accessed_at, visibility, team_id, content_hash, soft_labels_json, \
-     corpus_tier, visibility_labels_json";
+     corpus_tier, visibility_labels_json, superseded_at, superseded_by, provenance_json";
 
 pub struct PostgresStore {
     pool: PgPool,
@@ -169,6 +169,13 @@ impl PostgresStore {
             "idx superseded",
         )
         .await?;
+        exec_ddl(
+            conn,
+            "ALTER TABLE knowledge_atoms ADD COLUMN IF NOT EXISTS provenance_json TEXT NOT NULL DEFAULT '{}'",
+            "provenance_json column",
+        )
+        .await?;
+        backfill_legacy_provenance_postgres(&mut *conn).await?;
 
         let vec_sql = format!(
             r#"
@@ -379,6 +386,11 @@ impl PostgresStore {
                 .as_deref()
                 .map(parse_dt),
             superseded_by: row.try_get("superseded_by").unwrap_or(None),
+            provenance: row
+                .try_get::<String, _>("provenance_json")
+                .ok()
+                .and_then(|raw| serde_json::from_str(&raw).ok())
+                .unwrap_or_default(),
         })
     }
 
@@ -396,6 +408,8 @@ impl PostgresStore {
             .map_err(|e| KurultaiError::Store(format!("soft_labels serialize: {e}")))?;
         let visibility_labels_json = serde_json::to_string(&atom.visibility_labels)
             .map_err(|e| KurultaiError::Store(format!("visibility_labels serialize: {e}")))?;
+        let provenance_json = serde_json::to_string(&atom.provenance)
+            .map_err(|e| KurultaiError::Store(format!("provenance serialize: {e}")))?;
         let corpus_tier = atom.corpus_tier.as_str();
         let content_hash = sha256_hex(&atom.content);
         let last_accessed = if atom.last_accessed_at.timestamp() == 0 {
@@ -426,8 +440,9 @@ impl PostgresStore {
                 question, resolution, tags_json,
                 source_updated_at, indexed_at, metadata_json, content_hash,
                 trust_lane, quarantine_reason, last_accessed_at, visibility,
-                team_id, soft_labels_json, corpus_tier, visibility_labels_json
-            ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21)
+                team_id, soft_labels_json, corpus_tier, visibility_labels_json,
+                superseded_at, superseded_by, provenance_json
+            ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24)
             ON CONFLICT (id) DO UPDATE SET
                 source = excluded.source,
                 source_id = excluded.source_id,
@@ -454,7 +469,22 @@ impl PostgresStore {
                     ELSE excluded.soft_labels_json
                 END,
                 corpus_tier = excluded.corpus_tier,
-                visibility_labels_json = excluded.visibility_labels_json
+                visibility_labels_json = excluded.visibility_labels_json,
+                superseded_at = CASE
+                    WHEN knowledge_atoms.content_hash = excluded.content_hash
+                    THEN knowledge_atoms.superseded_at
+                    ELSE excluded.superseded_at
+                END,
+                superseded_by = CASE
+                    WHEN knowledge_atoms.content_hash = excluded.content_hash
+                    THEN knowledge_atoms.superseded_by
+                    ELSE excluded.superseded_by
+                END,
+                provenance_json = CASE
+                    WHEN knowledge_atoms.content_hash = excluded.content_hash
+                    THEN knowledge_atoms.provenance_json
+                    ELSE excluded.provenance_json
+                END
             "#,
         )
         .bind(&atom.id)
@@ -478,6 +508,9 @@ impl PostgresStore {
         .bind(&soft_json)
         .bind(corpus_tier)
         .bind(&visibility_labels_json)
+        .bind(atom.superseded_at.map(|t| t.to_rfc3339()))
+        .bind(&atom.superseded_by)
+        .bind(&provenance_json)
         .execute(&mut **tx)
         .await
         .map_err(|e| KurultaiError::Store(format!("upsert atom: {e}")))?;
@@ -537,6 +570,35 @@ impl PostgresStore {
             .map_err(|e| KurultaiError::Store(format!("get: {e}")))?;
         row.map(|r| Self::atom_from_row(&r)).transpose()
     }
+}
+
+async fn backfill_legacy_provenance_postgres(
+    conn: &mut sqlx::postgres::PgConnection,
+) -> Result<()> {
+    let rows: Vec<(String, String, String, String, String)> = sqlx::query_as(
+        "SELECT id, source, source_id, metadata_json, provenance_json FROM knowledge_atoms",
+    )
+    .fetch_all(&mut *conn)
+    .await
+    .map_err(|e| KurultaiError::Store(format!("legacy provenance select: {e}")))?;
+
+    for (id, source, source_id, metadata_json, raw_prov) in rows {
+        if !crate::provenance::needs_legacy_provenance_enrichment(&raw_prov) {
+            continue;
+        }
+        let metadata: std::collections::HashMap<String, String> =
+            serde_json::from_str(&metadata_json).unwrap_or_default();
+        let prov = crate::provenance::legacy_provenance_from_parts(&source, &source_id, &metadata);
+        let json = serde_json::to_string(&prov)
+            .map_err(|e| KurultaiError::Store(format!("legacy provenance json: {e}")))?;
+        sqlx::query("UPDATE knowledge_atoms SET provenance_json = $1 WHERE id = $2")
+            .bind(&json)
+            .bind(&id)
+            .execute(&mut *conn)
+            .await
+            .map_err(|e| KurultaiError::Store(format!("legacy provenance update: {e}")))?;
+    }
+    Ok(())
 }
 
 fn parse_dt(s: &str) -> DateTime<Utc> {

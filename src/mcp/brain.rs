@@ -824,6 +824,7 @@ impl BrainService {
             metadata: meta,
             ..Default::default()
         };
+        crate::provenance::stamp_atom(&mut atom, ctx, "agent_write");
 
         let outcome = evaluate(self.store.as_ref(), &atom).await?;
         apply_gate(&mut atom, outcome);
