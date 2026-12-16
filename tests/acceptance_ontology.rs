@@ -45,7 +45,7 @@ fn sample_atom(id: &str) -> KnowledgeAtom {
 #[tokio::test]
 async fn schema_version_is_17() {
     let _store = temp_store();
-    assert_eq!(migrations::CURRENT_SCHEMA_VERSION, 17);
+    assert_eq!(migrations::CURRENT_SCHEMA_VERSION, 18);
 }
 
 #[tokio::test]

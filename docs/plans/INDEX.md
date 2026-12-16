@@ -2,8 +2,8 @@
 index: kurultai/v1
 folder: docs/plans
 parent: docs/INDEX.md
-updated: 2026-11-07
-version: 10
+updated: 2026-12-16
+version: 11
 ---
 
 # `docs/plans`
@@ -19,6 +19,7 @@ _None._
 
 | File | Does | Needs | Touches | Stamp | Ver | Changelog |
 |------|------|-------|---------|-------|-----|-----------|
+| [`2026-12-16-001-feat-foundry-inspired-governance-provenance-plan.md`](2026-12-16-001-feat-foundry-inspired-governance-provenance-plan.md) | Foundry-inspired (no dep): O3 approval + exact provenance v18 + source-scoped visibility sequence; ship 1 = `provenance_json` column + write stamps | Helix Foundry ideas · O3 · HUB scopes | `src/provenance` · `src/store` · `src/write_policy` | 2026-12-16 | 1 | 2026-12-16 plan + provenance ship 1 |
 | [`2026-10-07-001-feat-multi-vector-late-interaction-embed-plan.md`](2026-10-07-001-feat-multi-vector-late-interaction-embed-plan.md) | Late-interaction rerank lane for `pplx-embed-v2-late` (ColBERT, 128-dim/token, MaxSim): `MultiVectorEmbedder` trait, `atoms_multivec` sidecar table (schema v18), fastembed/`http` backends, dense+late blend rerank — dense v1 primary untouched | #424 | src/embed · src/store · src/search · evals | 2026-10-07 | 1 | HF pplx-embed-v2 drop → plan |
 | [`2026-10-10-001-docs-program-overlay-plan.md`](2026-10-10-001-docs-program-overlay-plan.md) | Overlay on PR #420: difficulty/feasibility/simpler alternative per unit, new units U22-U28, embed_dim owner decision | PR #420 roadmap plan | ROADMAP.md | 2026-10-10 | 1 | 2026-10-10 created (repo program) |
 | [`2026-10-06-001-feat-agent-shared-brain-wiring-plan.md`](2026-10-06-001-feat-agent-shared-brain-wiring-plan.md) | Remote shared-brain wiring: per-codename seat tokens over `api-*` hostnames, omaseal pickup, `instance_id` via `X-Kurultai-Chat`, shared_write containment | luke-agents bridge | deploy · docs · ~/.config/kurultai | 2026-10-06 | 1 | session plan → implementation |

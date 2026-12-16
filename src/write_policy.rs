@@ -107,6 +107,12 @@ pub struct WriteContext {
     pub namespace: Option<String>,
     pub transport: WriteTransport,
     pub mode: WriteMode,
+    /// Device that originated the write (`x-kurultai-device` / `KURULTAI_DEVICE_ID`).
+    pub device_id: Option<String>,
+    /// Conversation or chat id (`x-kurultai-chat`).
+    pub conversation_id: Option<String>,
+    /// Source message id within the conversation (`x-kurultai-message-id`).
+    pub message_id: Option<String>,
 }
 
 impl WriteContext {
@@ -117,6 +123,9 @@ impl WriteContext {
             namespace: None,
             transport,
             mode: WriteMode::Solo,
+            device_id: None,
+            conversation_id: None,
+            message_id: None,
         }
     }
 
@@ -131,6 +140,9 @@ impl WriteContext {
             namespace: pick(namespace, ENV_NAMESPACE),
             transport,
             mode: WriteMode::from_env(),
+            device_id: None,
+            conversation_id: None,
+            message_id: None,
         }
     }
 
@@ -232,6 +244,9 @@ mod tests {
                 namespace: None,
                 transport,
                 mode: WriteMode::SharedClosed,
+                device_id: None,
+                conversation_id: None,
+                message_id: None,
             };
             assert_eq!(ctx.contains_writes(), contained, "{transport:?}");
         }
@@ -244,6 +259,9 @@ mod tests {
             namespace: Some("kurultai".into()),
             transport: WriteTransport::Mcp,
             mode: WriteMode::SharedClosed,
+            device_id: None,
+            conversation_id: None,
+            message_id: None,
         };
         assert_eq!(ctx.actor(), "mcp:session-3");
     }
@@ -255,6 +273,9 @@ mod tests {
             namespace: Some("ns-a".into()),
             transport: WriteTransport::Mcp,
             mode: WriteMode::SharedClosed,
+            device_id: None,
+            conversation_id: None,
+            message_id: None,
         };
         let mut meta = HashMap::new();
         meta.insert(META_AGENT_ID.to_string(), "forged".to_string());

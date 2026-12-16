@@ -110,12 +110,17 @@ async fn mcp_post(
                     .filter(|v| !v.is_empty())
                     .map(str::to_string)
             };
-            let ctx = WriteContext {
+            let mut ctx = WriteContext {
                 agent_id: Some(h("x-kurultai-agent").unwrap_or(codename)),
                 namespace: h("x-kurultai-chat"),
                 transport: WriteTransport::Mcp,
                 mode: crate::write_policy::WriteMode::from_env(),
+                device_id: h(crate::provenance::HDR_DEVICE),
+                conversation_id: h(crate::provenance::HDR_CHAT),
+                message_id: h(crate::provenance::HDR_MESSAGE),
             };
+            let hints = crate::provenance::hints_from_headers(&headers);
+            crate::provenance::apply_hints(&mut ctx, &hints);
             (ToolSurface::Full, ctx)
         }
     };

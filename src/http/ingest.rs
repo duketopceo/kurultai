@@ -227,11 +227,14 @@ async fn ingest_post(
         q.namespace.as_deref().or(namespace_header.as_deref()),
     );
     ctx.mode = state.mode;
+    let hints = crate::provenance::hints_from_headers(&headers);
+    crate::provenance::apply_hints(&mut ctx, &hints);
 
     let mut batch_seen = std::collections::HashSet::new();
     for atom in &mut atoms {
         // Stamp before the gate so provenance survives quarantine.
         ctx.stamp(&mut atom.metadata);
+        crate::provenance::stamp_atom(atom, &ctx, "ingest");
         let hash = sha256_hex(&atom.content);
         let outcome = if batch_seen.contains(&hash) {
             crate::quality::GateOutcome::Quarantine {

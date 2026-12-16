@@ -61,11 +61,13 @@ version: 10
 | [`testutil.rs`](testutil.rs) | Test-only process-env isolation: `EnvGuard` serializes `set_var` mutations + restores on drop (nextest-safe) | — | `src/http` tests · `src/app` tests | 2026-09-30 | 1 | 2026-09-30 added for parallel env tests |
 | [`selfhost.rs`](selfhost.rs) | `KURULTAI_SELFHOST=1` bootstrap: first-run config (notes source) + minted access key | `src/config` · `src/mcp/init.rs` | `src/main.rs` | 2026-11-07 | 1 | 2026-11-07 added |
 | [`webui.rs`](webui.rs) | `kurultai webui` — probe/spawn daemon, print URL, open browser | `src/error` | `src/main.rs` · `src/connect.rs` | 2026-09-16 | 2 | 2026-09-16 `open_browser` pub(crate) for `connect` · 2026-09-15 added (#329) |
-| [`write_policy.rs`](write_policy.rs) | Write provenance + SharedClosed quarantine containment | — | `src/mcp/server.rs` · `src/quality/promote.rs` | 2026-08-14 | 1 | 2026-08-16 indexed (v1 seed) |
+| [`provenance.rs`](provenance.rs) | Exact atom lineage (`AtomProvenance`, schema v18): device/agent/conversation/message stamps on write/index | `src/types` · `src/write_policy` | `src/mcp/brain.rs` · `src/http/ingest.rs` · `src/http/mcp.rs` · `src/pipeline/mod.rs` · `src/store` | 2026-12-16 | 1 | 2026-12-16 Foundry-inspired ship 1 |
+| [`write_policy.rs`](write_policy.rs) | Write provenance + SharedClosed quarantine containment | — | `src/mcp/server.rs` · `src/quality/promote.rs` · `src/provenance.rs` | 2026-12-16 | 2 | 2026-12-16 WriteContext device/chat/message hint fields |
 | [`openrouter_connect.rs`](openrouter_connect.rs) | OpenRouter OAuth PKCE Connect: S256 verifier/challenge, auth URL, code exchange, pending-state store, 0600 key file, expiry-401 message helper, loopback CLI | `src/error` · `src/security` · `src/webui` · `reqwest` · `sha2` · `base64` | `src/main.rs` · `src/http/openrouter.rs` · `src/embed/mod.rs` · `src/synthesize/mod.rs` | 2026-11-07 | 1 | 2026-11-07 added — no expiry param in OpenRouter docs |
 
 ## Recent
 
+- 2026-12-16 — Foundry-inspired exact provenance ship 1: `AtomProvenance` + schema v18 `provenance_json`; `provenance.rs` stamps remember/ingest/index/MCP HTTP seat path
 - 2026-11-09 — live OpenRouter key reload: shared `KeyHolder` (security/embed/rerank/synthesize/app/http); `/api/onboarding` MCP flags
 - 2026-11-07 — `selfhost.rs`: zero-config container bootstrap
 - 2026-10-04 — U5 consolidation sweep: `sweep.rs` (dedupe→`mark_superseded`, `prune_stale_ontology`, tier census, Hey `kurultai-sweep` post); `store/` `duplicate_content_groups` + `prune_stale_ontology`; `daemon/mod.rs` sweep after nightly full sync; `pipeline/mod.rs` `store()` accessor; `main.rs` `sweep` subcommand

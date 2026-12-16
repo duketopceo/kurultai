@@ -69,6 +69,9 @@ fn ctx(mode: WriteMode, transport: WriteTransport, agent: &str, ns: &str) -> Wri
         namespace: Some(ns.to_string()),
         transport,
         mode,
+        device_id: None,
+        conversation_id: None,
+        message_id: None,
     }
 }
 
@@ -103,6 +106,9 @@ async fn remember_stamps_agent_and_namespace_provenance() {
         Some("mcp")
     );
     assert_eq!(atom.project_id(), "proj-a");
+    assert_eq!(atom.provenance.capture_kind, "agent_write");
+    assert_eq!(atom.provenance.agent_id.as_deref(), Some("session-3"));
+    assert_eq!(atom.provenance.write_transport.as_deref(), Some("mcp"));
 }
 
 #[tokio::test]

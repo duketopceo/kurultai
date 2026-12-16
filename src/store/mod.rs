@@ -133,7 +133,7 @@ pub struct AddReactionInput {
 const ATOM_COLUMNS: &str = "id, source, source_id, title, summary, content, question, resolution, \
      tags_json, source_updated_at, indexed_at, metadata_json, trust_lane, quarantine_reason, \
      last_accessed_at, visibility, corpus_tier, visibility_labels_json, \
-     superseded_at, superseded_by";
+     superseded_at, superseded_by, provenance_json";
 
 /// Read-only browse query for the `/ui/db` table view (`GET /api/db/{table}`).
 /// `table` selects a whitelist arm; `sort` is whitelisted per arm; `q` is a
@@ -1394,6 +1394,8 @@ impl SqliteVecStore {
         let corpus_tier = atom.corpus_tier.as_str();
         let visibility_labels_json = serde_json::to_string(&atom.visibility_labels)
             .map_err(|e| KurultaiError::Store(format!("visibility_labels serialize: {e}")))?;
+        let provenance_json = serde_json::to_string(&atom.provenance)
+            .map_err(|e| KurultaiError::Store(format!("provenance serialize: {e}")))?;
         let last_accessed = if atom.last_accessed_at.timestamp() == 0 {
             atom.indexed_at
         } else {
@@ -1406,8 +1408,8 @@ impl SqliteVecStore {
                 question, resolution, tags_json,
                 source_updated_at, indexed_at, metadata_json, content_hash,
                 trust_lane, quarantine_reason, last_accessed_at, visibility,
-                corpus_tier, visibility_labels_json
-            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19)
+                corpus_tier, visibility_labels_json, provenance_json
+            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20)
             ON CONFLICT(id) DO UPDATE SET
                 source = excluded.source,
                 source_id = excluded.source_id,
@@ -1429,7 +1431,12 @@ impl SqliteVecStore {
                 quarantine_reason = excluded.quarantine_reason,
                 visibility = excluded.visibility,
                 corpus_tier = excluded.corpus_tier,
-                visibility_labels_json = excluded.visibility_labels_json
+                visibility_labels_json = excluded.visibility_labels_json,
+                provenance_json = CASE
+                    WHEN knowledge_atoms.content_hash = excluded.content_hash
+                    THEN knowledge_atoms.provenance_json
+                    ELSE excluded.provenance_json
+                END
             "#,
             params![
                 atom.id,
@@ -1451,6 +1458,7 @@ impl SqliteVecStore {
                 visibility,
                 corpus_tier,
                 visibility_labels_json,
+                provenance_json,
             ],
         )
         .map_err(|e| KurultaiError::Store(format!("upsert atom failed: {e}")))?;
@@ -3734,6 +3742,11 @@ fn row_to_atom(row: &rusqlite::Row<'_>) -> rusqlite::Result<KnowledgeAtom> {
             .as_deref()
             .map(parse_dt),
         superseded_by: row.get(19).unwrap_or(None),
+        provenance: row
+            .get::<_, String>(20)
+            .ok()
+            .and_then(|raw| serde_json::from_str(&raw).ok())
+            .unwrap_or_default(),
     })
 }
 
