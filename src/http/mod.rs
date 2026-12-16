@@ -1108,7 +1108,13 @@ async fn api_remember(
     let request_id = Uuid::new_v4().to_string();
     let _span = tracing::info_span!("api_remember", request_id=%request_id);
     state.status.touch_client_activity();
+    let registered = hey::require_agent(&state, &headers).await.ok();
     let mut ctx = http_write_context(&principal, &headers, body.project.clone());
+    ctx.agent_id = auth::resolve_write_agent_id(
+        principal.agent_id(),
+        registered.as_ref().map(|a| a.codename.as_str()),
+        ctx.agent_id.as_deref(),
+    );
     crate::provenance::apply_remember_lineage(
         &mut ctx,
         body.conversation_id.as_deref(),
@@ -1719,6 +1725,44 @@ mod tests {
             oauth: None,
             hub: HubGate::default(),
         })
+    }
+
+    #[tokio::test]
+    async fn api_remember_binds_agent_id_to_bearer_not_header() {
+        let brain = Arc::new(test_brain());
+        let (_id, key) = brain.store().register_agent("real-agent").await.unwrap();
+        let app = proposal_app(Arc::clone(&brain));
+        let resp = app
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/remember")
+                    .header("content-type", "application/json")
+                    .header("authorization", format!("Bearer {key}"))
+                    .header("x-kurultai-agent-id", "forged")
+                    .body(Body::from(
+                        r#"{"title":"Prov bind","summary":"KNOWN_REMEMBER_AGENT_BIND xyz","tags":["security"]}"#,
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            resp.status(),
+            StatusCode::OK,
+            "remember should accept agent bearer"
+        );
+        let bytes = axum::body::to_bytes(resp.into_body(), 1024 * 1024)
+            .await
+            .unwrap();
+        let v: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        let atom_id = v["atom_id"].as_str().unwrap();
+        let atom = brain.store().get(atom_id).await.unwrap().unwrap();
+        assert_eq!(
+            atom.provenance.agent_id.as_deref(),
+            Some("real-agent"),
+            "forged x-kurultai-agent-id must not override registered bearer"
+        );
     }
 
     #[tokio::test]

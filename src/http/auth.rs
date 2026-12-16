@@ -307,6 +307,7 @@ pub const ENV_ADMIN_TOKEN: &str = "KURULTAI_ADMIN_TOKEN";
 
 /// POST routes that mutate durable state and must not be reachable unauthenticated.
 const WRITE_ROUTES: &[&str] = &[
+    "/api/remember",
     "/api/promote",
     "/api/ontology/entity",
     "/api/ontology/link",
@@ -329,6 +330,28 @@ fn is_ontology_write_route(path: &str) -> bool {
 /// guarded like the other write routes under `SharedClosed` (#118).
 fn is_decide_route(path: &str) -> bool {
     path.starts_with("/api/ontology/proposals/") && path.ends_with("/decide")
+}
+
+/// Resolve `agent_id` stamped on HTTP writes. Precedence: registered agent bearer
+/// (codename) → hub principal → self-asserted header (solo / unauthenticated only).
+pub(crate) fn resolve_write_agent_id(
+    hub_principal_agent: Option<&str>,
+    registered_agent_codename: Option<&str>,
+    header_agent_id: Option<&str>,
+) -> Option<String> {
+    if let Some(codename) = registered_agent_codename
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        return Some(codename.to_string());
+    }
+    if let Some(id) = hub_principal_agent.map(str::trim).filter(|s| !s.is_empty()) {
+        return Some(id.to_string());
+    }
+    header_agent_id
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
 }
 
 /// Typed collection schemas + rows (plan 2026-12-22-001 U1) — every mutating
@@ -625,6 +648,46 @@ mod tests {
         assert!(!token_accepted(&upper, std::slice::from_ref(&upper)));
         let mixed = [plain.to_string(), hashed.clone()];
         assert!(!token_accepted(&hashed, &mixed));
+    }
+
+    #[test]
+    fn write_route_guard_includes_remember() {
+        assert_eq!(
+            write_route_decision(
+                &axum::http::Method::POST,
+                "/api/remember",
+                crate::write_policy::WriteMode::SharedClosed,
+                None,
+                None,
+            ),
+            WriteRouteDecision::NoTokenConfigured,
+        );
+        assert_eq!(
+            write_route_decision(
+                &axum::http::Method::POST,
+                "/api/remember",
+                crate::write_policy::WriteMode::SharedClosed,
+                Some("operator"),
+                Some("operator"),
+            ),
+            WriteRouteDecision::Allow,
+        );
+    }
+
+    #[test]
+    fn resolve_write_agent_id_prefers_registered_bearer() {
+        assert_eq!(
+            resolve_write_agent_id(Some("hub-agent"), Some("cursor"), Some("forged"),).as_deref(),
+            Some("cursor"),
+        );
+        assert_eq!(
+            resolve_write_agent_id(Some("hub-agent"), None, Some("forged")).as_deref(),
+            Some("hub-agent"),
+        );
+        assert_eq!(
+            resolve_write_agent_id(None, None, Some("solo-header")).as_deref(),
+            Some("solo-header"),
+        );
     }
 
     #[test]
