@@ -901,10 +901,12 @@ async fn api_remember(
             .filter(|v| !v.is_empty())
             .map(str::to_string)
     };
-    let agent_id = principal
-        .agent_id()
-        .map(str::to_string)
-        .or_else(|| h("x-kurultai-agent-id"));
+    let registered = hey::require_agent(&state, &headers).await.ok();
+    let agent_id = auth::resolve_write_agent_id(
+        principal.agent_id(),
+        registered.as_ref().map(|a| a.codename.as_str()),
+        h("x-kurultai-agent-id").as_deref(),
+    );
     let namespace = body.project.clone().or_else(|| h("x-kurultai-namespace"));
     let mut ctx = crate::write_policy::WriteContext::resolve(
         crate::write_policy::WriteTransport::Http,
@@ -913,9 +915,6 @@ async fn api_remember(
     );
     let hints = crate::provenance::hints_from_headers(&headers);
     crate::provenance::apply_hints(&mut ctx, &hints);
-    if let Some(seat_agent) = principal.agent_id() {
-        ctx.agent_id = Some(seat_agent.to_string());
-    }
     crate::provenance::apply_remember_lineage(
         &mut ctx,
         body.conversation_id.as_deref(),
@@ -1514,6 +1513,44 @@ mod tests {
             graph_cache: Arc::new(std::sync::Mutex::new(std::collections::HashMap::new())),
             hub: HubGate::default(),
         })
+    }
+
+    #[tokio::test]
+    async fn api_remember_binds_agent_id_to_bearer_not_header() {
+        let brain = Arc::new(test_brain());
+        let (_id, key) = brain.store().register_agent("real-agent").await.unwrap();
+        let app = proposal_app(Arc::clone(&brain));
+        let resp = app
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/remember")
+                    .header("content-type", "application/json")
+                    .header("authorization", format!("Bearer {key}"))
+                    .header("x-kurultai-agent-id", "forged")
+                    .body(Body::from(
+                        r#"{"title":"Prov bind","summary":"KNOWN_REMEMBER_AGENT_BIND xyz","tags":["security"]}"#,
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            resp.status(),
+            StatusCode::OK,
+            "remember should accept agent bearer"
+        );
+        let bytes = axum::body::to_bytes(resp.into_body(), 1024 * 1024)
+            .await
+            .unwrap();
+        let v: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        let atom_id = v["atom_id"].as_str().unwrap();
+        let atom = brain.store().get(atom_id).await.unwrap().unwrap();
+        assert_eq!(
+            atom.provenance.agent_id.as_deref(),
+            Some("real-agent"),
+            "forged x-kurultai-agent-id must not override registered bearer"
+        );
     }
 
     #[tokio::test]
