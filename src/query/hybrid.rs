@@ -107,7 +107,7 @@ pub async fn hybrid_search(
         reranker,
         query,
         limit,
-        SearchFilter::default(),
+        SearchFilter::default().with_caller_provenance_from_env(),
     )
     .await
 }
@@ -173,6 +173,9 @@ pub async fn hybrid_search_filtered(
         let Some(atom) = by_id.get(&f.id).cloned() else {
             continue;
         };
+        if !filter.atom_visible(&atom) {
+            continue;
+        }
         results.push(SearchResult {
             atom,
             score: f.score,

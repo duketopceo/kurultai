@@ -104,6 +104,10 @@ pub struct IngestQuery {
     pub agent_id: Option<String>,
     /// Namespace (`project_id`) stamped on the resulting atoms.
     pub namespace: Option<String>,
+    /// App-native conversation id (wins over `x-kurultai-chat` header).
+    pub conversation_id: Option<String>,
+    /// App-native message id (wins over `x-kurultai-message-id` header).
+    pub message_id: Option<String>,
 }
 
 /// Header fallbacks for the query params, so callers can keep provenance out of URLs.
@@ -229,6 +233,11 @@ async fn ingest_post(
     ctx.mode = state.mode;
     let hints = crate::provenance::hints_from_headers(&headers);
     crate::provenance::apply_hints(&mut ctx, &hints);
+    crate::provenance::apply_remember_lineage(
+        &mut ctx,
+        q.conversation_id.as_deref(),
+        q.message_id.as_deref(),
+    );
 
     let mut batch_seen = std::collections::HashSet::new();
     for atom in &mut atoms {

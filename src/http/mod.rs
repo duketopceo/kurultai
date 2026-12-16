@@ -43,7 +43,7 @@ use crate::synthesize::WhoKnowsEntry;
 use crate::types::{Answer, Citation, SearchResult};
 use auth::hub_api_auth;
 use axum::extract::{Path, Query, Request, State};
-use axum::http::{header, HeaderValue, StatusCode};
+use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
@@ -248,6 +248,7 @@ fn router(state: AppState) -> Router {
         .route("/api/activity", get(api_activity))
         .route("/api/hub/activity", get(api_hub_activity))
         .route("/api/promote", post(api_promote))
+        .route("/api/remember", post(api_remember))
         .route("/api/search", get(search_get).post(search_post))
         .route("/api/recall", post(recall_post))
         .route("/api/ask", get(ask_get).post(ask_post))
@@ -867,6 +868,83 @@ struct PromoteBody {
     atom_id: String,
     #[serde(default)]
     reason: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct RememberHttpBody {
+    title: String,
+    summary: String,
+    #[serde(default)]
+    tags: Vec<String>,
+    #[serde(default)]
+    project: Option<String>,
+    #[serde(default)]
+    conversation_id: Option<String>,
+    #[serde(default)]
+    message_id: Option<String>,
+}
+
+async fn api_remember(
+    State(state): State<AppState>,
+    principal: MaybeHubPrincipal,
+    headers: HeaderMap,
+    Json(body): Json<RememberHttpBody>,
+) -> Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
+    let request_id = Uuid::new_v4().to_string();
+    let _span = tracing::info_span!("api_remember", request_id=%request_id);
+    state.status.touch_client_activity();
+    let h = |n: &str| {
+        headers
+            .get(n)
+            .and_then(|v| v.to_str().ok())
+            .map(str::trim)
+            .filter(|v| !v.is_empty())
+            .map(str::to_string)
+    };
+    let agent_id = principal
+        .agent_id()
+        .map(str::to_string)
+        .or_else(|| h("x-kurultai-agent-id"));
+    let namespace = body.project.clone().or_else(|| h("x-kurultai-namespace"));
+    let mut ctx = crate::write_policy::WriteContext::resolve(
+        crate::write_policy::WriteTransport::Http,
+        agent_id.as_deref(),
+        namespace.as_deref(),
+    );
+    let hints = crate::provenance::hints_from_headers(&headers);
+    crate::provenance::apply_hints(&mut ctx, &hints);
+    crate::provenance::apply_remember_lineage(
+        &mut ctx,
+        body.conversation_id.as_deref(),
+        body.message_id.as_deref(),
+    );
+    let project = crate::project::resolve_project(body.project.as_deref());
+    match state
+        .brain
+        .remember_with(
+            body.title.trim(),
+            body.summary.trim(),
+            &body.tags,
+            &[(crate::project::PROJECT_METADATA_KEY, project.as_str())],
+            &ctx,
+        )
+        .await
+    {
+        Ok(id) => {
+            #[cfg(feature = "postgres")]
+            log_hub_write(&state, &principal, "remember", "http", None, Some(&id)).await;
+            Ok(Json(serde_json::json!({
+                "ok": true,
+                "request_id": &request_id,
+                "atom_id": id,
+            })))
+        }
+        Err(e) => Err(json_error(
+            StatusCode::BAD_REQUEST,
+            e.to_string(),
+            &request_id,
+        )),
+    }
 }
 
 async fn api_promote(

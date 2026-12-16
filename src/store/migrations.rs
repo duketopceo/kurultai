@@ -2,7 +2,7 @@ use crate::error::{KurultaiError, Result};
 use rusqlite::Connection;
 
 /// Bump when schema changes. Migrations run in order on store open.
-pub const CURRENT_SCHEMA_VERSION: i32 = 18;
+pub const CURRENT_SCHEMA_VERSION: i32 = 19;
 
 const MIGRATION_001: &str = r#"
 CREATE TABLE IF NOT EXISTS knowledge_atoms (
@@ -534,14 +534,14 @@ pub fn migrate(conn: &Connection) -> Result<()> {
             "provenance_json",
             "TEXT NOT NULL DEFAULT '{}'",
         )?;
-        conn.execute(
-            "UPDATE knowledge_atoms SET provenance_json = '{\"capture_kind\":\"legacy\"}' \
-             WHERE provenance_json IS NULL OR provenance_json = '' OR provenance_json = '{}'",
-            [],
-        )
-        .map_err(|e| KurultaiError::Store(format!("migration 018 backfill failed: {e}")))?;
         conn.execute("INSERT INTO schema_migrations (version) VALUES (?1)", [18])
             .map_err(|e| KurultaiError::Store(format!("migration 018 record failed: {e}")))?;
+    }
+
+    if current < 19 {
+        crate::provenance::backfill_legacy_provenance_sqlite(conn)?;
+        conn.execute("INSERT INTO schema_migrations (version) VALUES (?1)", [19])
+            .map_err(|e| KurultaiError::Store(format!("migration 019 record failed: {e}")))?;
     }
 
     tracing::info!(version = CURRENT_SCHEMA_VERSION, "migrations complete");

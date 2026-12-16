@@ -175,6 +175,9 @@ pub struct SearchFilter {
     pub as_of: Option<chrono::DateTime<chrono::Utc>>,
     /// Include superseded atoms in results (default: excluded entirely).
     pub include_superseded: bool,
+    /// When set and `provenance_scope` feature is on, drop atoms that do not
+    /// match caller device/agent provenance (Foundry-inspired visibility v1).
+    pub provenance_scope: Option<crate::provenance::ProvenanceScope>,
 }
 
 impl Default for SearchFilter {
@@ -187,6 +190,7 @@ impl Default for SearchFilter {
             exclude_source: None,
             as_of: None,
             include_superseded: false,
+            provenance_scope: None,
         }
     }
 }
@@ -209,6 +213,36 @@ impl SearchFilter {
             exclude_source: None,
             as_of: None,
             include_superseded: false,
+            provenance_scope: None,
+        }
+    }
+
+    /// When `KURULTAI_FEATURE_PROVENANCE_SCOPE=1`, scope search to env device+agent.
+    pub fn with_caller_provenance_from_env(mut self) -> Self {
+        if !crate::features::enabled(crate::provenance::FEATURE_PROVENANCE_SCOPE) {
+            return self;
+        }
+        let device_id = std::env::var(crate::provenance::ENV_DEVICE_ID)
+            .ok()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
+        let agent_id = std::env::var(crate::write_policy::ENV_AGENT_ID)
+            .ok()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
+        if device_id.is_some() || agent_id.is_some() {
+            self.provenance_scope = Some(crate::provenance::ProvenanceScope {
+                device_id,
+                agent_id,
+            });
+        }
+        self
+    }
+
+    pub fn atom_visible(&self, atom: &KnowledgeAtom) -> bool {
+        match &self.provenance_scope {
+            Some(scope) => crate::provenance::atom_matches_scope(atom, scope),
+            None => true,
         }
     }
 
@@ -2521,7 +2555,8 @@ impl Store for SqliteVecStore {
             None => {
                 let mut stmt = conn
                     .prepare(
-                        "SELECT id, from_id, to_id, rel, confidence, status, actor FROM ontology_links ORDER BY id",
+                        "SELECT id, from_id, to_id, rel, confidence, status, actor FROM ontology_links \
+                         WHERE status = 'approved' ORDER BY id",
                     )
                     .map_err(|e| KurultaiError::Store(format!("list_ontology_links prepare: {e}")))?;
                 let rows = stmt
@@ -2544,8 +2579,9 @@ impl Store for SqliteVecStore {
                         FROM ontology_links l
                         LEFT JOIN ontology_entities e_from ON e_from.id = l.from_id
                         LEFT JOIN ontology_entities e_to ON e_to.id = l.to_id
-                        WHERE l.from_id = ?1 OR l.to_id = ?1
-                           OR e_from.atom_id = ?1 OR e_to.atom_id = ?1
+                        WHERE l.status = 'approved'
+                          AND (l.from_id = ?1 OR l.to_id = ?1
+                           OR e_from.atom_id = ?1 OR e_to.atom_id = ?1)
                         ORDER BY l.id
                         "#,
                     )

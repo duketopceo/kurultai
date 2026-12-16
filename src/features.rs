@@ -59,6 +59,12 @@ pub const ALL: &[FeatureSpec] = &[
         summary: "Accept non-loopback POST /ingest callers (shared secret still required)",
     },
     FeatureSpec {
+        id: "provenance_scope",
+        since: "0.7.0",
+        default_on: false,
+        summary: "Scope search/recall to atoms matching caller device+agent provenance",
+    },
+    FeatureSpec {
         id: "web_search",
         since: "0.7.0",
         default_on: false,

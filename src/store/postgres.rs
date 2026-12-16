@@ -175,13 +175,7 @@ impl PostgresStore {
             "provenance_json column",
         )
         .await?;
-        sqlx::query(
-            "UPDATE knowledge_atoms SET provenance_json = '{\"capture_kind\":\"legacy\"}' \
-             WHERE provenance_json IS NULL OR provenance_json = '' OR provenance_json = '{}'",
-        )
-        .execute(&mut *conn)
-        .await
-        .map_err(|e| KurultaiError::Store(format!("provenance backfill: {e}")))?;
+        backfill_legacy_provenance_postgres(&mut *conn).await?;
 
         let vec_sql = format!(
             r#"
@@ -568,6 +562,38 @@ impl PostgresStore {
             .map_err(|e| KurultaiError::Store(format!("get: {e}")))?;
         row.map(|r| Self::atom_from_row(&r)).transpose()
     }
+}
+
+async fn backfill_legacy_provenance_postgres(
+    conn: &mut sqlx::postgres::PgConnection,
+) -> Result<()> {
+    let rows: Vec<(String, String, String, String, String)> = sqlx::query_as(
+        "SELECT id, source, source_id, metadata_json, provenance_json FROM knowledge_atoms",
+    )
+    .fetch_all(conn)
+    .await
+    .map_err(|e| KurultaiError::Store(format!("legacy provenance select: {e}")))?;
+
+    for (id, source, source_id, metadata_json, raw_prov) in rows {
+        let needs = raw_prov.is_empty()
+            || raw_prov == "{}"
+            || (raw_prov.contains("\"legacy\"") && !raw_prov.contains("\"source\""));
+        if !needs {
+            continue;
+        }
+        let metadata: std::collections::HashMap<String, String> =
+            serde_json::from_str(&metadata_json).unwrap_or_default();
+        let prov = crate::provenance::legacy_provenance_from_parts(&source, &source_id, &metadata);
+        let json = serde_json::to_string(&prov)
+            .map_err(|e| KurultaiError::Store(format!("legacy provenance json: {e}")))?;
+        sqlx::query("UPDATE knowledge_atoms SET provenance_json = $1 WHERE id = $2")
+            .bind(&json)
+            .bind(&id)
+            .execute(conn)
+            .await
+            .map_err(|e| KurultaiError::Store(format!("legacy provenance update: {e}")))?;
+    }
+    Ok(())
 }
 
 fn parse_dt(s: &str) -> DateTime<Utc> {

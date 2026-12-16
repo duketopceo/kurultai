@@ -88,12 +88,17 @@ pub const PROPOSAL_REJECTED: &str = "rejected";
 pub const PROPOSAL_PROMOTE_ATOM: &str = "promote_atom";
 pub const PROPOSAL_NEW_LINK: &str = "new_link";
 pub const PROPOSAL_NEW_ENTITY: &str = "new_entity";
+pub const PROPOSAL_MEMORY_LINK: &str = "propose_memory_link";
 
 pub const PROPOSAL_KINDS: &[&str] = &[
     PROPOSAL_PROMOTE_ATOM,
     PROPOSAL_NEW_LINK,
     PROPOSAL_NEW_ENTITY,
+    PROPOSAL_MEMORY_LINK,
 ];
+
+/// Ontology links readable outside the proposal queue (search / graph / MCP get).
+pub const LINK_STATUS_APPROVED: &str = "approved";
 
 fn now_sql() -> String {
     chrono::Utc::now().format("%Y-%m-%d %H:%M:%S").to_string()
@@ -226,6 +231,57 @@ async fn validate_proposal(
                 "attributes": attributes,
             }))
         }
+        PROPOSAL_MEMORY_LINK => {
+            let from_atom_id = payload_str(payload, "from_atom_id")?;
+            let to_atom_id = payload_str(payload, "to_atom_id")?;
+            if from_atom_id == to_atom_id {
+                return Err(KurultaiError::Store(
+                    "propose_memory_link: from_atom_id and to_atom_id must differ".into(),
+                ));
+            }
+            for aid in [from_atom_id, to_atom_id] {
+                store.get(aid).await?.ok_or_else(|| {
+                    KurultaiError::Store(format!("propose_memory_link: atom {aid} not found"))
+                })?;
+            }
+            let rel = payload
+                .get("rel")
+                .and_then(|v| v.as_str())
+                .filter(|s| !s.is_empty())
+                .unwrap_or("associates_with");
+            if OntologyLinkType::parse(rel).is_none() {
+                return Err(KurultaiError::Store(format!(
+                    "propose_memory_link: unknown rel {rel}"
+                )));
+            }
+            let confidence = payload
+                .get("confidence")
+                .and_then(|v| v.as_f64())
+                .unwrap_or(1.0);
+            let from_ent = format!("ent:{from_atom_id}");
+            let to_ent = format!("ent:{to_atom_id}");
+            let exists = store
+                .list_ontology_links(Some(from_atom_id))
+                .await?
+                .iter()
+                .any(|l| {
+                    l.status == LINK_STATUS_APPROVED
+                        && l.from_id == from_ent
+                        && l.to_id == to_ent
+                        && l.rel.as_str() == rel
+                });
+            if exists {
+                return Err(KurultaiError::Store(format!(
+                    "propose_memory_link: approved link {from_ent} -{rel}-> {to_ent} already exists"
+                )));
+            }
+            Ok(serde_json::json!({
+                "from_atom_id": from_atom_id,
+                "to_atom_id": to_atom_id,
+                "rel": rel,
+                "confidence": confidence,
+            }))
+        }
         other => Err(KurultaiError::Store(format!(
             "ontology_propose: unknown kind {other} (expected one of {PROPOSAL_KINDS:?})"
         ))),
@@ -283,6 +339,50 @@ pub async fn submit_proposal(
     Ok(proposal)
 }
 
+/// Agent shortcut: propose a typed link between two memory atoms (pending until human approve).
+pub async fn submit_memory_link_proposal(
+    store: &dyn Store,
+    from_atom_id: &str,
+    to_atom_id: &str,
+    rel: Option<&str>,
+    proposed_by: &str,
+    reason: Option<String>,
+) -> Result<OntologyProposal> {
+    let mut payload = serde_json::json!({
+        "from_atom_id": from_atom_id.trim(),
+        "to_atom_id": to_atom_id.trim(),
+    });
+    if let Some(r) = rel.map(str::trim).filter(|s| !s.is_empty()) {
+        payload["rel"] = serde_json::Value::String(r.to_string());
+    }
+    submit_proposal(store, PROPOSAL_MEMORY_LINK, payload, proposed_by, reason).await
+}
+
+async fn ensure_atom_instance_entity(
+    store: &dyn Store,
+    atom_id: &str,
+    actor: &str,
+) -> Result<String> {
+    let entity_id = format!("ent:{atom_id}");
+    if store.get_ontology_entity(&entity_id).await?.is_some() {
+        return Ok(entity_id);
+    }
+    let atom = store.get(atom_id).await?.ok_or_else(|| {
+        KurultaiError::Store(format!("ensure_atom_entity: atom {atom_id} not found"))
+    })?;
+    store
+        .upsert_ontology_entity(&OntologyEntity {
+            id: entity_id.clone(),
+            kind: "instance".into(),
+            name: atom.title.clone(),
+            atom_id: Some(atom.id.clone()),
+            attributes: serde_json::json!({}),
+        })
+        .await?;
+    let _ = actor;
+    Ok(entity_id)
+}
+
 /// Apply an approved proposal's mutation. Idempotent — entity/link upserts
 /// make a repeated approve safe.
 async fn apply_proposal(store: &dyn Store, p: &OntologyProposal) -> Result<()> {
@@ -337,6 +437,37 @@ async fn apply_proposal(store: &dyn Store, p: &OntologyProposal) -> Result<()> {
                         .get("attributes")
                         .cloned()
                         .unwrap_or_else(|| serde_json::json!({})),
+                })
+                .await?;
+        }
+        PROPOSAL_MEMORY_LINK => {
+            let from_atom = payload_str(&p.payload, "from_atom_id")?;
+            let to_atom = payload_str(&p.payload, "to_atom_id")?;
+            let rel_str = p
+                .payload
+                .get("rel")
+                .and_then(|v| v.as_str())
+                .filter(|s| !s.is_empty())
+                .unwrap_or("associates_with");
+            let rel = OntologyLinkType::parse(rel_str).ok_or_else(|| {
+                KurultaiError::Store(format!("ontology_decide: unknown rel {rel_str}"))
+            })?;
+            let confidence = p
+                .payload
+                .get("confidence")
+                .and_then(|v| v.as_f64())
+                .unwrap_or(1.0) as f32;
+            let from_id = ensure_atom_instance_entity(store, from_atom, &p.proposed_by).await?;
+            let to_id = ensure_atom_instance_entity(store, to_atom, &p.proposed_by).await?;
+            store
+                .upsert_ontology_link(&OntologyLink {
+                    id: format!("link:{from_id}:{rel_str}:{to_id}"),
+                    from_id,
+                    to_id,
+                    rel,
+                    confidence,
+                    status: LINK_STATUS_APPROVED.into(),
+                    actor: p.proposed_by.clone(),
                 })
                 .await?;
         }
@@ -505,7 +636,7 @@ mod tests {
     #[tokio::test]
     async fn seed_classes_and_is_a_links() {
         let store = temp_store();
-        assert_eq!(migrations::CURRENT_SCHEMA_VERSION, 18);
+        assert_eq!(migrations::CURRENT_SCHEMA_VERSION, 19);
 
         let entities = store.list_ontology_entities(50).await.unwrap();
         let ids: Vec<&str> = entities.iter().map(|e| e.id.as_str()).collect();
@@ -762,6 +893,42 @@ mod tests {
             .unwrap();
         assert_eq!(e.kind, "class");
         assert_eq!(e.name, "Vector DB");
+    }
+
+    #[tokio::test]
+    async fn memory_link_stays_pending_until_human_approves() {
+        let store = temp_store();
+        store.upsert(&sample_atom("mem-a")).await.unwrap();
+        store.upsert(&sample_atom("mem-b")).await.unwrap();
+
+        let p = submit_memory_link_proposal(
+            &store,
+            "mem-a",
+            "mem-b",
+            Some("associates_with"),
+            "agent:cursor",
+            Some("related memories".into()),
+        )
+        .await
+        .unwrap();
+        assert_eq!(p.kind, PROPOSAL_MEMORY_LINK);
+        assert_eq!(p.status, PROPOSAL_PENDING);
+
+        assert!(store
+            .list_ontology_links(Some("mem-a"))
+            .await
+            .unwrap()
+            .is_empty());
+
+        decide_proposal(&store, &p.id, true, "human:luke")
+            .await
+            .unwrap();
+        let links = store.list_ontology_links(Some("mem-a")).await.unwrap();
+        assert_eq!(links.len(), 1);
+        assert_eq!(links[0].status, LINK_STATUS_APPROVED);
+        assert_eq!(links[0].from_id, "ent:mem-a");
+        assert_eq!(links[0].to_id, "ent:mem-b");
+        assert_eq!(links[0].rel, OntologyLinkType::AssociatesWith);
     }
 
     #[tokio::test]

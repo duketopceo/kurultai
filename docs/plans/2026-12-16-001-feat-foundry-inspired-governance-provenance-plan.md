@@ -196,13 +196,12 @@ Foundry-style rule: **a fact is visible only to agents that can see its source**
 
 ## Cross-cutting: program sequence
 
-| Order | Ship | PR size |
-|-------|------|---------|
-| 1 | Plan doc + provenance v18 (this PR) | small |
-| 2 | MCP/cite expose provenance | small |
-| 3 | Ontology proposal provenance + memory links | medium |
-| 4 | Source visibility config + search filter | medium |
-| 5 | Hub seat source grants | medium |
+| Order | Ship | Status |
+|-------|------|--------|
+| 1 | Plan + provenance v18/v19 + remember lineage + memory links + scope flag | **this PR** |
+| 2 | MCP/cite + Brain inspector expose provenance | next |
+| 3 | Hub seat device/agent grants wired into search without env | next |
+| 4 | Ontology proposal provenance fields | later |
 
 ---
 
@@ -215,9 +214,13 @@ Foundry-style rule: **a fact is visible only to agents that can see its source**
 
 ---
 
-## Open questions for Luke
+## Owner decisions (Luke, 2026-12-16)
 
-1. **Message id contract:** standardize on `x-kurultai-message-id` only, or also accept Cursor/Claude native ids via MCP `remember` params?
-2. **Source visibility v1:** enclave per `source` string vs per `conversation_id` (finer, needs broker everywhere)?
-3. **Legacy provenance:** is `capture_kind: legacy` sufficient, or backfill `source`/`source_id` into provenance JSON for older atoms?
-4. **Ontology:** prioritize `propose_memory_link` before class proposals, or wait for O1 primitive completion ([#116](https://github.com/duketopceo/kurultai/issues/116))?
+1. **Message ids — both.** Keep `x-kurultai-message-id` (and chat header). Add optional `conversation_id` + `message_id` on MCP `remember`, `POST /api/remember`, and ingest query params. **Explicit params beat headers.**
+2. **Visibility v1 — device + agent.** Scope by where a fact came from (provenance `device_id` + `agent_id`), not conversation/source string. Shipped behind `KURULTAI_FEATURE_PROVENANCE_SCOPE` (default off) via `SearchFilter::with_caller_provenance_from_env()`.
+3. **Legacy provenance — enrich.** Migration v19 idempotently copies `source`, `source_id`, metadata `agent_id` / `project_id` / `write_transport` into `provenance_json` while keeping `capture_kind: legacy` (SQLite + Postgres).
+4. **Ontology — memory links now.** `propose_memory_link` proposal kind + MCP `propose_memory_link` + `POST /api/ontology/proposals/memory-link`; reuse O3 approve/reject; approved links only in `list_ontology_links` (`status = approved`).
+
+## Open questions
+
+_None after owner decisions above. Hub-wide seat grants and MCP `cite` provenance exposure remain sequenced follow-ups._

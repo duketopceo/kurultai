@@ -5,9 +5,16 @@
 //! agent, conversation (chat), and message ids when the transport supplies them.
 
 use crate::types::{AtomProvenance, KnowledgeAtom};
-use crate::write_policy::{WriteContext, ENV_AGENT_ID};
+use crate::write_policy::{
+    WriteContext, ENV_AGENT_ID, META_AGENT_ID, META_PROJECT_ID, META_WRITE_TRANSPORT,
+};
 use axum::http::HeaderMap;
 use chrono::Utc;
+use rusqlite::{params, Connection};
+use std::collections::HashMap;
+
+/// Feature flag: restrict retrieval to atoms whose provenance matches caller device+agent.
+pub const FEATURE_PROVENANCE_SCOPE: &str = "provenance_scope";
 
 /// Env fallback when no `x-kurultai-device` header is present on index paths.
 pub const ENV_DEVICE_ID: &str = "KURULTAI_DEVICE_ID";
@@ -63,7 +70,11 @@ pub fn stamp_atom(atom: &mut KnowledgeAtom, ctx: &WriteContext, capture_kind: &s
     if !atom.provenance.is_unset() {
         return;
     }
-    atom.provenance = build_from_context(ctx, capture_kind);
+    let mut prov = build_from_context(ctx, capture_kind);
+    prov.source = Some(atom.source.clone());
+    prov.source_id = Some(atom.source_id.clone());
+    prov.project_id = atom.metadata.get(META_PROJECT_ID).cloned();
+    atom.provenance = prov;
 }
 
 /// Connector / filesystem index path — no write context.
@@ -86,6 +97,9 @@ pub fn stamp_indexed(atom: &mut KnowledgeAtom) {
         message_id: None,
         write_transport: Some("index".into()),
         captured_at: Some(Utc::now().to_rfc3339()),
+        source: Some(atom.source.clone()),
+        source_id: Some(atom.source_id.clone()),
+        project_id: atom.metadata.get(META_PROJECT_ID).cloned(),
     };
 }
 
@@ -101,6 +115,116 @@ fn build_from_context(ctx: &WriteContext, capture_kind: &str) -> AtomProvenance 
         message_id: ctx.message_id.clone(),
         write_transport: Some(ctx.transport.as_str().to_string()),
         captured_at: Some(Utc::now().to_rfc3339()),
+        source: None,
+        source_id: None,
+        project_id: ctx.namespace.clone(),
+    }
+}
+
+/// Caller identity for source-scoped visibility (device + agent).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ProvenanceScope {
+    pub device_id: Option<String>,
+    pub agent_id: Option<String>,
+}
+
+/// When `provenance_scope` feature is off, always true. Legacy atoms without
+/// `device_id` match on `agent_id` only when the caller supplies an agent.
+pub fn atom_matches_scope(atom: &KnowledgeAtom, scope: &ProvenanceScope) -> bool {
+    if !crate::features::enabled(FEATURE_PROVENANCE_SCOPE) {
+        return true;
+    }
+    let p = &atom.provenance;
+    if let Some(want_agent) = scope.agent_id.as_deref().filter(|s| !s.is_empty()) {
+        match p.agent_id.as_deref() {
+            Some(have) if have == want_agent => {}
+            _ => return false,
+        }
+    }
+    if let Some(want_device) = scope.device_id.as_deref().filter(|s| !s.is_empty()) {
+        match p.device_id.as_deref() {
+            Some(have) if have == want_device => {}
+            None => {
+                // Legacy rows: no device stamp — allow agent-only match above.
+            }
+            Some(_) => return false,
+        }
+    }
+    true
+}
+
+/// Build legacy provenance JSON from an existing atom row (idempotent).
+pub fn legacy_provenance_from_parts(
+    source: &str,
+    source_id: &str,
+    metadata: &HashMap<String, String>,
+) -> AtomProvenance {
+    AtomProvenance {
+        capture_kind: "legacy".into(),
+        device_id: None,
+        agent_id: metadata.get(META_AGENT_ID).cloned(),
+        conversation_id: metadata.get(META_PROJECT_ID).cloned(),
+        message_id: None,
+        write_transport: metadata.get(META_WRITE_TRANSPORT).cloned(),
+        captured_at: None,
+        source: Some(source.to_string()),
+        source_id: Some(source_id.to_string()),
+        project_id: metadata.get(META_PROJECT_ID).cloned(),
+    }
+}
+
+/// Idempotent SQLite backfill: enrich `provenance_json` for legacy / empty rows.
+pub fn backfill_legacy_provenance_sqlite(conn: &Connection) -> crate::error::Result<()> {
+    let mut stmt = conn
+        .prepare(
+            "SELECT id, source, source_id, metadata_json, provenance_json FROM knowledge_atoms",
+        )
+        .map_err(|e| {
+            crate::error::KurultaiError::Store(format!("legacy provenance select: {e}"))
+        })?;
+    let rows: Vec<(String, String, String, String, String)> = stmt
+        .query_map([], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
+        })
+        .map_err(|e| crate::error::KurultaiError::Store(format!("legacy provenance query: {e}")))?
+        .filter_map(|r| r.ok())
+        .collect();
+
+    for (id, source, source_id, metadata_json, raw_prov) in rows {
+        let needs = raw_prov.is_empty()
+            || raw_prov == "{}"
+            || (raw_prov.contains("\"legacy\"") && !raw_prov.contains("\"source\""));
+        if !needs {
+            continue;
+        }
+        let metadata: HashMap<String, String> =
+            serde_json::from_str(&metadata_json).unwrap_or_default();
+        let prov = legacy_provenance_from_parts(&source, &source_id, &metadata);
+        let json = serde_json::to_string(&prov).map_err(|e| {
+            crate::error::KurultaiError::Store(format!("legacy provenance json: {e}"))
+        })?;
+        conn.execute(
+            "UPDATE knowledge_atoms SET provenance_json = ?1 WHERE id = ?2",
+            params![json, id],
+        )
+        .map_err(|e| {
+            crate::error::KurultaiError::Store(format!("legacy provenance update: {e}"))
+        })?;
+    }
+    Ok(())
+}
+
+/// Apply explicit remember-lineage fields; explicit args beat headers already on `ctx`.
+pub fn apply_remember_lineage(
+    ctx: &mut WriteContext,
+    conversation_id: Option<&str>,
+    message_id: Option<&str>,
+) {
+    if let Some(c) = conversation_id.map(str::trim).filter(|s| !s.is_empty()) {
+        ctx.conversation_id = Some(c.to_string());
+    }
+    if let Some(m) = message_id.map(str::trim).filter(|s| !s.is_empty()) {
+        ctx.message_id = Some(m.to_string());
     }
 }
 
@@ -175,6 +299,55 @@ mod tests {
         apply_hints(&mut ctx, &hints);
         assert_eq!(ctx.device_id.as_deref(), Some("dev"));
         assert_eq!(ctx.conversation_id.as_deref(), Some("already"));
+    }
+
+    #[test]
+    fn legacy_provenance_from_parts_copies_metadata() {
+        let mut meta = HashMap::new();
+        meta.insert(META_AGENT_ID.into(), "cursor".into());
+        meta.insert(META_PROJECT_ID.into(), "proj-x".into());
+        meta.insert(META_WRITE_TRANSPORT.into(), "mcp".into());
+        let p = legacy_provenance_from_parts("markdown", "notes/a.md", &meta);
+        assert_eq!(p.capture_kind, "legacy");
+        assert_eq!(p.source.as_deref(), Some("markdown"));
+        assert_eq!(p.source_id.as_deref(), Some("notes/a.md"));
+        assert_eq!(p.agent_id.as_deref(), Some("cursor"));
+        assert_eq!(p.project_id.as_deref(), Some("proj-x"));
+    }
+
+    #[test]
+    fn atom_matches_scope_respects_device_and_agent() {
+        use crate::testutil::EnvGuard;
+        let _g = EnvGuard::set("KURULTAI_FEATURE_PROVENANCE_SCOPE", "1");
+        let mut atom = KnowledgeAtom::default();
+        atom.provenance.agent_id = Some("a1".into());
+        atom.provenance.device_id = Some("d1".into());
+        let scope = ProvenanceScope {
+            device_id: Some("d1".into()),
+            agent_id: Some("a1".into()),
+        };
+        assert!(atom_matches_scope(&atom, &scope));
+        let other = ProvenanceScope {
+            device_id: Some("d2".into()),
+            agent_id: Some("a1".into()),
+        };
+        assert!(!atom_matches_scope(&atom, &other));
+    }
+
+    #[test]
+    fn apply_remember_lineage_params_win() {
+        let mut ctx = WriteContext {
+            agent_id: None,
+            namespace: None,
+            transport: WriteTransport::Mcp,
+            mode: WriteMode::Solo,
+            device_id: None,
+            conversation_id: Some("from-header".into()),
+            message_id: None,
+        };
+        apply_remember_lineage(&mut ctx, Some("from-param"), Some("msg-1"));
+        assert_eq!(ctx.conversation_id.as_deref(), Some("from-param"));
+        assert_eq!(ctx.message_id.as_deref(), Some("msg-1"));
     }
 
     #[test]
