@@ -763,13 +763,34 @@ impl BrainService {
         source: Option<&str>,
         exclude_source: Option<&str>,
     ) -> Result<Vec<GraphNode>> {
+        self.list_graph_nodes_for_caller(
+            tier,
+            limit,
+            include_quarantine,
+            source,
+            exclude_source,
+            None,
+        )
+        .await
+    }
+
+    pub async fn list_graph_nodes_for_caller(
+        &self,
+        tier: Option<MemoryTier>,
+        limit: usize,
+        include_quarantine: bool,
+        source: Option<&str>,
+        exclude_source: Option<&str>,
+        caller_ctx: Option<&WriteContext>,
+    ) -> Result<Vec<GraphNode>> {
         self.store
             .list_graph_nodes(
                 tier,
                 limit,
                 SearchFilter::trusted(!include_quarantine)
                     .with_source(source)
-                    .with_exclude_source(exclude_source),
+                    .with_exclude_source(exclude_source)
+                    .with_provenance_caller(None, caller_ctx),
                 self.tier_policy.clone(),
             )
             .await
@@ -777,6 +798,21 @@ impl BrainService {
 
     /// Bump access timestamp (UI focus / explicit touch).
     pub async fn touch_access(&self, id: &str) -> Result<Option<KnowledgeAtom>> {
+        self.touch_access_for_caller(id, None).await
+    }
+
+    pub async fn touch_access_for_caller(
+        &self,
+        id: &str,
+        caller_ctx: Option<&WriteContext>,
+    ) -> Result<Option<KnowledgeAtom>> {
+        let filter = SearchFilter::default().with_provenance_caller(None, caller_ctx);
+        let Some(atom) = self.store.get(id).await? else {
+            return Ok(None);
+        };
+        if !filter.atom_visible(&atom) {
+            return Ok(None);
+        }
         self.store.touch_access(id).await?;
         self.store.get(id).await
     }
