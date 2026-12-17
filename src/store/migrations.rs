@@ -2,7 +2,7 @@ use crate::error::{KurultaiError, Result};
 use rusqlite::Connection;
 
 /// Bump when schema changes. Migrations run in order on store open.
-pub const CURRENT_SCHEMA_VERSION: i32 = 21;
+pub const CURRENT_SCHEMA_VERSION: i32 = 22;
 
 const MIGRATION_001: &str = r#"
 CREATE TABLE IF NOT EXISTS knowledge_atoms (
@@ -604,6 +604,20 @@ pub fn migrate(conn: &Connection) -> Result<()> {
             .map_err(|e| KurultaiError::Store(format!("migration 021 failed: {e}")))?;
         conn.execute("INSERT INTO schema_migrations (version) VALUES (?1)", [21])
             .map_err(|e| KurultaiError::Store(format!("migration 021 record failed: {e}")))?;
+    }
+
+    if current < 22 {
+        add_column_if_missing(conn, "agent_seats", "scope_device_id", "TEXT")?;
+        add_column_if_missing(conn, "agent_seats", "scope_agent_id", "TEXT")?;
+        conn.execute(
+            "UPDATE agent_seats SET scope_agent_id = (SELECT codename FROM agents WHERE agents.id = agent_seats.agent_id), \
+             scope_device_id = instance_id \
+             WHERE scope_agent_id IS NULL OR scope_device_id IS NULL",
+            [],
+        )
+        .map_err(|e| KurultaiError::Store(format!("migration 022 seat backfill: {e}")))?;
+        conn.execute("INSERT INTO schema_migrations (version) VALUES (?1)", [22])
+            .map_err(|e| KurultaiError::Store(format!("migration 022 record failed: {e}")))?;
     }
 
     tracing::info!(version = CURRENT_SCHEMA_VERSION, "migrations complete");

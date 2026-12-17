@@ -462,7 +462,23 @@ impl BrainService {
         source: Option<&str>,
         hub_team_id: Option<&str>,
     ) -> Result<(Vec<SearchResult>, Vec<String>)> {
-        let filter = SearchFilter::trusted(!include_quarantine).with_hub_team(hub_team_id);
+        self.search_scoped_hub_ctx(query, limit, include_quarantine, source, hub_team_id, None)
+            .await
+    }
+
+    /// Like [`Self::search_scoped_hub_outcome`] with the caller's provenance scope.
+    pub async fn search_scoped_hub_ctx(
+        &self,
+        query: &str,
+        limit: usize,
+        include_quarantine: bool,
+        source: Option<&str>,
+        hub_team_id: Option<&str>,
+        caller_ctx: Option<&WriteContext>,
+    ) -> Result<(Vec<SearchResult>, Vec<String>)> {
+        let filter = SearchFilter::trusted(!include_quarantine)
+            .with_hub_team(hub_team_id)
+            .with_provenance_caller(None, caller_ctx);
         let src = source.map(str::trim).filter(|s| !s.is_empty());
         let fetch = if src.is_some() {
             (limit.max(1) * 8).min(80)
@@ -692,10 +708,32 @@ impl BrainService {
         include_quarantine: bool,
         hub_team_id: Option<&str>,
     ) -> Result<(Vec<AgentAtomView>, Vec<String>)> {
+        self.recall_for_agent_ctx(
+            project,
+            query,
+            limit,
+            include_quarantine,
+            hub_team_id,
+            None,
+        )
+        .await
+    }
+
+    /// Like [`Self::recall_for_agent_outcome`] with the caller's provenance scope.
+    pub async fn recall_for_agent_ctx(
+        &self,
+        project: &str,
+        query: &str,
+        limit: usize,
+        include_quarantine: bool,
+        hub_team_id: Option<&str>,
+        caller_ctx: Option<&WriteContext>,
+    ) -> Result<(Vec<AgentAtomView>, Vec<String>)> {
         let project = normalize_project(project);
         let filter = SearchFilter::trusted(!include_quarantine)
             .with_project(Some(&project))
-            .with_hub_team(hub_team_id);
+            .with_hub_team(hub_team_id)
+            .with_provenance_caller(None, caller_ctx);
         let limit = limit.max(1);
         let (mut results, degraded) = self
             .hybrid_hits_outcome(query, (limit * 4).min(40), filter)

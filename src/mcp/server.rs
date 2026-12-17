@@ -837,14 +837,28 @@ async fn call_tool(
         TOOL_SEARCH => {
             let args: SearchArgs = serde_json::from_value(call.arguments)
                 .map_err(|e| KurultaiError::Other(anyhow::anyhow!("bad search args: {e}")))?;
-            let (views, degraded) = brain
-                .search_views_outcome(
+            let (results, degraded) = brain
+                .search_scoped_hub_ctx(
                     &args.query,
                     args.limit,
                     args.include_quarantine,
                     args.source.as_deref(),
+                    None,
+                    Some(ctx),
                 )
                 .await?;
+            let views: Vec<_> = results
+                .into_iter()
+                .map(|r| {
+                    let mut view = crate::brain::AgentAtomView::from_atom(
+                        &r.atom,
+                        r.score,
+                        crate::brain::DEFAULT_EXCERPT_CAP,
+                    );
+                    view.degraded = r.degraded;
+                    view
+                })
+                .collect();
             if views.is_empty() {
                 empty_degraded = degraded;
             }
@@ -856,12 +870,13 @@ async fn call_tool(
                 .map_err(|e| KurultaiError::Other(anyhow::anyhow!("bad recall args: {e}")))?;
             let project = resolve_project(args.project.as_deref());
             let (views, degraded) = brain
-                .recall_for_agent_outcome(
+                .recall_for_agent_ctx(
                     &project,
                     &args.query,
                     args.limit,
                     args.include_quarantine,
                     None,
+                    Some(ctx),
                 )
                 .await?;
             if views.is_empty() {
