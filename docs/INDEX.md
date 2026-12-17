@@ -3,7 +3,7 @@ index: kurultai/v1
 folder: docs
 parent: INDEX.md
 updated: 2026-12-25
-version: 16
+version: 17
 ---
 
 # `docs`
@@ -41,6 +41,7 @@ version: 16
 | [`multi-user-kurultai.md`](multi-user-kurultai.md) | Multi-user / hub product notes | — | — | 2026-12-25 | 5 | 2026-12-25 hub keys cannot remember; activity refused; MCP shared secret is operator-only (#115) · 2026-12-25 collections listed as refused for hub keys (#115) · 2026-12-25 Hub RBAC role table matches actual access (#115) |
 | [`upstream-inspiration.md`](upstream-inspiration.md) | Upstream inspiration notes | — | — | 2026-07-21 | 1 | 2026-08-16 indexed (v1 seed) |
 | [`openrouter-connect.md`](openrouter-connect.md) | OpenRouter Connect: CLI, hosted flow, key storage, expiry handling | — | `src/openrouter_connect.rs` | 2026-11-07 | 2 | 2026-11-07 browser flow via @openrouter/sdk · 2026-11-07 added |
+| [`provenance-scope-audit.md`](provenance-scope-audit.md) | Operator dry-run: `kurultai provenance scope-audit` before enabling provenance scope on a DB copy | `src/provenance/audit.rs` | `src/main.rs` | 2026-12-17 | 1 | 2026-12-17 added for Foundry-inspired scope ship |
 
 ## Recent
 
@@ -51,6 +52,7 @@ version: 16
 - 2026-12-25 — `deploy.md`, `self-host.md`: who may approve devices
 - 2026-12-25 — `deploy.md`: who may `POST /api/remember` on shared instances
 - 2026-12-22 — MCP OAuth server (`feat/mcp-oauth`): per-approver seats, stable grace refresh, DCR cap eviction, Cursor callback
+- 2026-12-17 — `provenance-scope-audit.md`: scope visibility dry-run guide
 - 2026-11-09 — `AGENT_CONNECTION_PROMPT.md`: points to the Connect an agent panel
 - 2026-11-07 — new `archive/` for root-level historical reports
 - 2026-10-19 — `AGENT_SETUP_PROMPT.md` + `mac-dev.md`: cargo install tag refs bumped v0.4.x → v0.7.0 (stale since release)
