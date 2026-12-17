@@ -22,6 +22,10 @@ use std::sync::Arc;
 
 static REMEMBER_SEQ: AtomicU64 = AtomicU64::new(1);
 
+fn hybrid_fetch_cap(limit: usize) -> usize {
+    limit.saturating_mul(4).min(40)
+}
+
 /// Default connector names sequestered from unscoped hot retrieval (pond session noise).
 pub const DEFAULT_NOISY_SOURCES: &[&str] = &["pond"];
 
@@ -621,7 +625,7 @@ impl BrainService {
         let filter = Self::caller_read_filter(caller_ctx);
         let limit = limit.max(1);
         let mut hits = self
-            .hybrid_hits_filtered(topic, (limit * 4).min(40), filter)
+            .hybrid_hits_filtered(topic, hybrid_fetch_cap(limit), filter)
             .await?;
         hits = self.apply_retrieval_policy(hits, limit, None);
         let ids: Vec<String> = hits.iter().map(|r| r.atom.id.clone()).collect();
@@ -672,7 +676,7 @@ impl BrainService {
         let filter = SearchFilter::default().with_hub_team(hub_team_id);
         let limit = limit.max(1);
         let mut hits = self
-            .hybrid_hits_filtered(topic, (limit * 4).min(40), filter)
+            .hybrid_hits_filtered(topic, hybrid_fetch_cap(limit), filter)
             .await?;
         hits = self.apply_retrieval_policy(hits, limit, None);
         let ids: Vec<String> = hits.iter().map(|r| r.atom.id.clone()).collect();
@@ -715,7 +719,7 @@ impl BrainService {
             .with_provenance_caller(None, caller_ctx);
         let limit = limit.max(1);
         let mut results = self
-            .hybrid_hits_filtered(query, (limit * 4).min(40), filter)
+            .hybrid_hits_filtered(query, hybrid_fetch_cap(limit), filter)
             .await?;
         // Belt and braces: SQL already scoped, this catches any store impl that ignores it.
         results.retain(|r| r.atom.project_id() == project);
