@@ -52,7 +52,7 @@ async fn multi_hop_expand(
     brain: &BrainService,
     primary: Vec<SearchResult>,
     limit: usize,
-    hub_team_id: Option<&str>,
+    filter: SearchFilter,
 ) -> Result<Vec<SearchResult>> {
     if primary.is_empty() {
         return Ok(primary);
@@ -90,17 +90,16 @@ async fn multi_hop_expand(
 
     // Bounded second-hop searches — concurrent fan-out (≤4).
     let tags: Vec<String> = tags.into_iter().take(4).collect();
-    // Hop queries must carry the caller's hub team scope (#115): a second-hop
-    // search with the default filter would pull other teams' atoms into the
-    // synthesized answer. Solo callers have no scope, so this stays the default.
-    let hop_filter = SearchFilter::default().with_hub_team(hub_team_id);
+    // Hop queries carry the caller's hub team (#115) and provenance scope: a
+    // second-hop search with the default filter would pull other callers' atoms
+    // into the synthesized answer.
     let mut set = tokio::task::JoinSet::new();
     for tag in tags {
         let brain = brain.clone();
-        let hop_filter = hop_filter.clone();
+        let filter = filter.clone();
         set.spawn(async move {
             let hits = brain
-                .hybrid_hits_filtered(&tag, 4, hop_filter)
+                .hybrid_hits_filtered(&tag, 4, filter.clone())
                 .await
                 .unwrap_or_default();
             let ids: Vec<String> = hits.iter().map(|r| r.atom.id.clone()).collect();
@@ -114,6 +113,9 @@ async fn multi_hop_expand(
             Err(_) => continue,
         };
         for mut r in hop {
+            if !filter.atom_visible(&r.atom) {
+                continue;
+            }
             if primary_ids.contains(&r.atom.id) {
                 continue;
             }
@@ -524,7 +526,7 @@ impl BrainService {
             .hybrid_hits_filtered(question, 16, filter.clone())
             .await?;
         let primary = self.apply_retrieval_policy(primary, 8, None);
-        let hits = multi_hop_expand(self, primary, 8, filter.hub_team_scope()).await?;
+        let hits = multi_hop_expand(self, primary, 8, filter.clone()).await?;
         let hits = self.apply_retrieval_policy(hits, 8, None);
         let mut answer = self.synthesizer.synthesize(question, &hits).await?;
         if answer.graph_chain.is_empty() {
@@ -575,7 +577,7 @@ impl BrainService {
             .hybrid_hits_filtered(question, 16, filter.clone())
             .await?;
         let primary = self.apply_retrieval_policy(primary, 8, None);
-        let hits = multi_hop_expand(self, primary, 8, filter.hub_team_scope()).await?;
+        let hits = multi_hop_expand(self, primary, 8, filter.clone()).await?;
         let hits = self.apply_retrieval_policy(hits, 8, None);
 
         let sufficient = self
@@ -662,17 +664,23 @@ impl BrainService {
         }
     }
 
-    fn caller_read_filter(caller_ctx: Option<&WriteContext>) -> SearchFilter {
-        SearchFilter::default().with_provenance_caller(None, caller_ctx)
+    fn caller_read_filter(
+        hub_team_id: Option<&str>,
+        caller_ctx: Option<&WriteContext>,
+    ) -> SearchFilter {
+        SearchFilter::default()
+            .with_hub_team(hub_team_id)
+            .with_provenance_caller(None, caller_ctx)
     }
 
     pub async fn ask_for_caller(
         &self,
         question: &str,
+        hub_team_id: Option<&str>,
         caller_ctx: Option<&WriteContext>,
         web: bool,
     ) -> Result<Answer> {
-        let filter = Self::caller_read_filter(caller_ctx);
+        let filter = Self::caller_read_filter(hub_team_id, caller_ctx);
         if web {
             self.ask_with_web_filtered(question, filter, 2).await
         } else {
@@ -684,9 +692,10 @@ impl BrainService {
         &self,
         topic: &str,
         limit: usize,
+        hub_team_id: Option<&str>,
         caller_ctx: Option<&WriteContext>,
     ) -> Result<Vec<WhoKnowsEntry>> {
-        let filter = Self::caller_read_filter(caller_ctx);
+        let filter = Self::caller_read_filter(hub_team_id, caller_ctx);
         let limit = limit.max(1);
         let mut hits = self
             .hybrid_hits_filtered(topic, hybrid_fetch_cap(limit), filter)
@@ -703,10 +712,15 @@ impl BrainService {
         &self,
         source: &str,
         source_id: &str,
+        hub_team_id: Option<&str>,
         caller_ctx: Option<&WriteContext>,
     ) -> Result<Option<Citation>> {
-        let filter = Self::caller_read_filter(caller_ctx);
-        let Some(atom) = self.store.get_by_source_id(source, source_id).await? else {
+        let filter = Self::caller_read_filter(hub_team_id, caller_ctx);
+        let Some(atom) = self
+            .store
+            .get_by_source_id_scoped(source, source_id, &filter)
+            .await?
+        else {
             self.activity.record(
                 "cite",
                 &format!("{source}/{source_id}"),
@@ -781,15 +795,8 @@ impl BrainService {
         include_quarantine: bool,
         hub_team_id: Option<&str>,
     ) -> Result<(Vec<AgentAtomView>, Vec<String>)> {
-        self.recall_for_agent_ctx(
-            project,
-            query,
-            limit,
-            include_quarantine,
-            hub_team_id,
-            None,
-        )
-        .await
+        self.recall_for_agent_ctx(project, query, limit, include_quarantine, hub_team_id, None)
+            .await
     }
 
     /// Like [`Self::recall_for_agent_outcome`] with the caller's provenance scope.

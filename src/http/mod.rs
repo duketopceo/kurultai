@@ -32,8 +32,8 @@ mod write_guard_tests;
 pub use auth::HubPrincipal;
 pub use auth::{
     path_requires_hub_auth, resolve_admin_token, resolve_bind_all_from_env,
-    resolve_hub_gate_from_env, write_route_decision, HubAuth, HubGate, MaybeHubPrincipal,
-    WriteRouteDecision, ENV_ADMIN_TOKEN,
+    resolve_hub_gate_from_env, write_route_decision, HubAuth, HubCallerContext, HubGate,
+    MaybeHubPrincipal, WriteRouteDecision, ENV_ADMIN_TOKEN,
 };
 pub use hub_listen::{resolve_listen_socket, resolve_listen_socket_flag};
 mod ingest;
@@ -631,6 +631,7 @@ struct AtomRow {
 async fn api_atoms(
     State(state): State<AppState>,
     principal: MaybeHubPrincipal,
+    HubCallerContext(caller_ctx): HubCallerContext,
     Query(params): Query<std::collections::HashMap<String, String>>,
 ) -> Result<Json<Vec<AtomRow>>, (StatusCode, Json<serde_json::Value>)> {
     let request_id = Uuid::new_v4().to_string();
@@ -641,13 +642,19 @@ async fn api_atoms(
         .get("include_quarantine")
         .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
         .unwrap_or(false);
+    let scope_filter = crate::store::SearchFilter::trusted(!include_quarantine)
+        .with_provenance_caller(None, Some(&caller_ctx));
     state
         .brain
         .list_atoms_filtered(limit, include_quarantine, principal.team_id())
         .await
         .map(|atoms| {
+            let visible: Vec<_> = atoms
+                .into_iter()
+                .filter(|a| scope_filter.atom_visible(a))
+                .collect();
             Json(
-                atoms
+                visible
                     .into_iter()
                     .enumerate()
                     .map(|(i, atom)| AtomRow {
@@ -1432,6 +1439,7 @@ fn degraded_response<T: serde::Serialize>(
 async fn search_post(
     State(state): State<AppState>,
     principal: MaybeHubPrincipal,
+    HubCallerContext(caller_ctx): HubCallerContext,
     Json(body): Json<SearchBody>,
 ) -> Result<axum::response::Response, (StatusCode, Json<serde_json::Value>)> {
     let request_id = Uuid::new_v4().to_string();
@@ -1440,12 +1448,13 @@ async fn search_post(
     let timer = TimedObserve::start(Arc::clone(&state.metrics), MetricOp::Search);
     match state
         .brain
-        .search_scoped_hub_outcome(
+        .search_scoped_hub_ctx(
             &body.query,
             body.limit,
             body.include_quarantine,
             body.source.as_deref(),
             principal.team_id(),
+            Some(&caller_ctx),
         )
         .await
     {
@@ -1467,6 +1476,7 @@ async fn search_post(
 async fn recall_post(
     State(state): State<AppState>,
     principal: MaybeHubPrincipal,
+    HubCallerContext(caller_ctx): HubCallerContext,
     Json(body): Json<RecallBody>,
 ) -> Result<axum::response::Response, (StatusCode, Json<serde_json::Value>)> {
     let request_id = Uuid::new_v4().to_string();
@@ -1474,12 +1484,13 @@ async fn recall_post(
     state.status.touch_client_activity();
     match state
         .brain
-        .recall_for_agent_outcome(
+        .recall_for_agent_ctx(
             &crate::project::resolve_project(body.project.as_deref()),
             &body.query,
             body.limit,
             body.include_quarantine,
             principal.team_id(),
+            Some(&caller_ctx),
         )
         .await
     {
@@ -1495,6 +1506,7 @@ async fn recall_post(
 async fn search_get(
     State(state): State<AppState>,
     principal: MaybeHubPrincipal,
+    HubCallerContext(caller_ctx): HubCallerContext,
     Query(query): Query<SearchQuery>,
 ) -> Result<axum::response::Response, (StatusCode, Json<serde_json::Value>)> {
     let request_id = Uuid::new_v4().to_string();
@@ -1503,12 +1515,13 @@ async fn search_get(
     let timer = TimedObserve::start(Arc::clone(&state.metrics), MetricOp::Search);
     match state
         .brain
-        .search_scoped_hub_outcome(
+        .search_scoped_hub_ctx(
             &query.q,
             query.limit,
             query.include_quarantine,
             query.source.as_deref(),
             principal.team_id(),
+            Some(&caller_ctx),
         )
         .await
     {
@@ -1539,23 +1552,22 @@ struct AskBody {
 async fn ask_post(
     State(state): State<AppState>,
     principal: MaybeHubPrincipal,
+    HubCallerContext(caller_ctx): HubCallerContext,
     Json(body): Json<AskBody>,
 ) -> Result<Json<Answer>, (StatusCode, Json<serde_json::Value>)> {
     let request_id = Uuid::new_v4().to_string();
     let _span = tracing::info_span!("ask_post", request_id=%request_id);
     state.status.touch_client_activity();
     let timer = TimedObserve::start(Arc::clone(&state.metrics), MetricOp::Ask);
-    let fut = if body.web {
-        state
-            .brain
-            .ask_with_web(&body.question, principal.team_id(), 2)
-            .await
-    } else {
-        state
-            .brain
-            .ask_with_team(&body.question, principal.team_id())
-            .await
-    };
+    let fut = state
+        .brain
+        .ask_for_caller(
+            &body.question,
+            principal.team_id(),
+            Some(&caller_ctx),
+            body.web,
+        )
+        .await;
     match fut {
         Ok(answer) => {
             timer.success(answer.citations.len() as u64);
@@ -1575,23 +1587,22 @@ async fn ask_post(
 async fn ask_get(
     State(state): State<AppState>,
     principal: MaybeHubPrincipal,
+    HubCallerContext(caller_ctx): HubCallerContext,
     Query(query): Query<AskQuery>,
 ) -> Result<Json<Answer>, (StatusCode, Json<serde_json::Value>)> {
     let request_id = Uuid::new_v4().to_string();
     let _span = tracing::info_span!("ask_get", request_id=%request_id);
     state.status.touch_client_activity();
     let timer = TimedObserve::start(Arc::clone(&state.metrics), MetricOp::Ask);
-    let res = if query.web {
-        state
-            .brain
-            .ask_with_web(&query.question, principal.team_id(), 2)
-            .await
-    } else {
-        state
-            .brain
-            .ask_with_team(&query.question, principal.team_id())
-            .await
-    };
+    let res = state
+        .brain
+        .ask_for_caller(
+            &query.question,
+            principal.team_id(),
+            Some(&caller_ctx),
+            query.web,
+        )
+        .await;
     match res {
         Ok(answer) => {
             timer.success(answer.citations.len() as u64);
@@ -1617,6 +1628,7 @@ struct CiteBody {
 async fn cite_post(
     State(state): State<AppState>,
     principal: MaybeHubPrincipal,
+    HubCallerContext(caller_ctx): HubCallerContext,
     Json(body): Json<CiteBody>,
 ) -> Result<Json<Option<Citation>>, (StatusCode, Json<serde_json::Value>)> {
     let request_id = Uuid::new_v4().to_string();
@@ -1624,7 +1636,12 @@ async fn cite_post(
     let timer = TimedObserve::start(Arc::clone(&state.metrics), MetricOp::Cite);
     match state
         .brain
-        .cite_scoped(&body.source, &body.source_id, principal.team_id())
+        .cite_for_caller(
+            &body.source,
+            &body.source_id,
+            principal.team_id(),
+            Some(&caller_ctx),
+        )
         .await
     {
         Ok(citation) => {
@@ -1652,6 +1669,7 @@ struct WhoKnowsBody {
 async fn who_knows_post(
     State(state): State<AppState>,
     principal: MaybeHubPrincipal,
+    HubCallerContext(caller_ctx): HubCallerContext,
     Json(body): Json<WhoKnowsBody>,
 ) -> Result<Json<Vec<WhoKnowsEntry>>, (StatusCode, Json<serde_json::Value>)> {
     let request_id = Uuid::new_v4().to_string();
@@ -1659,7 +1677,12 @@ async fn who_knows_post(
     let timer = TimedObserve::start(Arc::clone(&state.metrics), MetricOp::WhoKnows);
     match state
         .brain
-        .who_knows_with_team(&body.topic, body.limit, principal.team_id())
+        .who_knows_for_caller(
+            &body.topic,
+            body.limit,
+            principal.team_id(),
+            Some(&caller_ctx),
+        )
         .await
     {
         Ok(entries) => {
