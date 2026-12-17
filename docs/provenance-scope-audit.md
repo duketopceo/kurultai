@@ -31,4 +31,4 @@ JSON with:
 - `hidden_when_flag_on` — atoms that would drop out of search/recall
 - `examples_hidden` — sample rows (id, source, provenance fields)
 
-No database writes.
+No atom/content writes. Opening the store on a copy may still apply pending schema migrations.

@@ -42,16 +42,31 @@ impl AgentCredential {
     pub fn provenance_scope(&self) -> crate::provenance::ProvenanceScope {
         let agent_id = self
             .scope_agent_id
-            .clone()
-            .or_else(|| Some(self.agent.codename.clone()))
-            .map(|s| s.trim().to_string())
-            .filter(|s| !s.is_empty());
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .or_else(|| {
+                let c = self.agent.codename.trim();
+                if c.is_empty() {
+                    None
+                } else {
+                    Some(c.to_string())
+                }
+            });
         let device_id = self
             .scope_device_id
-            .clone()
-            .or_else(|| self.instance_id.clone())
-            .map(|s| s.trim().to_string())
-            .filter(|s| !s.is_empty());
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .or_else(|| {
+                self.instance_id
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string)
+            });
         crate::provenance::ProvenanceScope {
             device_id,
             agent_id,
@@ -4039,6 +4054,22 @@ mod tests {
             metadata: HashMap::new(),
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn provenance_scope_whitespace_grant_falls_back_to_codename() {
+        let cred = AgentCredential {
+            agent: Agent {
+                id: "a1".into(),
+                codename: "cursor".into(),
+                created_at: "now".into(),
+            },
+            instance_id: Some("seat-1".into()),
+            scope_device_id: Some("seat-1".into()),
+            scope_agent_id: Some("   ".into()),
+        };
+        let scope = cred.provenance_scope();
+        assert_eq!(scope.agent_id.as_deref(), Some("cursor"));
     }
 
     #[test]
