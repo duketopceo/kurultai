@@ -29,6 +29,20 @@ test('describeProposal renders each kind as a one-line summary', () => {
     describeProposal(prop('new_entity', { entity_kind: 'class', name: 'Vector DB' })),
     'class “Vector DB”',
   );
+  assert.equal(
+    describeProposal(
+      prop('propose_memory_link', {
+        from_atom_id: 'atom:a',
+        to_atom_id: 'atom:b',
+        rel: 'references',
+      }),
+    ),
+    'atom:a —references→ atom:b',
+  );
+  assert.equal(
+    describeProposal(prop('propose_class', { name: 'Skill', parent_class_id: 'class:memory' })),
+    'class “Skill” ⊂ class:memory',
+  );
 });
 
 test('describeProposal survives missing payload fields and unknown kinds', () => {

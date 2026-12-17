@@ -168,11 +168,30 @@ export async function fetchActivity(signal?: AbortSignal): Promise<ActivityItem[
 
 export async function fetchOntology(signal?: AbortSignal): Promise<OntologyResponse> {
   const data = await getJson<Partial<OntologyResponse>>('/api/ontology', signal);
+  const class_counts =
+    data.class_counts && typeof data.class_counts === 'object' && !Array.isArray(data.class_counts)
+      ? (data.class_counts as Record<string, number>)
+      : {};
   return {
     ok: data.ok !== false,
     entities: Array.isArray(data.entities) ? data.entities : [],
     links: Array.isArray(data.links) ? data.links : [],
+    classes: Array.isArray(data.classes) ? data.classes : [],
+    class_counts,
   };
+}
+
+export async function fetchOntologyClassInstances(
+  classId: string,
+  limit = 200,
+  signal?: AbortSignal,
+): Promise<OntologyEntity[]> {
+  const params = new URLSearchParams({ limit: String(limit) });
+  const data = await getJson<{ instances?: OntologyEntity[] }>(
+    `/api/ontology/class/${encodeURIComponent(classId)}/instances?${params}`,
+    signal,
+  );
+  return Array.isArray(data.instances) ? data.instances : [];
 }
 
 export type OntologyPromoteResult = {

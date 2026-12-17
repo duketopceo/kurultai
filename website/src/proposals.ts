@@ -27,6 +27,12 @@ export function describeProposal(p: OntologyProposal): string {
       return `${pl.from_id ?? '?'} —${pl.rel ?? '?'}→ ${pl.to_id ?? '?'}`;
     case 'new_entity':
       return `${pl.entity_kind ?? 'entity'} “${pl.name ?? pl.id ?? '?'}”`;
+    case 'propose_memory_link': {
+      const rel = pl.rel ?? 'associates_with';
+      return `${pl.from_atom_id ?? '?'} —${rel}→ ${pl.to_atom_id ?? '?'}`;
+    }
+    case 'propose_class':
+      return `class “${pl.name ?? pl.id ?? '?'}”${pl.parent_class_id ? ` ⊂ ${pl.parent_class_id}` : ''}`;
     default:
       return JSON.stringify(pl).slice(0, 80);
   }
