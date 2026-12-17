@@ -140,7 +140,20 @@ fn is_legacy_provenance(p: &AtomProvenance) -> bool {
 /// must not vanish when the flag is enabled — legacy without `agent_id` stays
 /// visible; legacy without `device_id` is not filtered by device.
 pub fn atom_matches_scope(atom: &KnowledgeAtom, scope: &ProvenanceScope) -> bool {
-    if !crate::features::enabled(FEATURE_PROVENANCE_SCOPE) {
+    atom_matches_scope_with_flag(
+        atom,
+        scope,
+        crate::features::enabled(FEATURE_PROVENANCE_SCOPE),
+    )
+}
+
+/// Same as [`atom_matches_scope`] but simulates the feature flag without touching env (audit CLI).
+pub fn atom_matches_scope_with_flag(
+    atom: &KnowledgeAtom,
+    scope: &ProvenanceScope,
+    provenance_scope_on: bool,
+) -> bool {
+    if !provenance_scope_on {
         return true;
     }
     let p = &atom.provenance;

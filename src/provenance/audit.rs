@@ -1,6 +1,6 @@
 //! Read-only provenance visibility audit (dry-run before flipping scope flag).
 
-use crate::provenance::{atom_matches_scope, ProvenanceScope, FEATURE_PROVENANCE_SCOPE};
+use crate::provenance::{atom_matches_scope_with_flag, ProvenanceScope};
 use crate::store::{SearchFilter, Store};
 use crate::types::KnowledgeAtom;
 use serde::Serialize;
@@ -32,6 +32,13 @@ pub async fn audit_visibility(
     max_atoms: usize,
     max_examples: usize,
 ) -> crate::error::Result<VisibilityAuditReport> {
+    if scope.agent_id.as_deref().is_none_or(str::is_empty)
+        && scope.device_id.as_deref().is_none_or(str::is_empty)
+    {
+        return Err(crate::KurultaiError::Config(
+            "scope-audit requires at least one of --agent-id / --device-id (or env KURULTAI_AGENT_ID / KURULTAI_DEVICE_ID); empty scope would match every atom".into(),
+        ));
+    }
     let limit = max_atoms.clamp(1, 500_000);
     let atoms = store
         .list_atoms(limit, SearchFilter::trusted(false))
@@ -57,8 +64,7 @@ pub async fn audit_visibility(
 }
 
 fn atom_visible_when_flag_on(atom: &KnowledgeAtom, scope: &ProvenanceScope) -> bool {
-    let _guard = ScopedFeature::enable(FEATURE_PROVENANCE_SCOPE);
-    atom_matches_scope(atom, scope)
+    atom_matches_scope_with_flag(atom, scope, true)
 }
 
 fn example_from_atom(atom: &KnowledgeAtom) -> HiddenAtomExample {
@@ -73,30 +79,5 @@ fn example_from_atom(atom: &KnowledgeAtom) -> HiddenAtomExample {
         },
         agent_id: atom.provenance.agent_id.clone(),
         device_id: atom.provenance.device_id.clone(),
-    }
-}
-
-/// Temporarily enable a feature flag in-process for audit simulation.
-struct ScopedFeature {
-    key: String,
-    previous: Option<String>,
-}
-
-impl ScopedFeature {
-    fn enable(flag_id: &str) -> Self {
-        let key = format!("KURULTAI_FEATURE_{}", flag_id.to_ascii_uppercase());
-        let previous = std::env::var(&key).ok();
-        // SAFETY: audit runs single-threaded from CLI; no concurrent env reads.
-        unsafe { std::env::set_var(&key, "1") };
-        Self { key, previous }
-    }
-}
-
-impl Drop for ScopedFeature {
-    fn drop(&mut self) {
-        match &self.previous {
-            Some(v) => unsafe { std::env::set_var(&self.key, v) },
-            None => unsafe { std::env::remove_var(&self.key) },
-        }
     }
 }
