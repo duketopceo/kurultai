@@ -1430,7 +1430,7 @@ impl SqliteVecStore {
         if limit == 0 {
             return Ok(vec![]);
         }
-        let batch = limit.saturating_mul(8).clamp(limit, 2_000);
+        let batch = limit.saturating_mul(8).min(2_000).max(limit.min(2_000));
         let mut out = Vec::with_capacity(limit.min(batch));
         let mut after: Option<String> = None;
         loop {
@@ -4238,6 +4238,13 @@ mod tests {
         assert!(visible
             .iter()
             .all(|a| a.provenance.agent_id.as_deref() == Some("cursor")));
+    }
+
+    #[test]
+    fn list_atoms_visible_sync_batch_never_clamp_panics() {
+        let store = temp_store(4);
+        let filter = SearchFilter::default();
+        let _ = store.list_atoms_visible_sync(5_000, filter);
     }
 
     #[test]
