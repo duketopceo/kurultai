@@ -55,6 +55,9 @@ pub struct AgentAtomView {
     /// Omitted when healthy (additive, backward-compatible).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub degraded: Vec<String>,
+    /// Exact lineage when present (`legacy` marks pre-v18 / backfilled rows).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub provenance: Option<crate::types::AgentProvenanceSummary>,
 }
 
 /// Default excerpt cap for MCP read responses (characters, not tokens — tune per model later).
@@ -92,6 +95,7 @@ impl AgentAtomView {
             question: atom.question.clone(),
             resolution: atom.resolution.clone(),
             degraded: Vec::new(),
+            provenance: crate::types::AgentProvenanceSummary::from_provenance(&atom.provenance),
         }
     }
 }
@@ -123,6 +127,34 @@ mod tests {
         let view = AgentAtomView::from_atom(&atom, 0.9, 50);
         assert!(view.excerpt.len() <= 50);
         assert!(!view.excerpt.contains(&"x".repeat(500)));
+    }
+
+    #[test]
+    fn view_includes_compact_provenance() {
+        let mut atom = KnowledgeAtom {
+            id: "a".into(),
+            source: "remember".into(),
+            source_id: "r1".into(),
+            title: "T".into(),
+            summary: "s".into(),
+            content: "c".into(),
+            provenance: crate::types::AtomProvenance {
+                capture_kind: "agent_write".into(),
+                device_id: Some("dev1".into()),
+                agent_id: Some("cursor".into()),
+                message_id: Some("msg-1".into()),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let view = AgentAtomView::from_atom(&atom, 1.0, 80);
+        let prov = view.provenance.expect("provenance");
+        assert_eq!(prov.capture_kind, "agent_write");
+        assert_eq!(prov.agent_id.as_deref(), Some("cursor"));
+        assert_eq!(prov.message_id.as_deref(), Some("msg-1"));
+        atom.provenance = crate::types::AtomProvenance::default();
+        let bare = AgentAtomView::from_atom(&atom, 1.0, 80);
+        assert!(bare.provenance.is_none());
         assert_eq!(view.visibility, "personal");
     }
 
