@@ -1,7 +1,8 @@
 //! Hub REST auth (public-mode API keys). Solo/loopback default is no auth.
 
 use crate::hashutil::sha256_hex;
-use crate::store::Store;
+use crate::store::{Agent, AgentCredential, Store};
+use crate::write_policy::{WriteContext, WriteMode, WriteTransport};
 use axum::extract::{FromRequestParts, Request, State};
 use axum::http::{header, request::Parts, HeaderMap, StatusCode};
 use axum::middleware::Next;
@@ -14,6 +15,49 @@ pub use crate::hub::HubPrincipal;
 /// Optional hub principal attached by [`hub_api_auth`] when issued keys are active.
 #[derive(Debug, Clone, Default)]
 pub struct MaybeHubPrincipal(#[cfg(feature = "postgres")] pub Option<HubPrincipal>);
+
+/// Provenance-aware HTTP read identity from hub middleware extensions.
+#[derive(Debug, Clone)]
+pub struct HubCallerContext(pub WriteContext);
+
+impl<S> FromRequestParts<S> for HubCallerContext
+where
+    S: Send + Sync,
+{
+    type Rejection = std::convert::Infallible;
+
+    async fn from_request_parts(parts: &mut Parts, _state: &S) -> Result<Self, Self::Rejection> {
+        Ok(HubCallerContext(write_context_from_parts(parts)))
+    }
+}
+
+fn write_context_from_parts(parts: &Parts) -> WriteContext {
+    if let Some(cred) = parts.extensions.get::<AgentCredential>() {
+        let scope = cred.provenance_scope();
+        return WriteContext {
+            agent_id: scope.agent_id,
+            device_id: scope.device_id,
+            namespace: None,
+            transport: WriteTransport::Http,
+            mode: WriteMode::from_env(),
+            conversation_id: None,
+            message_id: None,
+        };
+    }
+    #[cfg(feature = "postgres")]
+    if let Some(p) = parts.extensions.get::<HubPrincipal>() {
+        return WriteContext {
+            agent_id: Some(p.agent_id.clone()),
+            device_id: None,
+            namespace: None,
+            transport: WriteTransport::Http,
+            mode: WriteMode::from_env(),
+            conversation_id: None,
+            message_id: None,
+        };
+    }
+    WriteContext::from_env(WriteTransport::Http)
+}
 
 impl MaybeHubPrincipal {
     #[cfg(feature = "postgres")]
@@ -280,9 +324,15 @@ async fn authorize_bearer(
     // Allow registered agent keys as an alternative to hub/system API keys.
     if let Some(store) = &gate.agent_store {
         let hash = sha256_hex(token);
-        match store.resolve_agent_by_key_hash(&hash).await {
-            Ok(Some(agent)) => {
+        match store.resolve_agent_credential_by_key_hash(&hash).await {
+            Ok(Some(cred)) => {
+                let agent = Agent {
+                    id: cred.agent.id.clone(),
+                    codename: cred.agent.codename.clone(),
+                    created_at: cred.agent.created_at.clone(),
+                };
                 req.extensions_mut().insert(agent);
+                req.extensions_mut().insert(cred);
                 return Ok(true);
             }
             Ok(None) => {}
