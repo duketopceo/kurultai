@@ -51,7 +51,7 @@ impl AgentCredential {
             .clone()
             .or_else(|| self.instance_id.clone())
             .map(|s| s.trim().to_string())
-            .filter(|s| !s.is_empty() && s != "default");
+            .filter(|s| !s.is_empty());
         crate::provenance::ProvenanceScope {
             device_id,
             agent_id,
@@ -2492,6 +2492,9 @@ impl Store for SqliteVecStore {
         for row in rows {
             let atom =
                 row.map_err(|e| KurultaiError::Store(format!("list_graph_nodes row: {e}")))?;
+            if !filter.atom_visible(&atom) {
+                continue;
+            }
             let t = classify_atom(&atom, now, &policy);
             if let Some(want) = tier {
                 if t != want {
@@ -4043,6 +4046,22 @@ mod tests {
             metadata: HashMap::new(),
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn provenance_scope_keeps_default_instance_as_device() {
+        let cred = AgentCredential {
+            agent: Agent {
+                id: "a1".into(),
+                codename: "cursor".into(),
+                created_at: "now".into(),
+            },
+            instance_id: Some("default".into()),
+            scope_device_id: Some("default".into()),
+            scope_agent_id: Some("cursor".into()),
+        };
+        let scope = cred.provenance_scope();
+        assert_eq!(scope.device_id.as_deref(), Some("default"));
     }
 
     #[test]

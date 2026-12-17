@@ -547,12 +547,22 @@ async fn api_atoms(
 /// `store.db_rows_sync`; there is no write path behind this endpoint.
 async fn api_db_table(
     State(state): State<AppState>,
+    HubCallerContext(caller_ctx): HubCallerContext,
     Path(table): Path<String>,
     Query(params): Query<std::collections::HashMap<String, String>>,
 ) -> Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
     let request_id = Uuid::new_v4().to_string();
     let _span = tracing::info_span!("api_db_table", request_id=%request_id, table=%table);
     state.status.touch_client_activity();
+    let scope_filter =
+        crate::store::SearchFilter::default().with_provenance_caller(None, Some(&caller_ctx));
+    if scope_filter.provenance_scope.is_some() && matches!(table.as_str(), "atoms" | "links") {
+        return Err(json_error(
+            StatusCode::FORBIDDEN,
+            "db browser is not available for scoped seat tokens; use /api/search or /api/graph",
+            &request_id,
+        ));
+    }
     let sort = params.get("sort").cloned().unwrap_or_default();
     let desc = params.get("dir").map(|d| d == "desc").unwrap_or(false);
     let browse = crate::store::DbBrowse {
@@ -701,6 +711,7 @@ async fn api_ontology_promote(
 
 async fn api_graph(
     State(state): State<AppState>,
+    HubCallerContext(caller_ctx): HubCallerContext,
     Query(params): Query<std::collections::HashMap<String, String>>,
 ) -> Result<Response, (StatusCode, Json<serde_json::Value>)> {
     let request_id = Uuid::new_v4().to_string();
@@ -739,6 +750,11 @@ async fn api_graph(
         source: source.map(String::from),
         exclude_source: exclude_source.map(String::from),
     };
+    let scope_filter = crate::store::SearchFilter::trusted(!include_quarantine)
+        .with_source(source)
+        .with_exclude_source(exclude_source)
+        .with_provenance_caller(None, Some(&caller_ctx));
+    let scoped_graph = scope_filter.provenance_scope.is_some();
     // Publish-on-mutation (#324): when the store can observe its own writes
     // (SQLite solo — the indexer + API + MCP all funnel through it), serve a
     // prepared snapshot built at the current `atom_epoch` byte-for-byte. The
@@ -746,7 +762,7 @@ async fn api_graph(
     // always assembles live. Ordering-only writes (`touch_access`) don't bump:
     // prepared ordering may lag until the next content mutation.
     let epoch = state.brain.store().atom_epoch();
-    if epoch != u64::MAX {
+    if !scoped_graph && epoch != u64::MAX {
         if let Ok(cache) = state.graph_cache.lock() {
             if let Some(p) = cache.get(&key) {
                 if p.epoch == epoch {
@@ -758,7 +774,14 @@ async fn api_graph(
     }
     match state
         .brain
-        .list_graph_nodes(tier, limit, include_quarantine, source, exclude_source)
+        .list_graph_nodes_for_caller(
+            tier,
+            limit,
+            include_quarantine,
+            source,
+            exclude_source,
+            Some(&caller_ctx),
+        )
         .await
     {
         Ok(nodes) => {
@@ -768,7 +791,7 @@ async fn api_graph(
                 count,
                 nodes_json: serde_json::to_string(&nodes).unwrap_or_else(|_| "[]".to_string()),
             });
-            if epoch != u64::MAX {
+            if !scoped_graph && epoch != u64::MAX {
                 if let Ok(mut cache) = state.graph_cache.lock() {
                     if cache.len() >= GRAPH_CACHE_MAX_KEYS {
                         cache.retain(|_, p| p.epoch == epoch);
@@ -828,12 +851,17 @@ struct TouchBody {
 
 async fn api_touch(
     State(state): State<AppState>,
+    HubCallerContext(caller_ctx): HubCallerContext,
     Json(body): Json<TouchBody>,
 ) -> Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
     let request_id = Uuid::new_v4().to_string();
     let _span = tracing::info_span!("api_touch", request_id=%request_id);
     state.status.touch_client_activity();
-    match state.brain.touch_access(&body.atom_id).await {
+    match state
+        .brain
+        .touch_access_for_caller(&body.atom_id, Some(&caller_ctx))
+        .await
+    {
         Ok(Some(atom)) => {
             let file_path = atom
                 .metadata
