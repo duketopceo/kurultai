@@ -2573,9 +2573,10 @@ impl Store for SqliteVecStore {
         let conn = self.lock()?;
         let mut stmt = conn
             .prepare(
-                "SELECT to_id, COUNT(*) AS n FROM ontology_links \
-                 WHERE rel = 'instance_of' AND (status IS NULL OR status = 'approved') \
-                 GROUP BY to_id",
+                "SELECT l.to_id, COUNT(*) AS n FROM ontology_links l \
+                 INNER JOIN ontology_entities c ON c.id = l.to_id AND c.kind = 'class' \
+                 WHERE l.rel = 'instance_of' AND (l.status IS NULL OR l.status = 'approved') \
+                 GROUP BY l.to_id",
             )
             .map_err(|e| {
                 KurultaiError::Store(format!("ontology_instance_of_counts prepare: {e}"))

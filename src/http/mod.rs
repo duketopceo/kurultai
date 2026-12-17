@@ -611,7 +611,12 @@ async fn api_ontology(
             ));
         }
     };
-    let classes = match store.list_ontology_entities_by_kind("class", 200).await {
+    // High ceiling — class rows are not subject to the graph entity sample cap.
+    const ONTOLOGY_CLASS_LIST_LIMIT: usize = 4096;
+    let classes = match store
+        .list_ontology_entities_by_kind("class", ONTOLOGY_CLASS_LIST_LIMIT)
+        .await
+    {
         Ok(v) => v,
         Err(e) => {
             return Err(json_error(
