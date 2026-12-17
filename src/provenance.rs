@@ -108,6 +108,11 @@ pub fn stamp_indexed(atom: &mut KnowledgeAtom) {
     };
 }
 
+/// Snapshot lineage from an authenticated write/MCP context (proposals, writes).
+pub fn provenance_from_write_context(ctx: &WriteContext) -> AtomProvenance {
+    build_from_context(ctx, "agent_write")
+}
+
 fn build_from_context(ctx: &WriteContext, capture_kind: &str) -> AtomProvenance {
     AtomProvenance {
         capture_kind: capture_kind.into(),

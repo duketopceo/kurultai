@@ -165,6 +165,9 @@ pub struct OntologyProposal {
     pub created_at: String,
     pub decided_by: Option<String>,
     pub decided_at: Option<String>,
+    /// Exact lineage of the proposing agent/session (schema v23).
+    #[serde(default, skip_serializing_if = "AtomProvenance::is_unset")]
+    pub proposer_provenance: AtomProvenance,
 }
 
 /// Exact source lineage for a knowledge atom (device, agent, conversation, message).

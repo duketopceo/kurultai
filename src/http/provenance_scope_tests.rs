@@ -202,6 +202,7 @@ impl Hub {
                 json!({"atom_id": id, "class_id": "class:note"}),
                 "seed",
                 Some(format!("about {id}")),
+                AtomProvenance::default(),
             )
             .await
             .unwrap();

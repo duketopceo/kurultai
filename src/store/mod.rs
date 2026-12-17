@@ -3292,10 +3292,12 @@ impl Store for SqliteVecStore {
         let conn = self.lock()?;
         let payload_json = serde_json::to_string(&p.payload)
             .map_err(|e| KurultaiError::Store(format!("proposal payload serialize: {e}")))?;
+        let prov_json = serde_json::to_string(&p.proposer_provenance)
+            .map_err(|e| KurultaiError::Store(format!("proposal provenance serialize: {e}")))?;
         conn.execute(
             "INSERT INTO ontology_proposals
-                (id, kind, payload_json, status, proposed_by, reason, created_at, decided_by, decided_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+                (id, kind, payload_json, status, proposed_by, reason, created_at, decided_by, decided_at, provenance_json)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
             params![
                 p.id,
                 p.kind,
@@ -3306,6 +3308,7 @@ impl Store for SqliteVecStore {
                 p.created_at,
                 p.decided_by,
                 p.decided_at,
+                prov_json,
             ],
         )
         .map_err(|e| KurultaiError::Store(format!("insert_ontology_proposal: {e}")))?;
@@ -3316,7 +3319,7 @@ impl Store for SqliteVecStore {
         let conn = self.lock()?;
         conn.query_row(
             "SELECT id, kind, payload_json, status, proposed_by, reason,
-                    created_at, decided_by, decided_at
+                    created_at, decided_by, decided_at, provenance_json
              FROM ontology_proposals WHERE id = ?1",
             [id],
             row_to_ontology_proposal,
@@ -3334,7 +3337,7 @@ impl Store for SqliteVecStore {
         let (sql, params): (String, Vec<Box<dyn rusqlite::ToSql>>) = match status {
             Some(s) => (
                 "SELECT id, kind, payload_json, status, proposed_by, reason,
-                        created_at, decided_by, decided_at
+                        created_at, decided_by, decided_at, provenance_json
                  FROM ontology_proposals WHERE status = ?1
                  ORDER BY created_at DESC LIMIT ?2"
                     .to_string(),
@@ -3342,7 +3345,7 @@ impl Store for SqliteVecStore {
             ),
             None => (
                 "SELECT id, kind, payload_json, status, proposed_by, reason,
-                        created_at, decided_by, decided_at
+                        created_at, decided_by, decided_at, provenance_json
                  FROM ontology_proposals
                  ORDER BY created_at DESC LIMIT ?1"
                     .to_string(),
@@ -3395,7 +3398,7 @@ impl Store for SqliteVecStore {
         }
         conn.query_row(
             "SELECT id, kind, payload_json, status, proposed_by, reason,
-                    created_at, decided_by, decided_at
+                    created_at, decided_by, decided_at, provenance_json
              FROM ontology_proposals WHERE id = ?1",
             [id],
             row_to_ontology_proposal,
@@ -4361,6 +4364,8 @@ struct OntologyLinkRaw {
 fn row_to_ontology_proposal(row: &rusqlite::Row<'_>) -> rusqlite::Result<OntologyProposal> {
     let payload_raw: String = row.get(2)?;
     let payload = serde_json::from_str(&payload_raw).unwrap_or_else(|_| serde_json::json!({}));
+    let prov_raw: String = row.get::<_, String>(9).unwrap_or_else(|_| "{}".into());
+    let proposer_provenance = serde_json::from_str(&prov_raw).unwrap_or_default();
     Ok(OntologyProposal {
         id: row.get(0)?,
         kind: row.get(1)?,
@@ -4371,6 +4376,7 @@ fn row_to_ontology_proposal(row: &rusqlite::Row<'_>) -> rusqlite::Result<Ontolog
         created_at: row.get(6)?,
         decided_by: row.get(7)?,
         decided_at: row.get(8)?,
+        proposer_provenance,
     })
 }
 

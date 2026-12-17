@@ -159,8 +159,35 @@ pub(crate) async fn require_agent(
     state: &AppState,
     headers: &HeaderMap,
 ) -> Result<Agent, StatusCode> {
+    Ok(require_agent_credential(state, headers).await?.agent)
+}
+
+pub(crate) async fn require_agent_credential(
+    state: &AppState,
+    headers: &HeaderMap,
+) -> Result<crate::store::AgentCredential, StatusCode> {
     let token = extract_bearer(headers).ok_or(StatusCode::UNAUTHORIZED)?;
-    resolve_agent_token(state, &token).await
+    let hash = sha256_hex(&token);
+    state
+        .brain
+        .store()
+        .resolve_agent_credential_by_key_hash(&hash)
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+        .ok_or(StatusCode::UNAUTHORIZED)
+}
+
+/// Proposer string stored on ontology proposals (`codename` or `codename@instance`).
+pub(crate) fn proposer_label(cred: &crate::store::AgentCredential) -> String {
+    match cred
+        .instance_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && *s != "default")
+    {
+        Some(instance) => format!("{}@{instance}", cred.agent.codename),
+        None => cred.agent.codename.clone(),
+    }
 }
 
 async fn resolve_agent_token(state: &AppState, token: &str) -> Result<Agent, StatusCode> {
