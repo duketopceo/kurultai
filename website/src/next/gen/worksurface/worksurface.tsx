@@ -131,14 +131,11 @@ export interface OntologyClass {
   instances: Loadable<readonly ClassInstance[]>;
 }
 
-export type SixClasses = readonly [
-  OntologyClass,
-  OntologyClass,
-  OntologyClass,
-  OntologyClass,
-  OntologyClass,
-  OntologyClass,
-];
+/** All ontology classes returned by the API (length is instance-dependent). */
+export type OntologyClassTree = readonly OntologyClass[];
+
+/** @deprecated Use {@link OntologyClassTree}. */
+export type SixClasses = OntologyClassTree;
 
 export interface Proposal {
   id: string;
@@ -147,8 +144,11 @@ export interface Proposal {
 }
 
 export interface OntologyProps {
-  classes: Loadable<SixClasses>;
+  classes: Loadable<OntologyClassTree>;
   proposals: Loadable<readonly Proposal[]>;
+  /** When true, pending + decided proposals; default queue is pending only. */
+  showProposalHistory: boolean;
+  onToggleProposalHistory: () => void;
   onExpandClass: (classId: string) => void;
   onRetryClass: (classId: string) => void;
   onRetry: (section: "classes" | "proposals") => void;
@@ -1022,7 +1022,17 @@ function Ontology(props: OntologyProps) {
         </Resource>
       </aside>
       <div className="ws-proposals">
-        <div className="ws-section-heading"><h2>Proposals queue</h2></div>
+        <div className="ws-section-heading ws-proposals-heading">
+          <h2>Proposals queue</h2>
+          <label className="ws-history-toggle">
+            <input
+              type="checkbox"
+              checked={props.showProposalHistory}
+              onChange={props.onToggleProposalHistory}
+            />
+            Show history
+          </label>
+        </div>
         <Resource value={props.proposals} onRetry={() => props.onRetry("proposals")}>
           {(proposals) =>
             proposals.length === 0 ? (

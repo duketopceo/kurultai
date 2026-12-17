@@ -2,8 +2,8 @@
 index: kurultai/v1
 folder: src/http
 parent: src/INDEX.md
-updated: 2026-12-13
-version: 10
+updated: 2026-12-17
+version: 11
 ---
 
 # `src/http`
@@ -32,7 +32,7 @@ _None._
 | [`hub_listen.rs`](hub_listen.rs) | Pure bind × auth start-fail (HUB-3) | `src/http/auth.rs` · `src/error` | `src/http/mod.rs` · `src/main.rs` | 2026-09-15 | 2 | 2026-09-15 `resolve_listen_socket_flag` + `resolve_tailscale_ip` for `--bind` (#329) |
 | [`ingest.rs`](ingest.rs) | Opt-in POST /ingest dump; `remote_ingest` flag admits secret-authenticated non-loopback callers | `src/embed` · `src/hashutil` · `src/ingest` · `src/quality` · `src/store` · `src/features` | `src/daemon/mod.rs` · `src/connectors/inbox.rs` · `src/connectors/json.rs` · `src/connectors/markdown.rs` · `src/query/hybrid.rs` | 2026-10-03 | 2 | 2026-10-03 remote_ingest flag + peer audit log · 2026-08-16 indexed (v1 seed) |
 | [`mcp.rs`](mcp.rs) | MCP HTTP/SSE transport — shared secret → read-only; seat token → full surface + stamped WriteContext | `src/mcp` · `src/write_policy` | `src/daemon/mod.rs` · `src/doctor.rs` · `src/http/mod.rs` · `src/mcp/server.rs` | 2026-11-09 | 3 | 2026-11-09 `mcp_http_enabled()` flag helper · 2026-09-30 `McpAuth` seat-token auth via `resolve_agent_by_key_hash` + `X-Kurultai-*` stamp headers (plan 2026-09-28-001 U4) · 2026-08-16 indexed (v1 seed) |
-| [`mod.rs`](mod.rs) | Axum daemon: /api/*, /ui/, /auth/*, /connect, optional /mcp SSE | `src/brain` · `src/daemon` · `src/error` · `src/mcp` · `src/metrics` · `src/http/agents.rs` · `src/http/hub_listen.rs` · `src/http/device_auth.rs` · `src/http/device.rs` | `src/daemon/mod.rs` | 2026-12-13 | 8 | 2026-12-13 mount `agents::routes`; `/api/status` adds `instance` + `auth` metadata · 2026-11-09 serve marks MCP mounted · 2026-10-03 `remote` flag plumbed into IngestState + warn log · 2026-09-23 `/api/graph` prepared payload — `graph_cache` keyed by params, invalidated via `Store::atom_epoch`, nodes spliced byte-for-byte (#324) |
+| [`mod.rs`](mod.rs) | Axum daemon: /api/*, /ui/, /auth/*, /connect, optional /mcp SSE | `src/brain` · `src/daemon` · `src/error` · `src/mcp` · `src/metrics` · `src/http/agents.rs` · `src/http/hub_listen.rs` · `src/http/device_auth.rs` · `src/http/device.rs` | `src/daemon/mod.rs` | 2026-12-17 | 9 | 2026-12-17 `/api/ontology` adds `classes` + `class_counts`; class instances route (#564) · 2026-12-13 mount `agents::routes` · 2026-09-23 `/api/graph` prepared payload (#324) |
 | [`ui.rs`](ui.rs) | Embedded ui/ static; `/ui/` serves ui-next (new surface), `brain.html` still reachable | — | `src/daemon/mod.rs` | 2026-09-30 | 2 | 2026-09-30 default route → ui-next.html · 2026-08-16 indexed (v1 seed) |
 | [`openrouter.rs`](openrouter.rs) | `POST /api/openrouter/connect` + `GET /api/openrouter/callback` — hosted OpenRouter PKCE connect | `src/openrouter_connect` · `src/http/device_auth.rs` | `src/http/mod.rs` | 2026-11-09 | 3 | 2026-11-09 `set_key` swaps live holder, `restart_required:false` · 2026-11-07 add `POST /api/openrouter/key` (browser SDK flow hands over key; restart required) · 2026-11-07 added |
 

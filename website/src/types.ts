@@ -86,6 +86,10 @@ export interface OntologyResponse {
   ok: boolean;
   entities: OntologyEntity[];
   links: OntologyLink[];
+  /** Every class row (not subject to the entities sample cap). */
+  classes?: OntologyEntity[];
+  /** Approved `instance_of` counts keyed by class id. */
+  class_counts?: Record<string, number>;
 }
 
 export interface StatusResponse {

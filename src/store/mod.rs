@@ -579,6 +579,25 @@ pub trait Store: Send + Sync {
 
     async fn list_ontology_entities(&self, limit: usize) -> Result<Vec<OntologyEntity>>;
 
+    /// All entities of a kind (e.g. every `class` row — not subject to the graph cap).
+    async fn list_ontology_entities_by_kind(
+        &self,
+        kind: &str,
+        limit: usize,
+    ) -> Result<Vec<OntologyEntity>>;
+
+    /// Count approved `instance_of` edges grouped by target class id.
+    async fn ontology_instance_of_counts(
+        &self,
+    ) -> Result<std::collections::BTreeMap<String, usize>>;
+
+    /// Instances linked to `class_id` via approved `instance_of`.
+    async fn list_ontology_instances_of_class(
+        &self,
+        class_id: &str,
+        limit: usize,
+    ) -> Result<Vec<OntologyEntity>>;
+
     /// Insert or update a typed ontology link. Duplicate `(from,to,rel)` updates confidence/actor.
     async fn upsert_ontology_link(&self, l: &OntologyLink) -> Result<()>;
 
@@ -2521,6 +2540,89 @@ impl Store for SqliteVecStore {
             .map_err(|e| KurultaiError::Store(format!("list_ontology_entities query: {e}")))?;
         rows.collect::<std::result::Result<Vec<_>, _>>()
             .map_err(|e| KurultaiError::Store(format!("list_ontology_entities collect: {e}")))
+    }
+
+    async fn list_ontology_entities_by_kind(
+        &self,
+        kind: &str,
+        limit: usize,
+    ) -> Result<Vec<OntologyEntity>> {
+        let conn = self.lock()?;
+        let mut stmt = conn
+            .prepare(
+                "SELECT id, kind, name, atom_id, attributes_json FROM ontology_entities \
+                 WHERE kind = ?1 ORDER BY id LIMIT ?2",
+            )
+            .map_err(|e| {
+                KurultaiError::Store(format!("list_ontology_entities_by_kind prepare: {e}"))
+            })?;
+        let rows = stmt
+            .query_map(params![kind, limit as i64], row_to_ontology_entity)
+            .map_err(|e| {
+                KurultaiError::Store(format!("list_ontology_entities_by_kind query: {e}"))
+            })?;
+        rows.collect::<std::result::Result<Vec<_>, _>>()
+            .map_err(|e| {
+                KurultaiError::Store(format!("list_ontology_entities_by_kind collect: {e}"))
+            })
+    }
+
+    async fn ontology_instance_of_counts(
+        &self,
+    ) -> Result<std::collections::BTreeMap<String, usize>> {
+        let conn = self.lock()?;
+        let mut stmt = conn
+            .prepare(
+                "SELECT l.to_id, COUNT(*) AS n FROM ontology_links l \
+                 INNER JOIN ontology_entities c ON c.id = l.to_id AND c.kind = 'class' \
+                 WHERE l.rel = 'instance_of' AND (l.status IS NULL OR l.status = 'approved') \
+                 GROUP BY l.to_id",
+            )
+            .map_err(|e| {
+                KurultaiError::Store(format!("ontology_instance_of_counts prepare: {e}"))
+            })?;
+        let rows = stmt
+            .query_map([], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)? as usize))
+            })
+            .map_err(|e| KurultaiError::Store(format!("ontology_instance_of_counts query: {e}")))?;
+        let mut out = std::collections::BTreeMap::new();
+        for row in rows {
+            let (k, v) = row.map_err(|e| {
+                KurultaiError::Store(format!("ontology_instance_of_counts row: {e}"))
+            })?;
+            out.insert(k, v);
+        }
+        Ok(out)
+    }
+
+    async fn list_ontology_instances_of_class(
+        &self,
+        class_id: &str,
+        limit: usize,
+    ) -> Result<Vec<OntologyEntity>> {
+        let conn = self.lock()?;
+        let mut stmt = conn
+            .prepare(
+                "SELECT e.id, e.kind, e.name, e.atom_id, e.attributes_json \
+                 FROM ontology_links l \
+                 JOIN ontology_entities e ON e.id = l.from_id \
+                 WHERE l.rel = 'instance_of' AND l.to_id = ?1 \
+                   AND (l.status IS NULL OR l.status = 'approved') \
+                 ORDER BY e.id LIMIT ?2",
+            )
+            .map_err(|e| {
+                KurultaiError::Store(format!("list_ontology_instances_of_class prepare: {e}"))
+            })?;
+        let rows = stmt
+            .query_map(params![class_id, limit as i64], row_to_ontology_entity)
+            .map_err(|e| {
+                KurultaiError::Store(format!("list_ontology_instances_of_class query: {e}"))
+            })?;
+        rows.collect::<std::result::Result<Vec<_>, _>>()
+            .map_err(|e| {
+                KurultaiError::Store(format!("list_ontology_instances_of_class collect: {e}"))
+            })
     }
 
     async fn upsert_ontology_link(&self, l: &OntologyLink) -> Result<()> {

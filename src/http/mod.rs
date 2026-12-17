@@ -243,6 +243,10 @@ fn router(state: AppState) -> Router {
         .route("/api/db/{table}", get(api_db_table))
         .route("/api/graph", get(api_graph))
         .route("/api/ontology", get(api_ontology))
+        .route(
+            "/api/ontology/class/{class_id}/instances",
+            get(api_ontology_class_instances),
+        )
         .route("/api/ontology/promote", post(api_ontology_promote))
         .route("/api/touch", post(api_touch))
         .route("/api/activity", get(api_activity))
@@ -607,11 +611,79 @@ async fn api_ontology(
             ));
         }
     };
+    // High ceiling — class rows are not subject to the graph entity sample cap.
+    const ONTOLOGY_CLASS_LIST_LIMIT: usize = 4096;
+    let classes = match store
+        .list_ontology_entities_by_kind("class", ONTOLOGY_CLASS_LIST_LIMIT)
+        .await
+    {
+        Ok(v) => v,
+        Err(e) => {
+            return Err(json_error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                e.to_string(),
+                &request_id,
+            ));
+        }
+    };
+    let class_counts = match store.ontology_instance_of_counts().await {
+        Ok(v) => v,
+        Err(e) => {
+            return Err(json_error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                e.to_string(),
+                &request_id,
+            ));
+        }
+    };
     Ok(Json(serde_json::json!({
         "ok": true,
         "request_id": &request_id,
         "entities": entities,
         "links": links,
+        "classes": classes,
+        "class_counts": class_counts,
+    })))
+}
+
+#[derive(Debug, Deserialize)]
+struct ClassInstancesQuery {
+    #[serde(default = "class_instances_default_limit")]
+    limit: usize,
+}
+
+fn class_instances_default_limit() -> usize {
+    200
+}
+
+async fn api_ontology_class_instances(
+    State(state): State<AppState>,
+    axum::extract::Path(class_id): axum::extract::Path<String>,
+    axum::extract::Query(q): axum::extract::Query<ClassInstancesQuery>,
+) -> Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
+    let request_id = Uuid::new_v4().to_string();
+    let _span = tracing::info_span!("api_ontology_class_instances", request_id=%request_id);
+    state.status.touch_client_activity();
+    let limit = q.limit.clamp(1, 500);
+    let store = state.brain.store();
+    let instances = match store
+        .list_ontology_instances_of_class(&class_id, limit)
+        .await
+    {
+        Ok(v) => v,
+        Err(e) => {
+            return Err(json_error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                e.to_string(),
+                &request_id,
+            ));
+        }
+    };
+    Ok(Json(serde_json::json!({
+        "ok": true,
+        "request_id": &request_id,
+        "class_id": class_id,
+        "instances": instances,
     })))
 }
 
@@ -1484,6 +1556,9 @@ mod tests {
         assert!(ids.contains(&"class:note"));
         let links = v["links"].as_array().expect("links");
         assert!(links.len() >= 5);
+        let classes = v["classes"].as_array().expect("classes");
+        assert!(classes.len() >= 6);
+        v["class_counts"].as_object().expect("class_counts");
     }
 
     // ── O3 proposal queue HTTP tests (#118) ──────────────────────────────────
@@ -2371,6 +2446,25 @@ mod tests {
         }
         async fn list_ontology_entities(
             &self,
+            _limit: usize,
+        ) -> crate::Result<Vec<crate::types::OntologyEntity>> {
+            Ok(vec![])
+        }
+        async fn list_ontology_entities_by_kind(
+            &self,
+            _kind: &str,
+            _limit: usize,
+        ) -> crate::Result<Vec<crate::types::OntologyEntity>> {
+            Ok(vec![])
+        }
+        async fn ontology_instance_of_counts(
+            &self,
+        ) -> crate::Result<std::collections::BTreeMap<String, usize>> {
+            Ok(std::collections::BTreeMap::new())
+        }
+        async fn list_ontology_instances_of_class(
+            &self,
+            _class_id: &str,
             _limit: usize,
         ) -> crate::Result<Vec<crate::types::OntologyEntity>> {
             Ok(vec![])

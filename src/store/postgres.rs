@@ -1376,6 +1376,28 @@ impl Store for PostgresStore {
         Err(KurultaiError::Store("ontology not on hub store yet".into()))
     }
 
+    async fn list_ontology_entities_by_kind(
+        &self,
+        _kind: &str,
+        _limit: usize,
+    ) -> Result<Vec<OntologyEntity>> {
+        Err(KurultaiError::Store("ontology not on hub store yet".into()))
+    }
+
+    async fn ontology_instance_of_counts(
+        &self,
+    ) -> Result<std::collections::BTreeMap<String, usize>> {
+        Err(KurultaiError::Store("ontology not on hub store yet".into()))
+    }
+
+    async fn list_ontology_instances_of_class(
+        &self,
+        _class_id: &str,
+        _limit: usize,
+    ) -> Result<Vec<OntologyEntity>> {
+        Err(KurultaiError::Store("ontology not on hub store yet".into()))
+    }
+
     async fn upsert_ontology_link(&self, _l: &OntologyLink) -> Result<()> {
         Err(KurultaiError::Store("ontology not on hub store yet".into()))
     }

@@ -6,6 +6,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as api from '../api';
 import { useAuthMode } from '../auth';
 import { describeProposal } from '../proposals';
+import { buildClassTree, entitiesToClassInstances, mergeClassInstances } from '../ontologyUi';
 import { BrainStage, type BrainStageHandle } from '../components/BrainStage';
 import { laneBody, laneOf, withLane } from '../components/hey-kanban/kanbanMapping';
 import { initPerf, perfTierOf, reportPerf, setPerfTier } from '../perf';
@@ -32,7 +33,7 @@ import WorkSurface, {
   type Loadable,
   type MemoryEvent,
   type PulseSnapshot,
-  type SixClasses,
+  type OntologyClassTree,
   type Task,
   type TaskStatus,
 } from './gen/worksurface/worksurface';
@@ -65,8 +66,6 @@ const STATUS_TO_LANE: Record<TaskStatus, string> = {
   doing: 'doing',
   done: 'done',
 };
-
-const CLASS_IDS = ['entity', 'source', 'event', 'concept', 'project', 'person'] as const;
 
 export function NextApp() {
   const authMode = useAuthMode();
@@ -143,6 +142,7 @@ export function NextApp() {
   const [results, setResults] = useState<SearchResult[] | null>(null);
   const [searchState, setSearchState] = useState<SearchState>('idle');
   const searchAbort = useRef<AbortController | null>(null);
+  const proposalsAbort = useRef<AbortController | null>(null);
 
   // ── worksurface slices ────────────────────────────────────────────
   const [threads, setThreads] = useState<L<readonly import('./gen/worksurface/worksurface').Thread[]>>(loading);
@@ -151,7 +151,8 @@ export function NextApp() {
   const [presence, setPresence] = useState<import('./gen/worksurface/worksurface').HeyProps['presence']>(null);
   const [presenceSeats, setPresenceSeats] = useState<PresenceSeat[] | null>(null);
   const [pulse, setPulse] = useState<L<PulseSnapshot>>(loading);
-  const [classes, setClasses] = useState<L<SixClasses>>(loading);
+  const [classes, setClasses] = useState<L<OntologyClassTree>>(loading);
+  const [proposalHistory, setProposalHistory] = useState(false);
   const [proposals, setProposals] = useState<L<readonly { id: string; description: string; status: 'pending' | 'approved' | 'rejected' }[]>>(loading);
   const [storeAtoms, setStoreAtoms] = useState<L<readonly { id: string; title: string; tier: 'hot' | 'warm' | 'cold'; indexedAt: string | null }[]>>(loading);
 
@@ -311,30 +312,52 @@ export function NextApp() {
   const loadOntologyClasses = useCallback(async () => {
     try {
       const onto = await api.fetchOntology();
-      const classEntities = onto.entities.filter((e) => e.kind === 'class');
-      const six = CLASS_IDS.map((cid, i) => {
-        const match = classEntities[i];
-        const instances = onto.entities.filter((e) => e.kind === 'instance' && match && e.attributes && JSON.stringify(e.attributes).includes(match.id));
-        return {
-          id: match?.id ?? cid,
-          name: match?.name ?? cid,
-          instanceCount: instances.length,
-          instances: ready(instances.map((e) => ({ id: e.id, label: e.name })) as readonly { id: string; label: string }[]),
-        };
-      }) as unknown as SixClasses;
-      setClasses(ready(six));
+      setOntology(onto);
+      setClasses(ready(buildClassTree(onto)));
     } catch (e) { setClasses(failed(e)); }
   }, []);
 
   const loadProposals = useCallback(async () => {
+    proposalsAbort.current?.abort();
+    const ac = new AbortController();
+    proposalsAbort.current = ac;
+    const showHistory = proposalHistory;
     try {
-      const list = await api.fetchOntologyProposals(undefined, 50);
+      const list = await api.fetchOntologyProposals(
+        showHistory ? undefined : 'pending',
+        showHistory ? 50 : 100,
+        ac.signal,
+      );
+      if (ac.signal.aborted) return;
       setProposals(ready(list.map((p) => ({
         id: p.id,
         description: describeProposal(p),
         status: (p.status === 'approved' || p.status === 'rejected' ? p.status : 'pending'),
       }))));
-    } catch (e) { setProposals(failed(e)); }
+    } catch (e) {
+      if (ac.signal.aborted) return;
+      setProposals(failed(e));
+    }
+  }, [proposalHistory]);
+
+  const loadClassInstances = useCallback(async (classId: string) => {
+    setClasses((prev) => {
+      if (prev.status !== 'ready') return prev;
+      return ready(mergeClassInstances(prev.data, classId, loading));
+    });
+    try {
+      const rows = await api.fetchOntologyClassInstances(classId);
+      const data = entitiesToClassInstances(rows);
+      setClasses((prev) => {
+        if (prev.status !== 'ready') return prev;
+        return ready(mergeClassInstances(prev.data, classId, ready(data)));
+      });
+    } catch (e) {
+      setClasses((prev) => {
+        if (prev.status !== 'ready') return prev;
+        return ready(mergeClassInstances(prev.data, classId, failed(e)));
+      });
+    }
   }, []);
 
   const loadStore = useCallback(async () => {
@@ -356,8 +379,12 @@ export function NextApp() {
   useEffect(() => { setPerfTier(perfTierOf(tier)); void loadGraph(tier); }, [tier, loadGraph]);
 
   useEffect(() => {
-    void loadThreads(); void loadPresence(); void loadOntologyClasses(); void loadProposals(); void loadStore();
-  }, [loadThreads, loadPresence, loadOntologyClasses, loadProposals, loadStore]);
+    void loadThreads(); void loadPresence(); void loadOntologyClasses(); void loadStore();
+  }, [loadThreads, loadPresence, loadOntologyClasses, loadStore]);
+
+  useEffect(() => {
+    void loadProposals();
+  }, [loadProposals]);
 
   useEffect(() => { void loadPulse(); }, [loadPulse]);
 
@@ -450,12 +477,14 @@ export function NextApp() {
   const ontologyProps = {
     classes,
     proposals,
-    onExpandClass: () => undefined,
-    onRetryClass: () => void loadOntologyClasses(),
+    showProposalHistory: proposalHistory,
+    onToggleProposalHistory: () => setProposalHistory((v) => !v),
+    onExpandClass: (classId: string) => void loadClassInstances(classId),
+    onRetryClass: (classId: string) => void loadClassInstances(classId),
     onRetry: () => { void loadOntologyClasses(); void loadProposals(); },
     onDecide: async (proposalId: string, decision: 'approved' | 'rejected') => {
       await api.decideOntologyProposal(proposalId, decision === 'approved' ? 'approve' : 'reject');
-      await loadProposals();
+      await Promise.all([loadProposals(), loadOntologyClasses()]);
     },
   };
 
