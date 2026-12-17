@@ -1139,19 +1139,24 @@ impl Store for PostgresStore {
             return Ok(vec![]);
         }
         let mut fetch = limit.max(1);
+        let mut partial = Vec::new();
         loop {
             let atoms = self.list_atoms(fetch, filter.clone()).await?;
             let page_len = atoms.len();
-            let out: Vec<KnowledgeAtom> = atoms
+            partial = atoms
                 .into_iter()
                 .filter(|a| filter.atom_visible(a))
                 .take(limit)
                 .collect();
-            if out.len() >= limit || page_len < fetch {
-                return Ok(out);
+            if partial.len() >= limit || page_len < fetch {
+                return Ok(partial);
+            }
+            if fetch >= 50_000 {
+                break;
             }
             fetch = fetch.saturating_mul(2).min(50_000);
         }
+        Ok(partial)
     }
 
     async fn find_atoms_by_source_id_patterns(
@@ -1352,6 +1357,9 @@ impl Store for PostgresStore {
         let mut out = Vec::new();
         for row in rows {
             let atom = Self::atom_from_row(&row)?;
+            if !filter.atom_visible(&atom) {
+                continue;
+            }
             let t = classify_atom(&atom, now, &policy);
             if let Some(want) = tier {
                 if t != want {

@@ -693,7 +693,7 @@ async fn api_db_table(
     refuse_hub_key_unscoped(&principal, "db browse", &request_id)?;
     let scope_filter =
         crate::store::SearchFilter::default().with_provenance_caller(None, Some(&caller_ctx));
-    if scope_filter.provenance_scope.is_some() && matches!(table.as_str(), "atoms" | "links") {
+    if scope_filter.provenance_scope.is_some() {
         return Err(json_error(
             StatusCode::FORBIDDEN,
             "db browser is not available for scoped seat tokens; use /api/search or /api/graph",
