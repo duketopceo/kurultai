@@ -32,6 +32,7 @@ const TOOL_ONTOLOGY_PROMOTE: &str = "ontology_promote";
 const TOOL_ONTOLOGY_PROPOSE: &str = "ontology_propose";
 const TOOL_ONTOLOGY_PROPOSALS: &str = "ontology_proposals";
 const TOOL_PROPOSE_MEMORY_LINK: &str = "propose_memory_link";
+const TOOL_PROPOSE_CATEGORY: &str = "propose_category";
 const TOOL_RECALL: &str = "recall";
 const TOOL_HEY_THREADS: &str = "hey_threads";
 const TOOL_HEY_READ: &str = "hey_read";
@@ -408,11 +409,25 @@ fn tool_defs_for(surface: ToolSurface) -> &'static [Value] {
                 "inputSchema": {
                     "type": "object",
                     "properties": {
-                        "kind": { "type": "string", "enum": ["promote_atom", "new_link", "new_entity", "propose_memory_link"] },
+                        "kind": { "type": "string", "enum": ["promote_atom", "new_link", "new_entity", "propose_memory_link", "propose_class"] },
                         "payload": { "type": "object" },
                         "reason": { "type": "string" }
                     },
                     "required": ["kind", "payload"]
+                }
+            }),
+            json!({
+                "name": TOOL_PROPOSE_CATEGORY,
+                "description": "Propose a new ontology class (category). Pending until human approve via ontology_decide.",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "name": { "type": "string" },
+                        "id": { "type": "string" },
+                        "attributes": { "type": "object" },
+                        "reason": { "type": "string" }
+                    },
+                    "required": ["name"]
                 }
             }),
             json!({
@@ -748,6 +763,7 @@ async fn call_tool(
                 | TOOL_ONTOLOGY_PROMOTE
                 | TOOL_ONTOLOGY_PROPOSE
                 | TOOL_PROPOSE_MEMORY_LINK
+                | TOOL_PROPOSE_CATEGORY
                 | TOOL_HEY_POST
                 | TOOL_HEY_REACT
         )
@@ -904,13 +920,46 @@ async fn call_tool(
                 serde_json::from_value(call.arguments).map_err(|e| {
                     KurultaiError::Other(anyhow::anyhow!("bad propose_memory_link args: {e}"))
                 })?;
+            let proposer = ctx
+                .agent_id
+                .clone()
+                .unwrap_or_else(|| ctx.actor());
             let proposal = ontology::submit_memory_link_proposal(
                 brain.store().as_ref(),
                 &args.from_atom_id,
                 &args.to_atom_id,
                 args.rel.as_deref(),
-                &ctx.actor(),
+                &proposer,
                 args.reason,
+                crate::provenance::provenance_from_write_context(ctx),
+            )
+            .await?;
+            serde_json::to_string(&proposal)
+                .map_err(|e| KurultaiError::Other(anyhow::anyhow!("{e}")))?
+        }
+        TOOL_PROPOSE_CATEGORY => {
+            #[derive(Deserialize)]
+            struct CategoryArgs {
+                name: String,
+                id: Option<String>,
+                attributes: Option<serde_json::Value>,
+                reason: Option<String>,
+            }
+            let args: CategoryArgs = serde_json::from_value(call.arguments).map_err(|e| {
+                KurultaiError::Other(anyhow::anyhow!("bad propose_category args: {e}"))
+            })?;
+            let proposer = ctx
+                .agent_id
+                .clone()
+                .unwrap_or_else(|| ctx.actor());
+            let proposal = ontology::submit_class_proposal(
+                brain.store().as_ref(),
+                &args.name,
+                args.id.as_deref(),
+                args.attributes,
+                &proposer,
+                args.reason,
+                crate::provenance::provenance_from_write_context(ctx),
             )
             .await?;
             serde_json::to_string(&proposal)
@@ -921,12 +970,17 @@ async fn call_tool(
                 serde_json::from_value(call.arguments).map_err(|e| {
                     KurultaiError::Other(anyhow::anyhow!("bad ontology_propose args: {e}"))
                 })?;
+            let proposer = ctx
+                .agent_id
+                .clone()
+                .unwrap_or_else(|| ctx.actor());
             let proposal = ontology::submit_proposal(
                 brain.store().as_ref(),
                 args.kind.trim(),
                 args.payload,
-                &ctx.actor(),
+                &proposer,
                 args.reason,
+                crate::provenance::provenance_from_write_context(ctx),
             )
             .await?;
             serde_json::to_string(&proposal)
