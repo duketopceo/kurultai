@@ -4844,6 +4844,28 @@ mod tests {
         }
     }
 
+    #[test]
+    fn provenance_caller_filter_hides_other_agent_atoms() {
+        use crate::testutil::EnvGuard;
+        use crate::write_policy::{WriteContext, WriteMode, WriteTransport};
+        let _g = EnvGuard::set("KURULTAI_FEATURE_PROVENANCE_SCOPE", "1");
+        let mut atom = KnowledgeAtom::default();
+        atom.provenance.agent_id = Some("hermes".into());
+        atom.provenance.device_id = Some("d1".into());
+        atom.provenance.capture_kind = "agent_write".into();
+        let ctx = WriteContext {
+            agent_id: Some("cursor".into()),
+            device_id: Some("d1".into()),
+            namespace: None,
+            transport: WriteTransport::Mcp,
+            mode: WriteMode::Solo,
+            conversation_id: None,
+            message_id: None,
+        };
+        let filter = SearchFilter::default().with_provenance_caller(None, Some(&ctx));
+        assert!(!filter.atom_visible(&atom));
+    }
+
     fn temp_store(dim: usize) -> SqliteVecStore {
         use std::sync::atomic::{AtomicU64, Ordering};
         static N: AtomicU64 = AtomicU64::new(0);
