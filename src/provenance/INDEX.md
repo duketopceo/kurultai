@@ -19,7 +19,7 @@ _None._
 
 | File | Does | Needs | Touches | Stamp | Ver | Changelog |
 |------|------|-------|---------|-------|-----|-----------|
-| [`audit.rs`](audit.rs) | Read-only scope visibility report; rejects empty caller scope; simulates flag-on without env mutation | `src/provenance.rs` · `src/store` | `src/main.rs` · `docs/provenance-scope-audit.md` | 2026-12-17 | 1 | 2026-12-17 scope-audit hardening for Foundry provenance ship |
+| [`audit.rs`](audit.rs) | Read-only scope visibility report; `safe_to_enable` + exit 1 on zero visibility; no env mutation | `src/provenance.rs` · `src/store` | `src/main.rs` · `docs/provenance-scope-audit.md` | 2026-12-17 | 2 | 2026-12-17 read-only store open + audit verdict fields |
 
 ## Recent
 

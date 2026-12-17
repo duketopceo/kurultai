@@ -642,19 +642,18 @@ async fn api_atoms(
         .get("include_quarantine")
         .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
         .unwrap_or(false);
-    let scope_filter = crate::store::SearchFilter::trusted(!include_quarantine)
-        .with_provenance_caller(None, Some(&caller_ctx));
     state
         .brain
-        .list_atoms_filtered(limit, include_quarantine, principal.team_id())
+        .list_atoms_for_caller(
+            limit,
+            include_quarantine,
+            principal.team_id(),
+            Some(&caller_ctx),
+        )
         .await
         .map(|atoms| {
-            let visible: Vec<_> = atoms
-                .into_iter()
-                .filter(|a| scope_filter.atom_visible(a))
-                .collect();
             Json(
-                visible
+                atoms
                     .into_iter()
                     .enumerate()
                     .map(|(i, atom)| AtomRow {
@@ -3137,6 +3136,13 @@ mod tests {
             Ok(0)
         }
         async fn list_atoms(
+            &self,
+            _limit: usize,
+            _filter: crate::store::SearchFilter,
+        ) -> crate::Result<Vec<crate::types::KnowledgeAtom>> {
+            Ok(vec![])
+        }
+        async fn list_atoms_visible(
             &self,
             _limit: usize,
             _filter: crate::store::SearchFilter,

@@ -11,6 +11,10 @@ pub struct VisibilityAuditReport {
     pub visible_flag_off: usize,
     pub visible_flag_on: usize,
     pub hidden_when_flag_on: usize,
+    /// False when enabling the flag would leave this principal with no visible atoms.
+    pub safe_to_enable: bool,
+    pub warnings: Vec<String>,
+    pub scan_truncated: bool,
     pub caller_scope: ProvenanceScope,
     pub examples_hidden: Vec<HiddenAtomExample>,
 }
@@ -53,11 +57,15 @@ pub async fn audit_visibility(
             examples_hidden.push(example_from_atom(atom));
         }
     }
+    let (safe_to_enable, warnings, scan_truncated) = audit_verdict(total, visible_on, limit);
     Ok(VisibilityAuditReport {
         total_atoms: total,
         visible_flag_off: total,
         visible_flag_on: visible_on,
         hidden_when_flag_on: total.saturating_sub(visible_on),
+        safe_to_enable,
+        warnings,
+        scan_truncated,
         caller_scope: scope.clone(),
         examples_hidden,
     })
@@ -65,6 +73,48 @@ pub async fn audit_visibility(
 
 fn atom_visible_when_flag_on(atom: &KnowledgeAtom, scope: &ProvenanceScope) -> bool {
     atom_matches_scope_with_flag(atom, scope, true)
+}
+
+fn audit_verdict(
+    total_atoms: usize,
+    visible_flag_on: usize,
+    max_atoms: usize,
+) -> (bool, Vec<String>, bool) {
+    let mut warnings = Vec::new();
+    let scan_truncated = total_atoms >= max_atoms;
+    if scan_truncated {
+        warnings.push(format!(
+            "scan stopped at --max-atoms ({max_atoms}); counts are a lower bound on the full store"
+        ));
+    }
+    if total_atoms == 0 {
+        warnings.push("store returned zero atoms in the scanned window".into());
+    } else if visible_flag_on == 0 {
+        warnings.push(
+            "caller would see zero atoms with KURULTAI_FEATURE_PROVENANCE_SCOPE enabled".into(),
+        );
+    }
+    let safe_to_enable = visible_flag_on > 0;
+    (safe_to_enable, warnings, scan_truncated)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::audit_verdict;
+
+    #[test]
+    fn verdict_unsafe_when_zero_visible() {
+        let (safe, warnings, _) = audit_verdict(10, 0, 500);
+        assert!(!safe);
+        assert!(warnings.iter().any(|w| w.contains("zero atoms")));
+    }
+
+    #[test]
+    fn verdict_safe_when_some_visible() {
+        let (safe, warnings, _) = audit_verdict(10, 3, 500);
+        assert!(safe);
+        assert!(!warnings.iter().any(|w| w.contains("zero atoms")));
+    }
 }
 
 fn example_from_atom(atom: &KnowledgeAtom) -> HiddenAtomExample {

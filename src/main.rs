@@ -1235,7 +1235,7 @@ async fn main() -> Result<()> {
                 max_examples,
             } => {
                 let config = load_config_with_env(cli.config.as_deref(), cli.env.as_deref())?;
-                let store = kurultai::store::open_store(&config).await?;
+                let store = kurultai::store::open_store_read_only(&config).await?;
                 let scope = kurultai::provenance::ProvenanceScope {
                     agent_id: agent_id
                         .map(|s| s.trim().to_string())
@@ -1269,6 +1269,12 @@ async fn main() -> Result<()> {
                         kurultai::KurultaiError::Store(format!("audit json: {e}"))
                     })?
                 );
+                if !report.safe_to_enable {
+                    for w in &report.warnings {
+                        eprintln!("scope-audit: {w}");
+                    }
+                    std::process::exit(1);
+                }
             }
         },
         Commands::Export { output } => {

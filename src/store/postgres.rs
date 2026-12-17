@@ -1130,6 +1130,30 @@ impl Store for PostgresStore {
         rows.iter().map(Self::atom_from_row).collect()
     }
 
+    async fn list_atoms_visible(
+        &self,
+        limit: usize,
+        filter: SearchFilter,
+    ) -> Result<Vec<KnowledgeAtom>> {
+        if limit == 0 {
+            return Ok(vec![]);
+        }
+        let mut fetch = limit.max(1);
+        loop {
+            let atoms = self.list_atoms(fetch, filter.clone()).await?;
+            let page_len = atoms.len();
+            let out: Vec<KnowledgeAtom> = atoms
+                .into_iter()
+                .filter(|a| filter.atom_visible(a))
+                .take(limit)
+                .collect();
+            if out.len() >= limit || page_len < fetch {
+                return Ok(out);
+            }
+            fetch = fetch.saturating_mul(2).min(50_000);
+        }
+    }
+
     async fn find_atoms_by_source_id_patterns(
         &self,
         patterns: &[&str],
