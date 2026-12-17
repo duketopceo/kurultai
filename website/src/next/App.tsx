@@ -142,6 +142,7 @@ export function NextApp() {
   const [results, setResults] = useState<SearchResult[] | null>(null);
   const [searchState, setSearchState] = useState<SearchState>('idle');
   const searchAbort = useRef<AbortController | null>(null);
+  const proposalsAbort = useRef<AbortController | null>(null);
 
   // ── worksurface slices ────────────────────────────────────────────
   const [threads, setThreads] = useState<L<readonly import('./gen/worksurface/worksurface').Thread[]>>(loading);
@@ -317,17 +318,26 @@ export function NextApp() {
   }, []);
 
   const loadProposals = useCallback(async () => {
+    proposalsAbort.current?.abort();
+    const ac = new AbortController();
+    proposalsAbort.current = ac;
+    const showHistory = proposalHistory;
     try {
       const list = await api.fetchOntologyProposals(
-        proposalHistory ? undefined : 'pending',
-        proposalHistory ? 50 : 100,
+        showHistory ? undefined : 'pending',
+        showHistory ? 50 : 100,
+        ac.signal,
       );
+      if (ac.signal.aborted) return;
       setProposals(ready(list.map((p) => ({
         id: p.id,
         description: describeProposal(p),
         status: (p.status === 'approved' || p.status === 'rejected' ? p.status : 'pending'),
       }))));
-    } catch (e) { setProposals(failed(e)); }
+    } catch (e) {
+      if (ac.signal.aborted) return;
+      setProposals(failed(e));
+    }
   }, [proposalHistory]);
 
   const loadClassInstances = useCallback(async (classId: string) => {
