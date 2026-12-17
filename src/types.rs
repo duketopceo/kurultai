@@ -203,6 +203,52 @@ impl AtomProvenance {
     }
 }
 
+/// Compact provenance exposed on MCP `search` / `recall` / `cite` (optional field).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct AgentProvenanceSummary {
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub capture_kind: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub device_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub conversation_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub write_transport: Option<String>,
+}
+
+impl AgentProvenanceSummary {
+    /// Build a compact summary when any lineage signal exists (includes `legacy`).
+    pub fn from_provenance(p: &AtomProvenance) -> Option<Self> {
+        if p.is_unset() {
+            return None;
+        }
+        let has_detail = p.device_id.is_some()
+            || p.agent_id.is_some()
+            || p.conversation_id.is_some()
+            || p.message_id.is_some()
+            || p.write_transport.is_some();
+        if p.capture_kind != "legacy" || has_detail {
+            return Some(Self {
+                capture_kind: if p.capture_kind.is_empty() {
+                    "legacy".into()
+                } else {
+                    p.capture_kind.clone()
+                },
+                device_id: p.device_id.clone(),
+                agent_id: p.agent_id.clone(),
+                conversation_id: p.conversation_id.clone(),
+                message_id: p.message_id.clone(),
+                write_transport: p.write_transport.clone(),
+            });
+        }
+        None
+    }
+}
+
 /// A single knowledge atom — the unit of indexed information.
 ///
 /// Stored in SQL for speed; agents receive [`crate::brain::AgentAtomView`] via MCP,
@@ -414,6 +460,8 @@ pub struct Citation {
     pub excerpt_start: Option<usize>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub excerpt_end: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provenance: Option<AgentProvenanceSummary>,
 }
 
 impl Citation {
@@ -443,6 +491,7 @@ impl Citation {
             title_hash: Some(short_title_hash(&atom.title)),
             excerpt_start,
             excerpt_end,
+            provenance: AgentProvenanceSummary::from_provenance(&atom.provenance),
         }
     }
 }
