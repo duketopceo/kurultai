@@ -587,7 +587,9 @@ pub trait Store: Send + Sync {
     ) -> Result<Vec<OntologyEntity>>;
 
     /// Count approved `instance_of` edges grouped by target class id.
-    async fn ontology_instance_of_counts(&self) -> Result<std::collections::BTreeMap<String, usize>>;
+    async fn ontology_instance_of_counts(
+        &self,
+    ) -> Result<std::collections::BTreeMap<String, usize>>;
 
     /// Instances linked to `class_id` via approved `instance_of`.
     async fn list_ontology_instances_of_class(
@@ -2560,10 +2562,14 @@ impl Store for SqliteVecStore {
                 KurultaiError::Store(format!("list_ontology_entities_by_kind query: {e}"))
             })?;
         rows.collect::<std::result::Result<Vec<_>, _>>()
-            .map_err(|e| KurultaiError::Store(format!("list_ontology_entities_by_kind collect: {e}")))
+            .map_err(|e| {
+                KurultaiError::Store(format!("list_ontology_entities_by_kind collect: {e}"))
+            })
     }
 
-    async fn ontology_instance_of_counts(&self) -> Result<std::collections::BTreeMap<String, usize>> {
+    async fn ontology_instance_of_counts(
+        &self,
+    ) -> Result<std::collections::BTreeMap<String, usize>> {
         let conn = self.lock()?;
         let mut stmt = conn
             .prepare(
@@ -2612,9 +2618,10 @@ impl Store for SqliteVecStore {
             .map_err(|e| {
                 KurultaiError::Store(format!("list_ontology_instances_of_class query: {e}"))
             })?;
-        rows.collect::<std::result::Result<Vec<_>, _>>().map_err(|e| {
-            KurultaiError::Store(format!("list_ontology_instances_of_class collect: {e}"))
-        })
+        rows.collect::<std::result::Result<Vec<_>, _>>()
+            .map_err(|e| {
+                KurultaiError::Store(format!("list_ontology_instances_of_class collect: {e}"))
+            })
     }
 
     async fn upsert_ontology_link(&self, l: &OntologyLink) -> Result<()> {
