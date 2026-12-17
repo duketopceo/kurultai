@@ -36,9 +36,12 @@ pub async fn audit_visibility(
     max_atoms: usize,
     max_examples: usize,
 ) -> crate::error::Result<VisibilityAuditReport> {
-    if scope.agent_id.as_deref().is_none_or(str::is_empty)
-        && scope.device_id.as_deref().is_none_or(str::is_empty)
-    {
+    fn axis_empty(v: &Option<String>) -> bool {
+        v.as_deref()
+            .map(str::trim)
+            .is_none_or(|s| s.is_empty())
+    }
+    if axis_empty(&scope.agent_id) && axis_empty(&scope.device_id) {
         return Err(crate::KurultaiError::Config(
             "scope-audit requires at least one of --agent-id / --device-id (or env KURULTAI_AGENT_ID / KURULTAI_DEVICE_ID); empty scope would match every atom".into(),
         ));
