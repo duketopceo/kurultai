@@ -762,14 +762,26 @@ async fn call_tool(
         TOOL_SEARCH => {
             let args: SearchArgs = serde_json::from_value(call.arguments)
                 .map_err(|e| KurultaiError::Other(anyhow::anyhow!("bad search args: {e}")))?;
-            let views = brain
-                .search_views_scoped(
+            let results = brain
+                .search_scoped_hub_ctx(
                     &args.query,
                     args.limit,
                     args.include_quarantine,
                     args.source.as_deref(),
+                    None,
+                    Some(ctx),
                 )
                 .await?;
+            let views: Vec<_> = results
+                .into_iter()
+                .map(|r| {
+                    crate::brain::AgentAtomView::from_atom(
+                        &r.atom,
+                        r.score,
+                        crate::brain::DEFAULT_EXCERPT_CAP,
+                    )
+                })
+                .collect();
             serde_json::to_string(&views)
                 .map_err(|e| KurultaiError::Other(anyhow::anyhow!("{e}")))?
         }
@@ -778,7 +790,13 @@ async fn call_tool(
                 .map_err(|e| KurultaiError::Other(anyhow::anyhow!("bad recall args: {e}")))?;
             let project = resolve_project(args.project.as_deref());
             let views = brain
-                .recall_for_agent(&project, &args.query, args.limit, args.include_quarantine)
+                .recall_for_agent_ctx(
+                    &project,
+                    &args.query,
+                    args.limit,
+                    args.include_quarantine,
+                    Some(ctx),
+                )
                 .await?;
             serde_json::to_string(&views)
                 .map_err(|e| KurultaiError::Other(anyhow::anyhow!("{e}")))?

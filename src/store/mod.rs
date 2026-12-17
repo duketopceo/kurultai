@@ -27,6 +27,38 @@ pub struct Agent {
     pub created_at: String,
 }
 
+/// Registered agent bearer resolved from a seat or codename API key.
+#[derive(Debug, Clone)]
+pub struct AgentCredential {
+    pub agent: Agent,
+    /// Seat `instance_id` when the token was minted per-seat.
+    pub instance_id: Option<String>,
+    /// Optional provenance visibility grant (defaults from seat on issue).
+    pub scope_device_id: Option<String>,
+    pub scope_agent_id: Option<String>,
+}
+
+impl AgentCredential {
+    pub fn provenance_scope(&self) -> crate::provenance::ProvenanceScope {
+        let agent_id = self
+            .scope_agent_id
+            .clone()
+            .or_else(|| Some(self.agent.codename.clone()))
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
+        let device_id = self
+            .scope_device_id
+            .clone()
+            .or_else(|| self.instance_id.clone())
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty() && s != "default");
+        crate::provenance::ProvenanceScope {
+            device_id,
+            agent_id,
+        }
+    }
+}
+
 /// A pending/exchanged device-authorization flow used by `kurultai login` /
 /// `kurultai connect`.
 #[derive(Debug, Clone, serde::Serialize)]
@@ -222,6 +254,9 @@ impl SearchFilter {
         if !crate::features::enabled(crate::provenance::FEATURE_PROVENANCE_SCOPE) {
             return self;
         }
+        if self.provenance_scope.is_some() {
+            return self;
+        }
         let device_id = std::env::var(crate::provenance::ENV_DEVICE_ID)
             .ok()
             .map(|s| s.trim().to_string())
@@ -235,6 +270,23 @@ impl SearchFilter {
                 device_id,
                 agent_id,
             });
+        }
+        self
+    }
+
+    /// Apply provenance scope for MCP/HTTP reads: seat grant → write ctx → env.
+    pub fn with_provenance_caller(
+        mut self,
+        seat_scope: Option<&crate::provenance::ProvenanceScope>,
+        ctx: Option<&crate::write_policy::WriteContext>,
+    ) -> Self {
+        if !crate::features::enabled(crate::provenance::FEATURE_PROVENANCE_SCOPE) {
+            return self;
+        }
+        if let Some(scope) = crate::provenance::scope_for_caller(seat_scope, ctx) {
+            self.provenance_scope = Some(scope);
+        } else {
+            self = self.with_caller_provenance_from_env();
         }
         self
     }
@@ -628,6 +680,17 @@ pub trait Store: Send + Sync {
 
     /// Resolve an agent by the SHA-256 hash of its plaintext API key.
     async fn resolve_agent_by_key_hash(&self, key_hash: &str) -> Result<Option<Agent>> {
+        Ok(self
+            .resolve_agent_credential_by_key_hash(key_hash)
+            .await?
+            .map(|c| c.agent))
+    }
+
+    /// Seat-aware resolution including provenance visibility grants.
+    async fn resolve_agent_credential_by_key_hash(
+        &self,
+        key_hash: &str,
+    ) -> Result<Option<AgentCredential>> {
         let _ = key_hash;
         Err(KurultaiError::Store(
             "agent identity not implemented for this store".into(),
@@ -2776,20 +2839,59 @@ impl Store for SqliteVecStore {
         Ok((id, plaintext))
     }
 
-    async fn resolve_agent_by_key_hash(&self, key_hash: &str) -> Result<Option<Agent>> {
+    async fn resolve_agent_credential_by_key_hash(
+        &self,
+        key_hash: &str,
+    ) -> Result<Option<AgentCredential>> {
         let conn = self.lock()?;
-        // Primary codename key OR an active (unrevoked) seat key minted by
-        // `kurultai connect` — both resolve to the shared codename agent row.
         let mut stmt = conn
             .prepare(
-                "SELECT a.id, a.codename, a.created_at FROM agents a \
-                 LEFT JOIN agent_seats s ON s.agent_id = a.id \
-                 WHERE a.key_hash = ?1 \
-                    OR (s.key_hash = ?1 AND s.revoked_at IS NULL) \
+                "SELECT a.id, a.codename, a.created_at, s.instance_id, s.scope_device_id, s.scope_agent_id \
+                 FROM agent_seats s \
+                 JOIN agents a ON a.id = s.agent_id \
+                 WHERE s.key_hash = ?1 AND s.revoked_at IS NULL \
                  LIMIT 1",
             )
-            .map_err(|e| KurultaiError::Store(format!("resolve_agent_by_key_hash prepare: {e}")))?;
-        let row = stmt
+            .map_err(|e| {
+                KurultaiError::Store(format!("resolve_agent_credential seat prepare: {e}"))
+            })?;
+        let seat_row = stmt
+            .query_row(params![key_hash], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                    row.get::<_, Option<String>>(3)?,
+                    row.get::<_, Option<String>>(4)?,
+                    row.get::<_, Option<String>>(5)?,
+                ))
+            })
+            .optional()
+            .map_err(|e| {
+                KurultaiError::Store(format!("resolve_agent_credential seat query: {e}"))
+            })?;
+        if let Some((id, codename, created_at, instance_id, scope_device_id, scope_agent_id)) =
+            seat_row
+        {
+            return Ok(Some(AgentCredential {
+                agent: Agent {
+                    id,
+                    codename,
+                    created_at,
+                },
+                instance_id,
+                scope_device_id,
+                scope_agent_id,
+            }));
+        }
+        let mut primary = conn
+            .prepare(
+                "SELECT id, codename, created_at FROM agents WHERE key_hash = ?1 LIMIT 1",
+            )
+            .map_err(|e| {
+                KurultaiError::Store(format!("resolve_agent_credential primary prepare: {e}"))
+            })?;
+        let row = primary
             .query_row(params![key_hash], |row| {
                 Ok(Agent {
                     id: row.get(0)?,
@@ -2798,8 +2900,15 @@ impl Store for SqliteVecStore {
                 })
             })
             .optional()
-            .map_err(|e| KurultaiError::Store(format!("resolve_agent_by_key_hash query: {e}")))?;
-        Ok(row)
+            .map_err(|e| {
+                KurultaiError::Store(format!("resolve_agent_credential primary query: {e}"))
+            })?;
+        Ok(row.map(|agent| AgentCredential {
+            agent,
+            instance_id: None,
+            scope_device_id: None,
+            scope_agent_id: None,
+        }))
     }
 
     async fn list_agents(&self) -> Result<Vec<Agent>> {
@@ -2920,12 +3029,15 @@ impl Store for SqliteVecStore {
         );
         let key_hash = sha256_hex(&token);
         conn.execute(
-            "INSERT INTO agent_seats (id, agent_id, instance_id, key_hash, approved_by, created_at) \
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6) \
+            "INSERT INTO agent_seats (id, agent_id, instance_id, key_hash, approved_by, created_at, \
+             scope_device_id, scope_agent_id) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8) \
              ON CONFLICT(agent_id, instance_id) DO UPDATE SET \
                  key_hash = excluded.key_hash, \
                  approved_by = excluded.approved_by, \
                  created_at = excluded.created_at, \
+                 scope_device_id = excluded.scope_device_id, \
+                 scope_agent_id = excluded.scope_agent_id, \
                  revoked_at = NULL",
             params![
                 uuid::Uuid::new_v4().to_string(),
@@ -2933,7 +3045,9 @@ impl Store for SqliteVecStore {
                 &instance_id,
                 &key_hash,
                 &approved_by,
-                &now
+                &now,
+                &instance_id,
+                codename
             ],
         )
         .map_err(|e| KurultaiError::Store(format!("issue_agent_seat_token seat upsert: {e}")))?;
