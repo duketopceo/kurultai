@@ -658,6 +658,75 @@ impl BrainService {
         }
     }
 
+    fn caller_read_filter(caller_ctx: Option<&WriteContext>) -> SearchFilter {
+        SearchFilter::default().with_provenance_caller(None, caller_ctx)
+    }
+
+    pub async fn ask_for_caller(
+        &self,
+        question: &str,
+        caller_ctx: Option<&WriteContext>,
+        web: bool,
+    ) -> Result<Answer> {
+        let filter = Self::caller_read_filter(caller_ctx);
+        if web {
+            self.ask_with_web_filtered(question, filter, 2).await
+        } else {
+            self.ask_with_filter(question, filter).await
+        }
+    }
+
+    pub async fn who_knows_for_caller(
+        &self,
+        topic: &str,
+        limit: usize,
+        caller_ctx: Option<&WriteContext>,
+    ) -> Result<Vec<WhoKnowsEntry>> {
+        let filter = Self::caller_read_filter(caller_ctx);
+        let limit = limit.max(1);
+        let mut hits = self
+            .hybrid_hits_filtered(topic, (limit * 4).min(40), filter)
+            .await?;
+        hits = self.apply_retrieval_policy(hits, limit, None);
+        let ids: Vec<String> = hits.iter().map(|r| r.atom.id.clone()).collect();
+        self.touch_non_noisy(&hits).await;
+        self.activity.record("who_knows", topic, ids, None);
+        Ok(who_knows_from_hits(&hits))
+    }
+
+    /// Cite by source key; returns `None` when out of scope for the caller.
+    pub async fn cite_for_caller(
+        &self,
+        source: &str,
+        source_id: &str,
+        caller_ctx: Option<&WriteContext>,
+    ) -> Result<Option<Citation>> {
+        let filter = Self::caller_read_filter(caller_ctx);
+        let Some(atom) = self.store.get_by_source_id(source, source_id).await? else {
+            self.activity.record(
+                "cite",
+                &format!("{source}/{source_id}"),
+                vec![],
+                Some("miss".into()),
+            );
+            return Ok(None);
+        };
+        if !filter.atom_visible(&atom) {
+            self.activity.record(
+                "cite",
+                &format!("{source}/{source_id}"),
+                vec![],
+                Some("out_of_scope".into()),
+            );
+            return Ok(None);
+        }
+        let id = atom.id.clone();
+        let _ = self.store.touch_access(&id).await;
+        self.activity
+            .record("cite", &format!("{source}/{source_id}"), vec![id], None);
+        Ok(Some(citation_from_atom(&atom, 1.0, true)))
+    }
+
     pub async fn who_knows_with_team(
         &self,
         topic: &str,
