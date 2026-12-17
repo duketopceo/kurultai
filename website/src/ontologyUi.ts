@@ -1,8 +1,13 @@
 /**
  * Ontology tab: class tree from API `classes` + `class_counts` (not capped entity sample).
  */
-import type { ClassInstance, Loadable, OntologyClass } from './next/gen/worksurface/worksurface';
-import type { OntologyEntity, OntologyResponse } from './types';
+import type { ClassInstance, Loadable, OntologyClass } from './next/gen/worksurface/worksurface.tsx';
+import type { OntologyEntity, OntologyResponse } from './types.ts';
+
+/** Instances are loaded on class expand — not an empty ready list. */
+export const UNLOADED_CLASS_INSTANCES: Loadable<readonly ClassInstance[]> = {
+  status: 'loading',
+};
 
 export function buildClassTree(onto: OntologyResponse): readonly OntologyClass[] {
   const counts = onto.class_counts ?? {};
@@ -14,7 +19,7 @@ export function buildClassTree(onto: OntologyResponse): readonly OntologyClass[]
     id: c.id,
     name: c.name || c.id,
     instanceCount: counts[c.id] ?? 0,
-    instances: { status: 'ready', data: [] as readonly ClassInstance[] },
+    instances: UNLOADED_CLASS_INSTANCES,
   }));
 }
 

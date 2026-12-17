@@ -19,4 +19,5 @@ test('buildClassTree uses class_counts and lists every API class by id', () => {
   assert.equal(tree[0].id, 'class:code');
   assert.equal(tree[0].instanceCount, 2653);
   assert.equal(tree[1].instanceCount, 8);
+  assert.equal(tree[0].instances.status, 'loading');
 });
