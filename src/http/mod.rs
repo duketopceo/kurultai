@@ -499,6 +499,7 @@ fn parse_graph_limit(raw: Option<&str>) -> usize {
 
 async fn api_atoms(
     State(state): State<AppState>,
+    principal: MaybeHubPrincipal,
     HubCallerContext(caller_ctx): HubCallerContext,
     Query(params): Query<std::collections::HashMap<String, String>>,
 ) -> Result<Json<Vec<crate::types::SearchResult>>, (StatusCode, Json<serde_json::Value>)> {
@@ -510,19 +511,18 @@ async fn api_atoms(
         .get("include_quarantine")
         .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
         .unwrap_or(false);
-    let scope_filter = crate::store::SearchFilter::trusted(!include_quarantine)
-        .with_provenance_caller(None, Some(&caller_ctx));
     state
         .brain
-        .list_atoms_filtered(limit, include_quarantine)
+        .list_atoms_for_caller(
+            limit,
+            include_quarantine,
+            principal.team_id(),
+            Some(&caller_ctx),
+        )
         .await
         .map(|atoms| {
-            let visible: Vec<_> = atoms
-                .into_iter()
-                .filter(|a| scope_filter.atom_visible(a))
-                .collect();
             Json(
-                visible
+                atoms
                     .into_iter()
                     .enumerate()
                     .map(|(i, atom)| crate::types::SearchResult {
@@ -2335,6 +2335,13 @@ mod tests {
             Ok(0)
         }
         async fn list_atoms(
+            &self,
+            _limit: usize,
+            _filter: crate::store::SearchFilter,
+        ) -> crate::Result<Vec<crate::types::KnowledgeAtom>> {
+            Ok(vec![])
+        }
+        async fn list_atoms_visible(
             &self,
             _limit: usize,
             _filter: crate::store::SearchFilter,
