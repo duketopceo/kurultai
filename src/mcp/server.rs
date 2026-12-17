@@ -871,7 +871,7 @@ async fn call_tool(
             let args: AskArgs = serde_json::from_value(call.arguments)
                 .map_err(|e| KurultaiError::Other(anyhow::anyhow!("bad ask args: {e}")))?;
             let answer = brain
-                .ask_for_caller(&args.question, Some(ctx), args.web)
+                .ask_for_caller(&args.question, None, Some(ctx), args.web)
                 .await?;
             serde_json::to_string(&answer)
                 .map_err(|e| KurultaiError::Other(anyhow::anyhow!("{e}")))?
@@ -880,7 +880,7 @@ async fn call_tool(
             let args: WhoKnowsArgs = serde_json::from_value(call.arguments)
                 .map_err(|e| KurultaiError::Other(anyhow::anyhow!("bad who_knows args: {e}")))?;
             let entries = brain
-                .who_knows_for_caller(&args.topic, args.limit, Some(ctx))
+                .who_knows_for_caller(&args.topic, args.limit, None, Some(ctx))
                 .await?;
             serde_json::to_string(&entries)
                 .map_err(|e| KurultaiError::Other(anyhow::anyhow!("{e}")))?
