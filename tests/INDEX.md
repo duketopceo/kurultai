@@ -26,6 +26,7 @@ version: 6
 | [`acceptance_ontology.rs`](acceptance_ontology.rs) | Acceptance tests — ontology O1+O3 (KHAN-251, #118). | — | — | 2026-09-11 | 4 | 2026-09-11 sync schema version assertion to v15 · 2026-09-06 sync schema version assertion to v14 · 2026-09-04 sync schema version assertion to v12 · 2026-08-14 indexed (v1 seed) |
 | [`acceptance_search.rs`](acceptance_search.rs) | Acceptance tests — search surface (KHAN-251). | — | — | 2026-08-14 | 1 | 2026-08-16 indexed (v1 seed) |
 | [`acceptance_visibility.rs`](acceptance_visibility.rs) | Acceptance tests — visibility / tiered access (KHAN-251). | — | — | 2026-09-01 | 2 | 2026-09-01 HUB-5 default_visibility_scope source + pipeline tests · 2026-08-16 indexed (v1 seed) |
+| [`acceptance_provenance_scope.rs`](acceptance_provenance_scope.rs) | Legacy atom visibility under `atom_matches_scope` (prod scope rules) | `src/provenance.rs` | — | 2026-12-17 | 1 | 2026-12-17 legacy backfill stays visible for owner agent |
 | [`acceptance_write_policy.rs`](acceptance_write_policy.rs) | Acceptance tests — shared-store write containment (Track A / A2). | — | — | 2026-08-14 | 1 | 2026-08-16 indexed (v1 seed) |
 | [`chaos.rs`](chaos.rs) | Chaos tests — SIGKILL mid-write WAL recovery, cold-start bound, disk pressure (ignored) — hermetic scratch DBs | spawned daemon subprocess | tmp dirs | 2026-09-30 | 1 | plan 2026-09-30-001 U4 |
 | [`cli_smoke.rs`](cli_smoke.rs) | Phase 1 CLI smoke (#5 / #23) — binary against fixture vault. | — | — | 2026-08-29 | 2 | 2026-08-29 unset ambient hub flag in bin() · 2026-08-16 indexed (v1 seed) |
@@ -42,6 +43,7 @@ version: 6
 
 ## Recent
 
+- 2026-12-17 — `acceptance_provenance_scope.rs`: legacy provenance scope acceptance
 - 2026-09-30 — `cli_smoke.rs`: `daemon --demo` fails closed without config; `demo/config.toml` parses
 - 2026-09-18 — `evals_search.rs` `review_commits` flagging-judge test
 - 2026-09-18 — `evals_search.rs` FailingJudge circuit-breaker test

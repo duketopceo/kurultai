@@ -70,7 +70,7 @@ pub(crate) enum McpAuth {
     Secret,
     /// Registered agent seat token — full surface; identity carries through
     /// to stamped writes (broker path, plan 2026-09-28-001 U4).
-    Seat(String),
+    Seat(crate::store::AgentCredential),
 }
 
 async fn authorize(headers: &HeaderMap, state: &McpHttpState) -> Result<McpAuth, StatusCode> {
@@ -78,8 +78,13 @@ async fn authorize(headers: &HeaderMap, state: &McpHttpState) -> Result<McpAuth,
         Some(token) if secrets_equal(&token, &state.secret) => Ok(McpAuth::Secret),
         Some(token) => {
             let hash = crate::hashutil::sha256_hex(&token);
-            match state.brain.store().resolve_agent_by_key_hash(&hash).await {
-                Ok(Some(agent)) => Ok(McpAuth::Seat(agent.codename)),
+            match state
+                .brain
+                .store()
+                .resolve_agent_credential_by_key_hash(&hash)
+                .await
+            {
+                Ok(Some(cred)) => Ok(McpAuth::Seat(cred)),
                 Ok(None) => Err(StatusCode::UNAUTHORIZED),
                 Err(_) => Err(StatusCode::INTERNAL_SERVER_ERROR),
             }
@@ -100,14 +105,14 @@ async fn mcp_post(
             ToolSurface::ReadOnly,
             WriteContext::from_env(WriteTransport::Mcp),
         ),
-        McpAuth::Seat(codename) => {
-            // Seat identity is authenticated; headers only fill device/chat/message gaps.
+        McpAuth::Seat(cred) => {
+            let scope = cred.provenance_scope();
             let mut ctx = WriteContext {
-                agent_id: Some(codename.clone()),
+                agent_id: scope.agent_id.clone(),
                 namespace: None,
                 transport: WriteTransport::Mcp,
                 mode: crate::write_policy::WriteMode::from_env(),
-                device_id: None,
+                device_id: scope.device_id.clone(),
                 conversation_id: None,
                 message_id: None,
             };

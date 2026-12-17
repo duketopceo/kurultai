@@ -27,6 +27,53 @@ pub struct Agent {
     pub created_at: String,
 }
 
+/// Registered agent bearer resolved from a seat or codename API key.
+#[derive(Debug, Clone)]
+pub struct AgentCredential {
+    pub agent: Agent,
+    /// Seat `instance_id` when the token was minted per-seat.
+    pub instance_id: Option<String>,
+    /// Optional provenance visibility grant (defaults from seat on issue).
+    pub scope_device_id: Option<String>,
+    pub scope_agent_id: Option<String>,
+}
+
+impl AgentCredential {
+    pub fn provenance_scope(&self) -> crate::provenance::ProvenanceScope {
+        let agent_id = self
+            .scope_agent_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .or_else(|| {
+                let c = self.agent.codename.trim();
+                if c.is_empty() {
+                    None
+                } else {
+                    Some(c.to_string())
+                }
+            });
+        let device_id = self
+            .scope_device_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .or_else(|| {
+                self.instance_id
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string)
+            });
+        crate::provenance::ProvenanceScope {
+            device_id,
+            agent_id,
+        }
+    }
+}
+
 /// A pending/exchanged device-authorization flow used by `kurultai login` /
 /// `kurultai connect`.
 #[derive(Debug, Clone, serde::Serialize)]
@@ -222,6 +269,9 @@ impl SearchFilter {
         if !crate::features::enabled(crate::provenance::FEATURE_PROVENANCE_SCOPE) {
             return self;
         }
+        if self.provenance_scope.is_some() {
+            return self;
+        }
         let device_id = std::env::var(crate::provenance::ENV_DEVICE_ID)
             .ok()
             .map(|s| s.trim().to_string())
@@ -239,7 +289,29 @@ impl SearchFilter {
         self
     }
 
+    /// Apply provenance scope for MCP/HTTP reads: seat grant → write ctx → env.
+    pub fn with_provenance_caller(
+        mut self,
+        seat_scope: Option<&crate::provenance::ProvenanceScope>,
+        ctx: Option<&crate::write_policy::WriteContext>,
+    ) -> Self {
+        if !crate::features::enabled(crate::provenance::FEATURE_PROVENANCE_SCOPE) {
+            return self;
+        }
+        if let Some(scope) = crate::provenance::scope_for_caller(seat_scope, ctx) {
+            self.provenance_scope = Some(scope);
+        } else {
+            self = self.with_caller_provenance_from_env();
+        }
+        self
+    }
+
     pub fn atom_visible(&self, atom: &KnowledgeAtom) -> bool {
+        if let Some(team) = self.hub_team_scope() {
+            if !hub_atom_visible_for_team(atom, team) {
+                return false;
+            }
+        }
         match &self.provenance_scope {
             Some(scope) => crate::provenance::atom_matches_scope(atom, scope),
             None => true,
@@ -324,6 +396,16 @@ impl SearchFilter {
     /// Hub team scope as a SQL bind value, if any.
     pub fn hub_team_scope(&self) -> Option<&str> {
         self.hub_team_id.as_deref()
+    }
+}
+
+/// AE5 hub isolation when `SearchFilter::with_hub_team` is set (matches postgres SQL).
+fn hub_atom_visible_for_team(atom: &KnowledgeAtom, team: &str) -> bool {
+    use crate::types::VisibilityScope;
+    match atom.visibility {
+        VisibilityScope::Company => true,
+        VisibilityScope::Team => atom.metadata.get("team_id").map(|s| s.as_str()) == Some(team),
+        VisibilityScope::Personal => false,
     }
 }
 
@@ -471,6 +553,13 @@ pub trait Store: Send + Sync {
 
     /// Return up to `limit` atoms ordered newest-first.
     async fn list_atoms(&self, limit: usize, filter: SearchFilter) -> Result<Vec<KnowledgeAtom>>;
+
+    /// Newest-first list until `limit` atoms pass [`SearchFilter::atom_visible`].
+    async fn list_atoms_visible(
+        &self,
+        limit: usize,
+        filter: SearchFilter,
+    ) -> Result<Vec<KnowledgeAtom>>;
 
     /// Read-only browse rows for the `/ui/db` table view (atoms / derived
     /// shared-tag links). Default: unsupported — only the SQLite store
@@ -628,6 +717,17 @@ pub trait Store: Send + Sync {
 
     /// Resolve an agent by the SHA-256 hash of its plaintext API key.
     async fn resolve_agent_by_key_hash(&self, key_hash: &str) -> Result<Option<Agent>> {
+        Ok(self
+            .resolve_agent_credential_by_key_hash(key_hash)
+            .await?
+            .map(|c| c.agent))
+    }
+
+    /// Seat-aware resolution including provenance visibility grants.
+    async fn resolve_agent_credential_by_key_hash(
+        &self,
+        key_hash: &str,
+    ) -> Result<Option<AgentCredential>> {
         let _ = key_hash;
         Err(KurultaiError::Store(
             "agent identity not implemented for this store".into(),
@@ -836,6 +936,12 @@ pub async fn open_store(config: &crate::types::Config) -> Result<Arc<dyn Store>>
     Ok(Arc::new(SqliteVecStore::open(path, config.embed_dim)?) as Arc<dyn Store>)
 }
 
+/// Open SQLite read-only for `provenance scope-audit` (no migrations, no writes).
+pub async fn open_store_read_only(config: &crate::types::Config) -> Result<Arc<dyn Store>> {
+    let path = crate::config::expand_path(&config.storage_path)?;
+    Ok(Arc::new(SqliteVecStore::open_read_only(path, config.embed_dim)?) as Arc<dyn Store>)
+}
+
 /// Shared-tier hub store. Never selected by [`open_store`] (solo stays SQLite).
 ///
 /// Requires `--features postgres` **and** `KURULTAI_FEATURE_HUB=1`.
@@ -999,6 +1105,44 @@ impl SqliteVecStore {
             path = %path.display(),
             embed_dim,
             "sqlite store opened"
+        );
+        Ok(Self {
+            conn: Mutex::new(conn),
+            path,
+            embed_dim,
+            atom_epoch: std::sync::atomic::AtomicU64::new(0),
+        })
+    }
+
+    /// Read-only open for audits: rejects missing files, skips migrations and vec setup.
+    pub fn open_read_only(path: PathBuf, embed_dim: usize) -> Result<Self> {
+        use rusqlite::OpenFlags;
+        register_sqlite_vec();
+        if !path.exists() {
+            return Err(KurultaiError::Store(format!(
+                "store path does not exist (use a file copy): {}",
+                path.display()
+            )));
+        }
+        let conn = Connection::open_with_flags(
+            &path,
+            OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+        )
+        .map_err(|e| {
+            KurultaiError::Store(format!("failed to open {} read-only: {e}", path.display()))
+        })?;
+        let applied = migrations::current_applied_version(&conn);
+        const MIN_AUDIT: i32 = 18;
+        if applied < MIN_AUDIT {
+            return Err(KurultaiError::Store(format!(
+                "store schema v{applied} lacks provenance_json (need v{MIN_AUDIT}+); migrate a writable copy first"
+            )));
+        }
+        tracing::debug!(
+            path = %path.display(),
+            embed_dim,
+            schema = applied,
+            "sqlite store opened read-only for audit"
         );
         Ok(Self {
             conn: Mutex::new(conn),
@@ -1275,6 +1419,41 @@ impl SqliteVecStore {
             .map_err(|e| KurultaiError::Store(format!("list_atoms collect: {e}")))?;
         attach_soft_labels(&conn, &mut atoms)?;
         Ok(atoms)
+    }
+
+    /// Keyset page until `limit` atoms satisfy [`SearchFilter::atom_visible`].
+    pub fn list_atoms_visible_sync(
+        &self,
+        limit: usize,
+        filter: SearchFilter,
+    ) -> Result<Vec<KnowledgeAtom>> {
+        if limit == 0 {
+            return Ok(vec![]);
+        }
+        let batch = limit.saturating_mul(8).min(2_000).max(limit.min(2_000));
+        let mut out = Vec::with_capacity(limit.min(batch));
+        let mut after: Option<String> = None;
+        loop {
+            let page = self.list_atoms_page_sync(after.as_deref(), batch, filter.clone(), false)?;
+            if page.is_empty() {
+                break;
+            }
+            let last_id = page.last().map(|a| a.id.clone());
+            let page_len = page.len();
+            for atom in page {
+                if filter.atom_visible(&atom) {
+                    out.push(atom);
+                    if out.len() >= limit {
+                        return Ok(out);
+                    }
+                }
+            }
+            if page_len < batch {
+                break;
+            }
+            after = last_id;
+        }
+        Ok(out)
     }
 
     /// Keyset-paginated atom list with optional embeddings (`ORDER BY id`, `id > after_id`).
@@ -1910,6 +2089,14 @@ impl Store for SqliteVecStore {
         self.list_atoms_sync(limit, filter)
     }
 
+    async fn list_atoms_visible(
+        &self,
+        limit: usize,
+        filter: SearchFilter,
+    ) -> Result<Vec<KnowledgeAtom>> {
+        self.list_atoms_visible_sync(limit, filter)
+    }
+
     async fn find_atoms_by_source_id_patterns(
         &self,
         patterns: &[&str],
@@ -2429,6 +2616,9 @@ impl Store for SqliteVecStore {
         for row in rows {
             let atom =
                 row.map_err(|e| KurultaiError::Store(format!("list_graph_nodes row: {e}")))?;
+            if !filter.atom_visible(&atom) {
+                continue;
+            }
             let t = classify_atom(&atom, now, &policy);
             if let Some(want) = tier {
                 if t != want {
@@ -2776,20 +2966,57 @@ impl Store for SqliteVecStore {
         Ok((id, plaintext))
     }
 
-    async fn resolve_agent_by_key_hash(&self, key_hash: &str) -> Result<Option<Agent>> {
+    async fn resolve_agent_credential_by_key_hash(
+        &self,
+        key_hash: &str,
+    ) -> Result<Option<AgentCredential>> {
         let conn = self.lock()?;
-        // Primary codename key OR an active (unrevoked) seat key minted by
-        // `kurultai connect` — both resolve to the shared codename agent row.
         let mut stmt = conn
             .prepare(
-                "SELECT a.id, a.codename, a.created_at FROM agents a \
-                 LEFT JOIN agent_seats s ON s.agent_id = a.id \
-                 WHERE a.key_hash = ?1 \
-                    OR (s.key_hash = ?1 AND s.revoked_at IS NULL) \
+                "SELECT a.id, a.codename, a.created_at, s.instance_id, s.scope_device_id, s.scope_agent_id \
+                 FROM agent_seats s \
+                 JOIN agents a ON a.id = s.agent_id \
+                 WHERE s.key_hash = ?1 AND s.revoked_at IS NULL \
                  LIMIT 1",
             )
-            .map_err(|e| KurultaiError::Store(format!("resolve_agent_by_key_hash prepare: {e}")))?;
-        let row = stmt
+            .map_err(|e| {
+                KurultaiError::Store(format!("resolve_agent_credential seat prepare: {e}"))
+            })?;
+        let seat_row = stmt
+            .query_row(params![key_hash], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                    row.get::<_, Option<String>>(3)?,
+                    row.get::<_, Option<String>>(4)?,
+                    row.get::<_, Option<String>>(5)?,
+                ))
+            })
+            .optional()
+            .map_err(|e| {
+                KurultaiError::Store(format!("resolve_agent_credential seat query: {e}"))
+            })?;
+        if let Some((id, codename, created_at, instance_id, scope_device_id, scope_agent_id)) =
+            seat_row
+        {
+            return Ok(Some(AgentCredential {
+                agent: Agent {
+                    id,
+                    codename,
+                    created_at,
+                },
+                instance_id,
+                scope_device_id,
+                scope_agent_id,
+            }));
+        }
+        let mut primary = conn
+            .prepare("SELECT id, codename, created_at FROM agents WHERE key_hash = ?1 LIMIT 1")
+            .map_err(|e| {
+                KurultaiError::Store(format!("resolve_agent_credential primary prepare: {e}"))
+            })?;
+        let row = primary
             .query_row(params![key_hash], |row| {
                 Ok(Agent {
                     id: row.get(0)?,
@@ -2798,8 +3025,15 @@ impl Store for SqliteVecStore {
                 })
             })
             .optional()
-            .map_err(|e| KurultaiError::Store(format!("resolve_agent_by_key_hash query: {e}")))?;
-        Ok(row)
+            .map_err(|e| {
+                KurultaiError::Store(format!("resolve_agent_credential primary query: {e}"))
+            })?;
+        Ok(row.map(|agent| AgentCredential {
+            agent,
+            instance_id: None,
+            scope_device_id: None,
+            scope_agent_id: None,
+        }))
     }
 
     async fn list_agents(&self) -> Result<Vec<Agent>> {
@@ -2920,12 +3154,15 @@ impl Store for SqliteVecStore {
         );
         let key_hash = sha256_hex(&token);
         conn.execute(
-            "INSERT INTO agent_seats (id, agent_id, instance_id, key_hash, approved_by, created_at) \
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6) \
+            "INSERT INTO agent_seats (id, agent_id, instance_id, key_hash, approved_by, created_at, \
+             scope_device_id, scope_agent_id) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8) \
              ON CONFLICT(agent_id, instance_id) DO UPDATE SET \
                  key_hash = excluded.key_hash, \
                  approved_by = excluded.approved_by, \
                  created_at = excluded.created_at, \
+                 scope_device_id = excluded.scope_device_id, \
+                 scope_agent_id = excluded.scope_agent_id, \
                  revoked_at = NULL",
             params![
                 uuid::Uuid::new_v4().to_string(),
@@ -2933,7 +3170,9 @@ impl Store for SqliteVecStore {
                 &instance_id,
                 &key_hash,
                 &approved_by,
-                &now
+                &now,
+                &instance_id,
+                codename
             ],
         )
         .map_err(|e| KurultaiError::Store(format!("issue_agent_seat_token seat upsert: {e}")))?;
@@ -3924,6 +4163,110 @@ mod tests {
             metadata: HashMap::new(),
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn provenance_scope_whitespace_grant_falls_back_to_codename() {
+        let cred = AgentCredential {
+            agent: Agent {
+                id: "a1".into(),
+                codename: "cursor".into(),
+                created_at: "now".into(),
+            },
+            instance_id: Some("seat-1".into()),
+            scope_device_id: Some("seat-1".into()),
+            scope_agent_id: Some("   ".into()),
+        };
+        let scope = cred.provenance_scope();
+        assert_eq!(scope.agent_id.as_deref(), Some("cursor"));
+    }
+
+    #[test]
+    fn provenance_scope_keeps_default_instance_as_device() {
+        let cred = AgentCredential {
+            agent: Agent {
+                id: "a1".into(),
+                codename: "cursor".into(),
+                created_at: "now".into(),
+            },
+            instance_id: Some("default".into()),
+            scope_device_id: Some("default".into()),
+            scope_agent_id: Some("cursor".into()),
+        };
+        let scope = cred.provenance_scope();
+        assert_eq!(scope.device_id.as_deref(), Some("default"));
+    }
+
+    #[test]
+    fn hub_team_filter_on_atom_visible() {
+        use crate::types::VisibilityScope;
+        let filter = SearchFilter::default().with_hub_team(Some("eng"));
+        let mut team = sample_atom("t1", "team doc", "body", None);
+        team.visibility = VisibilityScope::Team;
+        team.metadata.insert("team_id".into(), "eng".into());
+        let mut sales = sample_atom("t2", "sales doc", "body", None);
+        sales.visibility = VisibilityScope::Team;
+        sales.metadata.insert("team_id".into(), "sales".into());
+        assert!(filter.atom_visible(&team));
+        assert!(!filter.atom_visible(&sales));
+    }
+
+    #[tokio::test]
+    async fn list_atoms_visible_fills_limit_after_scope_filter() {
+        let store = temp_store(4);
+        for i in 0..5 {
+            let mut a = sample_atom(&format!("hid-{i}"), "t", "c", None);
+            a.provenance.agent_id = Some(if i < 3 {
+                "cursor".into()
+            } else {
+                "other".into()
+            });
+            store.upsert(&a).await.unwrap();
+        }
+        let filter = SearchFilter::default();
+        let _guard =
+            crate::testutil::EnvGuard::set("KURULTAI_FEATURE_PROVENANCE_SCOPE", "1");
+        let filter = filter.with_provenance_caller(
+            Some(&crate::provenance::ProvenanceScope {
+                agent_id: Some("cursor".into()),
+                device_id: None,
+            }),
+            None,
+        );
+        let visible = store.list_atoms_visible_sync(2, filter).unwrap();
+        assert_eq!(visible.len(), 2);
+        assert!(visible
+            .iter()
+            .all(|a| a.provenance.agent_id.as_deref() == Some("cursor")));
+    }
+
+    #[test]
+    fn list_atoms_visible_sync_batch_never_clamp_panics() {
+        let store = temp_store(4);
+        let filter = SearchFilter::default();
+        let _ = store.list_atoms_visible_sync(5_000, filter);
+    }
+
+    #[test]
+    fn provenance_caller_filter_hides_other_agent_atoms() {
+        use crate::testutil::EnvGuard;
+        use crate::write_policy::{WriteContext, WriteMode, WriteTransport};
+        let _g = EnvGuard::set("KURULTAI_FEATURE_PROVENANCE_SCOPE", "1");
+        let mut atom = KnowledgeAtom::default();
+        atom.provenance.agent_id = Some("hermes".into());
+        atom.provenance.device_id = Some("d1".into());
+        atom.provenance.capture_kind = "agent_write".into();
+        let ctx = WriteContext {
+            agent_id: Some("cursor".into()),
+            device_id: Some("d1".into()),
+            namespace: None,
+            transport: WriteTransport::Mcp,
+            mode: WriteMode::Solo,
+            conversation_id: None,
+            message_id: None,
+        };
+        let filter = SearchFilter::default().with_provenance_caller(None, Some(&ctx));
+        assert!(!filter.atom_visible(&atom));
     }
 
     fn temp_store(dim: usize) -> SqliteVecStore {

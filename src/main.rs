@@ -290,6 +290,11 @@ enum Commands {
     },
     /// Run diagnostic checks (DB, config, MCP, HTTP, embeddings, ontology, connectors)
     Doctor,
+    /// Provenance tools (dry-run visibility audit before enabling scope flag)
+    Provenance {
+        #[command(subcommand)]
+        command: ProvenanceCommands,
+    },
     /// Connect this machine to a Kurultai instance — browser-approved device
     /// authorization (RFC 8628) that mints + stores an agent key and wires MCP
     Connect {
@@ -338,6 +343,23 @@ enum Commands {
     Hub {
         #[command(subcommand)]
         command: HubCommands,
+    },
+}
+
+#[derive(Subcommand)]
+enum ProvenanceCommands {
+    /// Dry-run: list atoms hidden when `KURULTAI_FEATURE_PROVENANCE_SCOPE=1` (read-only).
+    ScopeAudit {
+        /// Caller agent codename to simulate (default: `KURULTAI_AGENT_ID`)
+        #[arg(long)]
+        agent_id: Option<String>,
+        /// Caller device / seat instance (default: `KURULTAI_DEVICE_ID`)
+        #[arg(long)]
+        device_id: Option<String>,
+        #[arg(long, default_value_t = 500_000)]
+        max_atoms: usize,
+        #[arg(long, default_value_t = 50)]
+        max_examples: usize,
     },
 }
 
@@ -1197,6 +1219,56 @@ async fn main() -> Result<()> {
         Commands::Doctor => {
             kurultai::doctor::run(cli.env.as_deref(), cli.config.as_deref()).await?;
         }
+        Commands::Provenance { command } => match command {
+            ProvenanceCommands::ScopeAudit {
+                agent_id,
+                device_id,
+                max_atoms,
+                max_examples,
+            } => {
+                let config = load_config_with_env(cli.config.as_deref(), cli.env.as_deref())?;
+                let store = kurultai::store::open_store_read_only(&config).await?;
+                let scope = kurultai::provenance::ProvenanceScope {
+                    agent_id: agent_id
+                        .map(|s| s.trim().to_string())
+                        .filter(|s| !s.is_empty())
+                        .or_else(|| {
+                            std::env::var(kurultai::write_policy::ENV_AGENT_ID)
+                                .ok()
+                                .map(|s| s.trim().to_string())
+                                .filter(|s| !s.is_empty())
+                        }),
+                    device_id: device_id
+                        .map(|s| s.trim().to_string())
+                        .filter(|s| !s.is_empty())
+                        .or_else(|| {
+                            std::env::var(kurultai::provenance::ENV_DEVICE_ID)
+                                .ok()
+                                .map(|s| s.trim().to_string())
+                                .filter(|s| !s.is_empty())
+                        }),
+                };
+                let report = kurultai::provenance::audit::audit_visibility(
+                    store.as_ref(),
+                    &scope,
+                    max_atoms,
+                    max_examples,
+                )
+                .await?;
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&report).map_err(|e| {
+                        kurultai::KurultaiError::Store(format!("audit json: {e}"))
+                    })?
+                );
+                if !report.safe_to_enable {
+                    for w in &report.warnings {
+                        eprintln!("scope-audit: {w}");
+                    }
+                    std::process::exit(1);
+                }
+            }
+        },
         Commands::Export { output } => {
             let cfg_file = resolve_config_file(cli.config.as_deref())?;
             let config = load_config_with_env(cli.config.as_deref(), cli.env.as_deref())?;

@@ -762,14 +762,26 @@ async fn call_tool(
         TOOL_SEARCH => {
             let args: SearchArgs = serde_json::from_value(call.arguments)
                 .map_err(|e| KurultaiError::Other(anyhow::anyhow!("bad search args: {e}")))?;
-            let views = brain
-                .search_views_scoped(
+            let results = brain
+                .search_scoped_hub_ctx(
                     &args.query,
                     args.limit,
                     args.include_quarantine,
                     args.source.as_deref(),
+                    None,
+                    Some(ctx),
                 )
                 .await?;
+            let views: Vec<_> = results
+                .into_iter()
+                .map(|r| {
+                    crate::brain::AgentAtomView::from_atom(
+                        &r.atom,
+                        r.score,
+                        crate::brain::DEFAULT_EXCERPT_CAP,
+                    )
+                })
+                .collect();
             serde_json::to_string(&views)
                 .map_err(|e| KurultaiError::Other(anyhow::anyhow!("{e}")))?
         }
@@ -778,7 +790,13 @@ async fn call_tool(
                 .map_err(|e| KurultaiError::Other(anyhow::anyhow!("bad recall args: {e}")))?;
             let project = resolve_project(args.project.as_deref());
             let views = brain
-                .recall_for_agent(&project, &args.query, args.limit, args.include_quarantine)
+                .recall_for_agent_ctx(
+                    &project,
+                    &args.query,
+                    args.limit,
+                    args.include_quarantine,
+                    Some(ctx),
+                )
                 .await?;
             serde_json::to_string(&views)
                 .map_err(|e| KurultaiError::Other(anyhow::anyhow!("{e}")))?
@@ -786,7 +804,10 @@ async fn call_tool(
         TOOL_CITE => {
             let args: CiteArgs = serde_json::from_value(call.arguments)
                 .map_err(|e| KurultaiError::Other(anyhow::anyhow!("bad cite args: {e}")))?;
-            match brain.cite(&args.source, &args.source_id).await? {
+            match brain
+                .cite_for_caller(&args.source, &args.source_id, Some(ctx))
+                .await?
+            {
                 Some(c) => serde_json::to_string(&c)
                     .map_err(|e| KurultaiError::Other(anyhow::anyhow!("{e}")))?,
                 None => format!("No atom for {}/{}", args.source, args.source_id),
@@ -833,18 +854,18 @@ async fn call_tool(
         TOOL_ASK => {
             let args: AskArgs = serde_json::from_value(call.arguments)
                 .map_err(|e| KurultaiError::Other(anyhow::anyhow!("bad ask args: {e}")))?;
-            let answer = if args.web {
-                brain.ask_with_web(&args.question, None, 2).await?
-            } else {
-                brain.ask(&args.question).await?
-            };
+            let answer = brain
+                .ask_for_caller(&args.question, None, Some(ctx), args.web)
+                .await?;
             serde_json::to_string(&answer)
                 .map_err(|e| KurultaiError::Other(anyhow::anyhow!("{e}")))?
         }
         TOOL_WHO_KNOWS => {
             let args: WhoKnowsArgs = serde_json::from_value(call.arguments)
                 .map_err(|e| KurultaiError::Other(anyhow::anyhow!("bad who_knows args: {e}")))?;
-            let entries = brain.who_knows(&args.topic, args.limit).await?;
+            let entries = brain
+                .who_knows_for_caller(&args.topic, args.limit, None, Some(ctx))
+                .await?;
             serde_json::to_string(&entries)
                 .map_err(|e| KurultaiError::Other(anyhow::anyhow!("{e}")))?
         }
