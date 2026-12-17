@@ -102,6 +102,9 @@ pub const PROPOSAL_KINDS: &[&str] = &[
 /// Ontology links readable outside the proposal queue (search / graph / MCP get).
 pub const LINK_STATUS_APPROVED: &str = "approved";
 
+/// Comma-separated id/name prefixes rejected on `new_entity` / `propose_class` (e.g. `ent:ba-skill-,ba-skill-`).
+pub const PROPOSAL_ID_BLOCKLIST_ENV: &str = "KURULTAI_ONTOLOGY_PROPOSAL_ID_BLOCKLIST";
+
 fn now_sql() -> String {
     chrono::Utc::now().format("%Y-%m-%d %H:%M:%S").to_string()
 }
@@ -125,6 +128,102 @@ fn slugify(name: &str) -> String {
         }
     }
     out.trim_matches('-').to_string()
+}
+
+fn proposal_id_blocklist_prefixes() -> Vec<String> {
+    std::env::var(PROPOSAL_ID_BLOCKLIST_ENV)
+        .ok()
+        .map(|raw| {
+            raw.split(',')
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn matches_proposal_blocklist(id: &str, name: &str) -> bool {
+    let slug = slugify(name);
+    for prefix in proposal_id_blocklist_prefixes() {
+        if id.starts_with(&prefix) {
+            return true;
+        }
+        let name_prefix = prefix.strip_prefix("ent:").unwrap_or(prefix.as_str());
+        if name.starts_with(name_prefix) || slug.starts_with(name_prefix) {
+            return true;
+        }
+    }
+    false
+}
+
+async fn require_existing_class(store: &dyn Store, class_id: &str) -> Result<()> {
+    let class = store
+        .get_ontology_entity(class_id)
+        .await?
+        .ok_or_else(|| {
+            KurultaiError::Store(format!("ontology_propose: class {class_id} not found"))
+        })?;
+    if class.kind != "class" {
+        return Err(KurultaiError::Store(format!(
+            "ontology_propose: {class_id} is kind={}, expected class",
+            class.kind
+        )));
+    }
+    Ok(())
+}
+
+fn proposal_payload_link_triple(
+    kind: &str,
+    payload: &serde_json::Value,
+) -> Option<(String, String, String)> {
+    match kind {
+        PROPOSAL_NEW_LINK => {
+            let from = payload.get("from_id")?.as_str()?.to_string();
+            let rel = payload.get("rel")?.as_str()?.to_string();
+            let to = payload.get("to_id")?.as_str()?.to_string();
+            Some((from, rel, to))
+        }
+        PROPOSAL_MEMORY_LINK => {
+            let from = format!("ent:{}", payload.get("from_atom_id")?.as_str()?);
+            let to = format!("ent:{}", payload.get("to_atom_id")?.as_str()?);
+            let rel = payload
+                .get("rel")
+                .and_then(|v| v.as_str())
+                .filter(|s| !s.is_empty())
+                .unwrap_or("associates_with")
+                .to_string();
+            Some((from, rel, to))
+        }
+        _ => None,
+    }
+}
+
+/// Whether an approved link or a pending/approved proposal already claims this triple.
+async fn link_triple_already_claimed(
+    store: &dyn Store,
+    from_id: &str,
+    rel: &str,
+    to_id: &str,
+) -> Result<bool> {
+    if store
+        .list_ontology_links(Some(from_id))
+        .await?
+        .iter()
+        .any(|l| l.from_id == from_id && l.to_id == to_id && l.rel.as_str() == rel)
+    {
+        return Ok(true);
+    }
+    for status in [Some(PROPOSAL_PENDING), Some(PROPOSAL_APPROVED)] {
+        for p in store.list_ontology_proposals(status, 1000).await? {
+            if let Some((f, r, t)) = proposal_payload_link_triple(p.kind.as_str(), &p.payload) {
+                if f == from_id && r == rel && t == to_id {
+                    return Ok(true);
+                }
+            }
+        }
+    }
+    Ok(false)
 }
 
 /// Validate a proposal payload against current ontology state. Pure read —
@@ -168,18 +267,16 @@ async fn validate_proposal(
                     )));
                 }
             }
+            if rel == "instance_of" {
+                require_existing_class(store, to_id).await?;
+            }
             let confidence = payload
                 .get("confidence")
                 .and_then(|v| v.as_f64())
                 .unwrap_or(1.0);
-            let exists = store
-                .list_ontology_links(Some(from_id))
-                .await?
-                .iter()
-                .any(|l| l.from_id == from_id && l.to_id == to_id && l.rel.as_str() == rel);
-            if exists {
+            if link_triple_already_claimed(store, from_id, rel, to_id).await? {
                 return Err(KurultaiError::Store(format!(
-                    "ontology_propose: link {from_id} -{rel}-> {to_id} already exists"
+                    "ontology_propose: link {from_id} -{rel}-> {to_id} already exists or is pending"
                 )));
             }
             Ok(serde_json::json!({
@@ -213,6 +310,11 @@ async fn validate_proposal(
                     "ontology_propose: entity id {id} empty or already exists"
                 )));
             }
+            if matches_proposal_blocklist(&id, name) {
+                return Err(KurultaiError::Store(format!(
+                    "ontology_propose: entity id {id} matches proposal blocklist"
+                )));
+            }
             let atom_id = payload.get("atom_id").and_then(|v| v.as_str());
             if let Some(aid) = atom_id {
                 if store.get(aid).await?.is_none() {
@@ -221,17 +323,27 @@ async fn validate_proposal(
                     )));
                 }
             }
+            let mut class_id: Option<&str> = None;
+            if kind_field == "instance" {
+                let cid = payload_str(payload, "class_id")?;
+                require_existing_class(store, cid).await?;
+                class_id = Some(cid);
+            }
             let attributes = payload
                 .get("attributes")
                 .cloned()
                 .unwrap_or_else(|| serde_json::json!({}));
-            Ok(serde_json::json!({
+            let mut out = serde_json::json!({
                 "id": id,
                 "entity_kind": kind_field,
                 "name": name,
                 "atom_id": atom_id,
                 "attributes": attributes,
-            }))
+            });
+            if let Some(cid) = class_id {
+                out["class_id"] = serde_json::Value::String(cid.to_string());
+            }
+            Ok(out)
         }
         PROPOSAL_PROPOSE_CLASS => {
             let name = payload_str(payload, "name")?;
@@ -245,6 +357,11 @@ async fn validate_proposal(
             if id.is_empty() || store.get_ontology_entity(&id).await?.is_some() {
                 return Err(KurultaiError::Store(format!(
                     "ontology_propose: entity id {id} empty or already exists"
+                )));
+            }
+            if matches_proposal_blocklist(&id, name) {
+                return Err(KurultaiError::Store(format!(
+                    "ontology_propose: class id {id} matches proposal blocklist"
                 )));
             }
             let attributes = payload
@@ -288,19 +405,9 @@ async fn validate_proposal(
                 .unwrap_or(1.0);
             let from_ent = format!("ent:{from_atom_id}");
             let to_ent = format!("ent:{to_atom_id}");
-            let exists = store
-                .list_ontology_links(Some(from_atom_id))
-                .await?
-                .iter()
-                .any(|l| {
-                    l.status == LINK_STATUS_APPROVED
-                        && l.from_id == from_ent
-                        && l.to_id == to_ent
-                        && l.rel.as_str() == rel
-                });
-            if exists {
+            if link_triple_already_claimed(store, &from_ent, rel, &to_ent).await? {
                 return Err(KurultaiError::Store(format!(
-                    "propose_memory_link: approved link {from_ent} -{rel}-> {to_ent} already exists"
+                    "propose_memory_link: link {from_ent} -{rel}-> {to_ent} already exists or is pending"
                 )));
             }
             Ok(serde_json::json!({
@@ -487,7 +594,9 @@ async fn apply_proposal(store: &dyn Store, p: &OntologyProposal) -> Result<()> {
                 })
                 .await?;
         }
-        PROPOSAL_NEW_ENTITY | PROPOSAL_PROPOSE_CLASS => {
+        PROPOSAL_NEW_ENTITY => {
+            let entity_kind = payload_str(&p.payload, "entity_kind")?;
+            let entity_id = payload_str(&p.payload, "id")?.to_string();
             let atom_id = p
                 .payload
                 .get("atom_id")
@@ -495,10 +604,39 @@ async fn apply_proposal(store: &dyn Store, p: &OntologyProposal) -> Result<()> {
                 .map(str::to_string);
             store
                 .upsert_ontology_entity(&OntologyEntity {
-                    id: payload_str(&p.payload, "id")?.to_string(),
-                    kind: payload_str(&p.payload, "entity_kind")?.to_string(),
+                    id: entity_id.clone(),
+                    kind: entity_kind.to_string(),
                     name: payload_str(&p.payload, "name")?.to_string(),
                     atom_id,
+                    attributes: p
+                        .payload
+                        .get("attributes")
+                        .cloned()
+                        .unwrap_or_else(|| serde_json::json!({})),
+                })
+                .await?;
+            if entity_kind == "instance" {
+                let class_id = payload_str(&p.payload, "class_id")?;
+                store
+                    .upsert_ontology_link(&OntologyLink {
+                        id: format!("link:{entity_id}:instance_of:{class_id}"),
+                        from_id: entity_id,
+                        to_id: class_id.to_string(),
+                        rel: OntologyLinkType::InstanceOf,
+                        confidence: 1.0,
+                        status: LINK_STATUS_APPROVED.into(),
+                        actor: p.proposed_by.clone(),
+                    })
+                    .await?;
+            }
+        }
+        PROPOSAL_PROPOSE_CLASS => {
+            store
+                .upsert_ontology_entity(&OntologyEntity {
+                    id: payload_str(&p.payload, "id")?.to_string(),
+                    kind: "class".into(),
+                    name: payload_str(&p.payload, "name")?.to_string(),
+                    atom_id: None,
                     attributes: p
                         .payload
                         .get("attributes")
@@ -1206,5 +1344,144 @@ mod tests {
         .unwrap();
         store.delete_ontology_link(&link.id).await.unwrap();
         assert!(store.delete_ontology_link(&link.id).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn new_entity_instance_requires_class_id_and_creates_instance_of() {
+        let store = temp_store();
+        let p = submit_proposal(
+            &store,
+            PROPOSAL_NEW_ENTITY,
+            serde_json::json!({
+                "entity_kind": "instance",
+                "name": "Skill Yam",
+                "class_id": CLASS_SYSTEM,
+            }),
+            "agent:hermes",
+            None,
+            AtomProvenance::default(),
+        )
+        .await
+        .unwrap();
+        decide_proposal(&store, &p.id, true, "human:luke")
+            .await
+            .unwrap();
+        let links = store
+            .list_ontology_links(Some("ent:skill-yam"))
+            .await
+            .unwrap();
+        assert!(links.iter().any(|l| {
+            l.rel == OntologyLinkType::InstanceOf && l.to_id == CLASS_SYSTEM
+        }));
+    }
+
+    #[tokio::test]
+    async fn new_entity_instance_without_class_id_rejected() {
+        let store = temp_store();
+        assert!(submit_proposal(
+            &store,
+            PROPOSAL_NEW_ENTITY,
+            serde_json::json!({"entity_kind": "instance", "name": "Orphan"}),
+            "agent:hermes",
+            None,
+            AtomProvenance::default(),
+        )
+        .await
+        .is_err());
+    }
+
+    #[tokio::test]
+    async fn blocklisted_entity_id_rejected() {
+        let store = temp_store();
+        let _guard = crate::testutil::EnvGuard::set(
+            PROPOSAL_ID_BLOCKLIST_ENV,
+            "ent:ba-skill-,ba-skill-",
+        );
+        let err = submit_proposal(
+            &store,
+            PROPOSAL_NEW_ENTITY,
+            serde_json::json!({
+                "entity_kind": "instance",
+                "name": "ba-skill-yam",
+                "class_id": CLASS_SYSTEM,
+            }),
+            "agent:hermes",
+            None,
+            AtomProvenance::default(),
+        )
+        .await
+        .unwrap_err();
+        assert!(err.to_string().contains("blocklist"));
+    }
+
+    #[tokio::test]
+    async fn duplicate_link_triple_rejected_across_pending_and_approved() {
+        let store = temp_store();
+        for (id, kind, name) in [
+            ("ent:left", "instance", "Left"),
+            ("ent:right", "instance", "Right"),
+        ] {
+            store
+                .upsert_ontology_entity(&OntologyEntity {
+                    id: id.into(),
+                    kind: kind.into(),
+                    name: name.into(),
+                    atom_id: None,
+                    attributes: serde_json::json!({}),
+                })
+                .await
+                .unwrap();
+        }
+        let p1 = submit_proposal(
+            &store,
+            PROPOSAL_NEW_LINK,
+            serde_json::json!({
+                "from_id": "ent:left",
+                "to_id": "ent:right",
+                "rel": "associates_with",
+                "confidence": 0.5,
+            }),
+            "agent:a",
+            None,
+            AtomProvenance::default(),
+        )
+        .await
+        .unwrap();
+        let err = submit_proposal(
+            &store,
+            PROPOSAL_NEW_LINK,
+            serde_json::json!({
+                "from_id": "ent:left",
+                "to_id": "ent:right",
+                "rel": "associates_with",
+                "confidence": 0.9,
+            }),
+            "agent:b",
+            None,
+            AtomProvenance::default(),
+        )
+        .await
+        .unwrap_err();
+        assert!(err.to_string().contains("already exists") || err.to_string().contains("pending"));
+
+        decide_proposal(&store, &p1.id, true, "human:luke")
+            .await
+            .unwrap();
+        let err2 = submit_proposal(
+            &store,
+            PROPOSAL_NEW_LINK,
+            serde_json::json!({
+                "from_id": "ent:left",
+                "to_id": "ent:right",
+                "rel": "associates_with",
+                "confidence": 1.0,
+            }),
+            "agent:c",
+            None,
+            AtomProvenance::default(),
+        )
+        .await
+        .unwrap_err();
+        assert!(err2.to_string().contains("already exists") || err2.to_string().contains("pending"));
     }
 }
