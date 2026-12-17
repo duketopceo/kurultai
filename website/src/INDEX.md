@@ -2,8 +2,8 @@
 index: kurultai/v1
 folder: website/src
 parent: website/INDEX.md
-updated: 2026-11-07
-version: 12
+updated: 2026-12-17
+version: 13
 ---
 
 # `website/src`
@@ -24,7 +24,7 @@ version: 12
 | File | Does | Needs | Touches | Stamp | Ver | Changelog |
 |------|------|-------|---------|-------|-----|-----------|
 | [`App.tsx`](App.tsx) | Brain dashboard shell: top pill, brain, floating inspector, right Command rail, bottom Mission Control | `website/src/state` · `website/src/api` · `website/src/perf` · `website/src/components/TopBar` · `website/src/components/BrainStage` · `website/src/components/CommandStrip` · `website/src/components/CommandRail` · `website/src/components/MissionControl` | — | 2026-09-20 | 6 | 2026-09-20 perf wiring: `initPerf`, `setPerfTier`, `tier_load_ms` sample per fetch (#102) · 2026-09-14 pass `onOntologyChanged` to BrainStage board (#316) · 2026-09-13 v2 chrome layout 2026-09-13 v2 chrome layout · 2026-09-11 mount ProposalsPanel (#118) · 2026-09-05 fetchGraph limit by load tier · 2026-09-04 token prompt + logout wiring · 2026-08-16 indexed (v1 seed) |
-| [`api.ts`](api.ts) | Fetch wrappers for daemon /api/* | `website/src/types` · `website/src/auth` · `website/src/proposals` | — | 2026-09-14 | 7 | 2026-09-14 `createOntologyEntity`/`createOntologyLink` human-lane fns (#316) · 2026-09-11 O3 proposal fns (#118) 2026-09-11 O3 proposal fns: fetchOntologyProposals/decideOntologyProposal (#118) · 2026-09-11 hey write fns: postHeyMessage/reactHeyMessage/fetchHeyUnread · 2026-09-05 tiered / limited graph query helpers · 2026-09-04 use auth module; 401 → token-invalid · 2026-08-16 indexed (v1 seed) |
+| [`api.ts`](api.ts) | Fetch wrappers for daemon /api/* | `website/src/types` · `website/src/auth` · `website/src/proposals` | — | 2026-12-17 | 8 | 2026-12-17 ontology `class_counts` + class instances endpoint (#564) · 2026-09-14 `createOntologyEntity`/`createOntologyLink` human-lane fns (#316) · 2026-09-11 O3 proposal fns (#118) · 2026-09-05 tiered graph helpers · 2026-08-16 indexed (v1 seed) |
 | [`auth.ts`](auth.ts) | Human token storage, probe open/locked, auth events | — | `website/src/main.tsx` · `website/src/api.ts` | 2026-09-04 | 1 | 2026-09-04 human access probe + settings events |
 | [`openrouterConnect.ts`](openrouterConnect.ts) | Connect OpenRouter: SDK PKCE (dynamic import), posts key to daemon | `website/src/auth` | `website/src/next/App.tsx` | 2026-11-09 | 2 | 2026-11-09 `fetchMcpInfo`; no restart copy · 2026-11-07 added |
 | [`assets.d.ts`](assets.d.ts) | Asset module declarations | — | — | 2026-08-12 | 1 | 2026-08-16 indexed (v1 seed) |
@@ -34,13 +34,16 @@ version: 12
 | [`repoLattice.ts`](repoLattice.ts) | Repo lattice helper | — | `website/src/repoLattice.test.ts` | 2026-08-12 | 1 | 2026-08-16 indexed (v1 seed) |
 | [`state.ts`](state.ts) | App state | `website/src/brain/layout/mode` · `website/src/types` | — | 2026-08-16 | 1 | 2026-08-16 indexed (v1 seed) |
 | [`styles.css`](styles.css) | Dashboard CSS (black/white/purple) + v2 chrome grid + ontology board styles | — | — | 2026-09-19 | 9 | 2026-09-19 mobile overflow fix: `.topbar-nav` hidden (dead `.nav-links` selector), strip/mission wrap moved after base rules (cascade order) · 2026-09-19 `kb-expanded` overlay styles + `.kb-panes` base grid + conversation-head flex for Expand button · 2026-09-18 Hey rail spacing fix: add missing `.panel-head` rule, kanban stacks vertically in rail, threads as chip row, `.kb-peer` max-width ellipsis · 2026-09-17 thin dark scrollbars; floating-inspector offset clears command rail · 2026-09-14 `.onto-*` board/menu/dialog styles (#316) · 2026-09-13 v2 chrome layout, chrome accent tokens 2026-09-13 v2 chrome layout, chrome accent tokens · 2026-09-11 `.proposals-*` review queue styles (#118) · 2026-09-04 human login + access panel styles · 2026-08-16 indexed (v1 seed) |
-| [`types.ts`](types.ts) | TS types for atoms/graph/ontology | — | `src/brain/mod.rs` · `src/config/loader.rs` · `src/config/mod.rs` · `src/connectors/appflowy.rs` · `src/connectors/dayflow.rs` | 2026-08-16 | 1 | 2026-08-16 indexed (v1 seed) |
-| [`proposals.ts`](proposals.ts) | O3 proposal type + describeProposal (pure, node-testable) | — | `website/src/api` · `website/src/proposals.test.ts` · `website/src/components/ProposalsPanel` | 2026-09-11 | 1 | 2026-09-11 added (#118) |
-| [`proposals.test.ts`](proposals.test.ts) | describeProposal unit tests | `website/src/proposals` | — | 2026-09-11 | 1 | 2026-09-11 added (#118) |
+| [`types.ts`](types.ts) | TS types for atoms/graph/ontology | — | `src/brain/mod.rs` · `src/config/loader.rs` · `src/config/mod.rs` · `src/connectors/appflowy.rs` · `src/connectors/dayflow.rs` | 2026-12-17 | 2 | 2026-12-17 OntologyResponse `classes` + `class_counts` (#564) · 2026-08-16 indexed (v1 seed) |
+| [`proposals.ts`](proposals.ts) | O3 proposal type + describeProposal (pure, node-testable) | — | `website/src/api` · `website/src/proposals.test.ts` · `website/src/components/ProposalsPanel` | 2026-12-17 | 2 | 2026-12-17 memory_link + propose_class summaries (#564) · 2026-09-11 added (#118) |
+| [`proposals.test.ts`](proposals.test.ts) | describeProposal unit tests | `website/src/proposals` | — | 2026-12-17 | 2 | 2026-12-17 propose_memory_link + propose_class describe cases (#564) · 2026-09-11 added (#118) |
+| [`ontologyUi.ts`](ontologyUi.ts) | Class tree from API `classes` + `class_counts` | `website/src/types` · `website/src/next/gen/worksurface/worksurface` | `website/src/next/App.tsx` · `website/src/ontologyUi.test.ts` | 2026-12-17 | 1 | 2026-12-17 added for ui-next ontology tab (#564) |
+| [`ontologyUi.test.ts`](ontologyUi.test.ts) | buildClassTree unit tests | `website/src/ontologyUi` | — | 2026-12-17 | 1 | 2026-12-17 added (#564) |
 | [`version.ts`](version.ts) | UI version string | — | — | 2026-10-19 | 3 | 2026-10-19 bump to 0.7.0 · 2026-09-11 bump to 0.6.0 · 2026-08-16 indexed (v1 seed) |
 
 ## Recent
 
+- 2026-12-17 — Ontology tab: `ontologyUi.ts`, API class counts, pending-only proposal queue (#564)
 - 2026-11-09 — `brain/v2/`: ribbon-field background, lane default themes
 - 2026-11-09 — `next/`: Connect an agent panel
 - 2026-11-09 — `openrouterConnect.ts`: `fetchMcpInfo()` for the Connect an agent menu item
