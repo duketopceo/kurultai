@@ -307,6 +307,11 @@ impl SearchFilter {
     }
 
     pub fn atom_visible(&self, atom: &KnowledgeAtom) -> bool {
+        if let Some(team) = self.hub_team_scope() {
+            if !hub_atom_visible_for_team(atom, team) {
+                return false;
+            }
+        }
         match &self.provenance_scope {
             Some(scope) => crate::provenance::atom_matches_scope(atom, scope),
             None => true,
@@ -391,6 +396,16 @@ impl SearchFilter {
     /// Hub team scope as a SQL bind value, if any.
     pub fn hub_team_scope(&self) -> Option<&str> {
         self.hub_team_id.as_deref()
+    }
+}
+
+/// AE5 hub isolation when `SearchFilter::with_hub_team` is set (matches postgres SQL).
+fn hub_atom_visible_for_team(atom: &KnowledgeAtom, team: &str) -> bool {
+    use crate::types::VisibilityScope;
+    match atom.visibility {
+        VisibilityScope::Company => true,
+        VisibilityScope::Team => atom.metadata.get("team_id").map(|s| s.as_str()) == Some(team),
+        VisibilityScope::Personal => false,
     }
 }
 
@@ -538,6 +553,13 @@ pub trait Store: Send + Sync {
 
     /// Return up to `limit` atoms ordered newest-first.
     async fn list_atoms(&self, limit: usize, filter: SearchFilter) -> Result<Vec<KnowledgeAtom>>;
+
+    /// Newest-first list until `limit` atoms pass [`SearchFilter::atom_visible`].
+    async fn list_atoms_visible(
+        &self,
+        limit: usize,
+        filter: SearchFilter,
+    ) -> Result<Vec<KnowledgeAtom>>;
 
     /// Read-only browse rows for the `/ui/db` table view (atoms / derived
     /// shared-tag links). Default: unsupported — only the SQLite store
@@ -914,6 +936,12 @@ pub async fn open_store(config: &crate::types::Config) -> Result<Arc<dyn Store>>
     Ok(Arc::new(SqliteVecStore::open(path, config.embed_dim)?) as Arc<dyn Store>)
 }
 
+/// Open SQLite read-only for `provenance scope-audit` (no migrations, no writes).
+pub async fn open_store_read_only(config: &crate::types::Config) -> Result<Arc<dyn Store>> {
+    let path = crate::config::expand_path(&config.storage_path)?;
+    Ok(Arc::new(SqliteVecStore::open_read_only(path, config.embed_dim)?) as Arc<dyn Store>)
+}
+
 /// Shared-tier hub store. Never selected by [`open_store`] (solo stays SQLite).
 ///
 /// Requires `--features postgres` **and** `KURULTAI_FEATURE_HUB=1`.
@@ -1077,6 +1105,44 @@ impl SqliteVecStore {
             path = %path.display(),
             embed_dim,
             "sqlite store opened"
+        );
+        Ok(Self {
+            conn: Mutex::new(conn),
+            path,
+            embed_dim,
+            atom_epoch: std::sync::atomic::AtomicU64::new(0),
+        })
+    }
+
+    /// Read-only open for audits: rejects missing files, skips migrations and vec setup.
+    pub fn open_read_only(path: PathBuf, embed_dim: usize) -> Result<Self> {
+        use rusqlite::OpenFlags;
+        register_sqlite_vec();
+        if !path.exists() {
+            return Err(KurultaiError::Store(format!(
+                "store path does not exist (use a file copy): {}",
+                path.display()
+            )));
+        }
+        let conn = Connection::open_with_flags(
+            &path,
+            OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+        )
+        .map_err(|e| {
+            KurultaiError::Store(format!("failed to open {} read-only: {e}", path.display()))
+        })?;
+        let applied = migrations::current_applied_version(&conn);
+        const MIN_AUDIT: i32 = 18;
+        if applied < MIN_AUDIT {
+            return Err(KurultaiError::Store(format!(
+                "store schema v{applied} lacks provenance_json (need v{MIN_AUDIT}+); migrate a writable copy first"
+            )));
+        }
+        tracing::debug!(
+            path = %path.display(),
+            embed_dim,
+            schema = applied,
+            "sqlite store opened read-only for audit"
         );
         Ok(Self {
             conn: Mutex::new(conn),
@@ -1353,6 +1419,41 @@ impl SqliteVecStore {
             .map_err(|e| KurultaiError::Store(format!("list_atoms collect: {e}")))?;
         attach_soft_labels(&conn, &mut atoms)?;
         Ok(atoms)
+    }
+
+    /// Keyset page until `limit` atoms satisfy [`SearchFilter::atom_visible`].
+    pub fn list_atoms_visible_sync(
+        &self,
+        limit: usize,
+        filter: SearchFilter,
+    ) -> Result<Vec<KnowledgeAtom>> {
+        if limit == 0 {
+            return Ok(vec![]);
+        }
+        let batch = limit.saturating_mul(8).clamp(limit, 2_000);
+        let mut out = Vec::with_capacity(limit.min(batch));
+        let mut after: Option<String> = None;
+        loop {
+            let page = self.list_atoms_page_sync(after.as_deref(), batch, filter.clone(), false)?;
+            if page.is_empty() {
+                break;
+            }
+            let last_id = page.last().map(|a| a.id.clone());
+            let page_len = page.len();
+            for atom in page {
+                if filter.atom_visible(&atom) {
+                    out.push(atom);
+                    if out.len() >= limit {
+                        return Ok(out);
+                    }
+                }
+            }
+            if page_len < batch {
+                break;
+            }
+            after = last_id;
+        }
+        Ok(out)
     }
 
     /// Keyset-paginated atom list with optional embeddings (`ORDER BY id`, `id > after_id`).
@@ -1986,6 +2087,14 @@ impl Store for SqliteVecStore {
 
     async fn list_atoms(&self, limit: usize, filter: SearchFilter) -> Result<Vec<KnowledgeAtom>> {
         self.list_atoms_sync(limit, filter)
+    }
+
+    async fn list_atoms_visible(
+        &self,
+        limit: usize,
+        filter: SearchFilter,
+    ) -> Result<Vec<KnowledgeAtom>> {
+        self.list_atoms_visible_sync(limit, filter)
     }
 
     async fn find_atoms_by_source_id_patterns(
@@ -4086,6 +4195,49 @@ mod tests {
         };
         let scope = cred.provenance_scope();
         assert_eq!(scope.device_id.as_deref(), Some("default"));
+    }
+
+    #[test]
+    fn hub_team_filter_on_atom_visible() {
+        use crate::types::VisibilityScope;
+        let filter = SearchFilter::default().with_hub_team(Some("eng"));
+        let mut team = sample_atom("t1", "team doc", "body", None);
+        team.visibility = VisibilityScope::Team;
+        team.metadata.insert("team_id".into(), "eng".into());
+        let mut sales = sample_atom("t2", "sales doc", "body", None);
+        sales.visibility = VisibilityScope::Team;
+        sales.metadata.insert("team_id".into(), "sales".into());
+        assert!(filter.atom_visible(&team));
+        assert!(!filter.atom_visible(&sales));
+    }
+
+    #[tokio::test]
+    async fn list_atoms_visible_fills_limit_after_scope_filter() {
+        let store = temp_store(4);
+        for i in 0..5 {
+            let mut a = sample_atom(&format!("hid-{i}"), "t", "c", None);
+            a.provenance.agent_id = Some(if i < 3 {
+                "cursor".into()
+            } else {
+                "other".into()
+            });
+            store.upsert(&a).await.unwrap();
+        }
+        let filter = SearchFilter::default();
+        let _guard =
+            crate::testutil::EnvGuard::set("KURULTAI_FEATURE_PROVENANCE_SCOPE", "1");
+        let filter = filter.with_provenance_caller(
+            Some(&crate::provenance::ProvenanceScope {
+                agent_id: Some("cursor".into()),
+                device_id: None,
+            }),
+            None,
+        );
+        let visible = store.list_atoms_visible_sync(2, filter).unwrap();
+        assert_eq!(visible.len(), 2);
+        assert!(visible
+            .iter()
+            .all(|a| a.provenance.agent_id.as_deref() == Some("cursor")));
     }
 
     #[test]

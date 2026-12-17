@@ -11,12 +11,12 @@ fn legacy_backfill_shape_stays_visible_for_owner_agent() {
     let legacy = KnowledgeAtom {
         id: "legacy-1".into(),
         provenance: AtomProvenance {
-        capture_kind: "legacy".into(),
-        source: Some("markdown".into()),
-        source_id: Some("notes/x.md".into()),
-        agent_id: Some("cursor".into()),
-        write_transport: Some("mcp".into()),
-        ..Default::default()
+            capture_kind: "legacy".into(),
+            source: Some("markdown".into()),
+            source_id: Some("notes/x.md".into()),
+            agent_id: Some("cursor".into()),
+            write_transport: Some("mcp".into()),
+            ..Default::default()
         },
         ..Default::default()
     };

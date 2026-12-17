@@ -357,6 +357,19 @@ impl BrainService {
             .await
     }
 
+    pub async fn list_atoms_for_caller(
+        &self,
+        limit: usize,
+        include_quarantine: bool,
+        hub_team_id: Option<&str>,
+        caller_ctx: Option<&WriteContext>,
+    ) -> Result<Vec<KnowledgeAtom>> {
+        let filter = SearchFilter::trusted(!include_quarantine)
+            .with_hub_team(hub_team_id)
+            .with_provenance_caller(None, caller_ctx);
+        self.store.list_atoms_visible(limit, filter).await
+    }
+
     /// Explicit promote (never called from remember).
     pub async fn promote(
         &self,
