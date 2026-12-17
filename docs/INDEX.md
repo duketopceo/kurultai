@@ -42,9 +42,11 @@ version: 11
 | [`multi-user-kurultai.md`](multi-user-kurultai.md) | Multi-user / hub product notes | — | — | 2026-08-29 | 2 | 2026-08-29 hosted-hub row points at railway-hub.md · 2026-08-16 indexed (v1 seed) |
 | [`upstream-inspiration.md`](upstream-inspiration.md) | Upstream inspiration notes | — | — | 2026-07-21 | 1 | 2026-08-16 indexed (v1 seed) |
 | [`openrouter-connect.md`](openrouter-connect.md) | OpenRouter Connect: CLI, hosted flow, key storage, expiry handling | — | `src/openrouter_connect.rs` | 2026-11-07 | 2 | 2026-11-07 browser flow via @openrouter/sdk · 2026-11-07 added |
+| [`provenance-scope-audit.md`](provenance-scope-audit.md) | Operator dry-run: `kurultai provenance scope-audit` before enabling provenance scope on a DB copy | `src/provenance/audit.rs` | `src/main.rs` | 2026-12-17 | 1 | 2026-12-17 added for Foundry-inspired scope ship |
 
 ## Recent
 
+- 2026-12-17 — `provenance-scope-audit.md`: scope visibility dry-run guide
 - 2026-11-09 — `AGENT_CONNECTION_PROMPT.md`: points to the Connect an agent panel
 - 2026-11-07 — new `archive/` for root-level historical reports
 - 2026-10-19 — `AGENT_SETUP_PROMPT.md` + `mac-dev.md`: cargo install tag refs bumped v0.4.x → v0.7.0 (stale since release)
