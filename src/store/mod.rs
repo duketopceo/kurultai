@@ -13,7 +13,7 @@ use crate::types::{
 use chrono::{DateTime, Utc};
 pub use oauth::{
     NewOAuthClient, NewOAuthCode, NewOAuthTokens, OAuthAccessGrant, OAuthClient, OAuthCode,
-    RefreshGrant, RefreshOutcome,
+    OAuthSeat, RefreshGrant, RefreshOutcome,
 };
 use rusqlite::{params, Connection, OptionalExtension};
 use std::collections::HashMap;
@@ -793,6 +793,14 @@ pub trait Store: Send + Sync {
     /// Count registered clients of `kind` (`cimd` or `dcr`).
     async fn oauth_count_clients(&self, kind: &str) -> Result<u64> {
         let _ = kind;
+        Err(KurultaiError::Store(
+            "oauth not implemented for this store".into(),
+        ))
+    }
+
+    /// Seats held under `instance_id` across all codenames, newest first.
+    async fn oauth_seats_for_instance(&self, instance_id: &str) -> Result<Vec<OAuthSeat>> {
+        let _ = instance_id;
         Err(KurultaiError::Store(
             "oauth not implemented for this store".into(),
         ))
@@ -3242,6 +3250,10 @@ impl Store for SqliteVecStore {
 
     async fn oauth_count_clients(&self, kind: &str) -> Result<u64> {
         oauth::count_clients(&*self.lock()?, kind)
+    }
+
+    async fn oauth_seats_for_instance(&self, instance_id: &str) -> Result<Vec<OAuthSeat>> {
+        oauth::seats_for_instance(&*self.lock()?, instance_id)
     }
 
     async fn oauth_create_code(&self, code: &NewOAuthCode, now: DateTime<Utc>) -> Result<()> {

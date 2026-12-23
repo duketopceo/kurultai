@@ -1,16 +1,20 @@
-//! Acceptance tests: MCP OAuth discovery and the `/mcp` 401 challenge (plan
-//! 2026-12-22-002, U1). In-process router, real SQLite store.
+//! Acceptance tests: MCP OAuth discovery and the `/mcp` 401 challenge, client
+//! registration and consent (plan 2026-12-22-002, U1, U3, U4). In-process router, real SQLite store.
 
 use axum::body::Body;
+use axum::extract::ConnectInfo;
 use axum::http::{Request, StatusCode};
 use kurultai::daemon::DaemonStatus;
 use kurultai::embed::NullEmbedder;
+use kurultai::hashutil::sha256_hex;
 use kurultai::http::{build_app_with_mcp, HubAuth, HubGate, OAuthConfig};
 use kurultai::mcp::brain::BrainService;
 use kurultai::rerank::NullReranker;
 use kurultai::store::{NewOAuthClient, SqliteVecStore, Store};
 use kurultai::synthesize::ExtractiveSynthesizer;
 use serde_json::{json, Value};
+use std::collections::HashMap;
+use std::net::SocketAddr;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use tower::ServiceExt;
@@ -508,4 +512,592 @@ async fn register_stops_at_stored_client_cap() {
     assert_eq!(res.status(), StatusCode::SERVICE_UNAVAILABLE);
     assert_eq!(json_body(res).await["error"], "temporarily_unavailable");
     assert_eq!(store.oauth_count_clients("dcr").await.unwrap(), 1000);
+}
+
+// ---- U4: authorize and consent ----
+
+const APP_HOST: &str = "app.example.test";
+const REMOTE_CB: &str = "https://client.example.com/cb";
+const LOOPBACK_CB: &str = "http://127.0.0.1:54321/callback";
+const CHALLENGE: &str = "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM";
+
+async fn seed_client(store: &Arc<dyn Store>, id: &str, name: &str, redirect: &str) {
+    store
+        .oauth_upsert_client(
+            &NewOAuthClient {
+                client_id: id.into(),
+                kind: "dcr".into(),
+                client_name: name.into(),
+                redirect_uris_json: json!([redirect]).to_string(),
+                metadata_json: "{}".into(),
+                cache_expires_at: None,
+            },
+            chrono::Utc::now(),
+        )
+        .await
+        .unwrap();
+}
+
+/// Attach the peer address the server would see for a direct loopback caller.
+fn from_loopback(mut req: Request<Body>) -> Request<Body> {
+    req.extensions_mut()
+        .insert(ConnectInfo(SocketAddr::from(([127, 0, 0, 1], 40000))));
+    req
+}
+
+fn auth_params(client_id: &str, redirect: &str) -> Vec<(&'static str, String)> {
+    vec![
+        ("response_type", "code".into()),
+        ("client_id", client_id.into()),
+        ("redirect_uri", redirect.into()),
+        ("code_challenge", CHALLENGE.into()),
+        ("code_challenge_method", "S256".into()),
+        ("resource", format!("{ISSUER}/mcp")),
+        ("state", "st&ate 1".into()),
+    ]
+}
+
+fn set(params: &mut Vec<(&'static str, String)>, key: &'static str, value: Option<&str>) {
+    params.retain(|(k, _)| *k != key);
+    if let Some(v) = value {
+        params.push((key, v.into()));
+    }
+}
+
+fn authorize_uri(params: &[(&str, String)]) -> String {
+    let mut url = reqwest::Url::parse("http://x.test/oauth/authorize").unwrap();
+    url.query_pairs_mut().extend_pairs(params);
+    format!("/oauth/authorize?{}", url.query().unwrap())
+}
+
+fn get_authorize(params: &[(&str, String)]) -> Request<Body> {
+    from_loopback(
+        Request::get(authorize_uri(params))
+            .header("host", APP_HOST)
+            .body(Body::empty())
+            .unwrap(),
+    )
+}
+
+fn form_body(fields: &[(&str, &str)]) -> String {
+    let mut url = reqwest::Url::parse("http://x.test/").unwrap();
+    url.query_pairs_mut().extend_pairs(fields);
+    url.query().unwrap_or_default().to_string()
+}
+
+fn post_authorize_from(origin: &str, fields: &[(&str, &str)]) -> Request<Body> {
+    from_loopback(
+        Request::post("/oauth/authorize")
+            .header("host", APP_HOST)
+            .header("origin", origin)
+            .header("content-type", "application/x-www-form-urlencoded")
+            .body(Body::from(form_body(fields)))
+            .unwrap(),
+    )
+}
+
+fn post_authorize(fields: &[(&str, &str)]) -> Request<Body> {
+    post_authorize_from(PUBLIC, fields)
+}
+
+async fn text_body(res: axum::response::Response) -> String {
+    let bytes = axum::body::to_bytes(res.into_body(), 1 << 20)
+        .await
+        .unwrap();
+    String::from_utf8(bytes.to_vec()).unwrap()
+}
+
+/// Value of the `value="..."` attribute on the input named `name`.
+fn input_value(html: &str, name: &str) -> Option<String> {
+    let tag = html
+        .split("<input")
+        .skip(1)
+        .map(|t| t.split('>').next().unwrap_or_default())
+        .find(|t| t.contains(&format!("name=\"{name}\"")))?;
+    let value = tag.split("value=\"").nth(1)?;
+    Some(value.split('"').next()?.to_string())
+}
+
+fn assert_guard_headers(res: &axum::response::Response) {
+    let h = res.headers();
+    let csp = h["content-security-policy"].to_str().unwrap();
+    assert!(csp.contains("frame-ancestors 'none'"), "{csp}");
+    assert!(csp.contains("default-src 'none'"), "{csp}");
+    assert!(csp.contains("form-action 'self'"), "{csp}");
+    assert_eq!(h["x-frame-options"], "DENY");
+    assert_eq!(h["cache-control"], "no-store");
+}
+
+async fn assert_error_page(res: axum::response::Response, status: StatusCode) -> String {
+    assert_eq!(res.status(), status);
+    assert!(res.headers().get("location").is_none());
+    assert_guard_headers(&res);
+    let html = text_body(res).await;
+    assert!(input_value(&html, "nonce").is_none(), "{html}");
+    html
+}
+
+/// The query parameters of a 302 back to `redirect`.
+fn redirect_params(res: &axum::response::Response, redirect: &str) -> HashMap<String, String> {
+    assert_eq!(res.status(), StatusCode::FOUND);
+    assert_guard_headers(res);
+    let location = res.headers()["location"].to_str().unwrap();
+    assert!(location.starts_with(redirect), "{location}");
+    reqwest::Url::parse(location)
+        .unwrap()
+        .query_pairs()
+        .into_owned()
+        .collect()
+}
+
+async fn consent(app: &axum::Router, client_id: &str, redirect: &str) -> String {
+    let res = send(app, get_authorize(&auth_params(client_id, redirect))).await;
+    assert_eq!(res.status(), StatusCode::OK);
+    assert_guard_headers(&res);
+    text_body(res).await
+}
+
+async fn submit(
+    app: &axum::Router,
+    html: &str,
+    action: &str,
+    codename: &str,
+) -> axum::response::Response {
+    let nonce = input_value(html, "nonce").expect("nonce field");
+    let mut fields = vec![
+        ("nonce", nonce.as_str()),
+        ("action", action),
+        ("codename", codename),
+    ];
+    let confirm = input_value(html, "confirm_existing");
+    if let Some(c) = confirm.as_deref() {
+        fields.push(("confirm_existing", c));
+    }
+    send(app, post_authorize(&fields)).await
+}
+
+fn seat_of(client_id: &str) -> String {
+    format!("oauth-{}", &sha256_hex(client_id)[..16])
+}
+
+async fn codenames(store: &Arc<dyn Store>) -> Vec<String> {
+    let mut names: Vec<String> = store
+        .list_agents()
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|a| a.codename)
+        .collect();
+    names.sort();
+    names
+}
+
+#[tokio::test]
+async fn consent_page_shows_client_details_and_headers() {
+    let (app, store) = app_with_store(Some(oauth()));
+    seed_client(&store, "dcr_a", "Claude Code", LOOPBACK_CB).await;
+    let res = send(&app, get_authorize(&auth_params("dcr_a", LOOPBACK_CB))).await;
+    assert_eq!(res.status(), StatusCode::OK);
+    assert_guard_headers(&res);
+    assert_eq!(res.headers()["referrer-policy"], "same-origin");
+    let csp = res.headers()["content-security-policy"].to_str().unwrap();
+    assert!(csp.contains("http://127.0.0.1:54321"), "{csp}");
+    let html = text_body(res).await;
+    for needle in [
+        "Claude Code",
+        "Unverified, self-registered",
+        LOOPBACK_CB,
+        "this app runs on your computer; only approve if you just started this connection",
+        "read and write access",
+        "Signed in as",
+        "loopback",
+        ">Approve<",
+        ">Deny<",
+    ] {
+        assert!(html.contains(needle), "missing {needle}: {html}");
+    }
+    assert!(!html.contains("anyone can register this name"));
+    assert_eq!(
+        input_value(&html, "codename").as_deref(),
+        Some("claude-code")
+    );
+    assert_eq!(input_value(&html, "nonce").unwrap().len(), 64);
+}
+
+#[tokio::test]
+async fn unverified_remote_client_gets_stronger_warning_and_escaping() {
+    let (app, store) = app_with_store(Some(oauth()));
+    seed_client(&store, "dcr_x", "<script>", REMOTE_CB).await;
+    let html = consent(&app, "dcr_x", REMOTE_CB).await;
+    assert!(
+        html.contains(
+            "anyone can register this name; only approve if you recognize client.example.com"
+        ),
+        "{html}"
+    );
+    assert!(!html.contains("this app runs on your computer"));
+    assert!(html.contains("&lt;script&gt;"));
+    assert!(!html.contains("<script>"));
+    assert_eq!(input_value(&html, "codename").as_deref(), Some("script"));
+}
+
+#[tokio::test]
+async fn default_codename_skips_existing_agents() {
+    let (app, store) = app_with_store(Some(oauth()));
+    seed_client(&store, "dcr_a", "Claude Code", LOOPBACK_CB).await;
+    store
+        .issue_agent_seat_token("Claude-Code", "laptop", "test")
+        .await
+        .unwrap();
+    let html = consent(&app, "dcr_a", LOOPBACK_CB).await;
+    assert_eq!(
+        input_value(&html, "codename").as_deref(),
+        Some("claude-code-2")
+    );
+}
+
+#[tokio::test]
+async fn api_host_is_refused() {
+    let (app, store) = app_with_store(Some(oauth()));
+    seed_client(&store, "dcr_a", "Claude Code", LOOPBACK_CB).await;
+    for host in [Some("api.example.test"), None] {
+        let mut b = Request::get(authorize_uri(&auth_params("dcr_a", LOOPBACK_CB)));
+        if let Some(h) = host {
+            b = b.header("host", h);
+        }
+        let res = send(&app, from_loopback(b.body(Body::empty()).unwrap())).await;
+        assert_error_page(res, StatusCode::BAD_REQUEST).await;
+    }
+    let html = consent(&app, "dcr_a", LOOPBACK_CB).await;
+    let nonce = input_value(&html, "nonce").unwrap();
+    let mut req = post_authorize(&[("nonce", &nonce), ("action", "deny")]);
+    req.headers_mut()
+        .insert("host", "api.example.test".parse().unwrap());
+    assert_error_page(send(&app, req).await, StatusCode::BAD_REQUEST).await;
+}
+
+#[tokio::test]
+async fn non_loopback_or_proxied_caller_gets_error_page() {
+    let (app, store) = app_with_store(Some(oauth()));
+    seed_client(&store, "dcr_a", "Claude Code", LOOPBACK_CB).await;
+    let uri = authorize_uri(&auth_params("dcr_a", LOOPBACK_CB));
+
+    let no_peer = Request::get(&uri)
+        .header("host", APP_HOST)
+        .body(Body::empty())
+        .unwrap();
+    assert_error_page(send(&app, no_peer).await, StatusCode::UNAUTHORIZED).await;
+
+    for (name, value) in [
+        ("x-forwarded-for", "203.0.113.9"),
+        ("cf-connecting-ip", "203.0.113.9"),
+    ] {
+        let mut req = get_authorize(&auth_params("dcr_a", LOOPBACK_CB));
+        req.headers_mut().insert(name, value.parse().unwrap());
+        assert_error_page(send(&app, req).await, StatusCode::UNAUTHORIZED).await;
+    }
+
+    // A claimed email or a bearer token never stands in for an identity.
+    let claimed = Request::get(&uri)
+        .header("host", APP_HOST)
+        .header("cf-access-user-email", "owner@example.test")
+        .header("authorization", "Bearer anything")
+        .body(Body::empty())
+        .unwrap();
+    assert_error_page(send(&app, claimed).await, StatusCode::UNAUTHORIZED).await;
+}
+
+#[tokio::test]
+async fn hub_auth_mode_without_access_refuses_even_with_a_key() {
+    let brain = brain();
+    let store = brain.store();
+    seed_client(&store, "dcr_a", "Claude Code", LOOPBACK_CB).await;
+    let hub = HubGate {
+        auth: HubAuth::ApiKey,
+        api_keys: vec!["hub-key".into()],
+        ..HubGate::default()
+    };
+    let app = build_app_with_mcp(
+        brain,
+        Arc::new(DaemonStatus::default()),
+        hub,
+        None,
+        Some(oauth()),
+    );
+    let mut req = get_authorize(&auth_params("dcr_a", LOOPBACK_CB));
+    req.headers_mut()
+        .insert("authorization", "Bearer hub-key".parse().unwrap());
+    assert_error_page(send(&app, req).await, StatusCode::FORBIDDEN).await;
+}
+
+#[tokio::test]
+async fn unknown_client_or_unregistered_redirect_never_redirects() {
+    let (app, store) = app_with_store(Some(oauth()));
+    seed_client(&store, "dcr_a", "Claude Code", REMOTE_CB).await;
+
+    let unknown = get_authorize(&auth_params("dcr_nope", REMOTE_CB));
+    assert_error_page(send(&app, unknown).await, StatusCode::BAD_REQUEST).await;
+
+    for bad in [
+        "https://evil.example.com/cb",
+        "https://client.example.com/cb/x",
+        LOOPBACK_CB,
+    ] {
+        let req = get_authorize(&auth_params("dcr_a", bad));
+        assert_error_page(send(&app, req).await, StatusCode::BAD_REQUEST).await;
+    }
+    for key in ["client_id", "redirect_uri"] {
+        let mut params = auth_params("dcr_a", REMOTE_CB);
+        set(&mut params, key, None);
+        let req = get_authorize(&params);
+        assert_error_page(send(&app, req).await, StatusCode::BAD_REQUEST).await;
+    }
+}
+
+#[tokio::test]
+async fn bad_oauth_params_redirect_with_error_and_state() {
+    let (app, store) = app_with_store(Some(oauth()));
+    let redirect = "https://client.example.com/cb?keep=1";
+    seed_client(&store, "dcr_a", "Claude Code", redirect).await;
+    let cases: [(&'static str, Option<&str>, &str); 8] = [
+        ("response_type", Some("token"), "unsupported_response_type"),
+        ("response_type", None, "unsupported_response_type"),
+        ("code_challenge", None, "invalid_request"),
+        ("code_challenge_method", Some("plain"), "invalid_request"),
+        ("code_challenge_method", None, "invalid_request"),
+        (
+            "resource",
+            Some("https://app.example.test/mcp"),
+            "invalid_target",
+        ),
+        (
+            "resource",
+            Some("https://api.example.test"),
+            "invalid_target",
+        ),
+        ("resource", None, "invalid_target"),
+    ];
+    for (key, value, error) in cases {
+        let mut params = auth_params("dcr_a", redirect);
+        set(&mut params, key, value);
+        let res = send(&app, get_authorize(&params)).await;
+        let q = redirect_params(&res, redirect);
+        assert_eq!(q["error"], error, "{key}={value:?}");
+        assert!(!q["error_description"].is_empty());
+        assert_eq!(q["state"], "st&ate 1");
+        assert_eq!(q["iss"], ISSUER);
+        assert_eq!(q["keep"], "1");
+        assert!(!q.contains_key("code"));
+    }
+
+    let mut params = auth_params("dcr_a", redirect);
+    set(
+        &mut params,
+        "resource",
+        Some("https://api.example.test/mcp/"),
+    );
+    let res = send(&app, get_authorize(&params)).await;
+    assert_eq!(res.status(), StatusCode::OK);
+}
+
+#[tokio::test]
+async fn deny_redirects_access_denied_and_issues_nothing() {
+    let (app, store) = app_with_store(Some(oauth()));
+    seed_client(&store, "dcr_a", "Claude Code", LOOPBACK_CB).await;
+    let html = consent(&app, "dcr_a", LOOPBACK_CB).await;
+    let res = submit(&app, &html, "deny", "claude-code").await;
+    let q = redirect_params(&res, LOOPBACK_CB);
+    assert_eq!(q["error"], "access_denied");
+    assert_eq!(q["state"], "st&ate 1");
+    assert_eq!(q["iss"], ISSUER);
+    assert!(!q.contains_key("code"));
+    assert!(codenames(&store).await.is_empty());
+}
+
+#[tokio::test]
+async fn approve_issues_seat_and_bound_code() {
+    let (app, store) = app_with_store(Some(oauth()));
+    seed_client(&store, "dcr_a", "Claude Code", LOOPBACK_CB).await;
+    let html = consent(&app, "dcr_a", LOOPBACK_CB).await;
+    let res = submit(&app, &html, "approve", " Claude-Code ").await;
+    let q = redirect_params(&res, LOOPBACK_CB);
+    assert_eq!(q["state"], "st&ate 1");
+    assert_eq!(q["iss"], ISSUER);
+    assert_eq!(q["code"].len(), 64);
+    assert!(!q.contains_key("error"));
+
+    let code = store
+        .oauth_take_code(&sha256_hex(&q["code"]), chrono::Utc::now())
+        .await
+        .unwrap()
+        .expect("code stored by hash");
+    assert_eq!(code.client_id, "dcr_a");
+    assert_eq!(code.redirect_uri, LOOPBACK_CB);
+    assert_eq!(code.code_challenge, CHALLENGE);
+    assert_eq!(code.resource, format!("{ISSUER}/mcp"));
+    assert_eq!(code.instance_id, seat_of("dcr_a"));
+    let agents = store.list_agents().await.unwrap();
+    assert_eq!(agents.len(), 1);
+    assert_eq!(agents[0].codename, "claude-code");
+    assert_eq!(code.agent_id, agents[0].id);
+
+    let client = store.oauth_get_client("dcr_a").await.unwrap().unwrap();
+    assert!(client.approved_at.is_some());
+    assert_eq!(
+        store
+            .revoke_agent("claude-code", Some(&seat_of("dcr_a")))
+            .await
+            .unwrap(),
+        1
+    );
+}
+
+#[tokio::test]
+async fn reserved_or_invalid_codename_rerenders_without_code() {
+    let (app, store) = app_with_store(Some(oauth()));
+    seed_client(&store, "dcr_a", "luke", REMOTE_CB).await;
+    let mut html = consent(&app, "dcr_a", REMOTE_CB).await;
+    assert_eq!(input_value(&html, "codename").as_deref(), Some("agent"));
+    for bad in ["luke", "LUKE", "bad name", ""] {
+        let nonce = input_value(&html, "nonce").unwrap();
+        let res = submit(&app, &html, "approve", bad).await;
+        assert_eq!(res.status(), StatusCode::OK, "{bad:?}");
+        assert!(res.headers().get("location").is_none());
+        html = text_body(res).await;
+        assert!(html.contains("codename"), "{html}");
+        assert!(html.contains("class=\"error\""), "{html}");
+        assert_ne!(input_value(&html, "nonce").unwrap(), nonce);
+    }
+    assert!(codenames(&store).await.is_empty());
+}
+
+#[tokio::test]
+async fn joining_existing_agent_needs_confirmation() {
+    let (app, store) = app_with_store(Some(oauth()));
+    seed_client(&store, "dcr_a", "Claude Code", LOOPBACK_CB).await;
+    store
+        .issue_agent_seat_token("hermes", "default", "test")
+        .await
+        .unwrap();
+    let html = consent(&app, "dcr_a", LOOPBACK_CB).await;
+    let res = submit(&app, &html, "approve", "hermes").await;
+    assert_eq!(res.status(), StatusCode::OK);
+    assert!(res.headers().get("location").is_none());
+    let html = text_body(res).await;
+    assert!(
+        html.contains("hermes already exists — this client will share its identity and history. Approve again to confirm."),
+        "{html}"
+    );
+    assert_eq!(
+        input_value(&html, "confirm_existing").as_deref(),
+        Some("hermes")
+    );
+    assert_eq!(input_value(&html, "codename").as_deref(), Some("hermes"));
+    let res = submit(&app, &html, "approve", "hermes").await;
+    assert!(redirect_params(&res, LOOPBACK_CB).contains_key("code"));
+    assert_eq!(codenames(&store).await, ["hermes"]);
+}
+
+#[tokio::test]
+async fn nonce_is_single_use_and_origin_checked() {
+    let (app, store) = app_with_store(Some(oauth()));
+    seed_client(&store, "dcr_a", "Claude Code", LOOPBACK_CB).await;
+    let html = consent(&app, "dcr_a", LOOPBACK_CB).await;
+    let nonce = input_value(&html, "nonce").unwrap();
+    let fields = [
+        ("nonce", nonce.as_str()),
+        ("action", "approve"),
+        ("codename", "claude-code"),
+    ];
+
+    for origin in ["https://evil.example.com", "null"] {
+        let res = send(&app, post_authorize_from(origin, &fields)).await;
+        assert_error_page(res, StatusCode::FORBIDDEN).await;
+    }
+    assert!(codenames(&store).await.is_empty());
+
+    let res = send(&app, post_authorize(&fields)).await;
+    assert_eq!(res.status(), StatusCode::FOUND);
+    let res = send(&app, post_authorize(&fields)).await;
+    assert_error_page(res, StatusCode::BAD_REQUEST).await;
+
+    for fields in [
+        vec![("nonce", "00"), ("action", "approve"), ("codename", "x")],
+        vec![("action", "approve"), ("codename", "x")],
+    ] {
+        let res = send(&app, post_authorize(&fields)).await;
+        assert_error_page(res, StatusCode::BAD_REQUEST).await;
+    }
+    assert_eq!(codenames(&store).await, ["claude-code"]);
+}
+
+#[tokio::test]
+async fn posted_oauth_params_are_ignored() {
+    let (app, store) = app_with_store(Some(oauth()));
+    seed_client(&store, "dcr_a", "Claude Code", LOOPBACK_CB).await;
+    let html = consent(&app, "dcr_a", LOOPBACK_CB).await;
+    let nonce = input_value(&html, "nonce").unwrap();
+    let res = send(
+        &app,
+        post_authorize(&[
+            ("nonce", &nonce),
+            ("action", "approve"),
+            ("codename", "claude-code"),
+            ("redirect_uri", "https://evil.example.com/cb"),
+            ("client_id", "dcr_evil"),
+            ("state", "forged"),
+            ("resource", "https://evil.example.com/mcp"),
+            ("code_challenge", "forged"),
+        ]),
+    )
+    .await;
+    let q = redirect_params(&res, LOOPBACK_CB);
+    assert_eq!(q["state"], "st&ate 1");
+    let code = store
+        .oauth_take_code(&sha256_hex(&q["code"]), chrono::Utc::now())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(code.client_id, "dcr_a");
+    assert_eq!(code.redirect_uri, LOOPBACK_CB);
+    assert_eq!(code.code_challenge, CHALLENGE);
+    assert_eq!(code.resource, format!("{ISSUER}/mcp"));
+}
+
+#[tokio::test]
+async fn revoked_client_is_told_and_reenabled_on_approve() {
+    let (app, store) = app_with_store(Some(oauth()));
+    seed_client(&store, "dcr_a", "Claude Code", LOOPBACK_CB).await;
+    let html = consent(&app, "dcr_a", LOOPBACK_CB).await;
+    assert!(!html.contains("approving re-enables it"));
+    let res = submit(&app, &html, "approve", "claude-code").await;
+    assert_eq!(res.status(), StatusCode::FOUND);
+    let seat = seat_of("dcr_a");
+    assert_eq!(
+        store
+            .revoke_agent("claude-code", Some(&seat))
+            .await
+            .unwrap(),
+        1
+    );
+
+    let html = consent(&app, "dcr_a", LOOPBACK_CB).await;
+    assert!(html.contains("approving re-enables it"), "{html}");
+    assert_eq!(
+        input_value(&html, "codename").as_deref(),
+        Some("claude-code")
+    );
+    let res = submit(&app, &html, "approve", "claude-code").await;
+    assert_eq!(res.status(), StatusCode::OK);
+    let html = text_body(res).await;
+    let res = submit(&app, &html, "approve", "claude-code").await;
+    assert!(redirect_params(&res, LOOPBACK_CB).contains_key("code"));
+    assert_eq!(
+        store
+            .revoke_agent("claude-code", Some(&seat))
+            .await
+            .unwrap(),
+        1,
+        "seat is active again"
+    );
 }

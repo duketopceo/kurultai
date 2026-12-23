@@ -53,6 +53,13 @@ pub struct NewOAuthClient {
     pub cache_expires_at: Option<DateTime<Utc>>,
 }
 
+/// An agent seat as seen by the consent page.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OAuthSeat {
+    pub codename: String,
+    pub revoked: bool,
+}
+
 /// Input for a new authorization code (hash only).
 #[derive(Debug, Clone)]
 pub struct NewOAuthCode {
@@ -202,6 +209,28 @@ pub(super) fn count_clients(conn: &Connection, kind: &str) -> Result<u64> {
         )
         .map_err(|e| store_err("oauth_count_clients", e))?;
     Ok(n.max(0) as u64)
+}
+
+pub(super) fn seats_for_instance(conn: &Connection, instance_id: &str) -> Result<Vec<OAuthSeat>> {
+    let ctx = "oauth_seats_for_instance";
+    let mut stmt = conn
+        .prepare(
+            "SELECT a.codename, s.revoked_at IS NOT NULL \
+             FROM agent_seats s JOIN agents a ON a.id = s.agent_id \
+             WHERE s.instance_id = ?1 \
+             ORDER BY s.created_at DESC",
+        )
+        .map_err(|e| store_err(ctx, e))?;
+    let rows = stmt
+        .query_map(params![instance_id], |r| {
+            Ok(OAuthSeat {
+                codename: r.get(0)?,
+                revoked: r.get(1)?,
+            })
+        })
+        .map_err(|e| store_err(ctx, e))?;
+    rows.collect::<rusqlite::Result<Vec<_>>>()
+        .map_err(|e| store_err(ctx, e))
 }
 
 pub(super) fn create_code(conn: &Connection, c: &NewOAuthCode, now: DateTime<Utc>) -> Result<()> {

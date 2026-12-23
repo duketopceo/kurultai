@@ -7,6 +7,7 @@
 //! Brain UI: single surface at `GET /ui` (embedded `ui/` assets — see `ui` module).
 
 mod agents;
+mod approver;
 mod auth;
 pub mod cf_access;
 mod device;

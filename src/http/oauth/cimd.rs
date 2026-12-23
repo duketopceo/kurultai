@@ -1,9 +1,9 @@
 //! Client resolution, including the guarded fetch of Client ID Metadata
 //! Documents (plan 2026-12-22-002, KTD5).
 //!
-//! No HTTP route calls into this module: the authorize unit resolves clients
-//! only after it has verified the approver, so anonymous callers cannot make
-//! the server fetch a URL.
+//! The only HTTP caller is the authorize endpoint, which resolves clients
+//! after it has verified the approver, so anonymous callers cannot make the
+//! server fetch a URL.
 
 use super::clients::{clean_client_name, is_public_client, parse_redirect_uris};
 use crate::store::{NewOAuthClient, OAuthClient, Store};
