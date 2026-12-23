@@ -85,7 +85,7 @@ pub(crate) enum McpAuth {
 }
 
 /// 401 for `/mcp`. With OAuth on it carries the RFC 9728 challenge; otherwise
-/// it is the bare status, unchanged from before OAuth existed. A rejected bearer
+/// it is the bare status with no challenge header. A rejected bearer
 /// also gets `error="invalid_token"` (RFC 6750 §3.1).
 fn unauthorized(state: &McpHttpState, bearer_rejected: bool) -> Response {
     let mut response = StatusCode::UNAUTHORIZED.into_response();

@@ -1,5 +1,4 @@
-//! `GET` and `POST /oauth/authorize`: the consent page (plan 2026-12-22-002,
-//! U4).
+//! `GET` and `POST /oauth/authorize`: the consent page.
 //!
 //! Order matters. The request must reach the human host, the caller must be a
 //! browser approver, and only then is the client resolved (which may fetch a
@@ -46,15 +45,16 @@ struct PendingConsent {
     redirect_uri: String,
     code_challenge: String,
     state: Option<String>,
-    resource: String,
-    expires_at: DateTime<Utc>,
 }
+
+/// A consent and the time its nonce expires.
+type ExpiringConsent = (PendingConsent, DateTime<Utc>);
 
 /// Pending consents keyed by nonce, held in memory: a restart only means the
 /// human reloads the page.
 #[derive(Debug, Clone, Default)]
 struct ConsentStore {
-    pending: Arc<Mutex<HashMap<String, PendingConsent>>>,
+    pending: Arc<Mutex<HashMap<String, ExpiringConsent>>>,
 }
 
 impl ConsentStore {
@@ -62,27 +62,27 @@ impl ConsentStore {
     fn insert(&self, nonce: String, consent: PendingConsent, now: DateTime<Utc>) -> bool {
         let mut pending = self.pending.lock().unwrap_or_else(PoisonError::into_inner);
         if pending.len() >= MAX_PENDING_CONSENTS {
-            pending.retain(|_, c| c.expires_at > now);
+            pending.retain(|_, (_, expires_at)| *expires_at > now);
         }
         if pending.len() >= MAX_PENDING_CONSENTS {
             return false;
         }
-        pending.insert(nonce, consent);
+        pending.insert(nonce, (consent, now + CONSENT_TTL));
         true
     }
 
     /// Consume an unexpired nonce issued to this approver.
     fn take(&self, nonce: &str, approver: &str, now: DateTime<Utc>) -> Option<PendingConsent> {
         let mut pending = self.pending.lock().unwrap_or_else(PoisonError::into_inner);
-        let consent = pending.get(nonce)?;
-        if consent.expires_at <= now {
+        let (consent, expires_at) = pending.get(nonce)?;
+        if *expires_at <= now {
             pending.remove(nonce);
             return None;
         }
         if consent.approver != approver {
             return None;
         }
-        pending.remove(nonce)
+        pending.remove(nonce).map(|(consent, _)| consent)
     }
 }
 
@@ -319,9 +319,11 @@ fn parameter_error(
     if query.code_challenge_method.as_deref() != Some("S256") {
         return Some(("invalid_request", "code_challenge_method must be \"S256\""));
     }
-    let wanted = cfg.resource();
-    let resource = query.resource.as_deref().map(|r| r.trim_end_matches('/'));
-    if resource != Some(wanted.trim_end_matches('/')) {
+    if !query
+        .resource
+        .as_deref()
+        .is_some_and(|r| cfg.is_resource(r))
+    {
         return Some((
             "invalid_target",
             "resource must be this server's MCP endpoint",
@@ -410,7 +412,7 @@ fn consent_body(
     let redirect = Url::parse(&consent.redirect_uri).ok();
     let loopback = is_loopback_redirect(&consent.redirect_uri);
 
-    let badge = if client.verified {
+    let badge = if client.verified() {
         let origin = Url::parse(&client.client_id)
             .map(|u| u.origin().ascii_serialization())
             .unwrap_or_else(|_| client.client_id.clone());
@@ -438,7 +440,7 @@ fn consent_body(
         notices.push_str(
             "<p class=\"warn\">Warning: this app runs on your computer; only approve if you just started this connection.</p>\n",
         );
-    } else if !client.verified {
+    } else if !client.verified() {
         let host = redirect
             .as_ref()
             .and_then(Url::host_str)
@@ -484,7 +486,7 @@ fn consent_body(
 async fn render_consent(
     state: &AppState,
     consents: &ConsentStore,
-    mut consent: PendingConsent,
+    consent: PendingConsent,
     retry: Retry<'_>,
 ) -> Response {
     let seats = match state
@@ -509,7 +511,6 @@ async fn render_consent(
     let reenables = previous.is_some_and(|seat| seat.revoked);
 
     let now = Utc::now();
-    consent.expires_at = now + CONSENT_TTL;
     let nonce = random_hex();
     let body = consent_body(&consent, &nonce, &codename, reenables, &retry);
     let redirect = Url::parse(&consent.redirect_uri).ok();
@@ -593,8 +594,6 @@ async fn authorize_get(
         redirect_uri: redirect_uri.clone(),
         code_challenge: query.code_challenge.unwrap_or_default(),
         state: query.state,
-        resource: cfg.resource(),
-        expires_at: Utc::now() + CONSENT_TTL,
     };
     render_consent(&state, &consent.consents, pending, Retry::default()).await
 }
@@ -701,7 +700,7 @@ async fn grant(
         instance_id,
         redirect_uri: pending.redirect_uri.clone(),
         code_challenge: pending.code_challenge.clone(),
-        resource: pending.resource.clone(),
+        resource: cfg.resource(),
     };
     if let Err(e) = store.oauth_create_code(&record, now).await {
         return store_failure("code insert", e);
@@ -739,21 +738,18 @@ mod tests {
     const HOST: &str = "app.example.test";
     const REDIRECT: &str = "https://client.example.com/cb";
 
-    fn pending(approver: &str, expires_at: DateTime<Utc>) -> PendingConsent {
+    fn pending(approver: &str) -> PendingConsent {
         PendingConsent {
             approver: approver.into(),
             client: ResolvedClient {
                 client_id: "https://client.example.com/meta.json".into(),
                 client_name: "Claude Code".into(),
                 redirect_uris: vec![REDIRECT.into()],
-                verified: true,
-                kind: super::super::cimd::ClientKind::Cimd,
+                kind: crate::store::ClientKind::Cimd,
             },
             redirect_uri: REDIRECT.into(),
             code_challenge: "c".into(),
             state: None,
-            resource: "https://api.example.test/mcp".into(),
-            expires_at,
         }
     }
 
@@ -785,11 +781,11 @@ mod tests {
     fn nonce_is_single_use_bound_and_expiring() {
         let store = ConsentStore::default();
         let now = Utc::now();
-        assert!(store.insert("n".into(), pending("a@x", now + CONSENT_TTL), now));
+        assert!(store.insert("n".into(), pending("a@x"), now));
         assert!(store.take("n", "b@x", now).is_none());
         assert!(store.take("n", "a@x", now).is_some());
         assert!(store.take("n", "a@x", now).is_none());
-        assert!(store.insert("m".into(), pending("a@x", now + CONSENT_TTL), now));
+        assert!(store.insert("m".into(), pending("a@x"), now));
         assert!(store.take("m", "a@x", now + CONSENT_TTL).is_none());
     }
 
@@ -798,17 +794,17 @@ mod tests {
         let store = ConsentStore::default();
         let now = Utc::now();
         for i in 0..MAX_PENDING_CONSENTS {
-            assert!(store.insert(i.to_string(), pending("a", now + CONSENT_TTL), now));
+            assert!(store.insert(i.to_string(), pending("a"), now));
         }
-        assert!(!store.insert("x".into(), pending("a", now + CONSENT_TTL), now));
+        assert!(!store.insert("x".into(), pending("a"), now));
         let later = now + CONSENT_TTL;
-        assert!(store.insert("x".into(), pending("a", later + CONSENT_TTL), later));
+        assert!(store.insert("x".into(), pending("a"), later));
     }
 
     #[test]
     fn verified_client_page_names_its_origin_without_dcr_warning() {
         let html = consent_body(
-            &pending("a@x", Utc::now()),
+            &pending("a@x"),
             "n",
             "claude-code",
             false,
@@ -829,7 +825,7 @@ mod tests {
         assert!(csp.ends_with("form-action 'self' http:"), "{csp}");
     }
 
-    // ── Cloudflare Access approver (AE5) ────────────────────────────────────
+    // ── Cloudflare Access approver ────────────────────────────────────────
 
     struct AccessApp {
         app: Router,

@@ -1,12 +1,12 @@
 //! RFC 9728 protected-resource metadata and RFC 8414 authorization-server metadata.
 
-use super::OAuthConfig;
+use super::{no_store_json, OAuthConfig};
 use crate::http::AppState;
 use axum::extract::State;
-use axum::http::{header, HeaderValue, StatusCode};
+use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
-use axum::{Json, Router};
+use axum::Router;
 use serde_json::{json, Value};
 
 pub(super) fn routes() -> Router<AppState> {
@@ -49,12 +49,7 @@ pub(super) fn authorization_server_document(cfg: &OAuthConfig) -> Value {
 
 fn document_response(doc: Option<Value>) -> Response {
     match doc {
-        Some(doc) => {
-            let mut res = Json(doc).into_response();
-            res.headers_mut()
-                .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
-            res
-        }
+        Some(doc) => no_store_json(StatusCode::OK, doc),
         None => StatusCode::NOT_FOUND.into_response(),
     }
 }

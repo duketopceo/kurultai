@@ -15,7 +15,7 @@ mod device_auth;
 mod hey;
 mod hub_listen;
 mod mcp;
-pub mod oauth;
+mod oauth;
 mod onboarding;
 mod ontology_write;
 mod openrouter;
@@ -193,7 +193,7 @@ pub async fn serve_with(
         state.hub_activity = hub_activity;
         state
     };
-    let mut app = router(state);
+    let app = router(state);
     let mcp_secret = mcp::resolve_mcp_http_secret(opts.mcp_http_secret.as_deref());
     if mcp_secret.is_some() || oauth.is_some() {
         mcp::mark_mounted();
@@ -202,14 +202,12 @@ pub async fn serve_with(
             oauth = oauth.is_some(),
             "mcp HTTP/SSE enabled at POST /mcp and GET /mcp/sse (bearer auth)"
         );
-        app = app.merge(mcp::routes(
-            mcp::McpHttpState::new(Arc::clone(&brain), mcp_secret).with_oauth(oauth.clone()),
-        ));
     } else {
         tracing::info!(
             "mcp HTTP/SSE disabled (set KURULTAI_MCP_HTTP_SECRET, [runtime].mcp_http_secret, or configure OAuth)"
         );
     }
+    let mut app = mount_mcp(app, Arc::clone(&brain), mcp_secret, oauth);
     if let Some(secret) = resolve_ingest_secret() {
         let remote = ingest::resolve_ingest_remote();
         if remote {
@@ -243,6 +241,21 @@ pub async fn serve_with(
     .await
     .map_err(|e| crate::KurultaiError::Other(anyhow::anyhow!("http serve: {e}")))?;
     Ok(())
+}
+
+/// Merge `/mcp` into `app` when a shared secret or OAuth is configured.
+fn mount_mcp(
+    app: Router,
+    brain: Arc<BrainService>,
+    secret: Option<String>,
+    oauth: Option<Arc<OAuthConfig>>,
+) -> Router {
+    if secret.is_none() && oauth.is_none() {
+        return app;
+    }
+    app.merge(mcp::routes(
+        mcp::McpHttpState::new(brain, secret).with_oauth(oauth),
+    ))
 }
 
 fn router(state: AppState) -> Router {
@@ -348,14 +361,7 @@ pub fn build_app_with_mcp(
     let oauth = oauth.map(Arc::new);
     let mut state = app_state(Arc::clone(&brain), status, MetricsRegistry::shared(), hub);
     state.oauth = oauth.clone();
-    let app = router(state);
-    if mcp_secret.is_some() || oauth.is_some() {
-        app.merge(mcp::routes(
-            mcp::McpHttpState::new(brain, mcp_secret).with_oauth(oauth),
-        ))
-    } else {
-        app
-    }
+    mount_mcp(router(state), brain, mcp_secret, oauth)
 }
 
 async fn issued_key_count(hub: &HubGate) -> usize {

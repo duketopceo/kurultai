@@ -1,26 +1,24 @@
 //! `POST /oauth/token`: the authorization-code and refresh-token grants for
-//! public clients (plan 2026-12-22-002, U5; RFC 6749 §5, RFC 7636, RFC 8707).
+//! public clients (RFC 6749 §5, RFC 7636, RFC 8707).
 //!
 //! Codes, verifiers and tokens are never logged. Only their hashes reach the
 //! store.
 
-use super::{random_hex, OAuthConfig};
+use super::{no_store_json, random_hex, same_resource, OAuthConfig};
 use crate::hashutil::sha256_hex;
 use crate::http::AppState;
+use crate::openrouter_connect::s256_challenge;
 use crate::store::oauth::ACCESS_TOKEN_TTL;
 use crate::store::{NewOAuthTokens, RefreshOutcome, Store};
 use axum::extract::rejection::FormRejection;
 use axum::extract::{DefaultBodyLimit, Form, State};
 use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
-use axum::response::{IntoResponse, Response};
+use axum::response::Response;
 use axum::routing::post;
-use axum::{Json, Router};
-use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use base64::Engine;
+use axum::Router;
 use chrono::Utc;
 use serde::Deserialize;
 use serde_json::{json, Value};
-use sha2::{Digest, Sha256};
 
 const MAX_BODY_BYTES: usize = 16 * 1024;
 /// RFC 7636 §4.1 bounds on `code_verifier`.
@@ -93,10 +91,9 @@ pub(super) fn routes() -> Router<AppState> {
 }
 
 fn respond(status: StatusCode, body: Value) -> Response {
-    let mut res = (status, Json(body)).into_response();
-    let headers = res.headers_mut();
-    headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
-    headers.insert(header::PRAGMA, HeaderValue::from_static("no-cache"));
+    let mut res = no_store_json(status, body);
+    res.headers_mut()
+        .insert(header::PRAGMA, HeaderValue::from_static("no-cache"));
     res
 }
 
@@ -150,12 +147,8 @@ fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
 
 /// PKCE S256: `BASE64URL(SHA256(verifier)) == challenge`.
 fn pkce_matches(verifier: &str, challenge: &str) -> bool {
-    let computed = URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()));
+    let computed = s256_challenge(verifier);
     constant_time_eq(computed.as_bytes(), challenge.as_bytes())
-}
-
-fn same_resource(a: &str, b: &str) -> bool {
-    a.trim_end_matches('/') == b.trim_end_matches('/')
 }
 
 /// A fresh access and refresh token. Only their hashes are stored.
@@ -249,7 +242,7 @@ async fn refresh(
     let presented = required(&form.refresh_token, "refresh_token is required")?;
     let client_id = required(&form.client_id, "client_id is required")?;
     // Checked before rotating, so a wrong resource does not spend the token.
-    if present(&form.resource).is_some_and(|r| !same_resource(r, &cfg.resource())) {
+    if present(&form.resource).is_some_and(|r| !cfg.is_resource(r)) {
         return Err(TokenError::invalid_grant());
     }
 

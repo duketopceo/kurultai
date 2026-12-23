@@ -8,8 +8,7 @@
 //! `Store::issue_agent_seat_token` — one agents row per codename, seats
 //! distinguished by `instance_id` (never `codename-2`).
 
-use super::approver::{cf_access_identity, is_direct_loopback};
-use super::auth::HubAuth;
+use super::approver::{approver_gate, cf_access_identity, is_direct_loopback, ApproverGate};
 use super::device_auth::human_base_url;
 use super::AppState;
 use crate::hashutil::sha256_hex;
@@ -104,27 +103,6 @@ fn poll_decision(flow: &DeviceFlow, now: DateTime<Utc>) -> PollDecision {
         "approved" => PollDecision::Approved,
         "pending" => PollDecision::Pending,
         _ => PollDecision::Denied,
-    }
-}
-
-/// Who is allowed to approve a `/connect` request.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum ApproverGate {
-    /// Cloudflare Access configured — require a verified Access JWT.
-    CfAccess,
-    /// Hub API-key auth configured — require a valid hub/admin bearer.
-    Hub,
-    /// Nothing configured (default solo daemon) — loopback peers only.
-    Loopback,
-}
-
-pub(crate) fn approver_gate(cf_configured: bool, auth: HubAuth) -> ApproverGate {
-    if cf_configured {
-        ApproverGate::CfAccess
-    } else if auth == HubAuth::ApiKey {
-        ApproverGate::Hub
-    } else {
-        ApproverGate::Loopback
     }
 }
 
@@ -517,6 +495,7 @@ fn json_error(status: StatusCode, message: &str) -> Response {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::http::auth::HubAuth;
 
     fn flow(status: &str, expires_at: &str) -> DeviceFlow {
         DeviceFlow {

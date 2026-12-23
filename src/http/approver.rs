@@ -1,4 +1,4 @@
-//! Who counts as a human approver (plan 2026-12-22-002, KTD8).
+//! Who counts as a human approver.
 //!
 //! The pieces here are shared by `/connect`, the agent-token API and the OAuth
 //! consent page. The consent page uses [`browser_approver`], which accepts only
@@ -6,11 +6,32 @@
 //! loopback connection. Bearer tokens, hub API keys, the admin token and a
 //! bare `cf-access-user-email` header are never enough.
 
+use super::auth::HubAuth;
 use super::cf_access::CfAccess;
-use super::device::{approver_gate, ApproverGate};
 use super::AppState;
 use axum::http::{HeaderMap, StatusCode};
 use std::net::SocketAddr;
+
+/// Who is allowed to approve a `/connect` request.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ApproverGate {
+    /// Cloudflare Access configured — require a verified Access JWT.
+    CfAccess,
+    /// Hub API-key auth configured — require a valid hub/admin bearer.
+    Hub,
+    /// Nothing configured (default solo daemon) — loopback peers only.
+    Loopback,
+}
+
+pub(crate) fn approver_gate(cf_configured: bool, auth: HubAuth) -> ApproverGate {
+    if cf_configured {
+        ApproverGate::CfAccess
+    } else if auth == HubAuth::ApiKey {
+        ApproverGate::Hub
+    } else {
+        ApproverGate::Loopback
+    }
+}
 
 /// Why a browser request was not accepted as an approver.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

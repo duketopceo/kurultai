@@ -29,7 +29,24 @@ fn parse_ts(raw: &str, ctx: &str) -> Result<DateTime<Utc>> {
         .map_err(|e| KurultaiError::Store(format!("{ctx}: bad timestamp {raw:?}: {e}")))
 }
 
-/// A registered OAuth client (`kind` is `cimd` or `dcr`).
+/// Which registration path produced a client.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ClientKind {
+    Cimd,
+    Dcr,
+}
+
+impl ClientKind {
+    /// Value stored in `oauth_clients.kind`.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Cimd => "cimd",
+            Self::Dcr => "dcr",
+        }
+    }
+}
+
+/// A registered OAuth client (`kind` is a [`ClientKind`] string).
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct OAuthClient {
     pub client_id: String,
@@ -295,12 +312,9 @@ pub(super) fn take_code(
 fn insert_token_row(
     conn: &Connection,
     family_id: &str,
-    grant: (&str, &str, &str, &str),
-    access_hash: &str,
-    refresh_hash: &str,
+    t: &NewOAuthTokens,
     now: DateTime<Utc>,
 ) -> Result<()> {
-    let (client_id, agent_id, instance_id, resource) = grant;
     conn.execute(
         "INSERT INTO oauth_tokens \
              (id, family_id, client_id, agent_id, instance_id, resource, access_hash, refresh_hash, \
@@ -309,12 +323,12 @@ fn insert_token_row(
         params![
             uuid::Uuid::new_v4().to_string(),
             family_id,
-            client_id,
-            agent_id,
-            instance_id,
-            resource,
-            access_hash,
-            refresh_hash,
+            t.client_id,
+            t.agent_id,
+            t.instance_id,
+            t.resource,
+            t.access_hash,
+            t.refresh_hash,
             oauth_ts(now + ACCESS_TOKEN_TTL),
             oauth_ts(now)
         ],
@@ -329,14 +343,7 @@ pub(super) fn issue_tokens(
     now: DateTime<Utc>,
 ) -> Result<String> {
     let family_id = uuid::Uuid::new_v4().to_string();
-    insert_token_row(
-        conn,
-        &family_id,
-        (&t.client_id, &t.agent_id, &t.instance_id, &t.resource),
-        &t.access_hash,
-        &t.refresh_hash,
-        now,
-    )?;
+    insert_token_row(conn, &family_id, t, now)?;
     Ok(family_id)
 }
 
@@ -450,37 +457,11 @@ pub(super) fn rotate_refresh(
                 params![refresh_hash, oauth_ts(now)],
             )
             .map_err(|e| store_err("oauth_rotate_refresh mark rotated", e))?;
-            insert_token_row(
-                &tx,
-                &row.family_id,
-                (
-                    &row.client_id,
-                    &row.agent_id,
-                    &row.instance_id,
-                    &row.resource,
-                ),
-                new_access_hash,
-                new_refresh_hash,
-                now,
-            )?;
             RefreshOutcome::Rotated(grant)
         }
         Some(rotated_raw) => {
             let rotated = parse_ts(rotated_raw, "oauth_rotate_refresh rotated_at")?;
             if now - rotated < REFRESH_GRACE {
-                insert_token_row(
-                    &tx,
-                    &row.family_id,
-                    (
-                        &row.client_id,
-                        &row.agent_id,
-                        &row.instance_id,
-                        &row.resource,
-                    ),
-                    new_access_hash,
-                    new_refresh_hash,
-                    now,
-                )?;
                 RefreshOutcome::GraceReplay(grant)
             } else {
                 tx.execute(
@@ -492,6 +473,17 @@ pub(super) fn rotate_refresh(
             }
         }
     };
+    if outcome != RefreshOutcome::ReuseDetected {
+        let successor = NewOAuthTokens {
+            client_id: row.client_id,
+            agent_id: row.agent_id,
+            instance_id: row.instance_id,
+            resource: row.resource,
+            access_hash: new_access_hash.to_string(),
+            refresh_hash: new_refresh_hash.to_string(),
+        };
+        insert_token_row(&tx, &row.family_id, &successor, now)?;
+    }
     tx.commit()
         .map_err(|e| store_err("oauth_rotate_refresh commit", e))?;
     Ok(outcome)
@@ -517,8 +509,14 @@ pub(super) fn prune(conn: &mut Connection, now: DateTime<Utc>) -> Result<u64> {
         .map_err(|e| store_err("oauth_prune clients", e))?;
     total += tx
         .execute(
-            "DELETE FROM oauth_tokens WHERE family_id NOT IN ( \
-                 SELECT family_id FROM oauth_tokens WHERE created_at > ?1 OR access_expires_at > ?2)",
+            "DELETE FROM oauth_clients \
+             WHERE kind = 'cimd' AND approved_at IS NULL AND cache_expires_at <= ?1",
+            params![now_s],
+        )
+        .map_err(|e| store_err("oauth_prune cimd clients", e))?;
+    total += tx
+        .execute(
+            "DELETE FROM oauth_tokens WHERE created_at <= ?1 AND access_expires_at <= ?2",
             params![oauth_ts(now - REFRESH_IDLE_TTL), now_s],
         )
         .map_err(|e| store_err("oauth_prune tokens", e))?;
@@ -1007,6 +1005,74 @@ mod tests {
             .await
             .unwrap();
         assert!(matches!(out, RefreshOutcome::Rotated(_)));
+    }
+
+    #[tokio::test]
+    async fn prune_removes_idle_rotated_row_from_an_active_family() {
+        let store = temp_store();
+        let s = seat(&store, "devin", "a").await;
+        let first = new_tokens(&s, "first");
+        store.oauth_issue_tokens(&first, t0()).await.unwrap();
+        let rotated = store
+            .oauth_rotate_refresh(
+                &first.refresh_hash,
+                "client-a",
+                &h("a2"),
+                &h("r2"),
+                t0() + Duration::days(80),
+            )
+            .await
+            .unwrap();
+        assert!(matches!(rotated, RefreshOutcome::Rotated(_)));
+
+        let now = t0() + Duration::days(91);
+        assert_eq!(store.oauth_prune(now).await.unwrap(), 1);
+        let remaining: String = store
+            .lock()
+            .unwrap()
+            .query_row("SELECT refresh_hash FROM oauth_tokens", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(remaining, h("r2"));
+        let out = store
+            .oauth_rotate_refresh(&h("r2"), "client-a", &h("a3"), &h("r3"), now)
+            .await
+            .unwrap();
+        assert!(matches!(out, RefreshOutcome::Rotated(_)));
+    }
+
+    #[tokio::test]
+    async fn prune_removes_only_stale_unapproved_cimd_clients() {
+        let store = temp_store();
+        let client = |id: &str, expires: DateTime<Utc>| NewOAuthClient {
+            client_id: id.into(),
+            kind: "cimd".into(),
+            client_name: id.into(),
+            redirect_uris_json: "[]".into(),
+            metadata_json: "{}".into(),
+            cache_expires_at: Some(expires),
+        };
+        let now = t0() + Duration::hours(1);
+        for c in [
+            client("https://c.example/stale", now),
+            client("https://c.example/approved", now),
+            client("https://c.example/fresh", now + Duration::seconds(1)),
+        ] {
+            store.oauth_upsert_client(&c, t0()).await.unwrap();
+        }
+        store
+            .oauth_mark_client_approved("https://c.example/approved", t0())
+            .await
+            .unwrap();
+
+        assert_eq!(store.oauth_prune(now).await.unwrap(), 1);
+        assert!(store
+            .oauth_get_client("https://c.example/stale")
+            .await
+            .unwrap()
+            .is_none());
+        for kept in ["https://c.example/approved", "https://c.example/fresh"] {
+            assert!(store.oauth_get_client(kept).await.unwrap().is_some());
+        }
     }
 
     #[tokio::test]

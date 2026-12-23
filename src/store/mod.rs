@@ -12,8 +12,8 @@ use crate::types::{
 };
 use chrono::{DateTime, Utc};
 pub use oauth::{
-    NewOAuthClient, NewOAuthCode, NewOAuthTokens, OAuthAccessGrant, OAuthClient, OAuthCode,
-    OAuthSeat, RefreshGrant, RefreshOutcome,
+    ClientKind, NewOAuthClient, NewOAuthCode, NewOAuthTokens, OAuthAccessGrant, OAuthClient,
+    OAuthCode, OAuthSeat, RefreshGrant, RefreshOutcome,
 };
 use rusqlite::{params, Connection, OptionalExtension};
 use std::collections::HashMap;

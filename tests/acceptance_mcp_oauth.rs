@@ -1,5 +1,5 @@
 //! Acceptance tests: MCP OAuth discovery and the `/mcp` 401 challenge, client
-//! registration, consent, tokens and bearer validation (plan 2026-12-22-002, U1, U3-U6).
+//! registration, consent, tokens and bearer validation.
 //! In-process router, real SQLite store.
 
 use axum::body::Body;
@@ -303,20 +303,7 @@ async fn oauth_only_mount_rejects_empty_and_random_bearer() {
     }
 }
 
-// ---- U3: dynamic client registration (RFC 7591) ----
-
-fn app_with_store(oauth: Option<OAuthConfig>) -> (axum::Router, Arc<dyn Store>) {
-    let brain = brain();
-    let store = brain.store();
-    let app = build_app_with_mcp(
-        brain,
-        Arc::new(DaemonStatus::default()),
-        HubGate::default(),
-        None,
-        oauth,
-    );
-    (app, store)
-}
+// ---- dynamic client registration (RFC 7591) ----
 
 fn register_raw(body: impl Into<Body>) -> Request<Body> {
     Request::post("/oauth/register")
@@ -346,7 +333,7 @@ async fn assert_rejected(app: &axum::Router, body: Value, error: &str) {
 
 #[tokio::test]
 async fn register_creates_public_dcr_client() {
-    let (app, store) = app_with_store(Some(oauth()));
+    let (app, store) = app_and_store(None, Some(oauth()));
     let res = send(&app, register_req(&good_registration())).await;
     assert_eq!(res.status(), StatusCode::CREATED);
     assert_eq!(res.headers()["cache-control"], "no-store");
@@ -381,7 +368,7 @@ async fn register_is_not_mounted_without_oauth() {
 
 #[tokio::test]
 async fn register_accepts_loopback_ports_and_https() {
-    let (app, _) = app_with_store(Some(oauth()));
+    let (app, _) = app_and_store(None, Some(oauth()));
     let body = json!({
         "redirect_uris": [
             "http://127.0.0.1:1/cb",
@@ -402,7 +389,7 @@ async fn register_accepts_loopback_ports_and_https() {
 
 #[tokio::test]
 async fn register_truncates_and_cleans_client_name() {
-    let (app, _) = app_with_store(Some(oauth()));
+    let (app, _) = app_and_store(None, Some(oauth()));
     let mut body = good_registration();
     body["client_name"] = json!(format!("a\u{0007}\n\u{202E}{}", "b".repeat(200)));
     let res = send(&app, register_req(&body)).await;
@@ -416,7 +403,7 @@ async fn register_truncates_and_cleans_client_name() {
 
 #[tokio::test]
 async fn register_rejects_bad_metadata() {
-    let (app, store) = app_with_store(Some(oauth()));
+    let (app, store) = app_and_store(None, Some(oauth()));
     let mut confidential = good_registration();
     confidential["token_endpoint_auth_method"] = json!("client_secret_basic");
     assert_rejected(&app, confidential, "invalid_client_metadata").await;
@@ -470,7 +457,7 @@ async fn register_rejects_bad_metadata() {
 
 #[tokio::test]
 async fn register_rejects_oversized_body() {
-    let (app, _) = app_with_store(Some(oauth()));
+    let (app, _) = app_and_store(None, Some(oauth()));
     let mut body = good_registration();
     body["padding"] = json!("x".repeat(17 * 1024));
     let res = send(&app, register_req(&body)).await;
@@ -480,7 +467,7 @@ async fn register_rejects_oversized_body() {
 
 #[tokio::test]
 async fn register_is_rate_limited() {
-    let (app, _) = app_with_store(Some(oauth()));
+    let (app, _) = app_and_store(None, Some(oauth()));
     for i in 0..20 {
         let res = send(&app, register_req(&good_registration())).await;
         assert_eq!(res.status(), StatusCode::CREATED, "request {i}");
@@ -492,7 +479,7 @@ async fn register_is_rate_limited() {
 
 #[tokio::test]
 async fn register_stops_at_stored_client_cap() {
-    let (app, store) = app_with_store(Some(oauth()));
+    let (app, store) = app_and_store(None, Some(oauth()));
     let now = chrono::Utc::now();
     for i in 0..1000 {
         store
@@ -516,7 +503,7 @@ async fn register_stops_at_stored_client_cap() {
     assert_eq!(store.oauth_count_clients("dcr").await.unwrap(), 1000);
 }
 
-// ---- U4: authorize and consent ----
+// ---- authorize and consent ----
 
 const APP_HOST: &str = "app.example.test";
 const REMOTE_CB: &str = "https://client.example.com/cb";
@@ -696,7 +683,7 @@ async fn codenames(store: &Arc<dyn Store>) -> Vec<String> {
 
 #[tokio::test]
 async fn consent_page_shows_client_details_and_headers() {
-    let (app, store) = app_with_store(Some(oauth()));
+    let (app, store) = app_and_store(None, Some(oauth()));
     seed_client(&store, "dcr_a", "Claude Code", LOOPBACK_CB).await;
     let res = send(&app, get_authorize(&auth_params("dcr_a", LOOPBACK_CB))).await;
     assert_eq!(res.status(), StatusCode::OK);
@@ -728,7 +715,7 @@ async fn consent_page_shows_client_details_and_headers() {
 
 #[tokio::test]
 async fn unverified_remote_client_gets_stronger_warning_and_escaping() {
-    let (app, store) = app_with_store(Some(oauth()));
+    let (app, store) = app_and_store(None, Some(oauth()));
     seed_client(&store, "dcr_x", "<script>", REMOTE_CB).await;
     let html = consent(&app, "dcr_x", REMOTE_CB).await;
     assert!(
@@ -745,7 +732,7 @@ async fn unverified_remote_client_gets_stronger_warning_and_escaping() {
 
 #[tokio::test]
 async fn default_codename_skips_existing_agents() {
-    let (app, store) = app_with_store(Some(oauth()));
+    let (app, store) = app_and_store(None, Some(oauth()));
     seed_client(&store, "dcr_a", "Claude Code", LOOPBACK_CB).await;
     store
         .issue_agent_seat_token("Claude-Code", "laptop", "test")
@@ -760,7 +747,7 @@ async fn default_codename_skips_existing_agents() {
 
 #[tokio::test]
 async fn api_host_is_refused() {
-    let (app, store) = app_with_store(Some(oauth()));
+    let (app, store) = app_and_store(None, Some(oauth()));
     seed_client(&store, "dcr_a", "Claude Code", LOOPBACK_CB).await;
     for host in [Some("api.example.test"), None] {
         let mut b = Request::get(authorize_uri(&auth_params("dcr_a", LOOPBACK_CB)));
@@ -780,7 +767,7 @@ async fn api_host_is_refused() {
 
 #[tokio::test]
 async fn non_loopback_or_proxied_caller_gets_error_page() {
-    let (app, store) = app_with_store(Some(oauth()));
+    let (app, store) = app_and_store(None, Some(oauth()));
     seed_client(&store, "dcr_a", "Claude Code", LOOPBACK_CB).await;
     let uri = authorize_uri(&auth_params("dcr_a", LOOPBACK_CB));
 
@@ -834,7 +821,7 @@ async fn hub_auth_mode_without_access_refuses_even_with_a_key() {
 
 #[tokio::test]
 async fn unknown_client_or_unregistered_redirect_never_redirects() {
-    let (app, store) = app_with_store(Some(oauth()));
+    let (app, store) = app_and_store(None, Some(oauth()));
     seed_client(&store, "dcr_a", "Claude Code", REMOTE_CB).await;
 
     let unknown = get_authorize(&auth_params("dcr_nope", REMOTE_CB));
@@ -858,7 +845,7 @@ async fn unknown_client_or_unregistered_redirect_never_redirects() {
 
 #[tokio::test]
 async fn bad_oauth_params_redirect_with_error_and_state() {
-    let (app, store) = app_with_store(Some(oauth()));
+    let (app, store) = app_and_store(None, Some(oauth()));
     let redirect = "https://client.example.com/cb?keep=1";
     seed_client(&store, "dcr_a", "Claude Code", redirect).await;
     let cases: [(&'static str, Option<&str>, &str); 8] = [
@@ -904,7 +891,7 @@ async fn bad_oauth_params_redirect_with_error_and_state() {
 
 #[tokio::test]
 async fn deny_redirects_access_denied_and_issues_nothing() {
-    let (app, store) = app_with_store(Some(oauth()));
+    let (app, store) = app_and_store(None, Some(oauth()));
     seed_client(&store, "dcr_a", "Claude Code", LOOPBACK_CB).await;
     let html = consent(&app, "dcr_a", LOOPBACK_CB).await;
     let res = submit(&app, &html, "deny", "claude-code").await;
@@ -918,7 +905,7 @@ async fn deny_redirects_access_denied_and_issues_nothing() {
 
 #[tokio::test]
 async fn approve_issues_seat_and_bound_code() {
-    let (app, store) = app_with_store(Some(oauth()));
+    let (app, store) = app_and_store(None, Some(oauth()));
     seed_client(&store, "dcr_a", "Claude Code", LOOPBACK_CB).await;
     let html = consent(&app, "dcr_a", LOOPBACK_CB).await;
     let res = submit(&app, &html, "approve", " Claude-Code ").await;
@@ -956,7 +943,7 @@ async fn approve_issues_seat_and_bound_code() {
 
 #[tokio::test]
 async fn reserved_or_invalid_codename_rerenders_without_code() {
-    let (app, store) = app_with_store(Some(oauth()));
+    let (app, store) = app_and_store(None, Some(oauth()));
     seed_client(&store, "dcr_a", "luke", REMOTE_CB).await;
     let mut html = consent(&app, "dcr_a", REMOTE_CB).await;
     assert_eq!(input_value(&html, "codename").as_deref(), Some("agent"));
@@ -975,7 +962,7 @@ async fn reserved_or_invalid_codename_rerenders_without_code() {
 
 #[tokio::test]
 async fn joining_existing_agent_needs_confirmation() {
-    let (app, store) = app_with_store(Some(oauth()));
+    let (app, store) = app_and_store(None, Some(oauth()));
     seed_client(&store, "dcr_a", "Claude Code", LOOPBACK_CB).await;
     store
         .issue_agent_seat_token("hermes", "default", "test")
@@ -1002,7 +989,7 @@ async fn joining_existing_agent_needs_confirmation() {
 
 #[tokio::test]
 async fn nonce_is_single_use_and_origin_checked() {
-    let (app, store) = app_with_store(Some(oauth()));
+    let (app, store) = app_and_store(None, Some(oauth()));
     seed_client(&store, "dcr_a", "Claude Code", LOOPBACK_CB).await;
     let html = consent(&app, "dcr_a", LOOPBACK_CB).await;
     let nonce = input_value(&html, "nonce").unwrap();
@@ -1035,7 +1022,7 @@ async fn nonce_is_single_use_and_origin_checked() {
 
 #[tokio::test]
 async fn posted_oauth_params_are_ignored() {
-    let (app, store) = app_with_store(Some(oauth()));
+    let (app, store) = app_and_store(None, Some(oauth()));
     seed_client(&store, "dcr_a", "Claude Code", LOOPBACK_CB).await;
     let html = consent(&app, "dcr_a", LOOPBACK_CB).await;
     let nonce = input_value(&html, "nonce").unwrap();
@@ -1068,7 +1055,7 @@ async fn posted_oauth_params_are_ignored() {
 
 #[tokio::test]
 async fn revoked_client_is_told_and_reenabled_on_approve() {
-    let (app, store) = app_with_store(Some(oauth()));
+    let (app, store) = app_and_store(None, Some(oauth()));
     seed_client(&store, "dcr_a", "Claude Code", LOOPBACK_CB).await;
     let html = consent(&app, "dcr_a", LOOPBACK_CB).await;
     assert!(!html.contains("approving re-enables it"));
@@ -1104,7 +1091,7 @@ async fn revoked_client_is_told_and_reenabled_on_approve() {
     );
 }
 
-// ---- U5: token endpoint ----
+// ---- token endpoint ----
 
 const VERIFIER: &str = "kurultai-test-verifier-0123456789-ABCDEFG.~_";
 const VERIFIER_CHALLENGE: &str = "eTDwXs_bzuqXC2zPJYNH-cQ73ST7mCPfgeZN3Yau6Q4";
@@ -1227,7 +1214,7 @@ async fn resolves(store: &Arc<dyn Store>, access: &str) -> bool {
 
 #[tokio::test]
 async fn code_exchange_issues_a_working_token_pair() {
-    let (app, store) = app_with_store(Some(oauth()));
+    let (app, store) = app_and_store(None, Some(oauth()));
     let (client_id, code) = register_and_approve(&app).await;
     let (access, _) = tokens(&app, &code_fields(&client_id, &code)).await;
     let grant = store
@@ -1242,7 +1229,7 @@ async fn code_exchange_issues_a_working_token_pair() {
 
 #[tokio::test]
 async fn code_exchange_accepts_matching_resource_with_trailing_slash() {
-    let (app, _) = app_with_store(Some(oauth()));
+    let (app, _) = app_and_store(None, Some(oauth()));
     let (client_id, code) = register_and_approve(&app).await;
     let resource = format!("{ISSUER}/mcp/");
     let mut fields = code_fields(&client_id, &code);
@@ -1252,7 +1239,7 @@ async fn code_exchange_accepts_matching_resource_with_trailing_slash() {
 
 #[tokio::test]
 async fn reused_code_is_invalid_grant() {
-    let (app, _) = app_with_store(Some(oauth()));
+    let (app, _) = app_and_store(None, Some(oauth()));
     let (client_id, code) = register_and_approve(&app).await;
     tokens(&app, &code_fields(&client_id, &code)).await;
     assert_bad_grant(&app, &code_fields(&client_id, &code)).await;
@@ -1260,7 +1247,7 @@ async fn reused_code_is_invalid_grant() {
 
 #[tokio::test]
 async fn any_binding_mismatch_is_invalid_grant_and_burns_the_code() {
-    let (app, _) = app_with_store(Some(oauth()));
+    let (app, _) = app_and_store(None, Some(oauth()));
     let (client_id, first) = register_and_approve(&app).await;
     let wrong_verifier = "x".repeat(43);
     let cases: [(&str, &str); 5] = [
@@ -1284,7 +1271,7 @@ async fn any_binding_mismatch_is_invalid_grant_and_burns_the_code() {
 
 #[tokio::test]
 async fn expired_code_is_invalid_grant() {
-    let (app, store) = app_with_store(Some(oauth()));
+    let (app, store) = app_and_store(None, Some(oauth()));
     seed_client(&store, "dcr_a", "Claude Code", LOOPBACK_CB).await;
     let (agent, _) = store
         .issue_agent_seat_token("claude-code", &seat_of("dcr_a"), "test")
@@ -1313,7 +1300,7 @@ async fn expired_code_is_invalid_grant() {
 
 #[tokio::test]
 async fn seat_revoked_before_exchange_is_invalid_grant() {
-    let (app, store) = app_with_store(Some(oauth()));
+    let (app, store) = app_and_store(None, Some(oauth()));
     let (client_id, code) = register_and_approve(&app).await;
     store.revoke_agent("claude-code", None).await.unwrap();
     assert_bad_grant(&app, &code_fields(&client_id, &code)).await;
@@ -1321,7 +1308,7 @@ async fn seat_revoked_before_exchange_is_invalid_grant() {
 
 #[tokio::test]
 async fn refresh_rotates_and_late_replay_revokes_the_family() {
-    let (app, store) = app_with_store(Some(oauth()));
+    let (app, store) = app_and_store(None, Some(oauth()));
     let (client_id, code) = register_and_approve(&app).await;
     let (_, r1) = tokens(&app, &code_fields(&client_id, &code)).await;
 
@@ -1347,7 +1334,7 @@ async fn refresh_rotates_and_late_replay_revokes_the_family() {
 
 #[tokio::test]
 async fn refresh_replay_within_grace_returns_a_working_sibling() {
-    let (app, store) = app_with_store(Some(oauth()));
+    let (app, store) = app_and_store(None, Some(oauth()));
     let (client_id, code) = register_and_approve(&app).await;
     let (a1, r1) = tokens(&app, &code_fields(&client_id, &code)).await;
     let resource = format!("{ISSUER}/mcp");
@@ -1366,7 +1353,7 @@ async fn refresh_replay_within_grace_returns_a_working_sibling() {
 
 #[tokio::test]
 async fn refresh_rejects_wrong_client_resource_unknown_and_idle_tokens() {
-    let (app, store) = app_with_store(Some(oauth()));
+    let (app, store) = app_and_store(None, Some(oauth()));
     let (client_id, code) = register_and_approve(&app).await;
     let (_, r1) = tokens(&app, &code_fields(&client_id, &code)).await;
 
@@ -1402,7 +1389,7 @@ async fn refresh_rejects_wrong_client_resource_unknown_and_idle_tokens() {
 
 #[tokio::test]
 async fn token_rejects_missing_malformed_and_unsupported_requests() {
-    let (app, _) = app_with_store(Some(oauth()));
+    let (app, _) = app_and_store(None, Some(oauth()));
     let (client_id, code) = register_and_approve(&app).await;
     let bad = StatusCode::BAD_REQUEST;
 
@@ -1465,7 +1452,7 @@ async fn token_rejects_missing_malformed_and_unsupported_requests() {
 
 #[tokio::test]
 async fn token_refuses_client_authentication() {
-    let (app, _) = app_with_store(Some(oauth()));
+    let (app, _) = app_and_store(None, Some(oauth()));
     let (client_id, code) = register_and_approve(&app).await;
     let unauthorized = StatusCode::UNAUTHORIZED;
 
@@ -1492,7 +1479,7 @@ async fn token_is_not_mounted_without_oauth() {
     assert_eq!(res.status(), StatusCode::NOT_FOUND);
 }
 
-// ---- U6: bearer validation on /mcp ----
+// ---- bearer validation on /mcp ----
 
 fn invalid_token_challenge() -> String {
     format!("Bearer resource_metadata=\"{PR_METADATA}\", error=\"invalid_token\"")

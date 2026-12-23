@@ -1,4 +1,4 @@
-//! OAuth 2.1 authorization server for the MCP endpoint (plan 2026-12-22-002).
+//! OAuth 2.1 authorization server for the MCP endpoint.
 //!
 //! Discovery metadata (RFC 9728 and RFC 8414), Dynamic Client Registration,
 //! Client ID Metadata Document resolution, the consent page and the token
@@ -8,13 +8,17 @@
 //! who controls `Host` must not be able to forge metadata.
 
 mod authorize;
-pub mod cimd;
-pub mod clients;
+mod cimd;
+mod clients;
 mod metadata;
 mod token;
 
 use crate::error::KurultaiError;
-use axum::Router;
+use crate::hashutil::hex_encode;
+use axum::http::{header, HeaderValue, StatusCode};
+use axum::response::{IntoResponse, Response};
+use axum::{Json, Router};
+use serde_json::Value;
 
 use super::AppState;
 
@@ -39,7 +43,7 @@ impl OAuthConfig {
 
     /// Whether `candidate` names this MCP endpoint, ignoring a trailing slash.
     pub fn is_resource(&self, candidate: &str) -> bool {
-        candidate.trim_end_matches('/') == self.resource().trim_end_matches('/')
+        same_resource(candidate, &self.resource())
     }
 
     /// URL of the protected-resource metadata advertised in the 401 challenge.
@@ -58,6 +62,19 @@ impl OAuthConfig {
     pub fn registration_endpoint(&self) -> String {
         format!("{}/oauth/register", self.issuer)
     }
+}
+
+/// Resource URIs are equal when they differ only by trailing slashes.
+pub(crate) fn same_resource(a: &str, b: &str) -> bool {
+    a.trim_end_matches('/') == b.trim_end_matches('/')
+}
+
+/// A JSON response that must not be cached.
+fn no_store_json(status: StatusCode, body: Value) -> Response {
+    let mut res = (status, Json(body)).into_response();
+    res.headers_mut()
+        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    res
 }
 
 fn normalize_url(var: &str, raw: &str) -> crate::Result<String> {
@@ -116,7 +133,7 @@ pub fn resolve_oauth_config_from_env(local_url: &str) -> crate::Result<Option<OA
 /// 32 random bytes as hex: consent nonces, codes and tokens.
 fn random_hex() -> String {
     let bytes: [u8; 32] = rand::random();
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
+    hex_encode(&bytes)
 }
 
 /// Discovery, registration, consent and token routes. Mounted only when OAuth is configured.

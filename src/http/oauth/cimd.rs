@@ -1,12 +1,12 @@
 //! Client resolution, including the guarded fetch of Client ID Metadata
-//! Documents (plan 2026-12-22-002, KTD5).
+//! Documents.
 //!
 //! The only HTTP caller is the authorize endpoint, which resolves clients
 //! after it has verified the approver, so anonymous callers cannot make the
 //! server fetch a URL.
 
 use super::clients::{clean_client_name, is_public_client, parse_redirect_uris};
-use crate::store::{NewOAuthClient, OAuthClient, Store};
+use crate::store::{ClientKind, NewOAuthClient, OAuthClient, Store};
 use crate::KurultaiError;
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
@@ -99,23 +99,21 @@ impl FetchPolicy {
     }
 }
 
-/// Which registration path produced a client.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ClientKind {
-    Cimd,
-    Dcr,
-}
-
 /// A client ready for the consent page.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ResolvedClient {
     pub client_id: String,
     pub client_name: String,
     pub redirect_uris: Vec<String>,
+    pub kind: ClientKind,
+}
+
+impl ResolvedClient {
     /// True for CIMD (the name is published at the `client_id` origin), false
     /// for self-registered DCR clients.
-    pub verified: bool,
-    pub kind: ClientKind,
+    pub fn verified(&self) -> bool {
+        self.kind == ClientKind::Cimd
+    }
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -235,7 +233,6 @@ fn resolved_from_row(row: OAuthClient, kind: ClientKind) -> Result<ResolvedClien
         client_id: row.client_id,
         client_name: row.client_name,
         redirect_uris,
-        verified: kind == ClientKind::Cimd,
         kind,
     })
 }
@@ -279,19 +276,21 @@ impl CimdFetcher {
     ) -> Result<ResolvedClient, ClientError> {
         if !self.is_cimd_id(client_id) {
             return match store.oauth_get_client(client_id).await? {
-                Some(row) if row.kind == "dcr" => resolved_from_row(row, ClientKind::Dcr),
+                Some(row) if row.kind == ClientKind::Dcr.as_str() => {
+                    resolved_from_row(row, ClientKind::Dcr)
+                }
                 _ => Err(ClientError::UnknownClient),
             };
         }
         let url = self.parse_client_url(client_id)?;
         let cached = store.oauth_get_client(client_id).await?;
         match cached {
-            Some(row) if row.kind == "cimd" && fresh(&row, now) => {
+            Some(row) if row.kind == ClientKind::Cimd.as_str() && fresh(&row, now) => {
                 return resolved_from_row(row, ClientKind::Cimd);
             }
             Some(_) => {}
             None => {
-                if store.oauth_count_clients("cimd").await? >= MAX_CIMD_CLIENTS {
+                if store.oauth_count_clients(ClientKind::Cimd.as_str()).await? >= MAX_CIMD_CLIENTS {
                     return Err(ClientError::CacheFull);
                 }
             }
@@ -431,7 +430,7 @@ impl CimdFetcher {
         let ttl = chrono::Duration::seconds(cache_ttl_secs(&headers) as i64);
         let record = NewOAuthClient {
             client_id: client_id.to_string(),
-            kind: "cimd".into(),
+            kind: ClientKind::Cimd.as_str().into(),
             client_name: client_name.clone(),
             redirect_uris_json: Value::from(redirect_uris.clone()).to_string(),
             metadata_json: Value::Object(doc).to_string(),
@@ -441,7 +440,6 @@ impl CimdFetcher {
             client_id: client_id.to_string(),
             client_name,
             redirect_uris,
-            verified: true,
             kind: ClientKind::Cimd,
         };
         Ok((client, record))
@@ -650,7 +648,7 @@ mod tests {
         let fetcher = fetcher(Arc::clone(&resolver));
 
         let client = fetcher.resolve_client(&store, &url, t0()).await.unwrap();
-        assert!(client.verified);
+        assert!(client.verified());
         assert_eq!(client.kind, ClientKind::Cimd);
         assert_eq!(client.client_id, url);
         assert_eq!(client.client_name, "Example MCP");
@@ -921,7 +919,7 @@ mod tests {
         store.oauth_upsert_client(&client, t0()).await.unwrap();
 
         let resolved = resolve_client(&store, "dcr_abc", t0()).await.unwrap();
-        assert!(!resolved.verified);
+        assert!(!resolved.verified());
         assert_eq!(resolved.kind, ClientKind::Dcr);
         assert_eq!(resolved.client_name, "Claude Code");
         assert_eq!(resolved.redirect_uris, vec!["http://127.0.0.1/cb"]);

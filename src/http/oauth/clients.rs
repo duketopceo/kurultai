@@ -1,15 +1,16 @@
 //! Client metadata rules shared by DCR and CIMD, and the RFC 7591 Dynamic
 //! Client Registration endpoint (public clients only).
 
+use super::no_store_json;
 use crate::http::AppState;
-use crate::store::{NewOAuthClient, Store};
+use crate::store::{ClientKind, NewOAuthClient, Store};
 use axum::body::Bytes;
 use axum::extract::rejection::BytesRejection;
 use axum::extract::{DefaultBodyLimit, State};
-use axum::http::{header, HeaderValue, StatusCode};
-use axum::response::{IntoResponse, Response};
+use axum::http::StatusCode;
+use axum::response::Response;
 use axum::routing::post;
-use axum::{Extension, Json, Router};
+use axum::{Extension, Router};
 use chrono::Utc;
 use reqwest::Url;
 use serde_json::{json, Map, Value};
@@ -174,15 +175,8 @@ pub(super) fn routes() -> Router<AppState> {
         .route_layer(Extension(Admission::default()))
 }
 
-fn no_store(status: StatusCode, body: Value) -> Response {
-    let mut res = (status, Json(body)).into_response();
-    res.headers_mut()
-        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
-    res
-}
-
 fn oauth_error(status: StatusCode, error: &str, description: &str) -> Response {
-    no_store(
+    no_store_json(
         status,
         json!({ "error": error, "error_description": description }),
     )
@@ -306,7 +300,7 @@ async fn store_registration(store: &dyn Store, reg: Registration) -> Response {
     if let Err(e) = store.oauth_prune(now).await {
         return store_failure("prune", e);
     }
-    match store.oauth_count_clients("dcr").await {
+    match store.oauth_count_clients(ClientKind::Dcr.as_str()).await {
         Ok(n) if n >= MAX_DCR_CLIENTS => {
             return oauth_error(
                 StatusCode::SERVICE_UNAVAILABLE,
@@ -330,14 +324,14 @@ async fn store_registration(store: &dyn Store, reg: Registration) -> Response {
     });
     let client = NewOAuthClient {
         client_id,
-        kind: "dcr".into(),
+        kind: ClientKind::Dcr.as_str().into(),
         client_name: reg.client_name,
         redirect_uris_json: document["redirect_uris"].to_string(),
         metadata_json: document.to_string(),
         cache_expires_at: None,
     };
     match store.oauth_upsert_client(&client, now).await {
-        Ok(()) => no_store(StatusCode::CREATED, document),
+        Ok(()) => no_store_json(StatusCode::CREATED, document),
         Err(e) => store_failure("insert", e),
     }
 }
