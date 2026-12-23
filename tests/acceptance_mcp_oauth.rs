@@ -1811,7 +1811,11 @@ async fn remember_as(
 /// Both transports answer 401 with the `invalid_token` challenge.
 async fn assert_refused(app: &axum::Router, bearer: &str) {
     let header = format!("Bearer {bearer}");
-    for req in [mcp_post(Some(&header)), sse_get(Some(&header))] {
+    for req in [
+        mcp_post(Some(&header)),
+        sse_get(Some(&header)),
+        mcp_get(Some(&header)),
+    ] {
         let res = send(app, req).await;
         assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
         assert_eq!(challenge(&res), Some(invalid_token_challenge()));
@@ -1835,6 +1839,10 @@ async fn oauth_access_token_reaches_full_surface_and_stamps_the_codename() {
     let res = send(&app, sse_get(Some(&format!("Bearer {access}")))).await;
     assert_eq!(res.status(), StatusCode::OK);
     assert_eq!(res.headers()["content-type"], "text/event-stream");
+
+    let res = send(&app, mcp_get(Some(&format!("Bearer {access}")))).await;
+    assert_eq!(res.status(), StatusCode::METHOD_NOT_ALLOWED);
+    assert_eq!(res.headers()["allow"], "POST");
 }
 
 #[tokio::test]

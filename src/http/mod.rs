@@ -200,7 +200,7 @@ pub async fn serve_with(
         tracing::info!(
             shared_secret = mcp_secret.is_some(),
             oauth = oauth.is_some(),
-            "mcp HTTP/SSE enabled at POST /mcp and GET /mcp/sse (bearer auth)"
+            "mcp HTTP/SSE enabled at POST /mcp, GET /mcp (auth probe) and GET /mcp/sse (bearer auth)"
         );
     } else {
         tracing::info!(

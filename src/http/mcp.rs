@@ -398,6 +398,7 @@ mod tests {
         for bearer in [None, Some("not-a-real-token")] {
             let res = get_mcp(&app, bearer).await;
             assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
+            assert!(res.headers().get(header::WWW_AUTHENTICATE).is_none());
         }
     }
 
