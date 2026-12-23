@@ -1,8 +1,9 @@
 //! MCP over HTTP + SSE (Phase 6 / #104).
 //!
 //! Opt-in when OAuth is configured or a shared secret is set (`KURULTAI_MCP_HTTP_SECRET` or
-//! `[runtime] mcp_http_secret`). Exposes a **read-only** tool surface
-//! (`search` / `cite` / `ask` / `who_knows`) — no `remember` / `promote`.
+//! `[runtime] mcp_http_secret`). The shared secret gets a **read-only** tool surface
+//! (`search` / `cite` / `ask` / `who_knows`) — no `remember` / `promote`. Agent seats
+//! (OAuth access tokens and seat tokens) get the full surface.
 //!
 //! Transports:
 //! - `POST /mcp` — JSON-RPC request/response (primary remote path)
@@ -78,18 +79,24 @@ fn extract_bearer(headers: &HeaderMap) -> Option<String> {
 pub(crate) enum McpAuth {
     /// Shared-secret auth (existing deployments) — read-only surface.
     Secret,
-    /// Registered agent seat token — full surface; identity carries through
+    /// Agent seat (OAuth access token or seat token) — full surface; identity carries through
     /// to stamped writes (broker path, plan 2026-09-28-001 U4).
     Seat(String),
 }
 
 /// 401 for `/mcp`. With OAuth on it carries the RFC 9728 challenge; otherwise
-/// it is the bare status, unchanged from before OAuth existed.
-fn unauthorized(state: &McpHttpState) -> Response {
+/// it is the bare status, unchanged from before OAuth existed. A rejected bearer
+/// also gets `error="invalid_token"` (RFC 6750 §3.1).
+fn unauthorized(state: &McpHttpState, bearer_rejected: bool) -> Response {
     let mut response = StatusCode::UNAUTHORIZED.into_response();
     if let Some(oauth) = &state.oauth {
+        let error = if bearer_rejected {
+            ", error=\"invalid_token\""
+        } else {
+            ""
+        };
         let challenge = format!(
-            "Bearer resource_metadata=\"{}\"",
+            "Bearer resource_metadata=\"{}\"{error}",
             oauth.protected_resource_metadata_url()
         );
         match HeaderValue::from_str(&challenge) {
@@ -107,24 +114,44 @@ fn unauthorized(state: &McpHttpState) -> Response {
 }
 
 async fn authorize(headers: &HeaderMap, state: &McpHttpState) -> Result<McpAuth, Box<Response>> {
-    match extract_bearer(headers) {
-        Some(token)
-            if state
-                .secret
-                .as_deref()
-                .is_some_and(|secret| secrets_equal(&token, secret)) =>
+    let Some(token) = extract_bearer(headers) else {
+        return Err(Box::new(unauthorized(state, false)));
+    };
+    if state
+        .secret
+        .as_deref()
+        .is_some_and(|secret| secrets_equal(&token, secret))
+    {
+        return Ok(McpAuth::Secret);
+    }
+    let hash = crate::hashutil::sha256_hex(&token);
+    // OAuth access tokens look like seat tokens, so they are looked up first: a
+    // token issued for another resource is refused here, not retried as a seat key.
+    if let Some(oauth) = &state.oauth {
+        match state
+            .brain
+            .store()
+            .resolve_oauth_access(&hash, chrono::Utc::now())
+            .await
         {
-            Ok(McpAuth::Secret)
-        }
-        Some(token) => {
-            let hash = crate::hashutil::sha256_hex(&token);
-            match state.brain.store().resolve_agent_by_key_hash(&hash).await {
-                Ok(Some(agent)) => Ok(McpAuth::Seat(agent.codename)),
-                Ok(None) => Err(Box::new(unauthorized(state))),
-                Err(_) => Err(Box::new(StatusCode::INTERNAL_SERVER_ERROR.into_response())),
+            Ok(Some(grant)) if oauth.is_resource(&grant.resource) => {
+                return Ok(McpAuth::Seat(grant.codename));
+            }
+            Ok(Some(_)) => return Err(Box::new(unauthorized(state, true))),
+            Ok(None) => {}
+            Err(e) => {
+                tracing::error!(error = %e, "OAuth access token lookup failed");
+                return Err(Box::new(StatusCode::INTERNAL_SERVER_ERROR.into_response()));
             }
         }
-        None => Err(Box::new(unauthorized(state))),
+    }
+    match state.brain.store().resolve_agent_by_key_hash(&hash).await {
+        Ok(Some(agent)) => Ok(McpAuth::Seat(agent.codename)),
+        Ok(None) => Err(Box::new(unauthorized(state, true))),
+        Err(e) => {
+            tracing::error!(error = %e, "seat token lookup failed");
+            Err(Box::new(StatusCode::INTERNAL_SERVER_ERROR.into_response()))
+        }
     }
 }
 

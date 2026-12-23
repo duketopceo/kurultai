@@ -37,6 +37,11 @@ impl OAuthConfig {
         format!("{}/mcp", self.issuer)
     }
 
+    /// Whether `candidate` names this MCP endpoint, ignoring a trailing slash.
+    pub fn is_resource(&self, candidate: &str) -> bool {
+        candidate.trim_end_matches('/') == self.resource().trim_end_matches('/')
+    }
+
     /// URL of the protected-resource metadata advertised in the 401 challenge.
     pub fn protected_resource_metadata_url(&self) -> String {
         format!("{}/.well-known/oauth-protected-resource/mcp", self.issuer)

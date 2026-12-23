@@ -1,6 +1,6 @@
 //! Acceptance tests: MCP OAuth discovery and the `/mcp` 401 challenge, client
-//! registration, consent and tokens (plan 2026-12-22-002, U1, U3, U4, U5). In-process router,
-//! real SQLite store.
+//! registration, consent, tokens and bearer validation (plan 2026-12-22-002, U1, U3-U6).
+//! In-process router, real SQLite store.
 
 use axum::body::Body;
 use axum::extract::ConnectInfo;
@@ -97,13 +97,14 @@ fn challenge(res: &axum::response::Response) -> Option<String> {
 #[tokio::test]
 async fn mcp_401_carries_resource_metadata_challenge_when_oauth_on() {
     let app = app(Some("s3cr3t"), Some(oauth()), HubGate::default());
-    let expected = format!("Bearer resource_metadata=\"{PR_METADATA}\"");
+    let missing = format!("Bearer resource_metadata=\"{PR_METADATA}\"");
+    let invalid = invalid_token_challenge();
 
-    for req in [
-        mcp_post(None),
-        mcp_post(Some("Bearer not-a-real-token")),
-        sse_get(None),
-        sse_get(Some("Bearer not-a-real-token")),
+    for (req, expected) in [
+        (mcp_post(None), &missing),
+        (mcp_post(Some("Bearer not-a-real-token")), &invalid),
+        (sse_get(None), &missing),
+        (sse_get(Some("Bearer not-a-real-token")), &invalid),
     ] {
         let res = send(&app, req).await;
         assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
@@ -1489,4 +1490,288 @@ async fn token_is_not_mounted_without_oauth() {
     let app = app(Some("s3cr3t"), None, HubGate::default());
     let res = send(&app, token_req(&[("grant_type", "refresh_token")])).await;
     assert_eq!(res.status(), StatusCode::NOT_FOUND);
+}
+
+// ---- U6: bearer validation on /mcp ----
+
+fn invalid_token_challenge() -> String {
+    format!("Bearer resource_metadata=\"{PR_METADATA}\", error=\"invalid_token\"")
+}
+
+fn app_and_store(
+    secret: Option<&str>,
+    oauth: Option<OAuthConfig>,
+) -> (axum::Router, Arc<dyn Store>) {
+    let brain = brain();
+    let store = brain.store();
+    let app = build_app_with_mcp(
+        brain,
+        Arc::new(DaemonStatus::default()),
+        HubGate::default(),
+        secret.map(str::to_string),
+        oauth,
+    );
+    (app, store)
+}
+
+/// The full browser flow plus code exchange: `(client_id, access, refresh)`.
+async fn sign_in(app: &axum::Router) -> (String, String, String) {
+    let (client_id, code) = register_and_approve(app).await;
+    let (access, refresh) = tokens(app, &code_fields(&client_id, &code)).await;
+    (client_id, access, refresh)
+}
+
+/// Insert a token pair for a fresh seat directly, bypassing the endpoints.
+async fn seed_access(
+    store: &Arc<dyn Store>,
+    access: &str,
+    resource: &str,
+    issued: chrono::DateTime<chrono::Utc>,
+) {
+    seed_client(store, "dcr_seed", "Claude Code", LOOPBACK_CB).await;
+    let instance_id = seat_of("dcr_seed");
+    let (agent, _) = store
+        .issue_agent_seat_token("claude-code", &instance_id, "test")
+        .await
+        .unwrap();
+    store
+        .oauth_issue_tokens(
+            &NewOAuthTokens {
+                client_id: "dcr_seed".into(),
+                agent_id: agent.id,
+                instance_id,
+                resource: resource.into(),
+                access_hash: sha256_hex(access),
+                refresh_hash: sha256_hex(&format!("{access}-refresh")),
+            },
+            issued,
+        )
+        .await
+        .unwrap();
+}
+
+fn rpc(bearer: &str, method: &str, params: Value) -> Request<Body> {
+    Request::post("/mcp")
+        .header("content-type", "application/json")
+        .header("authorization", format!("Bearer {bearer}"))
+        .body(Body::from(
+            json!({"jsonrpc": "2.0", "id": 1, "method": method, "params": params}).to_string(),
+        ))
+        .unwrap()
+}
+
+async fn tool_names(app: &axum::Router, bearer: &str) -> Vec<String> {
+    let res = send(app, rpc(bearer, "tools/list", json!({}))).await;
+    assert_eq!(res.status(), StatusCode::OK);
+    json_body(res).await["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|t| t["name"].as_str().map(str::to_string))
+        .collect()
+}
+
+/// `remember` over POST /mcp; returns the stored atom's `agent_id` as
+/// `(metadata, provenance)`.
+async fn remember_as(
+    app: &axum::Router,
+    store: &Arc<dyn Store>,
+    bearer: &str,
+    title: &str,
+) -> (Option<String>, Option<String>) {
+    let res = send(
+        app,
+        rpc(
+            bearer,
+            "tools/call",
+            json!({"name": "remember", "arguments": {
+                "title": title,
+                "summary": "Bearer validation writes carry the seat codename on the stored atom.",
+            }}),
+        ),
+    )
+    .await;
+    assert_eq!(res.status(), StatusCode::OK);
+    let doc = json_body(res).await;
+    let text = doc["result"]["content"][0]["text"]
+        .as_str()
+        .unwrap_or_else(|| panic!("remember failed: {doc}"));
+    let id = text
+        .strip_prefix("remembered atom id=")
+        .and_then(|rest| rest.split_whitespace().next())
+        .unwrap_or_else(|| panic!("unexpected remember reply: {text}"));
+    let atom = store.get(id).await.unwrap().expect("atom stored");
+    (
+        atom.metadata.get("agent_id").cloned(),
+        atom.provenance.agent_id.clone(),
+    )
+}
+
+/// Both transports answer 401 with the `invalid_token` challenge.
+async fn assert_refused(app: &axum::Router, bearer: &str) {
+    let header = format!("Bearer {bearer}");
+    for req in [mcp_post(Some(&header)), sse_get(Some(&header))] {
+        let res = send(app, req).await;
+        assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
+        assert_eq!(challenge(&res), Some(invalid_token_challenge()));
+    }
+}
+
+#[tokio::test]
+async fn oauth_access_token_reaches_full_surface_and_stamps_the_codename() {
+    let (app, store) = app_and_store(Some("s3cr3t"), Some(oauth()));
+    let (_, access, _) = sign_in(&app).await;
+    let names = tool_names(&app, &access).await;
+    assert!(names.iter().any(|n| n == "search"), "{names:?}");
+    assert!(names.iter().any(|n| n == "remember"), "{names:?}");
+
+    let codename = Some("claude-code".to_string());
+    assert_eq!(
+        remember_as(&app, &store, &access, "Written with OAuth").await,
+        (codename.clone(), codename)
+    );
+
+    let res = send(&app, sse_get(Some(&format!("Bearer {access}")))).await;
+    assert_eq!(res.status(), StatusCode::OK);
+    assert_eq!(res.headers()["content-type"], "text/event-stream");
+}
+
+#[tokio::test]
+async fn oauth_resource_with_trailing_slash_is_accepted() {
+    let (app, store) = app_and_store(None, Some(oauth()));
+    seed_access(
+        &store,
+        "slash-access",
+        &format!("{ISSUER}/mcp/"),
+        chrono::Utc::now(),
+    )
+    .await;
+    let names = tool_names(&app, "slash-access").await;
+    assert!(names.iter().any(|n| n == "remember"), "{names:?}");
+}
+
+#[tokio::test]
+async fn expired_oauth_access_token_is_401() {
+    let (app, store) = app_and_store(None, Some(oauth()));
+    seed_access(
+        &store,
+        "old-access",
+        &format!("{ISSUER}/mcp"),
+        chrono::Utc::now() - chrono::Duration::hours(25),
+    )
+    .await;
+    assert_refused(&app, "old-access").await;
+}
+
+#[tokio::test]
+async fn wrong_resource_oauth_access_token_is_401() {
+    let (app, store) = app_and_store(None, Some(oauth()));
+    seed_access(
+        &store,
+        "other-access",
+        &format!("{PUBLIC}/mcp"),
+        chrono::Utc::now(),
+    )
+    .await;
+    assert!(resolves(&store, "other-access").await);
+    assert_refused(&app, "other-access").await;
+}
+
+#[tokio::test]
+async fn family_revoked_oauth_access_token_is_401() {
+    let (app, store) = app_and_store(None, Some(oauth()));
+    let (client_id, access, r1) = sign_in(&app).await;
+    tool_names(&app, &access).await;
+    // Rotate in the past so the replay below lands after the grace window.
+    store
+        .oauth_rotate_refresh(
+            &sha256_hex(&r1),
+            &client_id,
+            &sha256_hex("a2"),
+            &sha256_hex("r2"),
+            chrono::Utc::now() - chrono::Duration::seconds(30),
+        )
+        .await
+        .unwrap();
+    assert_bad_grant(&app, &refresh_fields(&client_id, &r1)).await;
+    assert_refused(&app, &access).await;
+}
+
+#[tokio::test]
+async fn seat_revoked_oauth_access_token_is_401() {
+    let (app, store) = app_and_store(None, Some(oauth()));
+    let (_, access, _) = sign_in(&app).await;
+    tool_names(&app, &access).await;
+    store.revoke_agent("claude-code", None).await.unwrap();
+    assert_refused(&app, &access).await;
+}
+
+#[tokio::test]
+async fn legacy_seat_token_and_shared_secret_are_unchanged() {
+    for cfg in [Some(oauth()), None] {
+        let (app, store) = app_and_store(Some("s3cr3t"), cfg);
+        let (_, seat) = store
+            .issue_agent_seat_token("devin", "laptop", "test")
+            .await
+            .unwrap();
+
+        let names = tool_names(&app, &seat).await;
+        assert!(names.iter().any(|n| n == "remember"), "{names:?}");
+        let codename = Some("devin".to_string());
+        assert_eq!(
+            remember_as(&app, &store, &seat, "Written with a seat token").await,
+            (codename.clone(), codename)
+        );
+        let res = send(&app, sse_get(Some(&format!("Bearer {seat}")))).await;
+        assert_eq!(res.status(), StatusCode::OK);
+
+        let names = tool_names(&app, "s3cr3t").await;
+        assert!(names.iter().any(|n| n == "search"), "{names:?}");
+        assert!(!names.iter().any(|n| n == "remember"), "{names:?}");
+    }
+}
+
+#[tokio::test]
+async fn oauth_off_ignores_oauth_access_tokens() {
+    let (app, store) = app_and_store(Some("s3cr3t"), None);
+    seed_access(
+        &store,
+        "dormant-access",
+        &format!("{ISSUER}/mcp"),
+        chrono::Utc::now(),
+    )
+    .await;
+    let res = send(&app, mcp_post(Some("Bearer dormant-access"))).await;
+    assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
+    assert!(challenge(&res).is_none());
+}
+
+#[tokio::test]
+async fn oauth_lookup_store_error_is_500_and_never_falls_through() {
+    let dir = std::env::temp_dir().join(format!("k-mcp-oauth-broken-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("store.db");
+    let store: Arc<dyn Store> = Arc::new(SqliteVecStore::open(path.clone(), 4).unwrap());
+    let app = build_app_with_mcp(
+        BrainService::new(
+            store.clone(),
+            Arc::new(NullEmbedder::new(4)),
+            Arc::new(NullReranker::new()),
+            Arc::new(ExtractiveSynthesizer::new()),
+        ),
+        Arc::new(DaemonStatus::default()),
+        HubGate::default(),
+        None,
+        Some(oauth()),
+    );
+    let (_, seat) = store
+        .issue_agent_seat_token("devin", "laptop", "test")
+        .await
+        .unwrap();
+    rusqlite::Connection::open(&path)
+        .unwrap()
+        .execute_batch("DROP TABLE oauth_tokens")
+        .unwrap();
+    let res = send(&app, mcp_post(Some(&format!("Bearer {seat}")))).await;
+    assert_eq!(res.status(), StatusCode::INTERNAL_SERVER_ERROR);
 }
