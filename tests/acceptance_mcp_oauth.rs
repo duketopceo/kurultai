@@ -8,9 +8,9 @@ use kurultai::embed::NullEmbedder;
 use kurultai::http::{build_app_with_mcp, HubAuth, HubGate, OAuthConfig};
 use kurultai::mcp::brain::BrainService;
 use kurultai::rerank::NullReranker;
-use kurultai::store::SqliteVecStore;
+use kurultai::store::{NewOAuthClient, SqliteVecStore, Store};
 use kurultai::synthesize::ExtractiveSynthesizer;
-use serde_json::Value;
+use serde_json::{json, Value};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use tower::ServiceExt;
@@ -295,4 +295,217 @@ async fn oauth_only_mount_rejects_empty_and_random_bearer() {
         let res = send(&app, sse_get(header)).await;
         assert_eq!(res.status(), StatusCode::UNAUTHORIZED, "{header:?}");
     }
+}
+
+// ---- U3: dynamic client registration (RFC 7591) ----
+
+fn app_with_store(oauth: Option<OAuthConfig>) -> (axum::Router, Arc<dyn Store>) {
+    let brain = brain();
+    let store = brain.store();
+    let app = build_app_with_mcp(
+        brain,
+        Arc::new(DaemonStatus::default()),
+        HubGate::default(),
+        None,
+        oauth,
+    );
+    (app, store)
+}
+
+fn register_raw(body: impl Into<Body>) -> Request<Body> {
+    Request::post("/oauth/register")
+        .header("content-type", "application/json")
+        .body(body.into())
+        .unwrap()
+}
+
+fn register_req(body: &Value) -> Request<Body> {
+    register_raw(body.to_string())
+}
+
+fn good_registration() -> Value {
+    json!({
+        "client_name": "Claude Code",
+        "redirect_uris": ["http://127.0.0.1:54321/callback"],
+    })
+}
+
+async fn assert_rejected(app: &axum::Router, body: Value, error: &str) {
+    let res = send(app, register_req(&body)).await;
+    assert_eq!(res.status(), StatusCode::BAD_REQUEST, "{body}");
+    let doc = json_body(res).await;
+    assert_eq!(doc["error"], error, "{body}");
+    assert!(doc["error_description"].is_string(), "{body}");
+}
+
+#[tokio::test]
+async fn register_creates_public_dcr_client() {
+    let (app, store) = app_with_store(Some(oauth()));
+    let res = send(&app, register_req(&good_registration())).await;
+    assert_eq!(res.status(), StatusCode::CREATED);
+    assert_eq!(res.headers()["cache-control"], "no-store");
+    let doc = json_body(res).await;
+    let id = doc["client_id"].as_str().unwrap().to_string();
+    let hex = id.strip_prefix("dcr_").unwrap();
+    assert_eq!(hex.len(), 32);
+    assert!(hex.chars().all(|c| c.is_ascii_hexdigit()));
+    assert!(doc["client_id_issued_at"].as_i64().unwrap() > 0);
+    assert_eq!(doc["client_name"], "Claude Code");
+    assert_eq!(doc["redirect_uris"], good_registration()["redirect_uris"]);
+    assert_eq!(
+        doc["grant_types"],
+        json!(["authorization_code", "refresh_token"])
+    );
+    assert_eq!(doc["response_types"], json!(["code"]));
+    assert_eq!(doc["token_endpoint_auth_method"], "none");
+    assert!(doc.get("client_secret").is_none());
+
+    let row = store.oauth_get_client(&id).await.unwrap().unwrap();
+    assert_eq!(row.kind, "dcr");
+    assert_eq!(row.client_name, "Claude Code");
+    assert_eq!(row.cache_expires_at, None);
+}
+
+#[tokio::test]
+async fn register_is_not_mounted_without_oauth() {
+    let app = app(Some("s3cr3t"), None, HubGate::default());
+    let res = send(&app, register_req(&good_registration())).await;
+    assert_eq!(res.status(), StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn register_accepts_loopback_ports_and_https() {
+    let (app, _) = app_with_store(Some(oauth()));
+    let body = json!({
+        "redirect_uris": [
+            "http://127.0.0.1:1/cb",
+            "http://[::1]:65535/cb",
+            "http://localhost/cb",
+            "https://client.example.com/cb?x=1",
+        ],
+        "token_endpoint_auth_method": "none",
+        "grant_types": ["authorization_code"],
+        "response_types": ["code"],
+    });
+    let res = send(&app, register_req(&body)).await;
+    assert_eq!(res.status(), StatusCode::CREATED);
+    let doc = json_body(res).await;
+    assert_eq!(doc["client_name"], "Unnamed client");
+    assert_eq!(doc["grant_types"], json!(["authorization_code"]));
+}
+
+#[tokio::test]
+async fn register_truncates_and_cleans_client_name() {
+    let (app, _) = app_with_store(Some(oauth()));
+    let mut body = good_registration();
+    body["client_name"] = json!(format!("a\u{0007}\n\u{202E}{}", "b".repeat(200)));
+    let res = send(&app, register_req(&body)).await;
+    assert_eq!(res.status(), StatusCode::CREATED);
+    let name = json_body(res).await["client_name"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert_eq!(name, format!("a{}", "b".repeat(99)));
+}
+
+#[tokio::test]
+async fn register_rejects_bad_metadata() {
+    let (app, store) = app_with_store(Some(oauth()));
+    let mut confidential = good_registration();
+    confidential["token_endpoint_auth_method"] = json!("client_secret_basic");
+    assert_rejected(&app, confidential, "invalid_client_metadata").await;
+
+    let mut grant = good_registration();
+    grant["grant_types"] = json!(["client_credentials"]);
+    assert_rejected(&app, grant, "invalid_client_metadata").await;
+
+    let mut response = good_registration();
+    response["response_types"] = json!(["token"]);
+    assert_rejected(&app, response, "invalid_client_metadata").await;
+
+    let mut name = good_registration();
+    name["client_name"] = json!(7);
+    assert_rejected(&app, name, "invalid_client_metadata").await;
+
+    assert_rejected(&app, json!([1]), "invalid_client_metadata").await;
+
+    let long = format!("https://client.example.com/{}", "a".repeat(512));
+    let six: Vec<String> = (0..6)
+        .map(|i| format!("https://c.example.com/{i}"))
+        .collect();
+    for uris in [
+        json!(null),
+        json!([]),
+        json!("https://c.example.com/cb"),
+        json!([1]),
+        json!(six),
+        json!([long]),
+        json!(["http://client.example.com/cb"]),
+        json!(["http://localhost.evil.example/cb"]),
+        json!(["http://localhost@evil.example/cb"]),
+        json!(["https://user@client.example.com/cb"]),
+        json!(["https://client.example.com/cb#frag"]),
+        json!(["myapp://callback"]),
+        json!(["/relative"]),
+    ] {
+        assert_rejected(
+            &app,
+            json!({ "redirect_uris": uris }),
+            "invalid_redirect_uri",
+        )
+        .await;
+    }
+    assert_rejected(&app, json!({}), "invalid_redirect_uri").await;
+
+    let res = send(&app, register_raw("not json")).await;
+    assert_eq!(res.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(store.oauth_count_clients("dcr").await.unwrap(), 0);
+}
+
+#[tokio::test]
+async fn register_rejects_oversized_body() {
+    let (app, _) = app_with_store(Some(oauth()));
+    let mut body = good_registration();
+    body["padding"] = json!("x".repeat(17 * 1024));
+    let res = send(&app, register_req(&body)).await;
+    assert_eq!(res.status(), StatusCode::PAYLOAD_TOO_LARGE);
+    assert_eq!(json_body(res).await["error"], "invalid_client_metadata");
+}
+
+#[tokio::test]
+async fn register_is_rate_limited() {
+    let (app, _) = app_with_store(Some(oauth()));
+    for i in 0..20 {
+        let res = send(&app, register_req(&good_registration())).await;
+        assert_eq!(res.status(), StatusCode::CREATED, "request {i}");
+    }
+    let res = send(&app, register_req(&good_registration())).await;
+    assert_eq!(res.status(), StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(json_body(res).await["error"], "temporarily_unavailable");
+}
+
+#[tokio::test]
+async fn register_stops_at_stored_client_cap() {
+    let (app, store) = app_with_store(Some(oauth()));
+    let now = chrono::Utc::now();
+    for i in 0..1000 {
+        store
+            .oauth_upsert_client(
+                &NewOAuthClient {
+                    client_id: format!("dcr_seed{i}"),
+                    kind: "dcr".into(),
+                    client_name: "seed".into(),
+                    redirect_uris_json: r#"["http://127.0.0.1/cb"]"#.into(),
+                    metadata_json: "{}".into(),
+                    cache_expires_at: None,
+                },
+                now,
+            )
+            .await
+            .unwrap();
+    }
+    let res = send(&app, register_req(&good_registration())).await;
+    assert_eq!(res.status(), StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(json_body(res).await["error"], "temporarily_unavailable");
+    assert_eq!(store.oauth_count_clients("dcr").await.unwrap(), 1000);
 }

@@ -1,11 +1,14 @@
 //! OAuth 2.1 authorization server for the MCP endpoint (plan 2026-12-22-002).
 //!
-//! This unit publishes discovery metadata only (RFC 9728 and RFC 8414). The
-//! registration, authorize and token endpoints arrive in later units.
+//! Discovery metadata (RFC 9728 and RFC 8414), Dynamic Client Registration and
+//! Client ID Metadata Document resolution. The authorize and token endpoints
+//! arrive in later units.
 //!
 //! Public URLs come from configuration, never from request headers: a caller
 //! who controls `Host` must not be able to forge metadata.
 
+pub mod cimd;
+pub mod clients;
 mod metadata;
 
 use crate::error::KurultaiError;
@@ -103,9 +106,9 @@ pub fn resolve_oauth_config_from_env(local_url: &str) -> crate::Result<Option<OA
     resolve_oauth_config(|name| std::env::var(name).ok(), local_url)
 }
 
-/// Discovery routes. Mounted only when OAuth is configured.
+/// Discovery and registration routes. Mounted only when OAuth is configured.
 pub(crate) fn routes() -> Router<AppState> {
-    metadata::routes()
+    metadata::routes().merge(clients::routes())
 }
 
 #[cfg(test)]
