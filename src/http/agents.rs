@@ -288,6 +288,7 @@ mod tests {
             #[cfg(feature = "postgres")]
             hub_activity: None,
             graph_cache: Arc::new(std::sync::Mutex::new(std::collections::HashMap::new())),
+            oauth: None,
             hub,
         };
         (state, dir)
@@ -447,6 +448,7 @@ mod tests {
             #[cfg(feature = "postgres")]
             hub_activity: None,
             graph_cache: Arc::new(std::sync::Mutex::new(std::collections::HashMap::new())),
+            oauth: None,
             hub: hub.clone(),
         };
         let app = crate::http::build_app(

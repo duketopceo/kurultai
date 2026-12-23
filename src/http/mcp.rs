@@ -1,6 +1,6 @@
 //! MCP over HTTP + SSE (Phase 6 / #104).
 //!
-//! Opt-in when a shared secret is configured (`KURULTAI_MCP_HTTP_SECRET` or
+//! Opt-in when OAuth is configured or a shared secret is set (`KURULTAI_MCP_HTTP_SECRET` or
 //! `[runtime] mcp_http_secret`). Exposes a **read-only** tool surface
 //! (`search` / `cite` / `ask` / `who_knows`) — no `remember` / `promote`.
 //!
@@ -8,6 +8,7 @@
 //! - `POST /mcp` — JSON-RPC request/response (primary remote path)
 //! - `GET /mcp/sse` — SSE bootstrap: `endpoint` event points at `POST /mcp`
 
+use crate::http::oauth::OAuthConfig;
 use crate::mcp::{handle_message_with, BrainService, ToolSurface};
 use crate::write_policy::{WriteContext, WriteTransport};
 use axum::extract::State;
@@ -21,15 +22,24 @@ use std::sync::Arc;
 #[derive(Clone)]
 pub(crate) struct McpHttpState {
     pub brain: Arc<BrainService>,
-    pub secret: Arc<str>,
+    /// Shared secret (read-only surface). `None` when only OAuth is configured.
+    pub secret: Option<Arc<str>>,
+    /// Present when OAuth is on; drives the `WWW-Authenticate` challenge.
+    pub oauth: Option<Arc<OAuthConfig>>,
 }
 
 impl McpHttpState {
-    pub(crate) fn new(brain: Arc<BrainService>, secret: String) -> Self {
+    pub(crate) fn new(brain: Arc<BrainService>, secret: Option<String>) -> Self {
         Self {
             brain,
-            secret: Arc::from(secret),
+            secret: secret.map(Arc::from),
+            oauth: None,
         }
+    }
+
+    pub(crate) fn with_oauth(mut self, oauth: Option<Arc<OAuthConfig>>) -> Self {
+        self.oauth = oauth;
+        self
     }
 }
 
@@ -73,18 +83,48 @@ pub(crate) enum McpAuth {
     Seat(String),
 }
 
-async fn authorize(headers: &HeaderMap, state: &McpHttpState) -> Result<McpAuth, StatusCode> {
+/// 401 for `/mcp`. With OAuth on it carries the RFC 9728 challenge; otherwise
+/// it is the bare status, unchanged from before OAuth existed.
+fn unauthorized(state: &McpHttpState) -> Response {
+    let mut response = StatusCode::UNAUTHORIZED.into_response();
+    if let Some(oauth) = &state.oauth {
+        let challenge = format!(
+            "Bearer resource_metadata=\"{}\"",
+            oauth.protected_resource_metadata_url()
+        );
+        match HeaderValue::from_str(&challenge) {
+            Ok(value) => {
+                response
+                    .headers_mut()
+                    .insert(header::WWW_AUTHENTICATE, value);
+            }
+            Err(e) => {
+                tracing::error!(error = %e, "invalid WWW-Authenticate challenge; sending bare 401");
+            }
+        }
+    }
+    response
+}
+
+async fn authorize(headers: &HeaderMap, state: &McpHttpState) -> Result<McpAuth, Box<Response>> {
     match extract_bearer(headers) {
-        Some(token) if secrets_equal(&token, &state.secret) => Ok(McpAuth::Secret),
+        Some(token)
+            if state
+                .secret
+                .as_deref()
+                .is_some_and(|secret| secrets_equal(&token, secret)) =>
+        {
+            Ok(McpAuth::Secret)
+        }
         Some(token) => {
             let hash = crate::hashutil::sha256_hex(&token);
             match state.brain.store().resolve_agent_by_key_hash(&hash).await {
                 Ok(Some(agent)) => Ok(McpAuth::Seat(agent.codename)),
-                Ok(None) => Err(StatusCode::UNAUTHORIZED),
-                Err(_) => Err(StatusCode::INTERNAL_SERVER_ERROR),
+                Ok(None) => Err(Box::new(unauthorized(state))),
+                Err(_) => Err(Box::new(StatusCode::INTERNAL_SERVER_ERROR.into_response())),
             }
         }
-        None => Err(StatusCode::UNAUTHORIZED),
+        None => Err(Box::new(unauthorized(state))),
     }
 }
 
@@ -92,8 +132,11 @@ async fn mcp_post(
     State(state): State<McpHttpState>,
     headers: HeaderMap,
     Json(msg): Json<Value>,
-) -> Result<Response, StatusCode> {
-    let auth = authorize(&headers, &state).await?;
+) -> Response {
+    let auth = match authorize(&headers, &state).await {
+        Ok(auth) => auth,
+        Err(response) => return *response,
+    };
     let id = msg.get("id").cloned().unwrap_or(Value::Null);
     let (surface, ctx) = match auth {
         McpAuth::Secret => (
@@ -117,23 +160,22 @@ async fn mcp_post(
         }
     };
     match handle_message_with(&state.brain, msg, surface, &ctx).await {
-        Ok(Some(response)) => Ok(Json(response).into_response()),
-        Ok(None) => Ok(StatusCode::ACCEPTED.into_response()),
-        Err(e) => Ok(Json(serde_json::json!({
+        Ok(Some(response)) => Json(response).into_response(),
+        Ok(None) => StatusCode::ACCEPTED.into_response(),
+        Err(e) => Json(serde_json::json!({
             "jsonrpc": "2.0",
             "id": id,
             "error": { "code": -32000, "message": e.to_string() }
         }))
-        .into_response()),
+        .into_response(),
     }
 }
 
 /// Classic MCP SSE bootstrap: one `endpoint` event advertising `POST /mcp`.
-async fn mcp_sse(
-    State(state): State<McpHttpState>,
-    headers: HeaderMap,
-) -> Result<Response, StatusCode> {
-    authorize(&headers, &state).await?;
+async fn mcp_sse(State(state): State<McpHttpState>, headers: HeaderMap) -> Response {
+    if let Err(response) = authorize(&headers, &state).await {
+        return *response;
+    }
     // Keep-alive comment + endpoint event. Clients then POST JSON-RPC to /mcp.
     let body = "event: endpoint\ndata: /mcp\n\n: ping\n\n";
     let mut response = Response::new(body.to_string().into());
@@ -145,7 +187,7 @@ async fn mcp_sse(
     response
         .headers_mut()
         .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-cache"));
-    Ok(response)
+    response
 }
 
 /// Set by `serve` once the MCP routes are mounted from a config-file secret,
@@ -204,7 +246,7 @@ mod tests {
             Arc::new(ExtractiveSynthesizer) as Arc<dyn Synthesizer>,
         ));
         (
-            routes(McpHttpState::new(brain, "test-secret".into())),
+            routes(McpHttpState::new(brain, Some("test-secret".into()))),
             store,
         )
     }

@@ -1018,10 +1018,15 @@ async fn main() -> Result<()> {
             }
             let mcp_secret =
                 kurultai::http::resolve_mcp_http_secret(app.config.mcp_http_secret.as_deref());
-            if mcp_secret.is_some() {
-                println!("MCP HTTP/SSE: POST /mcp · GET /mcp/sse (Authorization: Bearer <secret>)");
+            let oauth_on = kurultai::http::resolve_oauth_config_from_env("http://127.0.0.1")
+                .map(|cfg| cfg.is_some())
+                .unwrap_or(false);
+            if mcp_secret.is_some() || oauth_on {
+                println!("MCP HTTP/SSE: POST /mcp · GET /mcp/sse (Authorization: Bearer <token>)");
             } else {
-                println!("MCP HTTP/SSE: off (set KURULTAI_MCP_HTTP_SECRET to enable)");
+                println!(
+                    "MCP HTTP/SSE: off (set KURULTAI_MCP_HTTP_SECRET or configure OAuth to enable)"
+                );
             }
             if kurultai::http::resolve_ingest_secret().is_some() {
                 println!("Loopback ingest: POST /ingest (X-Kurultai-Ingest-Secret or Bearer)");

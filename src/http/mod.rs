@@ -2,7 +2,7 @@
 //!
 //! Default bind is localhost; REST is unauthenticated on loopback.
 //! Hub mode (`KURULTAI_HUB_AUTH=api_key`, `KURULTAI_HUB_BIND=all`) authenticates `/api/*`.
-//! MCP HTTP/SSE (`/mcp`, `/mcp/sse`) is **opt-in** when a shared secret is set.
+//! MCP HTTP/SSE (`/mcp`, `/mcp/sse`) is **opt-in** when a shared secret is set or OAuth is configured.
 //! Loopback dump ingest (`POST /ingest`) is **opt-in** when `KURULTAI_INGEST_SECRET` is set.
 //! Brain UI: single surface at `GET /ui` (embedded `ui/` assets — see `ui` module).
 
@@ -14,6 +14,7 @@ mod device_auth;
 mod hey;
 mod hub_listen;
 mod mcp;
+pub mod oauth;
 mod onboarding;
 mod ontology_write;
 mod openrouter;
@@ -32,6 +33,7 @@ mod ingest;
 
 pub use ingest::resolve_ingest_secret;
 pub use mcp::resolve_mcp_http_secret;
+pub use oauth::{resolve_oauth_config, resolve_oauth_config_from_env, OAuthConfig};
 
 use crate::brain::AgentAtomView;
 use crate::daemon::DaemonStatus;
@@ -60,6 +62,8 @@ pub(crate) struct AppState {
     status: Arc<DaemonStatus>,
     metrics: Arc<MetricsRegistry>,
     hub: HubGate,
+    /// Resolved OAuth endpoints; `None` leaves OAuth discovery unmounted.
+    oauth: Option<Arc<OAuthConfig>>,
     /// Prepared `/api/graph` payloads keyed by request params, invalidated by
     /// `Store::atom_epoch`. Byte-for-byte serving for hot Brain loads (#324).
     graph_cache: Arc<std::sync::Mutex<std::collections::HashMap<GraphKey, Arc<PreparedGraph>>>>,
@@ -173,12 +177,15 @@ pub async fn serve_with(
         &hub,
         issued,
     )?;
-    let state = app_state(
+    let oauth = oauth::resolve_oauth_config_from_env(&format!("http://127.0.0.1:{}", addr.port()))?
+        .map(Arc::new);
+    let mut state = app_state(
         Arc::clone(&brain),
         status,
         MetricsRegistry::shared(),
         hub.clone(),
     );
+    state.oauth = oauth.clone();
     #[cfg(feature = "postgres")]
     let state = {
         let mut state = state;
@@ -186,16 +193,20 @@ pub async fn serve_with(
         state
     };
     let mut app = router(state);
-    if let Some(secret) = mcp::resolve_mcp_http_secret(opts.mcp_http_secret.as_deref()) {
+    let mcp_secret = mcp::resolve_mcp_http_secret(opts.mcp_http_secret.as_deref());
+    if mcp_secret.is_some() || oauth.is_some() {
         mcp::mark_mounted();
-        tracing::info!("mcp HTTP/SSE enabled at POST /mcp and GET /mcp/sse (bearer auth)");
-        app = app.merge(mcp::routes(mcp::McpHttpState::new(
-            Arc::clone(&brain),
-            secret,
-        )));
+        tracing::info!(
+            shared_secret = mcp_secret.is_some(),
+            oauth = oauth.is_some(),
+            "mcp HTTP/SSE enabled at POST /mcp and GET /mcp/sse (bearer auth)"
+        );
+        app = app.merge(mcp::routes(
+            mcp::McpHttpState::new(Arc::clone(&brain), mcp_secret).with_oauth(oauth.clone()),
+        ));
     } else {
         tracing::info!(
-            "mcp HTTP/SSE disabled (set KURULTAI_MCP_HTTP_SECRET or [runtime].mcp_http_secret)"
+            "mcp HTTP/SSE disabled (set KURULTAI_MCP_HTTP_SECRET, [runtime].mcp_http_secret, or configure OAuth)"
         );
     }
     if let Some(secret) = resolve_ingest_secret() {
@@ -234,6 +245,11 @@ pub async fn serve_with(
 }
 
 fn router(state: AppState) -> Router {
+    let discovery = if state.oauth.is_some() {
+        oauth::routes()
+    } else {
+        Router::new()
+    };
     Router::new()
         .route("/health", get(health))
         .route("/api/status", get(api_status))
@@ -270,6 +286,7 @@ fn router(state: AppState) -> Router {
         .merge(device_auth::routes(state.clone()))
         .merge(device::routes(state.clone()))
         .merge(agents::routes(state.clone()))
+        .merge(discovery)
         .layer(middleware::from_fn_with_state(
             state.hub.clone(),
             hub_api_auth,
@@ -314,6 +331,32 @@ pub fn build_app(brain: BrainService, status: Arc<DaemonStatus>, hub: HubGate) -
     ))
 }
 
+/// Build the application router with hosted MCP mounted, for integration tests.
+///
+/// Mirrors [`serve_with`]: `/mcp` mounts when a shared secret or OAuth is
+/// configured, and OAuth discovery routes mount only when `oauth` is set.
+/// Configuration is injected rather than read from the environment.
+pub fn build_app_with_mcp(
+    brain: BrainService,
+    status: Arc<DaemonStatus>,
+    hub: HubGate,
+    mcp_secret: Option<String>,
+    oauth: Option<OAuthConfig>,
+) -> Router {
+    let brain = Arc::new(brain);
+    let oauth = oauth.map(Arc::new);
+    let mut state = app_state(Arc::clone(&brain), status, MetricsRegistry::shared(), hub);
+    state.oauth = oauth.clone();
+    let app = router(state);
+    if mcp_secret.is_some() || oauth.is_some() {
+        app.merge(mcp::routes(
+            mcp::McpHttpState::new(brain, mcp_secret).with_oauth(oauth),
+        ))
+    } else {
+        app
+    }
+}
+
 async fn issued_key_count(hub: &HubGate) -> usize {
     #[cfg(feature = "postgres")]
     if let Some(store) = &hub.key_store {
@@ -342,6 +385,7 @@ fn app_state(
         status,
         metrics,
         hub,
+        oauth: None,
         graph_cache: Arc::new(std::sync::Mutex::new(std::collections::HashMap::new())),
         #[cfg(feature = "postgres")]
         hub_activity: None,
@@ -1509,6 +1553,7 @@ mod tests {
             #[cfg(feature = "postgres")]
             hub_activity: None,
             graph_cache: Arc::new(std::sync::Mutex::new(std::collections::HashMap::new())),
+            oauth: None,
             hub: HubGate::default(),
         });
         let resp = app
@@ -1532,6 +1577,7 @@ mod tests {
             #[cfg(feature = "postgres")]
             hub_activity: None,
             graph_cache: Arc::new(std::sync::Mutex::new(std::collections::HashMap::new())),
+            oauth: None,
             hub: HubGate::default(),
         });
         let resp = app
@@ -1587,6 +1633,7 @@ mod tests {
             #[cfg(feature = "postgres")]
             hub_activity: None,
             graph_cache: Arc::new(std::sync::Mutex::new(std::collections::HashMap::new())),
+            oauth: None,
             hub: HubGate::default(),
         })
     }
@@ -1790,6 +1837,7 @@ mod tests {
             #[cfg(feature = "postgres")]
             hub_activity: None,
             graph_cache: Arc::new(std::sync::Mutex::new(std::collections::HashMap::new())),
+            oauth: None,
             hub: HubGate::default(),
         });
         let resp = app
@@ -1839,6 +1887,7 @@ mod tests {
             #[cfg(feature = "postgres")]
             hub_activity: None,
             graph_cache: Arc::new(std::sync::Mutex::new(std::collections::HashMap::new())),
+            oauth: None,
             hub: HubGate::default(),
         });
         let resp = app
@@ -1872,6 +1921,7 @@ mod tests {
             #[cfg(feature = "postgres")]
             hub_activity: None,
             graph_cache: Arc::new(std::sync::Mutex::new(std::collections::HashMap::new())),
+            oauth: None,
             hub: HubGate::default(),
         });
         let resp = app
@@ -1936,6 +1986,7 @@ mod tests {
             #[cfg(feature = "postgres")]
             hub_activity: None,
             graph_cache: Arc::new(std::sync::Mutex::new(std::collections::HashMap::new())),
+            oauth: None,
             hub: HubGate::default(),
         });
         (app, db_dir)
@@ -2230,6 +2281,7 @@ mod tests {
             #[cfg(feature = "postgres")]
             hub_activity: None,
             graph_cache: Arc::new(std::sync::Mutex::new(std::collections::HashMap::new())),
+            oauth: None,
             hub: HubGate::default(),
         });
         let resp = app
@@ -2526,6 +2578,7 @@ mod tests {
             #[cfg(feature = "postgres")]
             hub_activity: None,
             graph_cache: Arc::new(std::sync::Mutex::new(std::collections::HashMap::new())),
+            oauth: None,
             hub: HubGate::default(),
         });
         let resp = app
@@ -2579,6 +2632,7 @@ mod tests {
             #[cfg(feature = "postgres")]
             hub_activity: None,
             graph_cache: Arc::new(std::sync::Mutex::new(std::collections::HashMap::new())),
+            oauth: None,
             hub: HubGate::default(),
         });
         let resp = app
@@ -2621,6 +2675,7 @@ mod tests {
             #[cfg(feature = "postgres")]
             hub_activity: None,
             graph_cache: Arc::new(std::sync::Mutex::new(std::collections::HashMap::new())),
+            oauth: None,
             hub: HubGate::default(),
         });
 
@@ -2745,6 +2800,7 @@ mod tests {
             #[cfg(feature = "postgres")]
             hub_activity: None,
             graph_cache: Arc::new(std::sync::Mutex::new(std::collections::HashMap::new())),
+            oauth: None,
             hub: HubGate::default(),
         });
 
@@ -2885,6 +2941,7 @@ mod tests {
             #[cfg(feature = "postgres")]
             hub_activity: None,
             graph_cache: Arc::new(std::sync::Mutex::new(std::collections::HashMap::new())),
+            oauth: None,
             hub: HubGate::default(),
         });
         let resp = app
@@ -2954,6 +3011,7 @@ mod tests {
             #[cfg(feature = "postgres")]
             hub_activity: None,
             graph_cache: Arc::new(std::sync::Mutex::new(std::collections::HashMap::new())),
+            oauth: None,
             hub: HubGate::default(),
         });
         let _ = app
@@ -3003,6 +3061,7 @@ mod tests {
             #[cfg(feature = "postgres")]
             hub_activity: None,
             graph_cache: Arc::new(std::sync::Mutex::new(std::collections::HashMap::new())),
+            oauth: None,
             hub: HubGate::default(),
         });
         let resp = app
@@ -3099,11 +3158,12 @@ mod tests {
             #[cfg(feature = "postgres")]
             hub_activity: None,
             graph_cache: Arc::new(std::sync::Mutex::new(std::collections::HashMap::new())),
+            oauth: None,
             hub: HubGate::default(),
         };
         router(state).merge(mcp::routes(mcp::McpHttpState::new(
             brain,
-            secret.to_string(),
+            Some(secret.to_string()),
         )))
     }
 
@@ -3240,6 +3300,7 @@ mod tests {
             status: Arc::new(crate::daemon::DaemonStatus::default()),
             metrics: MetricsRegistry::shared(),
             graph_cache: Arc::new(std::sync::Mutex::new(std::collections::HashMap::new())),
+            oauth: None,
             #[cfg(feature = "postgres")]
             hub_activity: None,
             hub: HubGate {
@@ -3294,6 +3355,7 @@ mod tests {
             status: Arc::new(crate::daemon::DaemonStatus::default()),
             metrics: MetricsRegistry::shared(),
             graph_cache: Arc::new(std::sync::Mutex::new(std::collections::HashMap::new())),
+            oauth: None,
             #[cfg(feature = "postgres")]
             hub_activity: None,
             hub: HubGate {
@@ -3324,6 +3386,7 @@ mod tests {
             status: Arc::new(crate::daemon::DaemonStatus::default()),
             metrics: MetricsRegistry::shared(),
             graph_cache: Arc::new(std::sync::Mutex::new(std::collections::HashMap::new())),
+            oauth: None,
             #[cfg(feature = "postgres")]
             hub_activity: None,
             hub: HubGate {
