@@ -15,7 +15,7 @@
 - Repo cloned locally with git configured
 - Prefer daemon message board when available; else `hey.md` at repo root
 - GitHub CLI (`gh`) via `api_credentials=["github"]`
-- Linear team: `Khan` (key: `KHAN`), workspace: `imluketheduke`
+- Linear team: `Khan` (key: `KHAN`)
 
 ## Lifecycle — Work Order Driven
 

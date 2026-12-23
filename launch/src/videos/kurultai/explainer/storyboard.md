@@ -1,6 +1,6 @@
 # Kurultai explainer — "how does an agent remember anything between sessions?"
 
-Concept explainer track (skill: luke-agents `_LUKE/launch-video`, explainer
+Concept explainer track (skill: `launch-video`, explainer
 section). KodeKloud-style diagram film; narration is user VO — **scene
 boundaries re-time to `timing.json` once recorded**. Draft pacing shown.
 

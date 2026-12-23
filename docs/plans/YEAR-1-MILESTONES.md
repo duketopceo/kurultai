@@ -72,7 +72,7 @@ status: reference
 
 **Target:** December 15, 2026  
 **Cashflow:** Early team access ($5-10/user/mo)  
-**GitHub Issue:** [#180](https://github.com/duketopceo/kurultai/issues/180) · [KHAN-252](https://linear.app/imluketheduke/issue/KHAN-252/hub-5-ingest-visibility-tagging-gh-180)  
+**GitHub Issue:** [#180](https://github.com/duketopceo/kurultai/issues/180) · KHAN-252  
 **LFG plan:** `docs/plans/2026-09-01-001-chore-final-stretch-to-v050-team-plan.md`
 
 #### Work Orders

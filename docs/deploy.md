@@ -8,7 +8,7 @@ this page disagree, the repo wins. Secrets are **server-local** and never in git
 
 | Instance | Hostname | Container | Port | Volume |
 |----------|----------|-----------|------|--------|
-| Personal ("Ulaanbaatar") | `knowledge.shippedit.dev` | `kurultai-personal` | 8421 | `kurultai-personal-data` (`/data`) |
+| Personal | `knowledge.shippedit.dev` | `kurultai-personal` | 8421 | `kurultai-personal-data` (`/data`) |
 | Work | `work.shippedit.dev` | `kurultai-work` | 8422 | `kurultai-work-data` (`/data`) |
 
 - **Host:** server-001. Repo checkout at `~/kurultai`, secrets in `~/kurultai/.env`
@@ -17,7 +17,7 @@ this page disagree, the repo wins. Secrets are **server-local** and never in git
   uid 1000), two containers from the same image on the `kurultai` Docker network,
   plus a static `landing` nginx. Compose file:
   `deploy/server-001/docker-compose.kurultai.yml`.
-- **Ingress:** Cloudflare Tunnel, run by the bartlett project's `cloudflared`
+- **Ingress:** Cloudflare Tunnel, run by a separate compose project's `cloudflared`
   (this repo does not run its own tunnel). Ingress rules and DNS are created by
   `deploy/server-001/add-kurultai-tunnel.sh`
   (`knowledge.` to `http://kurultai-personal:8421`, `work.` to the work container),
@@ -30,7 +30,7 @@ this page disagree, the repo wins. Secrets are **server-local** and never in git
   `PERSONAL_MCP_SECRET`, `PERSONAL_INGEST_SECRET`, `WORK_API_KEYS`,
   `WORK_MCP_SECRET`, `WORK_INGEST_SECRET`, optional `PERPLEXITY_API_KEY`.
   Regenerate with `deploy/server-001/regen-secrets.sh`.
-- **Do not deploy on cluster2.** Its old Ulaanbaatar store is wiped.
+- **Do not deploy on the old pre-server box.** Its store is wiped.
 - **Always use `deploy/server-001/redeploy.sh`.** It passes `--env-file`; a bare
   `docker compose up` without it fails the secret guards (or worse, recreates
   with blanks).
@@ -117,7 +117,7 @@ cannot read a newer schema).
 |------|-------|--------------|
 | Personal store, config | volume `kurultai-personal-data` | `redeploy.sh` (every deploy) |
 | Work store, config | volume `kurultai-work-data` | `redeploy.sh` (every deploy) |
-| Org checkouts for Brain Repos | `/home/khan/kurultai-repos` (bind, read-only) | not needed, re-synced by `sync-and-reindex-repos.sh` |
+| Org checkouts for Brain Repos | `$HOME/kurultai-repos` (bind, read-only) | not needed, re-synced by `sync-and-reindex-repos.sh` |
 | Secrets | `~/kurultai/.env` | operator's password manager; **not** in backups |
 
 Backups live on the same host. Copy `~/kurultai-backups/` off-box (rsync or restic) if

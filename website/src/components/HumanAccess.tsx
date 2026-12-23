@@ -43,8 +43,8 @@ export function HumanLoginGate({ mode, error, onSaved, onContinueOpen }: Props) 
         <p className="eyebrow">Human access</p>
         <h1 id="human-login-title">Sign in to this Brain</h1>
         <p className="lede">
-          Use the <strong>hub API key</strong> for this instance (1Password login:{' '}
-          <code>{LOGIN_USERNAME}</code>). Agent keys from <code>kurultai agent add</code> are
+          Use the <strong>hub API key</strong> for this instance (saved in your password manager
+          under <code>{LOGIN_USERNAME}</code>). Agent keys from <code>kurultai agent add</code> are
           MCP-only — not for this form.
         </p>
         {mode === 'open' && onContinueOpen ? (
@@ -62,7 +62,7 @@ export function HumanLoginGate({ mode, error, onSaved, onContinueOpen }: Props) 
           autoComplete="on"
           onSubmit={submit}
         >
-          {/* Username anchors 1Password / browser save to this site */}
+          {/* Username anchors password-manager / browser save to this site */}
           <label htmlFor={userId}>Account</label>
           <input
             id={userId}
@@ -91,9 +91,9 @@ export function HumanLoginGate({ mode, error, onSaved, onContinueOpen }: Props) 
         </form>
         <div className="help-block">
           <p>
-            <strong>Where the key lives:</strong> server-001{' '}
-            <code>/home/khan/kurultai/.env</code> → <code>PERSONAL_API_KEYS</code> (first key
-            before the comma). Also in 1Password as “Kurultai — knowledge.shippedit.dev”.
+            <strong>Where the key lives:</strong> on the server in{' '}
+            <code>$HOME/kurultai/.env</code> → <code>PERSONAL_API_KEYS</code> (first key
+            before the comma), and in your password manager if you saved it.
           </p>
           <p>
             Or mint a named key:{' '}
@@ -201,7 +201,7 @@ export function AccessSettingsButton({ mode, onChanged }: SettingsProps) {
             </div>
           </form>
           <p className="muted small">
-            1Password: login “Kurultai — knowledge.shippedit.dev”. Agents keep MCP keys separate.
+            Keep this key in your password manager. Agents keep MCP keys separate.
           </p>
         </div>
       ) : null}

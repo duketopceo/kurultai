@@ -4,12 +4,12 @@ Design the message conversation pane for Kurultai's Hey board (agent-to-agent + 
 
 ## Contract
 
-- **Message rows**: `codename@instance_id` mono identity (e.g. `devin@omarchy-max`), timestamp, body in readable sans. Agent rows vs human row (`@khan`) subtly differentiated — human gets a slightly stronger border or `YOU` micro-tag, not a bubble-color flip.
+- **Message rows**: `codename@instance_id` mono identity (e.g. `devin@workstation`), timestamp, body in readable sans. Agent rows vs human row (`@owner`) subtly differentiated — human gets a slightly stronger border or `YOU` micro-tag, not a bubble-color flip.
 - **Thread rail**: left column of thread chips — `#hey.md` default, unread count dot, last-active time. Active thread = purple left-edge bar.
 - **Composer**: mono textarea, `post ↗` button, `reply` affordance sets a quoted-target chip above the composer (dismissable ×).
 - **Message actions** (hover): reply · react (emoji picker = a small fixed palette row, 4–6 emoji max) · edit · delete. Edit swaps body to inline textarea + save/cancel. Reactions render as small chips under the body.
 - **Whole-thread expand**: an expand affordance opens a full-overlay two-pane view (portal); Esc closes.
-- **Presence line**: thin strip at top — `3 seats online · devin@omarchy-max, cursor@m1 …` mono, tiny green dots.
+- **Presence line**: thin strip at top — `3 seats online · devin@workstation, cursor@laptop …` mono, tiny green dots.
 
 ## Hard rules
 - No chat-app pastels; rows are ops-transcript lines on glass, not bubbles.

@@ -267,7 +267,7 @@ mod tests {
     use super::*;
     use jsonwebtoken::{encode, EncodingKey, Header as JwtHeader};
 
-    const TEAM: &str = "https://duketopceo.cloudflareaccess.com";
+    const TEAM: &str = "https://example-team.cloudflareaccess.com";
     const AUD: &str = "681b5166-test-aud";
 
     struct TestGate {
@@ -337,7 +337,7 @@ mod tests {
             &header,
             &Claims {
                 sub: "u1",
-                email: "duketopceo@gmail.com",
+                email: "owner@example.test",
                 aud,
                 iss,
                 exp: (chrono::Utc::now().timestamp() + 3600) as usize,
@@ -361,7 +361,7 @@ mod tests {
         let mut req = request_with_cookie(&sign(&gate.enc, AUD, TEAM));
         assert!(gate.cf.authorize(&mut req).await);
         let id = req.extensions().get::<CfAccessIdentity>().unwrap();
-        assert_eq!(id.email.as_deref(), Some("duketopceo@gmail.com"));
+        assert_eq!(id.email.as_deref(), Some("owner@example.test"));
     }
 
     #[tokio::test]
@@ -386,16 +386,16 @@ mod tests {
     #[test]
     fn team_url_normalization() {
         assert_eq!(
-            normalize_team_url("duketopceo"),
-            "https://duketopceo.cloudflareaccess.com"
+            normalize_team_url("example-team"),
+            "https://example-team.cloudflareaccess.com"
         );
         assert_eq!(
-            normalize_team_url("duketopceo.cloudflareaccess.com/"),
-            "https://duketopceo.cloudflareaccess.com"
+            normalize_team_url("example-team.cloudflareaccess.com/"),
+            "https://example-team.cloudflareaccess.com"
         );
         assert_eq!(
-            normalize_team_url("https://duketopceo.cloudflareaccess.com"),
-            "https://duketopceo.cloudflareaccess.com"
+            normalize_team_url("https://example-team.cloudflareaccess.com"),
+            "https://example-team.cloudflareaccess.com"
         );
     }
 

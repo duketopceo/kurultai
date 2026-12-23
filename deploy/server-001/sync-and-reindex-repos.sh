@@ -1,22 +1,18 @@
 #!/usr/bin/env bash
-# Sync duketopceo org checkouts into /home/khan/kurultai-repos/duketopceo/
+# Sync org checkouts into $KURULTAI_REPOS_DIR/<org>/
 # then reindex the personal Kurultai instance (Brain Repos section).
 set -euo pipefail
 
-REPOS_ROOT="${KURULTAI_REPOS_ROOT:-/home/khan/kurultai-repos}"
+ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
+ENV_FILE="${KURULTAI_ENV_FILE:-$ROOT/.env}"
+REPOS_DIR="${KURULTAI_REPOS_DIR:-}"
+if [[ -z "$REPOS_DIR" && -f "$ENV_FILE" ]]; then
+  REPOS_DIR="$(sed -n 's/^KURULTAI_REPOS_DIR=//p' "$ENV_FILE" | tail -n 1 | tr -d "\"'")"
+fi
+REPOS_ROOT="${REPOS_DIR:-$HOME/kurultai-repos}"
 ORG="${KURULTAI_REPOS_ORG:-duketopceo}"
 CONTAINER="${KURULTAI_PERSONAL_CONTAINER:-kurultai-personal}"
-# Override with space-separated list, or leave default allowlist.
-DEFAULT_REPOS=(
-  kurultai
-  kurultai-private
-  luke-agents
-  Pace-Server
-  Bartlett-server-001
-  portfolio-hub
-  dayflow-linux
-  openrouter_usage
-)
+REPOS_LIST="${KURULTAI_REPOS_LIST:-$HOME/kurultai-repos.list}"
 
 if [[ "${1:-}" == "--help" ]]; then
   cat <<EOF
@@ -26,9 +22,10 @@ Usage: $(basename "$0") [--pull-only|--index-only]
   docker exec \$CONTAINER kurultai index --full
 
 Env:
-  KURULTAI_REPOS_ROOT   default $REPOS_ROOT
+  KURULTAI_REPOS_DIR    checkout root, default $REPOS_ROOT
   KURULTAI_REPOS_ORG    default $ORG
-  KURULTAI_REPOS_LIST   space-separated repo names (overrides default allowlist)
+  KURULTAI_REPOS_LIST   file with one repo name per line (# comments allowed),
+                        default $REPOS_LIST; without it only kurultai syncs
   KURULTAI_PERSONAL_CONTAINER  default $CONTAINER
 EOF
   exit 0
@@ -37,11 +34,23 @@ fi
 mkdir -p "$REPOS_ROOT/$ORG"
 cd "$REPOS_ROOT/$ORG"
 
-if [[ -n "${KURULTAI_REPOS_LIST:-}" ]]; then
-  # shellcheck disable=SC2206
-  REPOS=($KURULTAI_REPOS_LIST)
+REPOS=()
+if [[ -e "$REPOS_LIST" ]]; then
+  if [[ ! -f "$REPOS_LIST" || ! -r "$REPOS_LIST" ]]; then
+    echo "ERROR: cannot read repo list $REPOS_LIST" >&2
+    exit 1
+  fi
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    line="${line%%#*}"
+    line="${line//[[:space:]]/}"
+    [[ -n "$line" ]] && REPOS+=("$line")
+  done < "$REPOS_LIST"
+  if [[ ${#REPOS[@]} -eq 0 ]]; then
+    echo "ERROR: repo list $REPOS_LIST names no repos" >&2
+    exit 1
+  fi
 else
-  REPOS=("${DEFAULT_REPOS[@]}")
+  REPOS=(kurultai)
 fi
 
 pull_only=0
@@ -105,7 +114,7 @@ cat >> "$CFG.new" <<EOF
 [sources.repos]
 enabled = true
 kind = "github"
-# Paths under here are duketopceo/<repo>/... → lattice duketopceo/<repo>
+# Paths under here are <org>/<repo>/... → lattice <org>/<repo>
 root_path = "/data/repos"
 
 [sources.pond]

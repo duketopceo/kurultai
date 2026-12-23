@@ -16,12 +16,12 @@ status: unverified
 
 **Target repo:** `duketopceo/kurultai`  
 **Consumer:** Nimrod / brain-worker (Cloudflare Workers) + multi-employee IT corpus  
-**Audience:** team (Bartlett / Nimrod) on top of solo kernel  
+**Audience:** team (company / Nimrod) on top of solo kernel  
 **Process:** multi-PR stack; do not ship as one mega-merge  
 **Base:** `main` @ v0.3.x–0.4.x product surface
 
-> **Program authority (2026-08-12):** Bartlett constraints and rival-GBrain sequencing live in
-> [003 rival GBrain under Bartlett constraints](2026-08-12-003-feat-rival-gbrain-bartlett-hub-plan.md).
+> **Program authority (2026-08-12):** company constraints and rival-GBrain sequencing live in
+> [003 rival GBrain under company constraints](2026-08-12-003-feat-rival-gbrain-hub-plan.md).
 > This file remains the gap inventory (items 1–9 → R1–R16). Prefer 003 for tenant size,
 > Railway private-default, Gate 0 rewrite-first, hashtag P0, and day-one ops.
 
@@ -29,7 +29,7 @@ status: unverified
 
 Turn Kurultai from **a good personal retrieval tool** (localhost SQLite, no identity) into a **shared, multi-employee, network-exposed retrieval backend** that Nimrod can call without regressing compile-time isolation guarantees currently enforced by `GlenEnv` (PRIVATE_SEARCH unbound for non-IT paths).
 
-**Stop when:** a Worker can call authenticated HTTP `search`/`ask` against a Postgres-backed hub; results are scoped by principal + visibility; IT private corpus cannot leak to non-IT principals (acceptance suite AE1–AE5); personal SQLite path still works for solo; kb-it-docs-style corpora are searchable without wholesale quarantine; deploy story is Railway (or equivalent) with durable store + health.
+**Stop when:** a Worker can call authenticated HTTP `search`/`ask` against a Postgres-backed hub; results are scoped by principal + visibility; IT private corpus cannot leak to non-IT principals (acceptance suite AE1–AE5); personal SQLite path still works for solo; it-docs-style corpora are searchable without wholesale quarantine; deploy story is Railway (or equivalent) with durable store + health.
 
 **Do not:** replace the solo laptop kernel; force all knowledge into a GBrain-style git brain repo; implement full company multi-Org VPC compliance; ship unauthenticated bind-to-world; weaken GlenEnv isolation without an explicit equivalent at the authz layer.
 
@@ -145,7 +145,7 @@ Flagged: original audit date **2026-08-04**. Spot-check against `origin/main` + 
 | Postgres is **prerequisite** for multi-writer hub | assessment + #111 | Shared SQLite volume | Explicit product warning |
 | Nimrod isolation must remain **as strong as GlenEnv** at trust boundary | user-directed | “Auth later” | Explicit non-regression |
 | Scope model matches brainstorm `personal \| team \| company` | existing product docs | Full tenant_id graph first | Ship R1–R3 without over-modeling |
-| Hashtag ingest is a **small connector patch** parallel to hub | assessment item 5 | “Only YAML forever” | kb-it-docs compatibility |
+| Hashtag ingest is a **small connector patch** parallel to hub | assessment item 5 | “Only YAML forever” | it-docs compatibility |
 
 ### Key Technical Decisions
 
@@ -298,7 +298,7 @@ GlenEnv = compile-time “no binding.” Hub = runtime “key cannot list privat
 **Test scenarios:** create → use → revoke → 401.  
 **Verify:** keys never logged in plaintext.
 
-### U8. Connector: hashtag-line tags (kb-it-docs)
+### U8. Connector: hashtag-line tags (it-docs)
 
 **Goal:** Ingest IT docs corpus without quarantine.  
 **Requirements:** R11  

@@ -28,7 +28,7 @@ gate. `scripts/recall-harness.py` measures latency/correctness, not relevance.
 - R1. Frozen golden query set versioned in-repo, hand-labeled from real
   dogfood queries (synthetic parrot-queries inflate scores).
 - R2. `kurultai eval` scores `search` and `ask` against any daemon base URL —
-  local dev store and hosted Ulaanbaatar (`knowledge.shippedit.dev`) alike.
+  local dev store and the hosted personal instance (`knowledge.shippedit.dev`) alike.
 - R3. Metrics: Recall@k, Precision@k, MRR, nDCG@k (graded), answer
   groundedness, noise exclusion (pond/quarantine atoms absent).
 - R4. Jev judge is optional: unset `OPENROUTER_API_KEY` → labels-only metrics

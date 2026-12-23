@@ -273,7 +273,7 @@ mod tests {
     fn claims(name: &str) -> KeyClaims {
         KeyClaims {
             name: name.to_string(),
-            mesh: vec!["bartlett".into(), "ops".into()],
+            mesh: vec!["acme".into(), "ops".into()],
             max_tier: MaxTier::Private,
             tools: vec!["search".into(), "ask".into()],
             rules_doc: Some("be nice".into()),
@@ -291,7 +291,7 @@ mod tests {
         let rec = store.resolve_by_hash(&hash).unwrap().expect("record found");
         assert_eq!(rec.name, "agent-1");
         assert!(rec.active);
-        assert_eq!(rec.mesh, vec!["bartlett".to_string(), "ops".to_string()]);
+        assert_eq!(rec.mesh, vec!["acme".to_string(), "ops".to_string()]);
         assert_eq!(rec.max_tier, MaxTier::Private);
 
         // The raw token itself must never appear anywhere in the DB file's bytes.

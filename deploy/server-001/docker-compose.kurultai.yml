@@ -21,10 +21,10 @@ services:
       KURULTAI_INGEST_SECRET: ${PERSONAL_INGEST_SECRET:?missing PERSONAL_INGEST_SECRET — run deploy/server-001/redeploy.sh (it passes --env-file <repo>/.env)}
       # Human login via Cloudflare Access (Google/OTP) — JWT verified against
       # the team domain certs; AUD = "Kurultai Personal" Access app tag.
-      KURULTAI_CF_ACCESS_TEAM: duketopceo
-      KURULTAI_CF_ACCESS_AUDS: 681b516695b2a7ff73edfb09e824e394a92fbdca62246b6d23f505badd3e28ca
-      # Hey admin lane — verified CF Access emails get edit/delete + post-as-luke
-      KURULTAI_ADMIN_EMAILS: duketopceo@gmail.com
+      KURULTAI_CF_ACCESS_TEAM: ${CF_ACCESS_TEAM:?missing CF_ACCESS_TEAM — set it in the host .env}
+      KURULTAI_CF_ACCESS_AUDS: ${PERSONAL_CF_ACCESS_AUDS:?missing PERSONAL_CF_ACCESS_AUDS — set it in the host .env}
+      # Hey admin lane — verified CF Access emails get edit/delete + post as the owner seat
+      KURULTAI_ADMIN_EMAILS: ${PERSONAL_ADMIN_EMAILS:?missing PERSONAL_ADMIN_EMAILS — set it in the host .env}
       # pplx-embed backend ([embed] backend="perplexity" in /data config)
       PERPLEXITY_API_KEY: ${PERPLEXITY_API_KEY:-}
       PORT: "8421"
@@ -33,7 +33,7 @@ services:
     volumes:
       - kurultai-personal-data:/data
       # Org checkouts for Brain Repos UI (lattice duketopceo/<repo>)
-      - /home/khan/kurultai-repos:/data/repos:ro
+      - ${KURULTAI_REPOS_DIR:?missing KURULTAI_REPOS_DIR — set it in the host .env}:/data/repos:ro
     networks:
       - kurultai
     healthcheck:
@@ -61,10 +61,10 @@ services:
       KURULTAI_HUB_API_KEYS: ${WORK_API_KEYS:?missing WORK_API_KEYS — run deploy/server-001/redeploy.sh (it passes --env-file <repo>/.env)}
       KURULTAI_MCP_HTTP_SECRET: ${WORK_MCP_SECRET:?missing WORK_MCP_SECRET — run deploy/server-001/redeploy.sh (it passes --env-file <repo>/.env)}
       KURULTAI_INGEST_SECRET: ${WORK_INGEST_SECRET:?missing WORK_INGEST_SECRET — run deploy/server-001/redeploy.sh (it passes --env-file <repo>/.env)}
-      KURULTAI_CF_ACCESS_TEAM: duketopceo
-      KURULTAI_CF_ACCESS_AUDS: 4b8e471a751f46bdaa510b6662528279231d7d9cee00b8a75a93048b19444146
-      # Hey admin lane — verified CF Access emails get edit/delete + post-as-luke
-      KURULTAI_ADMIN_EMAILS: duketopceo@gmail.com,luke.k@bartlettroofs.com
+      KURULTAI_CF_ACCESS_TEAM: ${CF_ACCESS_TEAM:?missing CF_ACCESS_TEAM — set it in the host .env}
+      KURULTAI_CF_ACCESS_AUDS: ${WORK_CF_ACCESS_AUDS:?missing WORK_CF_ACCESS_AUDS — set it in the host .env}
+      # Hey admin lane — verified CF Access emails get edit/delete + post as the owner seat
+      KURULTAI_ADMIN_EMAILS: ${WORK_ADMIN_EMAILS:?missing WORK_ADMIN_EMAILS — set it in the host .env}
       # pplx-embed backend ([embed] backend="perplexity" in /data config)
       PERPLEXITY_API_KEY: ${PERPLEXITY_API_KEY:-}
       PORT: "8422"

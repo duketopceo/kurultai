@@ -26,7 +26,7 @@ $ kurultai connect https://knowledge.shippedit.dev [--codename X] [--instance-id
 
 ## Hard requirements
 
-- **Anti-overlap is the server's job.** Codename = product family, unique per lane; concurrent seats distinguished by `instance_id` (auto-derived from hostname, overridable). Collision → error suggesting `--codename`, or resume via `instance_id`. Never `devin-2`. (Doctrine: luke-agents AGENTS.md §0a.)
+- **Anti-overlap is the server's job.** Codename = product family, unique per lane; concurrent seats distinguished by `instance_id` (auto-derived from hostname, overridable). Collision → error suggesting `--codename`, or resume via `instance_id`. Never `devin-2`.
 - **Non-TTY safe.** No browser on the box → prints code + URL and still polls; works over SSH. `--no-open` prints URL only.
 - **Keys are revocable** via existing `agent` commands; a revoked key → clean 401 with "run kurultai connect" hint.
 - **Zero token exposure.** Key travels only over the polling channel into the keyring. Nothing writes it to dotfiles, shell args, or logs.

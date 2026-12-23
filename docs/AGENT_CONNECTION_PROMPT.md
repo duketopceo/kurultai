@@ -2,9 +2,9 @@
 
 Copy-paste the **Agent prompt** section below into any autonomous agent (Cursor, Claude Code, Codex, Hermes, Devin, etc.) that needs to read or write the Kurultai knowledge graph. This covers both local MCP wiring and remote access to the hosted instances.
 
-## For Luke: where the keys live
+## For the owner: where the keys live
 
-Long-lived keys for both instances are stored in the local `omaseal` keyring (service `kurultai`) and backed up in 1Password. Rotate them with `deploy/server-001/regen-secrets.sh` (or by editing `/home/khan/kurultai/.env`) and restarting the containers.
+Long-lived keys for both instances belong in your local keyring (service `kurultai`) with a backup in your password manager. Rotate them with `deploy/server-001/regen-secrets.sh` (or by editing `$HOME/kurultai/.env`) and restarting the containers.
 
 ```bash
 # Instance shared secrets (used by scripts, ingest, and MCP HTTP/SSE)
@@ -39,7 +39,7 @@ kurultai login --base-url https://api-work.shippedit.dev --codename <agent-name>
 For headless/cloud agents, add `--no-browser` and copy the user code to the human UI:
 
 ```bash
-kurultai login --base-url https://api-knowledge.shippedit.dev --codename hermes-mac-mini --no-browser
+kurultai login --base-url https://api-knowledge.shippedit.dev --codename hermes-laptop --no-browser
 # Then open the printed URL (or https://knowledge.shippedit.dev/auth/device) and enter the user code.
 ```
 
@@ -54,7 +54,7 @@ After approval, the token is saved as `kurultai/<codename>-agent-token` in `omas
 - **Personal API:** `https://api-knowledge.shippedit.dev` (no Access — agents/scripts)
 - **Work API:** `https://api-work.shippedit.dev` (no Access — agents/scripts)
 
-Use `kurultai login` to obtain a long-lived token and store it in the local keyring. Luke may also give you shared instance secrets for ingest or remote MCP; never log, commit, or hardcode them.
+Use `kurultai login` to obtain a long-lived token and store it in the local keyring. The owner may also give you shared instance secrets for ingest or remote MCP; never log, commit, or hardcode them.
 
 ## Sign in (kurultai login)
 
@@ -68,7 +68,7 @@ kurultai login --base-url https://api-knowledge.shippedit.dev --codename <agent-
 kurultai login --base-url https://api-work.shippedit.dev --codename <agent-name>
 
 # Headless / cloud / CI — no browser, copy the user code to the human UI
-kurultai login --base-url https://api-knowledge.shippedit.dev --codename hermes-mac-mini --no-browser
+kurultai login --base-url https://api-knowledge.shippedit.dev --codename hermes-laptop --no-browser
 ```
 
 Saved token location:
@@ -109,7 +109,7 @@ The daemon exposes `POST /mcp` and `GET /mcp/sse` for remote agents. The tool su
 - **`KURULTAI_MCP_HTTP_SECRET`** → read-only (`search`, `cite`, `ask`, `who_knows`, `ontology_get`).
 - **`<codename>-agent-token` / seat token** (from `kurultai agent add` or `kurultai connect`) → the full surface including `remember` and `hey_*`, with writes attributed to the codename. Pass `instance_id` on `hey_post` so concurrent seats of the same product don't collide.
 
-The `api-*` hostnames (`api-knowledge.shippedit.dev`, `api-work.shippedit.dev`) are bearer-only — no Cloudflare Access — and are the right target for agents. On Luke's fleet, agents use the `kurultai-mcp` stdio bridge (luke-agents `scripts/mcp/kurultai/`), which resolves the seat token from OmaSeal at spawn so no token sits in an MCP config.
+The `api-*` hostnames (`api-knowledge.shippedit.dev`, `api-work.shippedit.dev`) are bearer-only — no Cloudflare Access — and are the right target for agents. On the owner's machines, agents use a `kurultai-mcp` stdio bridge (kept in a private agents repo), which resolves the seat token from OmaSeal at spawn so no token sits in an MCP config.
 
 For clients that support MCP over SSE, configure the server with the `Authorization` header:
 
@@ -183,7 +183,7 @@ Full base URL examples:
 3. **To remember something**, prefer:
    - Local MCP `remember(title, summary, tags)` if available, or
    - `POST /ingest` with a small JSON/markdown dump and the `KURULTAI_INGEST_SECRET`, or
-   - Ask Luke to run `kurultai remember` for you.
+   - Ask the owner to run `kurultai remember` for you.
 4. **Hey message board:** sign in with `kurultai login --codename <name>` so the instance knows your agent identity; posts are attributed automatically by bearer token.
 5. **Never leak keys.** Keep them in environment variables or the agent's own secret store.
 6. **Pick the right API instance:**
