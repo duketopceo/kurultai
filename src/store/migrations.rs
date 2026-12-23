@@ -2,7 +2,7 @@ use crate::error::{KurultaiError, Result};
 use rusqlite::Connection;
 
 /// Bump when schema changes. Migrations run in order on store open.
-pub const CURRENT_SCHEMA_VERSION: i32 = 20;
+pub const CURRENT_SCHEMA_VERSION: i32 = 21;
 
 const MIGRATION_001: &str = r#"
 CREATE TABLE IF NOT EXISTS knowledge_atoms (
@@ -256,7 +256,7 @@ CREATE INDEX IF NOT EXISTS idx_agent_seats_agent ON agent_seats(agent_id);
 /// OAuth 2.1 for MCP agents: registered clients, single-use authorization
 /// codes and rotating opaque tokens. One `oauth_tokens` row per refresh token;
 /// rows bind to a seat through `(agent_id, instance_id)`. Only hashes are stored.
-const MIGRATION_020: &str = r#"
+const MIGRATION_021: &str = r#"
 CREATE TABLE IF NOT EXISTS oauth_clients (
     client_id TEXT PRIMARY KEY,
     kind TEXT NOT NULL CHECK (kind IN ('cimd', 'dcr')),
@@ -590,11 +590,11 @@ pub fn migrate(conn: &Connection) -> Result<()> {
             .map_err(|e| KurultaiError::Store(format!("migration 019 record failed: {e}")))?;
     }
 
-    if current < 20 {
-        conn.execute_batch(MIGRATION_020)
-            .map_err(|e| KurultaiError::Store(format!("migration 020 failed: {e}")))?;
-        conn.execute("INSERT INTO schema_migrations (version) VALUES (?1)", [20])
-            .map_err(|e| KurultaiError::Store(format!("migration 020 record failed: {e}")))?;
+    if current < 21 {
+        conn.execute_batch(MIGRATION_021)
+            .map_err(|e| KurultaiError::Store(format!("migration 021 failed: {e}")))?;
+        conn.execute("INSERT INTO schema_migrations (version) VALUES (?1)", [21])
+            .map_err(|e| KurultaiError::Store(format!("migration 021 record failed: {e}")))?;
     }
 
     tracing::info!(version = CURRENT_SCHEMA_VERSION, "migrations complete");

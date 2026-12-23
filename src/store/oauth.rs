@@ -1258,10 +1258,10 @@ mod tests {
                 })
                 .unwrap();
             assert_eq!(version, crate::store::migrations::CURRENT_SCHEMA_VERSION);
-            assert_eq!(version, 20);
+            assert_eq!(version, 21);
             conn.execute_batch(
                 "DROP TABLE oauth_clients; DROP TABLE oauth_codes; DROP TABLE oauth_tokens; \
-                 DELETE FROM schema_migrations WHERE version = 20;",
+                 DELETE FROM schema_migrations WHERE version = 21;",
             )
             .unwrap();
         }
@@ -1274,7 +1274,7 @@ mod tests {
                 r.get(0)
             })
             .unwrap();
-        assert_eq!(version, 20);
+        assert_eq!(version, 21);
         for table in ["oauth_clients", "oauth_codes", "oauth_tokens"] {
             let n: i64 = conn
                 .query_row(
@@ -1283,7 +1283,7 @@ mod tests {
                     |r| r.get(0),
                 )
                 .unwrap();
-            assert_eq!(n, 1, "{table} missing after v19 -> v20");
+            assert_eq!(n, 1, "{table} missing after re-running v21");
         }
     }
 }

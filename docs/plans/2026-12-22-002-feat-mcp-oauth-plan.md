@@ -116,7 +116,7 @@ Current MCP clients already implement the spec's OAuth flow. They only need the 
 - KTD4. **Storage.**
   - New tables: `oauth_clients`, `oauth_codes` and `oauth_tokens`. Token rows carry `client_id`, `family_id`, `seat_id`, `resource`, `access_hash`, `refresh_hash`, `prev_refresh_hash`, `rotated_at`, `access_expires_at`, `refresh_last_used_at` and `revoked_at`.
   - Revocation sets `revoked_at` on every `oauth_tokens` row of the affected seats. That covers both `revoke_agent` branches (one seat, or the whole codename), in the same transaction as the seat update. No families table is needed.
-  - This is schema version 20 on `origin/main` (currently 19). If the typed-collections PR (#576, also v20) merges first, rebase to 21.
+  - This is schema version 21. The typed-collections PR (#576) owns v20 and must merge first, because migrations run as `if current < N` blocks and a database at 21 would skip a later v20.
   - Postgres returns the trait's default "not implemented for this store" error, following `create_device_flow` in `src/store/mod.rs`. The deployed instances use SQLite.
 - KTD5. **The CIMD fetch is guarded.**
   - Only `https` URLs with a path are fetched.
@@ -191,7 +191,7 @@ This diagram shows the intended flow. It does not dictate how the code is split.
     - With `HubAuth::ApiKey`, an unauthenticated `POST /oauth/token` reaches its handler.
     - An OAuth-only mount rejects an empty bearer.
 - U2. **Storage** (R12, R15, KTD4)
-  - Files: `src/store/migrations.rs` (v20), `src/store/mod.rs` (trait plus SQLite), `src/store/postgres.rs` (falls back to the trait defaults).
+  - Files: `src/store/migrations.rs` (v21), `src/store/mod.rs` (trait plus SQLite), `src/store/postgres.rs` (falls back to the trait defaults).
   - The store is the only place that hashes and compares tokens. It also prunes expired codes, and families idle past 90 days, on token-endpoint writes.
   - Tests:
     - Codes are single-use, expire and are client-bound.
@@ -283,7 +283,7 @@ This diagram shows the intended flow. It does not dictate how the code is split.
 - **The CIMD fetch is an SSRF surface.** KTD5 guards it with address pinning, and U3 tests it with a rebinding resolver.
 - **Consent phishing through DCR.** An attacker can register a lookalike client and send the operator a link. The unverified label, the full redirect URI and the stronger warning (R6) are the defence. The human still decides.
 - **Long-lived refresh tokens.** A refresh token that leaks before rotation is the main risk. Reuse detection (R11) and seat revocation limit the damage. With no absolute family cap, an actively rotated stolen token lives until revocation. That follows from the settled lifetimes.
-- **Ordering with #576.** Both claim schema v20. Whichever merges second renumbers.
+- **Ordering with #576.** #576 owns v20 and this plan v21, so #576 merges first.
 - **Shared container, two hosts.** Both hosts must point at the same container. That is already true in `docs/deploy.md`.
 
 ### System-Wide Impact
