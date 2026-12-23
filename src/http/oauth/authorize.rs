@@ -747,7 +747,7 @@ mod tests {
     use super::*;
     use crate::daemon::DaemonStatus;
     use crate::embed::NullEmbedder;
-    use crate::http::cf_access::tests::{sign, sign_as, test_gate, AUD, TEAM};
+    use crate::http::cf_access::tests::{sign_as, test_gate, AUD, TEAM};
     use crate::http::{app_state, HubAuth, HubGate};
     use crate::mcp::brain::BrainService;
     use crate::metrics::MetricsRegistry;
@@ -892,7 +892,7 @@ mod tests {
             Arc::new(ExtractiveSynthesizer::new()),
         );
         let gate = test_gate();
-        let jwt = sign(&gate.enc, AUD, TEAM);
+        let jwt = sign_as(&gate.enc, AUD, TEAM, "owner@example.test");
         let other_jwt = sign_as(&gate.enc, AUD, TEAM, "second@example.test");
         let hub = HubGate {
             auth,
@@ -959,7 +959,7 @@ mod tests {
         let t = access_app(&[], HubAuth::None).await;
         for headers in [
             &[][..],
-            &[("cf-access-user-email", "duketopceo@gmail.com")][..],
+            &[("cf-access-user-email", "owner@example.test")][..],
             &[("cf-access-jwt-assertion", "not.a.jwt")][..],
             &[("authorization", "Bearer hub-key")][..],
         ] {
@@ -981,12 +981,12 @@ mod tests {
 
     #[tokio::test]
     async fn listed_admin_sees_consent_and_post_is_rechecked() {
-        let t = access_app(&["duketopceo@gmail.com"], HubAuth::ApiKey).await;
+        let t = access_app(&["owner@example.test"], HubAuth::ApiKey).await;
         let req = get_request(&[("cf-access-jwt-assertion", &t.jwt)]);
         let res = t.app.clone().oneshot(req).await.unwrap();
         assert_eq!(res.status(), StatusCode::OK);
         let html = read(res).await;
-        assert!(html.contains("duketopceo@gmail.com"));
+        assert!(html.contains("owner@example.test"));
         let nonce = html
             .split("name=\"nonce\" value=\"")
             .nth(1)
