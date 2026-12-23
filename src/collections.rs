@@ -18,7 +18,7 @@ use crate::store::Store;
 use crate::types::{
     KnowledgeAtom, OntologyEntity, OntologyLink, OntologyLinkType, TrustLane, VisibilityScope,
 };
-use crate::write_policy::{WriteContext, CONTAINED_REASON};
+use crate::write_policy::{WriteContext, WriteMode, CONTAINED_REASON};
 use chrono::{DateTime, NaiveDate, SecondsFormat, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
@@ -121,6 +121,9 @@ pub struct CollectionUpdate {
     pub description: Option<String>,
     #[serde(default)]
     pub properties: Option<Vec<PropertyDef>>,
+    /// Drop stored row values that a narrowed schema no longer accepts.
+    #[serde(default)]
+    pub force: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -362,13 +365,19 @@ pub async fn create_collection(store: &dyn Store, c: Collection) -> CResult<Coll
     Ok(out)
 }
 
+/// Patch a collection. A schema change that would invalidate stored row values
+/// is rejected unless `patch.force` is set, in which case those values are
+/// cleared from the affected rows after the new schema is saved.
 pub async fn update_collection(
     store: &dyn Store,
+    embedder: Option<&dyn Embedder>,
+    ctx: &WriteContext,
     slug: &str,
     patch: CollectionUpdate,
 ) -> CResult<Collection> {
     let _guard = COLLECTION_WRITE_LOCK.lock().await;
     let mut existing = require_collection(store, slug).await?;
+    let previous = existing.clone();
     let properties_changed = patch.properties.is_some();
     if let Some(name) = patch.name {
         existing.name = name.trim().to_string();
@@ -380,12 +389,189 @@ pub async fn update_collection(
         existing.properties = properties;
     }
     validate_collection(&existing)?;
+    let mut conflicts = Vec::new();
     if properties_changed {
         validate_relation_targets(store, &existing).await?;
+        conflicts = find_schema_conflicts(store, &previous, &existing).await?;
+        if !conflicts.is_empty() {
+            if !patch.force {
+                return Err(schema_conflict_error(&conflicts));
+            }
+            preflight_row_cleanup(store, ctx, &existing, &conflicts).await?;
+        }
     }
     existing.updated_at = now_rfc3339();
     store.upsert_collection(&existing).await?;
+    for conflict in &conflicts {
+        clear_conflicting_values(store, embedder, ctx, &previous, &existing, conflict).await?;
+    }
     Ok(existing)
+}
+
+/// A stored row holding values that the incoming schema does not accept.
+struct RowConflict {
+    atom: KnowledgeAtom,
+    /// `(property name, reason)` pairs.
+    properties: Vec<(String, String)>,
+}
+
+impl RowConflict {
+    fn retained_properties(&self) -> Map<String, Value> {
+        let mut kept = parse_row_properties(&self.atom);
+        for (key, _) in &self.properties {
+            kept.remove(key);
+        }
+        kept
+    }
+}
+
+async fn find_schema_conflicts(
+    store: &dyn Store,
+    previous: &Collection,
+    next: &Collection,
+) -> CResult<Vec<RowConflict>> {
+    let atoms = store
+        .list_atoms_by_source(&row_source(&next.slug), MAX_COLLECTION_ROWS + 1)
+        .await?;
+    if atoms.len() > MAX_COLLECTION_ROWS {
+        return Err(CollectionsError::Conflict(format!(
+            "collection '{}' has more than {MAX_COLLECTION_ROWS} rows; its schema cannot be checked",
+            next.slug
+        )));
+    }
+    let mut conflicts = Vec::new();
+    for atom in atoms {
+        let mut bad = Vec::new();
+        for (key, value) in &parse_row_properties(&atom) {
+            if value.is_null() {
+                continue;
+            }
+            let Some(def) = next.properties.iter().find(|p| &p.name == key) else {
+                bad.push((key.clone(), "property removed".to_string()));
+                continue;
+            };
+            let coerced = match coerce_property(def, value) {
+                Ok(coerced) => coerced,
+                Err(_) => {
+                    let reason = match def.kind {
+                        PropertyType::Select | PropertyType::MultiSelect => {
+                            format!("{value} not an allowed option")
+                        }
+                        _ => format!("{value} does not fit the new type"),
+                    };
+                    bad.push((key.clone(), reason));
+                    continue;
+                }
+            };
+            // A new or retargeted relation must still point at real rows.
+            let target_changed = !previous.properties.iter().any(|p| {
+                &p.name == key
+                    && p.kind == def.kind
+                    && p.relation_collection == def.relation_collection
+            });
+            if def.kind != PropertyType::Relation || !target_changed {
+                continue;
+            }
+            let (Some(target), Some(Value::Array(ids))) =
+                (def.relation_collection.as_deref(), coerced)
+            else {
+                continue;
+            };
+            let target_source = row_source(target);
+            for id in ids.iter().filter_map(Value::as_str) {
+                if store.get_by_source_id(&target_source, id).await?.is_none() {
+                    bad.push((key.clone(), format!("no row '{id}' in '{target}'")));
+                    break;
+                }
+            }
+        }
+        if !bad.is_empty() {
+            conflicts.push(RowConflict {
+                atom,
+                properties: bad,
+            });
+        }
+    }
+    conflicts.sort_by(|a, b| a.atom.source_id.cmp(&b.atom.source_id));
+    Ok(conflicts)
+}
+
+fn schema_conflict_error(conflicts: &[RowConflict]) -> CollectionsError {
+    let examples = conflicts
+        .iter()
+        .take(5)
+        .map(|c| {
+            let details = c
+                .properties
+                .iter()
+                .map(|(key, reason)| format!("{key} ({reason})"))
+                .collect::<Vec<_>>()
+                .join(", ");
+            format!("row '{}': {details}", c.atom.source_id)
+        })
+        .collect::<Vec<_>>()
+        .join("; ");
+    CollectionsError::Conflict(format!(
+        "schema change conflicts with {} row(s): {examples}; pass force=true to drop those values",
+        conflicts.len()
+    ))
+}
+
+/// Reject a forced cleanup that could not finish, before the schema is saved.
+async fn preflight_row_cleanup(
+    store: &dyn Store,
+    ctx: &WriteContext,
+    next: &Collection,
+    conflicts: &[RowConflict],
+) -> CResult<()> {
+    for conflict in conflicts {
+        if ctx.contains_writes() && conflict.atom.trust_lane == TrustLane::Trusted {
+            return Err(CollectionsError::Conflict(format!(
+                "row '{}' is trusted; contained agent writes cannot replace it",
+                conflict.atom.source_id
+            )));
+        }
+        resolve_relation_targets(store, next, &conflict.retained_properties(), None).await?;
+    }
+    Ok(())
+}
+
+async fn clear_conflicting_values(
+    store: &dyn Store,
+    embedder: Option<&dyn Embedder>,
+    ctx: &WriteContext,
+    previous: &Collection,
+    next: &Collection,
+    conflict: &RowConflict,
+) -> CResult<()> {
+    let atom = &conflict.atom;
+    // Generated content must be rebuilt, or it would keep the dropped values.
+    let generated =
+        atom.content == build_content(&atom.title, previous, &parse_row_properties(atom));
+    let content =
+        generated.then(|| build_content(&atom.title, next, &conflict.retained_properties()));
+    // A schema cleanup must not promote a quarantined row to trusted.
+    let mut row_ctx = ctx.clone();
+    if atom.trust_lane == TrustLane::Quarantine {
+        row_ctx.mode = WriteMode::SharedClosed;
+    }
+    let input = RowInput {
+        row_id: atom.source_id.clone(),
+        title: String::new(),
+        // Removed properties are omitted by the merge; naming them would be
+        // rejected as unknown.
+        properties: conflict
+            .properties
+            .iter()
+            .filter(|(key, _)| next.properties.iter().any(|p| &p.name == key))
+            .map(|(key, _)| (key.clone(), Value::Null))
+            .collect(),
+        content,
+        tags: None,
+        visibility: None,
+    };
+    upsert_row_locked(store, embedder, &row_ctx, None, &next.slug, input).await?;
+    Ok(())
 }
 
 pub async fn delete_collection(
@@ -842,6 +1028,18 @@ pub async fn upsert_row(
     input: RowInput,
 ) -> CResult<Row> {
     let _guard = COLLECTION_WRITE_LOCK.lock().await;
+    upsert_row_locked(store, embedder, ctx, hub_team_id, collection_slug, input).await
+}
+
+/// Row upsert body. The caller must hold `COLLECTION_WRITE_LOCK`.
+async fn upsert_row_locked(
+    store: &dyn Store,
+    embedder: Option<&dyn Embedder>,
+    ctx: &WriteContext,
+    hub_team_id: Option<&str>,
+    collection_slug: &str,
+    input: RowInput,
+) -> CResult<Row> {
     let collection = require_collection(store, collection_slug).await?;
     let row_id = input.row_id.trim();
     if row_id.is_empty() || row_id.chars().count() > 200 {
@@ -876,40 +1074,14 @@ pub async fn upsert_row(
         }
     }
 
-    let existing_props = existing
+    let mut merged = existing
         .as_ref()
         .map(parse_row_properties)
         .unwrap_or_default();
-    let prop_defs: HashMap<&str, &PropertyDef> = collection
-        .properties
-        .iter()
-        .map(|p| (p.name.as_str(), p))
-        .collect();
-    // Only what the caller sent is validated strictly. Stored values the
-    // caller left alone are re-coerced when they still fit the schema and
-    // otherwise carried through unchanged, so an unrelated edit never loses
-    // data after the schema narrows or retypes a property.
-    let mut properties = validate_row_properties(&collection, &input.properties)?;
-    for (key, value) in &existing_props {
-        if input.properties.contains_key(key) {
-            continue;
-        }
-        let Some(def) = prop_defs.get(key.as_str()) else {
-            continue;
-        };
-        match coerce_property(def, value) {
-            Ok(Some(coerced)) => {
-                properties.insert(key.clone(), coerced);
-            }
-            Ok(None) => {}
-            Err(e) => {
-                tracing::warn!(
-                    "keeping stale property '{key}' on {collection_slug}/{row_id} as stored: {e}"
-                );
-                properties.insert(key.clone(), value.clone());
-            }
-        }
-    }
+    merged.retain(|key, _| collection.properties.iter().any(|p| &p.name == key));
+    // Caller values win, including `null`, which clears the property.
+    merged.extend(input.properties.clone());
+    let properties = validate_row_properties(&collection, &merged)?;
 
     let requested_title = input.title.trim();
     let title = if requested_title.is_empty() {

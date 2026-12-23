@@ -111,11 +111,14 @@ async fn schema_validation_round_trips_and_rejects_bad_schema() {
 
     let updated = collections::update_collection(
         store.as_ref(),
+        None,
+        &ctx(),
         "travel-places",
         CollectionUpdate {
             name: Some("Travel".into()),
             description: None,
             properties: None,
+            force: false,
         },
     )
     .await
@@ -814,48 +817,104 @@ async fn partial_upsert_preserves_unspecified_fields_and_null_clears() {
     assert_eq!(cleared.content, "custom trip notes");
 }
 
-#[tokio::test]
-async fn partial_upsert_keeps_stored_values_the_schema_no_longer_accepts() {
-    let store = store();
-    collections::create_collection(store.as_ref(), travel_collection())
-        .await
-        .unwrap();
-    let row = |title: &str, props: Value| RowInput {
+fn krakow_row(title: &str, props: Value) -> RowInput {
+    RowInput {
         row_id: "krakow".into(),
         title: title.into(),
         properties: serde_json::from_value(props).unwrap(),
         content: None,
         tags: None,
         visibility: None,
-    };
+    }
+}
+
+async fn store_with_krakow() -> Arc<SqliteVecStore> {
+    let store = store();
+    collections::create_collection(store.as_ref(), travel_collection())
+        .await
+        .unwrap();
     collections::upsert_row(
         store.as_ref(),
         None,
         &ctx(),
         None,
         "travel-places",
-        row("Krakow", json!({"city": "Krakow", "status": "Visited"})),
+        krakow_row("Krakow", json!({"city": "Krakow", "status": "Visited"})),
     )
     .await
     .unwrap();
+    store
+}
 
-    let mut narrowed = travel_collection();
-    for p in &mut narrowed.properties {
-        if p.name == "status" {
-            p.options = Some(vec!["Planned".into()]);
-        }
-    }
+async fn patch_properties(
+    store: &SqliteVecStore,
+    properties: Vec<PropertyDef>,
+    force: bool,
+) -> Result<Collection, CollectionsError> {
     collections::update_collection(
-        store.as_ref(),
+        store,
+        None,
+        &ctx(),
         "travel-places",
         CollectionUpdate {
-            name: None,
-            description: None,
-            properties: Some(narrowed.properties),
+            properties: Some(properties),
+            force,
+            ..Default::default()
         },
     )
     .await
-    .unwrap();
+}
+
+fn status_options(options: &[&str]) -> Vec<PropertyDef> {
+    let mut properties = travel_collection().properties;
+    for p in &mut properties {
+        if p.name == "status" {
+            p.options = Some(options.iter().map(|o| o.to_string()).collect());
+        }
+    }
+    properties
+}
+
+async fn krakow(store: &SqliteVecStore) -> kurultai::collections::Row {
+    collections::get_row(store, "travel-places", "krakow", None)
+        .await
+        .unwrap()
+        .unwrap()
+}
+
+#[tokio::test]
+async fn narrowing_select_options_in_use_is_rejected_without_force() {
+    let store = store_with_krakow().await;
+    let err = patch_properties(store.as_ref(), status_options(&["Planned"]), false)
+        .await
+        .unwrap_err();
+    assert!(matches!(err, CollectionsError::Conflict(_)), "{err}");
+    let message = err.to_string();
+    assert!(message.contains("1 row(s)"), "{message}");
+    assert!(message.contains("row 'krakow': status"), "{message}");
+    assert!(message.contains("force=true"), "{message}");
+
+    let schema = collections::get_collection(store.as_ref(), "travel-places")
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(schema.properties, travel_collection().properties);
+    assert_eq!(
+        krakow(store.as_ref()).await.properties["status"],
+        json!("Visited")
+    );
+}
+
+#[tokio::test]
+async fn forced_narrowing_drops_only_the_conflicting_values() {
+    let store = store_with_krakow().await;
+    patch_properties(store.as_ref(), status_options(&["Planned"]), true)
+        .await
+        .unwrap();
+    let row = krakow(store.as_ref()).await;
+    assert!(!row.properties.contains_key("status"));
+    assert_eq!(row.properties["city"], json!("Krakow"));
+    assert!(!row.content.contains("Visited"), "{}", row.content);
 
     let renamed = collections::upsert_row(
         store.as_ref(),
@@ -863,21 +922,59 @@ async fn partial_upsert_keeps_stored_values_the_schema_no_longer_accepts() {
         &ctx(),
         None,
         "travel-places",
-        row("Krakow old town", json!({})),
+        krakow_row("Krakow old town", json!({})),
     )
     .await
-    .expect("a title-only edit must not fail on a stale select value");
+    .unwrap();
     assert_eq!(renamed.title, "Krakow old town");
     assert_eq!(renamed.properties["city"], json!("Krakow"));
-    assert_eq!(renamed.properties["status"], json!("Visited"));
+}
 
+#[tokio::test]
+async fn removing_a_property_in_use_requires_force() {
+    let store = store_with_krakow().await;
+    let mut without_status = travel_collection().properties;
+    without_status.retain(|p| p.name != "status");
+
+    let err = patch_properties(store.as_ref(), without_status.clone(), false)
+        .await
+        .unwrap_err();
+    assert!(matches!(err, CollectionsError::Conflict(_)), "{err}");
+    assert!(err.to_string().contains("property removed"), "{err}");
+
+    patch_properties(store.as_ref(), without_status, true)
+        .await
+        .unwrap();
+    let row = krakow(store.as_ref()).await;
+    assert!(!row.properties.contains_key("status"));
+    assert_eq!(row.properties["city"], json!("Krakow"));
+    assert!(!row.content.contains("status"), "{}", row.content);
+}
+
+#[tokio::test]
+async fn widening_a_schema_with_rows_needs_no_force() {
+    let store = store_with_krakow().await;
+    let mut widened = status_options(&["Visited", "Planned", "Dropped"]);
+    widened.push(prop("notes", PropertyType::Text));
+    patch_properties(store.as_ref(), widened, false)
+        .await
+        .unwrap();
+    assert_eq!(
+        krakow(store.as_ref()).await.properties["status"],
+        json!("Visited")
+    );
+}
+
+#[tokio::test]
+async fn row_edit_with_an_invalid_value_is_rejected() {
+    let store = store_with_krakow().await;
     let rejected = collections::upsert_row(
         store.as_ref(),
         None,
         &ctx(),
         None,
         "travel-places",
-        row("", json!({"status": "Visited"})),
+        krakow_row("", json!({"status": "Nope"})),
     )
     .await;
     assert!(matches!(rejected, Err(CollectionsError::Validation(_))));
@@ -999,20 +1096,26 @@ async fn concurrent_row_upserts_keep_one_live_atom_and_schema_patches_do_not_los
     let (rename, describe) = tokio::join!(
         collections::update_collection(
             store.as_ref(),
+            None,
+            &write_ctx,
             "travel-places",
             CollectionUpdate {
                 name: Some("Renamed".into()),
                 description: None,
                 properties: None,
+                force: false,
             }
         ),
         collections::update_collection(
             store.as_ref(),
+            None,
+            &write_ctx,
             "travel-places",
             CollectionUpdate {
                 name: None,
                 description: Some("Updated description".into()),
                 properties: None,
+                force: false,
             }
         )
     );
@@ -1220,6 +1323,17 @@ async fn http_routes_cover_collection_and_row_crud() {
     assert_eq!(status, StatusCode::OK, "{patched}");
     assert_eq!(patched["description"], "updated");
 
+    let mut narrowed = travel_collection().properties;
+    narrowed.retain(|p| p.name != "status");
+    let (status, narrowing) = send(
+        &app,
+        Method::PATCH,
+        "/api/collections/travel-places",
+        Some(json!({"properties": narrowed})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{narrowing}");
+
     let (status, conflict) =
         send(&app, Method::DELETE, "/api/collections/travel-places", None).await;
     assert_eq!(status, StatusCode::CONFLICT, "{conflict}");
@@ -1307,4 +1421,48 @@ async fn mcp_tools_list_upsert_and_query_rows_with_readonly_gate() {
         .as_str()
         .unwrap_or("")
         .contains("read-only"));
+}
+
+#[tokio::test]
+async fn forced_cleanup_keeps_quarantined_rows_quarantined() {
+    let store = store();
+    collections::create_collection(store.as_ref(), travel_collection())
+        .await
+        .unwrap();
+    let mut contained = WriteContext::solo(WriteTransport::Mcp);
+    contained.mode = WriteMode::SharedClosed;
+    collections::upsert_row(
+        store.as_ref(),
+        None,
+        &contained,
+        None,
+        "travel-places",
+        krakow_row("Krakow", json!({"status": "Visited"})),
+    )
+    .await
+    .unwrap();
+
+    patch_properties(store.as_ref(), status_options(&["Planned"]), true)
+        .await
+        .unwrap();
+    let row = krakow(store.as_ref()).await;
+    assert!(!row.properties.contains_key("status"));
+    assert_eq!(row.trust_lane, kurultai::types::TrustLane::Quarantine);
+}
+
+#[tokio::test]
+async fn retyping_to_a_relation_with_missing_targets_is_rejected() {
+    let store = store_with_krakow().await;
+    let mut retyped = travel_collection().properties;
+    for p in &mut retyped {
+        if p.name == "city" {
+            p.kind = PropertyType::Relation;
+            p.relation_collection = Some("travel-places".into());
+        }
+    }
+    let err = patch_properties(store.as_ref(), retyped, false)
+        .await
+        .unwrap_err();
+    assert!(matches!(err, CollectionsError::Conflict(_)), "{err}");
+    assert!(err.to_string().contains("no row 'Krakow'"), "{err}");
 }

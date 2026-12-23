@@ -103,14 +103,24 @@ async fn get_one(
 
 async fn update(
     State(state): State<AppState>,
+    principal: MaybeHubPrincipal,
+    headers: HeaderMap,
     Path(slug): Path<String>,
     Json(body): Json<CollectionUpdate>,
 ) -> Result<Json<Collection>, ApiError> {
     let request_id = Uuid::new_v4().to_string();
     state.status.touch_client_activity();
-    let updated = collections::update_collection(state.brain.store().as_ref(), &slug, body)
-        .await
-        .map_err(|e| map_err(e, &request_id))?;
+    let ctx = super::http_write_context(&principal, &headers, None);
+    let embedder = state.brain.embedder();
+    let updated = collections::update_collection(
+        state.brain.store().as_ref(),
+        Some(embedder.as_ref()),
+        &ctx,
+        &slug,
+        body,
+    )
+    .await
+    .map_err(|e| map_err(e, &request_id))?;
     Ok(Json(updated))
 }
 
