@@ -7,6 +7,7 @@
 //!
 //! Transports:
 //! - `POST /mcp` — JSON-RPC request/response (primary remote path)
+//! - `GET /mcp` — auth probe: 401 challenge when unauthenticated, else 405
 //! - `GET /mcp/sse` — SSE bootstrap: `endpoint` event points at `POST /mcp`
 
 use crate::http::oauth::OAuthConfig;
@@ -46,7 +47,7 @@ impl McpHttpState {
 
 pub(crate) fn routes(state: McpHttpState) -> Router {
     Router::new()
-        .route("/mcp", post(mcp_post))
+        .route("/mcp", post(mcp_post).get(mcp_get))
         .route("/mcp/sse", get(mcp_sse))
         .with_state(state)
 }
@@ -196,6 +197,20 @@ async fn mcp_post(
         }))
         .into_response(),
     }
+}
+
+/// Streamable HTTP clients probe `GET /mcp` before POSTing. Unauthenticated
+/// probes get the 401 challenge so OAuth discovery starts; authenticated ones
+/// get 405, meaning this server offers no server-to-client stream.
+async fn mcp_get(State(state): State<McpHttpState>, headers: HeaderMap) -> Response {
+    if let Err(response) = authorize(&headers, &state).await {
+        return *response;
+    }
+    let mut response = StatusCode::METHOD_NOT_ALLOWED.into_response();
+    response
+        .headers_mut()
+        .insert(header::ALLOW, HeaderValue::from_static("POST"));
+    response
 }
 
 /// Classic MCP SSE bootstrap: one `endpoint` event advertising `POST /mcp`.
@@ -350,6 +365,40 @@ mod tests {
         store.revoke_agent("devin", Some("revoked")).await.unwrap();
         let (status, _) = tools_list(&app, &seat).await;
         assert_eq!(status, StatusCode::UNAUTHORIZED);
+    }
+
+    async fn get_mcp(app: &Router, bearer: Option<&str>) -> Response {
+        let mut req = Request::get("/mcp");
+        if let Some(b) = bearer {
+            req = req.header("authorization", format!("Bearer {b}"));
+        }
+        app.clone()
+            .oneshot(req.body(Body::empty()).unwrap())
+            .await
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn get_mcp_with_valid_seat_is_405_allow_post() {
+        let (app, store) = test_app();
+        let (_agent, seat) = store
+            .issue_agent_seat_token("devin", "probe", "test")
+            .await
+            .unwrap();
+        for bearer in [seat.as_str(), "test-secret"] {
+            let res = get_mcp(&app, Some(bearer)).await;
+            assert_eq!(res.status(), StatusCode::METHOD_NOT_ALLOWED);
+            assert_eq!(res.headers().get(header::ALLOW).unwrap(), "POST");
+        }
+    }
+
+    #[tokio::test]
+    async fn get_mcp_without_valid_bearer_is_401() {
+        let (app, _store) = test_app();
+        for bearer in [None, Some("not-a-real-token")] {
+            let res = get_mcp(&app, bearer).await;
+            assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
+        }
     }
 
     #[test]

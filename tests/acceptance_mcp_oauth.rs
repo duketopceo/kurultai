@@ -74,7 +74,15 @@ fn mcp_post(bearer: Option<&str>) -> Request<Body> {
 }
 
 fn sse_get(bearer: Option<&str>) -> Request<Body> {
-    let mut b = Request::get("/mcp/sse");
+    get_at("/mcp/sse", bearer)
+}
+
+fn mcp_get(bearer: Option<&str>) -> Request<Body> {
+    get_at("/mcp", bearer)
+}
+
+fn get_at(path: &str, bearer: Option<&str>) -> Request<Body> {
+    let mut b = Request::get(path);
     if let Some(t) = bearer {
         b = b.header("authorization", t);
     }
@@ -105,6 +113,8 @@ async fn mcp_401_carries_resource_metadata_challenge_when_oauth_on() {
         (mcp_post(Some("Bearer not-a-real-token")), &invalid),
         (sse_get(None), &missing),
         (sse_get(Some("Bearer not-a-real-token")), &invalid),
+        (mcp_get(None), &missing),
+        (mcp_get(Some("Bearer not-a-real-token")), &invalid),
     ] {
         let res = send(&app, req).await;
         assert_eq!(res.status(), StatusCode::UNAUTHORIZED);

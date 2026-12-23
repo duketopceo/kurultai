@@ -255,6 +255,16 @@ This diagram shows the intended flow. It does not dictate how the code is split.
     - An OAuth token reaches the full surface and stamps writes with the seat codename.
     - Expired, family-revoked, seat-revoked and wrong-resource tokens get 401 with the challenge.
     - Legacy seat tokens and the shared secret still pass (AE4).
+- U6b. **`GET /mcp` discovery probe** (R13)
+  - Files: `src/http/mcp.rs`.
+  - Why: Streamable HTTP clients such as rmcp probe `GET /mcp` first. A 405 there hides the sign-in challenge.
+  - Behaviour:
+    - With no bearer or a rejected bearer, return the same 401 and `WWW-Authenticate` challenge as POST.
+    - With a valid bearer, return 405 with `Allow: POST`, which means no server-to-client stream is offered.
+  - Tests:
+    - An anonymous GET gets 401 with `resource_metadata`.
+    - A bad bearer gets 401 with `error="invalid_token"`.
+    - A valid seat token gets 405 with `Allow: POST`.
 - U7. **Lifecycle surfaces** (R15)
   - Files:
     - `src/main.rs`: `agent list` shows the OAuth client name, verified or unverified, last refresh and expiry.
