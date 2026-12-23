@@ -1,5 +1,6 @@
 //! Acceptance tests: MCP OAuth discovery and the `/mcp` 401 challenge, client
-//! registration and consent (plan 2026-12-22-002, U1, U3, U4). In-process router, real SQLite store.
+//! registration, consent and tokens (plan 2026-12-22-002, U1, U3, U4, U5). In-process router,
+//! real SQLite store.
 
 use axum::body::Body;
 use axum::extract::ConnectInfo;
@@ -10,7 +11,7 @@ use kurultai::hashutil::sha256_hex;
 use kurultai::http::{build_app_with_mcp, HubAuth, HubGate, OAuthConfig};
 use kurultai::mcp::brain::BrainService;
 use kurultai::rerank::NullReranker;
-use kurultai::store::{NewOAuthClient, SqliteVecStore, Store};
+use kurultai::store::{NewOAuthClient, NewOAuthCode, NewOAuthTokens, SqliteVecStore, Store};
 use kurultai::synthesize::ExtractiveSynthesizer;
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -1100,4 +1101,392 @@ async fn revoked_client_is_told_and_reenabled_on_approve() {
         1,
         "seat is active again"
     );
+}
+
+// ---- U5: token endpoint ----
+
+const VERIFIER: &str = "kurultai-test-verifier-0123456789-ABCDEFG.~_";
+const VERIFIER_CHALLENGE: &str = "eTDwXs_bzuqXC2zPJYNH-cQ73ST7mCPfgeZN3Yau6Q4";
+
+fn token_req(fields: &[(&str, &str)]) -> Request<Body> {
+    Request::post("/oauth/token")
+        .header("host", "api.example.test")
+        .header("content-type", "application/x-www-form-urlencoded")
+        .body(Body::from(form_body(fields)))
+        .unwrap()
+}
+
+fn assert_no_store(res: &axum::response::Response) {
+    assert_eq!(res.headers()["cache-control"], "no-store");
+    assert_eq!(res.headers()["pragma"], "no-cache");
+}
+
+async fn assert_token_error(
+    app: &axum::Router,
+    req: Request<Body>,
+    status: StatusCode,
+    error: &str,
+) {
+    let res = send(app, req).await;
+    assert_eq!(res.status(), status, "{error}");
+    assert_no_store(&res);
+    let doc = json_body(res).await;
+    assert_eq!(doc["error"], error, "{doc}");
+    assert!(doc["error_description"].is_string(), "{doc}");
+    assert!(doc.get("access_token").is_none());
+}
+
+async fn assert_bad_grant(app: &axum::Router, fields: &[(&str, &str)]) {
+    assert_token_error(
+        app,
+        token_req(fields),
+        StatusCode::BAD_REQUEST,
+        "invalid_grant",
+    )
+    .await;
+}
+
+/// Register over DCR and approve in the browser flow; returns `(client_id, code)`.
+async fn register_and_approve(app: &axum::Router) -> (String, String) {
+    let res = send(app, register_req(&good_registration())).await;
+    assert_eq!(res.status(), StatusCode::CREATED);
+    let client_id = json_body(res).await["client_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let code = approve(app, &client_id).await;
+    (client_id, code)
+}
+
+async fn approve(app: &axum::Router, client_id: &str) -> String {
+    let mut params = auth_params(client_id, LOOPBACK_CB);
+    set(&mut params, "code_challenge", Some(VERIFIER_CHALLENGE));
+    let res = send(app, get_authorize(&params)).await;
+    assert_eq!(res.status(), StatusCode::OK);
+    let mut html = text_body(res).await;
+    let codename = input_value(&html, "codename").unwrap();
+    let mut res = submit(app, &html, "approve", &codename).await;
+    // Joining an existing agent asks for a second confirmation.
+    if res.status() == StatusCode::OK {
+        html = text_body(res).await;
+        res = submit(app, &html, "approve", &codename).await;
+    }
+    redirect_params(&res, LOOPBACK_CB)["code"].clone()
+}
+
+fn code_fields<'a>(client_id: &'a str, code: &'a str) -> Vec<(&'a str, &'a str)> {
+    vec![
+        ("grant_type", "authorization_code"),
+        ("code", code),
+        ("redirect_uri", LOOPBACK_CB),
+        ("client_id", client_id),
+        ("code_verifier", VERIFIER),
+    ]
+}
+
+fn refresh_fields<'a>(client_id: &'a str, refresh: &'a str) -> Vec<(&'a str, &'a str)> {
+    vec![
+        ("grant_type", "refresh_token"),
+        ("refresh_token", refresh),
+        ("client_id", client_id),
+    ]
+}
+
+fn replace<'a>(fields: &mut Vec<(&'a str, &'a str)>, key: &'a str, value: Option<&'a str>) {
+    fields.retain(|(k, _)| *k != key);
+    if let Some(v) = value {
+        fields.push((key, v));
+    }
+}
+
+/// A successful token response as `(access_token, refresh_token)`.
+async fn tokens(app: &axum::Router, fields: &[(&str, &str)]) -> (String, String) {
+    let res = send(app, token_req(fields)).await;
+    assert_eq!(res.status(), StatusCode::OK);
+    assert_no_store(&res);
+    let doc = json_body(res).await;
+    assert_eq!(doc["token_type"], "Bearer");
+    assert_eq!(doc["expires_in"], 86400);
+    assert!(doc.get("scope").is_none());
+    let access = doc["access_token"].as_str().unwrap().to_string();
+    let refresh = doc["refresh_token"].as_str().unwrap().to_string();
+    assert_eq!(access.len(), 64);
+    assert_eq!(refresh.len(), 64);
+    assert_ne!(access, refresh);
+    (access, refresh)
+}
+
+async fn resolves(store: &Arc<dyn Store>, access: &str) -> bool {
+    store
+        .resolve_oauth_access(&sha256_hex(access), chrono::Utc::now())
+        .await
+        .unwrap()
+        .is_some()
+}
+
+#[tokio::test]
+async fn code_exchange_issues_a_working_token_pair() {
+    let (app, store) = app_with_store(Some(oauth()));
+    let (client_id, code) = register_and_approve(&app).await;
+    let (access, _) = tokens(&app, &code_fields(&client_id, &code)).await;
+    let grant = store
+        .resolve_oauth_access(&sha256_hex(&access), chrono::Utc::now())
+        .await
+        .unwrap()
+        .expect("access token resolves");
+    assert_eq!(grant.codename, "claude-code");
+    assert_eq!(grant.client_id, client_id);
+    assert_eq!(grant.resource, format!("{ISSUER}/mcp"));
+}
+
+#[tokio::test]
+async fn code_exchange_accepts_matching_resource_with_trailing_slash() {
+    let (app, _) = app_with_store(Some(oauth()));
+    let (client_id, code) = register_and_approve(&app).await;
+    let resource = format!("{ISSUER}/mcp/");
+    let mut fields = code_fields(&client_id, &code);
+    fields.push(("resource", &resource));
+    tokens(&app, &fields).await;
+}
+
+#[tokio::test]
+async fn reused_code_is_invalid_grant() {
+    let (app, _) = app_with_store(Some(oauth()));
+    let (client_id, code) = register_and_approve(&app).await;
+    tokens(&app, &code_fields(&client_id, &code)).await;
+    assert_bad_grant(&app, &code_fields(&client_id, &code)).await;
+}
+
+#[tokio::test]
+async fn any_binding_mismatch_is_invalid_grant_and_burns_the_code() {
+    let (app, _) = app_with_store(Some(oauth()));
+    let (client_id, first) = register_and_approve(&app).await;
+    let wrong_verifier = "x".repeat(43);
+    let cases: [(&str, &str); 5] = [
+        ("code_verifier", &wrong_verifier),
+        ("redirect_uri", "http://127.0.0.1:1/callback"),
+        ("redirect_uri", "http://127.0.0.1:54321/callback/"),
+        ("client_id", "dcr_someone_else"),
+        ("resource", "https://app.example.test/mcp"),
+    ];
+    let mut code = first;
+    for (key, value) in cases {
+        let mut fields = code_fields(&client_id, &code);
+        replace(&mut fields, key, Some(value));
+        assert_bad_grant(&app, &fields).await;
+        // The correct retry fails too: the code is gone.
+        assert_bad_grant(&app, &code_fields(&client_id, &code)).await;
+        code = approve(&app, &client_id).await;
+    }
+    assert_bad_grant(&app, &code_fields(&client_id, &"0".repeat(64))).await;
+}
+
+#[tokio::test]
+async fn expired_code_is_invalid_grant() {
+    let (app, store) = app_with_store(Some(oauth()));
+    seed_client(&store, "dcr_a", "Claude Code", LOOPBACK_CB).await;
+    let (agent, _) = store
+        .issue_agent_seat_token("claude-code", &seat_of("dcr_a"), "test")
+        .await
+        .unwrap();
+    for (code, age) in [("stale", 61), ("fresh", 0)] {
+        store
+            .oauth_create_code(
+                &NewOAuthCode {
+                    code_hash: sha256_hex(code),
+                    client_id: "dcr_a".into(),
+                    agent_id: agent.id.clone(),
+                    instance_id: seat_of("dcr_a"),
+                    redirect_uri: LOOPBACK_CB.into(),
+                    code_challenge: VERIFIER_CHALLENGE.into(),
+                    resource: format!("{ISSUER}/mcp"),
+                },
+                chrono::Utc::now() - chrono::Duration::seconds(age),
+            )
+            .await
+            .unwrap();
+    }
+    assert_bad_grant(&app, &code_fields("dcr_a", "stale")).await;
+    tokens(&app, &code_fields("dcr_a", "fresh")).await;
+}
+
+#[tokio::test]
+async fn seat_revoked_before_exchange_is_invalid_grant() {
+    let (app, store) = app_with_store(Some(oauth()));
+    let (client_id, code) = register_and_approve(&app).await;
+    store.revoke_agent("claude-code", None).await.unwrap();
+    assert_bad_grant(&app, &code_fields(&client_id, &code)).await;
+}
+
+#[tokio::test]
+async fn refresh_rotates_and_late_replay_revokes_the_family() {
+    let (app, store) = app_with_store(Some(oauth()));
+    let (client_id, code) = register_and_approve(&app).await;
+    let (_, r1) = tokens(&app, &code_fields(&client_id, &code)).await;
+
+    // Rotate in the past so the HTTP replay below lands after the grace window.
+    let past = chrono::Utc::now() - chrono::Duration::seconds(30);
+    store
+        .oauth_rotate_refresh(
+            &sha256_hex(&r1),
+            &client_id,
+            &sha256_hex("a2"),
+            &sha256_hex("r2"),
+            past,
+        )
+        .await
+        .unwrap();
+    let (a3, r3) = tokens(&app, &refresh_fields(&client_id, "r2")).await;
+    assert!(resolves(&store, &a3).await);
+
+    assert_bad_grant(&app, &refresh_fields(&client_id, &r1)).await;
+    assert!(!resolves(&store, &a3).await);
+    assert_bad_grant(&app, &refresh_fields(&client_id, &r3)).await;
+}
+
+#[tokio::test]
+async fn refresh_replay_within_grace_returns_a_working_sibling() {
+    let (app, store) = app_with_store(Some(oauth()));
+    let (client_id, code) = register_and_approve(&app).await;
+    let (a1, r1) = tokens(&app, &code_fields(&client_id, &code)).await;
+    let resource = format!("{ISSUER}/mcp");
+    let mut fields = refresh_fields(&client_id, &r1);
+    fields.push(("resource", &resource));
+    let (a2, r2) = tokens(&app, &fields).await;
+    let (a3, r3) = tokens(&app, &fields).await;
+    assert_ne!(r2, r3);
+    assert_ne!(r1, r2);
+    for access in [&a1, &a2, &a3] {
+        assert!(resolves(&store, access).await);
+    }
+    tokens(&app, &refresh_fields(&client_id, &r2)).await;
+    tokens(&app, &refresh_fields(&client_id, &r3)).await;
+}
+
+#[tokio::test]
+async fn refresh_rejects_wrong_client_resource_unknown_and_idle_tokens() {
+    let (app, store) = app_with_store(Some(oauth()));
+    let (client_id, code) = register_and_approve(&app).await;
+    let (_, r1) = tokens(&app, &code_fields(&client_id, &code)).await;
+
+    assert_bad_grant(&app, &refresh_fields("dcr_someone_else", &r1)).await;
+    let mut fields = refresh_fields(&client_id, &r1);
+    fields.push(("resource", "https://app.example.test/mcp"));
+    assert_bad_grant(&app, &fields).await;
+    assert_bad_grant(&app, &refresh_fields(&client_id, "unknown")).await;
+    // None of those consumed the token.
+    tokens(&app, &refresh_fields(&client_id, &r1)).await;
+
+    let grant_seat = seat_of(&client_id);
+    let (agent, _) = store
+        .issue_agent_seat_token("claude-code", &grant_seat, "test")
+        .await
+        .unwrap();
+    store
+        .oauth_issue_tokens(
+            &NewOAuthTokens {
+                client_id: client_id.clone(),
+                agent_id: agent.id,
+                instance_id: grant_seat,
+                resource: format!("{ISSUER}/mcp"),
+                access_hash: sha256_hex("idle-access"),
+                refresh_hash: sha256_hex("idle-refresh"),
+            },
+            chrono::Utc::now() - chrono::Duration::days(91),
+        )
+        .await
+        .unwrap();
+    assert_bad_grant(&app, &refresh_fields(&client_id, "idle-refresh")).await;
+}
+
+#[tokio::test]
+async fn token_rejects_missing_malformed_and_unsupported_requests() {
+    let (app, _) = app_with_store(Some(oauth()));
+    let (client_id, code) = register_and_approve(&app).await;
+    let bad = StatusCode::BAD_REQUEST;
+
+    for key in [
+        "grant_type",
+        "code",
+        "redirect_uri",
+        "client_id",
+        "code_verifier",
+    ] {
+        for value in [None, Some("")] {
+            let mut fields = code_fields(&client_id, &code);
+            replace(&mut fields, key, value);
+            assert_token_error(&app, token_req(&fields), bad, "invalid_request").await;
+        }
+    }
+    for key in ["refresh_token", "client_id"] {
+        let mut fields = refresh_fields(&client_id, "r");
+        replace(&mut fields, key, None);
+        assert_token_error(&app, token_req(&fields), bad, "invalid_request").await;
+    }
+    let short = "a".repeat(42);
+    let long = "a".repeat(129);
+    let symbols = format!("{}+", "a".repeat(43));
+    for verifier in [&short, &long, &symbols] {
+        let mut fields = code_fields(&client_id, &code);
+        replace(&mut fields, "code_verifier", Some(verifier));
+        assert_token_error(&app, token_req(&fields), bad, "invalid_request").await;
+    }
+    let mut twice = code_fields(&client_id, &code);
+    twice.push(("code", "again"));
+    assert_token_error(&app, token_req(&twice), bad, "invalid_request").await;
+
+    let mut fields = code_fields(&client_id, &code);
+    replace(&mut fields, "grant_type", Some("client_credentials"));
+    assert_token_error(&app, token_req(&fields), bad, "unsupported_grant_type").await;
+
+    let json_req = Request::post("/oauth/token")
+        .header("content-type", "application/json")
+        .body(Body::from(
+            json!({ "grant_type": "authorization_code" }).to_string(),
+        ))
+        .unwrap();
+    assert_token_error(&app, json_req, bad, "invalid_request").await;
+
+    let padding = "x".repeat(17 * 1024);
+    let mut fields = code_fields(&client_id, &code);
+    fields.push(("padding", &padding));
+    assert_token_error(
+        &app,
+        token_req(&fields),
+        StatusCode::PAYLOAD_TOO_LARGE,
+        "invalid_request",
+    )
+    .await;
+
+    // None of the above reached the code.
+    tokens(&app, &code_fields(&client_id, &code)).await;
+}
+
+#[tokio::test]
+async fn token_refuses_client_authentication() {
+    let (app, _) = app_with_store(Some(oauth()));
+    let (client_id, code) = register_and_approve(&app).await;
+    let unauthorized = StatusCode::UNAUTHORIZED;
+
+    let mut req = token_req(&code_fields(&client_id, &code));
+    req.headers_mut()
+        .insert("authorization", "Basic ZGNyOnM=".parse().unwrap());
+    let res = send(&app, req).await;
+    assert_eq!(res.status(), unauthorized);
+    assert_no_store(&res);
+    assert!(challenge(&res).unwrap().starts_with("Basic"));
+    assert_eq!(json_body(res).await["error"], "invalid_client");
+
+    let mut fields = code_fields(&client_id, &code);
+    fields.push(("client_secret", "s"));
+    assert_token_error(&app, token_req(&fields), unauthorized, "invalid_client").await;
+
+    tokens(&app, &code_fields(&client_id, &code)).await;
+}
+
+#[tokio::test]
+async fn token_is_not_mounted_without_oauth() {
+    let app = app(Some("s3cr3t"), None, HubGate::default());
+    let res = send(&app, token_req(&[("grant_type", "refresh_token")])).await;
+    assert_eq!(res.status(), StatusCode::NOT_FOUND);
 }

@@ -10,7 +10,7 @@
 
 use super::cimd::{resolve_client, ResolvedClient};
 use super::clients::{is_loopback_redirect, redirect_uri_matches};
-use super::OAuthConfig;
+use super::{random_hex, OAuthConfig};
 use crate::hashutil::sha256_hex;
 use crate::http::agents::validate_codename;
 use crate::http::approver::{browser_approver, browser_approver_among, ApproverRefusal};
@@ -368,11 +368,6 @@ fn default_codename(client_name: &str, taken: &HashSet<String>) -> String {
 fn seat_instance_id(client_id: &str) -> String {
     let digest = sha256_hex(client_id);
     format!("oauth-{}", &digest[..16])
-}
-
-fn random_hex() -> String {
-    let bytes: [u8; 32] = rand::random();
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
 async fn agent_codenames(state: &AppState) -> crate::Result<HashSet<String>> {
