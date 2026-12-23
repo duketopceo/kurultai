@@ -5,7 +5,7 @@
 //! store.
 
 use super::{no_store_json, random_hex, same_resource, OAuthConfig};
-use crate::hashutil::sha256_hex;
+use crate::hashutil::{hex_encode, sha256_hex};
 use crate::http::AppState;
 use crate::openrouter_connect::s256_challenge;
 use crate::store::oauth::ACCESS_TOKEN_TTL;
@@ -15,10 +15,12 @@ use axum::extract::{DefaultBodyLimit, Form, State};
 use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::response::Response;
 use axum::routing::post;
-use axum::Router;
+use axum::{Extension, Router};
 use chrono::Utc;
 use serde::Deserialize;
 use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+use std::sync::Arc;
 
 const MAX_BODY_BYTES: usize = 16 * 1024;
 /// RFC 7636 §4.1 bounds on `code_verifier`.
@@ -88,6 +90,7 @@ pub(super) fn routes() -> Router<AppState> {
     Router::new()
         .route("/oauth/token", post(token))
         .route_layer(DefaultBodyLimit::max(MAX_BODY_BYTES))
+        .route_layer(Extension(SuccessorKey::random()))
 }
 
 fn respond(status: StatusCode, body: Value) -> Response {
@@ -151,7 +154,55 @@ fn pkce_matches(verifier: &str, challenge: &str) -> bool {
     constant_time_eq(computed.as_bytes(), challenge.as_bytes())
 }
 
-/// A fresh access and refresh token. Only their hashes are stored.
+/// HMAC-SHA256 (RFC 2104). The `hmac` release in the lock file is built for an
+/// older `digest` than `sha2` here.
+fn hmac_sha256(key: &[u8], parts: &[&[u8]]) -> [u8; 32] {
+    const BLOCK: usize = 64;
+    let mut block = [0u8; BLOCK];
+    if key.len() > BLOCK {
+        block[..32].copy_from_slice(Sha256::digest(key).as_slice());
+    } else {
+        block[..key.len()].copy_from_slice(key);
+    }
+    let mut inner = Sha256::new();
+    inner.update(block.map(|b| b ^ 0x36));
+    for part in parts {
+        inner.update(part);
+    }
+    let mut outer = Sha256::new();
+    outer.update(block.map(|b| b ^ 0x5c));
+    outer.update(inner.finalize());
+    let mut mac = [0u8; 32];
+    mac.copy_from_slice(outer.finalize().as_slice());
+    mac
+}
+
+/// Secret that turns a presented refresh token into its successor pair, so a
+/// replay inside the grace window is answered with the same pair (RFC 9700
+/// §4.14.2) without storing plaintext. It lives only as long as the process.
+#[derive(Clone)]
+struct SuccessorKey(Arc<[u8; 32]>);
+
+impl SuccessorKey {
+    fn random() -> Self {
+        Self(Arc::new(rand::random()))
+    }
+
+    fn pair(&self, presented: &str) -> TokenPair {
+        let derive = |label: &str| {
+            hex_encode(&hmac_sha256(
+                self.0.as_slice(),
+                &[label.as_bytes(), presented.as_bytes()],
+            ))
+        };
+        TokenPair {
+            access: derive("access"),
+            refresh: derive("refresh"),
+        }
+    }
+}
+
+/// A new access and refresh token. Only their hashes are stored.
 struct TokenPair {
     access: String,
     refresh: String,
@@ -180,7 +231,7 @@ impl TokenPair {
 
 /// Housekeeping on token writes. The tokens are already issued, so a failure
 /// is only logged.
-async fn prune(store: &dyn Store) {
+async fn prune(store: Arc<dyn Store>) {
     if let Err(e) = store.oauth_prune(Utc::now()).await {
         tracing::warn!(error = %e, "oauth prune failed");
     }
@@ -237,6 +288,7 @@ async fn exchange_code(store: &dyn Store, form: &TokenForm) -> Result<TokenPair,
 async fn refresh(
     store: &dyn Store,
     cfg: &OAuthConfig,
+    key: &SuccessorKey,
     form: &TokenForm,
 ) -> Result<TokenPair, TokenError> {
     let presented = required(&form.refresh_token, "refresh_token is required")?;
@@ -246,7 +298,7 @@ async fn refresh(
         return Err(TokenError::invalid_grant());
     }
 
-    let pair = TokenPair::generate();
+    let pair = key.pair(presented);
     let outcome = store
         .oauth_rotate_refresh(
             &sha256_hex(presented),
@@ -276,10 +328,11 @@ async fn refresh(
 
 async fn grant(
     state: &AppState,
+    key: &SuccessorKey,
     headers: &HeaderMap,
     form: &TokenForm,
 ) -> Result<TokenPair, TokenError> {
-    if uses_basic_auth(headers) || form.client_secret.is_some() {
+    if uses_basic_auth(headers) || present(&form.client_secret).is_some() {
         return Err(TokenError::invalid_client());
     }
     let Some(cfg) = state.oauth.as_deref() else {
@@ -292,7 +345,7 @@ async fn grant(
     let store = state.brain.store();
     let pair = match required(&form.grant_type, "grant_type is required")? {
         "authorization_code" => exchange_code(store.as_ref(), form).await?,
-        "refresh_token" => refresh(store.as_ref(), cfg, form).await?,
+        "refresh_token" => refresh(store.as_ref(), cfg, key, form).await?,
         _ => {
             return Err(TokenError::bad(
                 "unsupported_grant_type",
@@ -300,12 +353,14 @@ async fn grant(
             ))
         }
     };
-    prune(store.as_ref()).await;
+    // Housekeeping never delays the response.
+    tokio::spawn(prune(store));
     Ok(pair)
 }
 
 async fn token(
     State(state): State<AppState>,
+    Extension(key): Extension<SuccessorKey>,
     headers: HeaderMap,
     form: Result<Form<TokenForm>, FormRejection>,
 ) -> Response {
@@ -325,7 +380,7 @@ async fn token(
             });
         }
     };
-    match grant(&state, &headers, &form).await {
+    match grant(&state, &key, &headers, &form).await {
         Ok(pair) => pair.response(),
         Err(e) => error_response(e),
     }
@@ -353,6 +408,37 @@ mod tests {
         assert!(!is_code_verifier(&"a".repeat(129)));
         assert!(!is_code_verifier(&format!("{}=", "a".repeat(43))));
         assert!(!is_code_verifier(&format!("{}é", "a".repeat(43))));
+    }
+
+    #[test]
+    fn hmac_sha256_matches_rfc_4231() {
+        // Test case 2.
+        assert_eq!(
+            hex_encode(&hmac_sha256(
+                b"Jefe",
+                &[b"what do ya want ", b"for nothing?"]
+            )),
+            "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843"
+        );
+        // Test case 6: a key longer than the block.
+        assert_eq!(
+            hex_encode(&hmac_sha256(
+                &[0xaa; 131],
+                &[b"Test Using Larger Than Block-Size Key - Hash Key First"]
+            )),
+            "60e431591ee0b67f0d8a26aacbf5b77f8e0bc6213728c5140546040f0ee37f54"
+        );
+    }
+
+    #[test]
+    fn successor_pair_is_stable_per_key_and_token() {
+        let key = SuccessorKey::random();
+        let pair = key.pair("r1");
+        assert_eq!(pair.refresh, key.pair("r1").refresh);
+        assert_eq!(pair.access, key.pair("r1").access);
+        assert_ne!(pair.access, pair.refresh);
+        assert_ne!(pair.refresh, key.pair("r2").refresh);
+        assert_ne!(pair.refresh, SuccessorKey::random().pair("r1").refresh);
     }
 
     #[test]

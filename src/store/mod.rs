@@ -798,6 +798,13 @@ pub trait Store: Send + Sync {
         ))
     }
 
+    /// Delete the oldest unapproved DCR client; false when there is none.
+    async fn oauth_evict_oldest_unapproved_dcr(&self) -> Result<bool> {
+        Err(KurultaiError::Store(
+            "oauth not implemented for this store".into(),
+        ))
+    }
+
     /// Seats held under `instance_id` across all codenames, newest first.
     async fn oauth_seats_for_instance(&self, instance_id: &str) -> Result<Vec<OAuthSeat>> {
         let _ = instance_id;
@@ -871,7 +878,8 @@ pub trait Store: Send + Sync {
         ))
     }
 
-    /// Delete expired codes, stale unapproved DCR clients and dead token families. Returns rows deleted.
+    /// Delete expired codes, stale unapproved DCR clients, expired unapproved
+    /// CIMD clients and idle expired token rows. Returns rows deleted.
     async fn oauth_prune(&self, now: DateTime<Utc>) -> Result<u64> {
         let _ = now;
         Err(KurultaiError::Store(
@@ -3250,6 +3258,10 @@ impl Store for SqliteVecStore {
 
     async fn oauth_count_clients(&self, kind: &str) -> Result<u64> {
         oauth::count_clients(&*self.lock()?, kind)
+    }
+
+    async fn oauth_evict_oldest_unapproved_dcr(&self) -> Result<bool> {
+        oauth::evict_oldest_unapproved_dcr(&*self.lock()?)
     }
 
     async fn oauth_seats_for_instance(&self, instance_id: &str) -> Result<Vec<OAuthSeat>> {

@@ -2,8 +2,8 @@
 index: kurultai/v1
 folder: docs/plans
 parent: docs/INDEX.md
-updated: 2026-12-16
-version: 11
+updated: 2026-12-22
+version: 12
 ---
 
 # `docs/plans`
@@ -19,6 +19,7 @@ _None._
 
 | File | Does | Needs | Touches | Stamp | Ver | Changelog |
 |------|------|-------|---------|-------|-----|-----------|
+| [`2026-12-22-002-feat-mcp-oauth-plan.md`](2026-12-22-002-feat-mcp-oauth-plan.md) | OAuth 2.1 sign-in for MCP agents: no manual token minting (U1-U6 first PR) | MCP authorization spec | src/http/oauth · src/store · src/http/mcp.rs | 2026-12-22 | 1 | 2026-12-22 indexed |
 | [`2026-12-16-001-feat-foundry-inspired-governance-provenance-plan.md`](2026-12-16-001-feat-foundry-inspired-governance-provenance-plan.md) | Foundry-inspired (no dep): provenance v18/19, remember lineage, device+agent scope flag, `propose_memory_link` | Luke decisions 2026-12-16 · O3 | `src/provenance` · `src/ontology` · `src/http` · `src/mcp` | 2026-12-16 | 2 | 2026-12-16 owner decisions + ship 2 slices |
 | [`2026-10-07-001-feat-multi-vector-late-interaction-embed-plan.md`](2026-10-07-001-feat-multi-vector-late-interaction-embed-plan.md) | Late-interaction rerank lane for `pplx-embed-v2-late` (ColBERT, 128-dim/token, MaxSim): `MultiVectorEmbedder` trait, `atoms_multivec` sidecar table (schema v18), fastembed/`http` backends, dense+late blend rerank — dense v1 primary untouched | #424 | src/embed · src/store · src/search · evals | 2026-10-07 | 1 | HF pplx-embed-v2 drop → plan |
 | [`2026-10-10-001-docs-program-overlay-plan.md`](2026-10-10-001-docs-program-overlay-plan.md) | Overlay on PR #420: difficulty/feasibility/simpler alternative per unit, new units U22-U28, embed_dim owner decision | PR #420 roadmap plan | ROADMAP.md | 2026-10-10 | 1 | 2026-10-10 created (repo program) |
@@ -113,6 +114,7 @@ _None._
 
 ## Recent
 
+- 2026-12-22 — MCP OAuth server (`feat/mcp-oauth`): per-approver seats, stable grace refresh, DCR cap eviction, Cursor callback
 - 2026-11-07 — every plan now carries `status:` front matter (`completed` with `merged_prs`, `superseded`, `reference`, or `unverified` where no merged PR was found)
 - 2026-10-05 — `2026-10-05-001`: program roadmap plan (U1-U21) classifying every dated plan; `ROADMAP.md` links it first
 - 2026-10-03 — `2026-10-02-001`: supersede/bi-temporal-lite plan (U4) — written and implemented in one pass
@@ -132,5 +134,4 @@ _None._
 - 2026-09-01 — final stretch to v0.5.0 plan + HUB-5 ✅ (#250) + HUB-6 ✅ on queue
 - 2026-08-29 — HUB-3 LFG pin + railway-hub.md pointer on the live queue
 - 2026-08-16 — `2026-08-16-001-chore-agent-repo-index-plan.md` (this map)
-- 2026-08-16 — indexed this folder (v1 seed)
 

@@ -2,8 +2,8 @@
 index: kurultai/v1
 folder: src
 parent: INDEX.md
-updated: 2026-11-07
-version: 10
+updated: 2026-12-22
+version: 11
 ---
 
 # `src`
@@ -48,12 +48,12 @@ version: 10
 | [`environment.rs`](environment.rs) | KURULTAI_ENV paths (dev/staging/prod store locations) | `src/error` | `src/app/context.rs` · `src/config/loader.rs` · `src/doctor.rs` · `src/logging.rs` · `src/types.rs` | 2026-08-01 | 1 | 2026-08-16 indexed (v1 seed) |
 | [`error.rs`](error.rs) | KurultaiError and Result | — | `src/app/context.rs` · `src/config/loader.rs` · `src/config/mod.rs` · `src/connectors/appflowy.rs` · `src/connectors/dayflow.rs` | 2026-07-18 | 1 | 2026-08-16 indexed (v1 seed) |
 | [`features.rs`](features.rs) | Versioned feature flags (fts, brain_ui, mcp_http, shared_write, remote_ingest, hub, web_search) | — | — | 2026-10-03 | 4 | 2026-10-03 `remote_ingest` flag (non-loopback /ingest) · 2026-09-17 `web_search` flag (ask --web) · 2026-08-29 hub summary names HUB-3 transport · 2026-08-16 indexed (v1 seed) |
-| [`hashutil.rs`](hashutil.rs) | Content hashing for incremental index skip | — | `src/connectors/dayflow.rs` · `src/connectors/github.rs` · `src/connectors/pond.rs` · `src/http/auth.rs` · `src/http/ingest.rs` | 2026-07-21 | 1 | 2026-08-16 indexed (v1 seed) |
+| [`hashutil.rs`](hashutil.rs) | Content hashing for incremental index skip | — | `src/connectors/dayflow.rs` · `src/connectors/github.rs` · `src/connectors/pond.rs` · `src/http/auth.rs` · `src/http/ingest.rs` | 2026-12-22 | 2 | 2026-12-22 `hex_encode` shared with OAuth · 2026-08-16 indexed (v1 seed) |
 | [`lib.rs`](lib.rs) | Crate root: module graph and public error/env re-exports | — | — | 2026-09-17 | 5 | 2026-09-17 `eval` + `web` module exports · 2026-09-16 `connect` module export · 2026-09-15 `webui` module export (#329) |
 | [`logging.rs`](logging.rs) | tracing-subscriber setup | `src/environment` · `src/error` | — | 2026-07-21 | 1 | 2026-08-16 indexed (v1 seed) |
 | [`connect.rs`](connect.rs) | `kurultai connect` device-authorization CLI — code → poll → omaseal/key-file → `wire_agent`; persistent seat-id + seat-scoped credential names | `src/error` · `src/mcp` · `src/security` · `src/webui` · `reqwest` | — | 2026-09-19 | 2 | 2026-09-19 seat file `<config>/seat-id` (`{hostname}-{rand}`) + `{lane}-{codename}-{seat}-agent-token` cred names · 2026-09-16 added |
 | [`login.rs`](login.rs) | `kurultai login` device-code flow for hosted agent tokens | `src/error` · `reqwest` · `dirs` | — | 2026-09-06 | 1 | 2026-09-06 added |
-| [`main.rs`](main.rs) |  CLI entry: init, index, search, ask [--web], eval, daemon [--demo], mcp [--broker], connect, login, export, broker, sweep  | — | — | 2026-10-04 | 17 | `sweep [--dry-run] [--no-report]` (U5) ·2026-10-03 search/ask `--as-of` + `--include-superseded` flags (U4) ·2026-10-02 ask CLI prints gaps |
+| [`main.rs`](main.rs) |  CLI entry: init, index, search, ask [--web], eval, daemon [--demo], mcp [--broker], connect, login, export, broker, sweep  | — | — | 2026-12-22 | 18 | 2026-12-22 OAuth-aware MCP enablement in daemon startup · `sweep [--dry-run] [--no-report]` (U5) · 2026-10-03 search/ask `--as-of` + `--include-superseded` flags (U4) |
 | [`metrics.rs`](metrics.rs) | Prometheus text for GET /api/metrics + client-perf sample store | — | `src/http/mod.rs` | 2026-09-20 | 2 | 2026-09-20 client family: per-metric bounds (fps vs ms), `observe_client` + `ClientReport` for POST /api/metrics/client (#102) · 2026-08-16 indexed (v1 seed) |
 | [`project.rs`](project.rs) | project_id namespacing for shared-store sessions (#184) | — | `src/mcp/server.rs` | 2026-08-14 | 1 | 2026-08-16 indexed (v1 seed) |
 | [`sweep.rs`](sweep.rs) | Consolidation sweep (U5): content-hash dedupe→supersede, stale ontology prune, tier/quarantine census, Hey report post | `src/memory` · `src/store` · `src/types` | `src/main.rs` · `src/daemon/mod.rs` | 2026-10-04 | 1 | 2026-10-04 added (U5) |
@@ -67,6 +67,7 @@ version: 10
 
 ## Recent
 
+- 2026-12-22 — MCP OAuth server (`feat/mcp-oauth`): per-approver seats, stable grace refresh, DCR cap eviction, Cursor callback
 - 2026-12-16 — Foundry-inspired exact provenance ship 1: `AtomProvenance` + schema v18 `provenance_json`; `provenance.rs` stamps remember/ingest/index/MCP HTTP seat path
 - 2026-11-09 — live OpenRouter key reload: shared `KeyHolder` (security/embed/rerank/synthesize/app/http); `/api/onboarding` MCP flags
 - 2026-11-07 — `selfhost.rs`: zero-config container bootstrap
@@ -98,4 +99,3 @@ version: 10
 - 2026-08-31 — HUB-4: ensure hub_activity table migrates alongside hub_api_keys
 - 2026-08-31 — HUB-4: `src/hub/` issued keys, AE5 filter, write activity log
 - 2026-08-29 — HUB-3: listen start-fail, hub Postgres when flag on, `PORT` env
-- 2026-08-16 — indexed this folder (v1 seed)

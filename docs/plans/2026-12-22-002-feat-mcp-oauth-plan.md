@@ -66,7 +66,7 @@ Current MCP clients already implement the spec's OAuth flow. They only need the 
 **Tokens**
 - R9. Authorization requires PKCE S256, an exact registered `redirect_uri` (loopback port excepted per RFC 8252, `https` required otherwise), and a `resource` equal to the canonical resource URI (KTD9). Codes and refresh tokens are bound to their `client_id`, which the token endpoint checks.
 - R10. Tokens are opaque. The access token lasts 24 hours. The refresh token rotates on every use and expires after 90 days without use.
-- R11. A reused refresh token revokes its whole token family. The exception is a replay of the just-superseded token within 10 seconds of its rotation: that returns the same successor pair. This covers parallel refreshes and a lost response.
+- R11. A reused refresh token revokes its whole token family. The exception is a replay of the just-superseded token within 10 seconds of its rotation: that returns the same successor pair, derived with a per-process HMAC key because only hashes are stored. This covers parallel refreshes and a lost response.
 - R12. Only SHA-256 hashes of codes and tokens are stored. Authorization codes are single-use and expire after 60 seconds. Token responses carry `Cache-Control: no-store`. Codes and tokens never appear in logs.
 
 **Resource server**
@@ -109,7 +109,7 @@ Current MCP clients already implement the spec's OAuth flow. They only need the 
   - U0 proves clients accept this before anything else is built. *Fallback, if a target client rejects it:* add Access bypass rules for `/.well-known/*`, `/oauth/register` and `/oauth/token` on `knowledge.*`, and use one host.
 - KTD2. **Tokens are opaque, hashed and seat-bound.** This is session-settled (Luke chose opaque after the trade-off: instant revocation, no signing-key management, one hashed lookup per call on a single-node server).
 - KTD3. **An OAuth grant is an agent seat.**
-  - Approve calls the existing `issue_agent_seat_token` path. The codename defaults to a slug of `client_name`, and the human can edit it. `instance_id` is a short hash of `client_id`. The returned seat key is discarded, because the OAuth tokens replace it.
+  - Approve calls the existing `issue_agent_seat_token` path. The codename defaults to a slug of `client_name`, and the human can edit it. `instance_id` is a short hash of `client_id` plus the approver identity, so each approver gets their own seat per client (decided in code review 2026-12-22). The returned seat key is discarded, because the OAuth tokens replace it.
   - The codename passes the same `validate_codename` rules as `src/http/agents.rs`, including `RESERVED_CODENAMES`.
   - If the default slug already names an agent, the default becomes `<slug>-<n>`. Joining an existing agent needs the human to type its codename, and the page then names that agent.
   - `issue_agent_seat_token` upserts: it rotates the seat key and clears the seat's `revoked_at`. Re-approving a revoked client is a deliberate human re-grant, and the consent page says so. Previously revoked token families stay revoked.

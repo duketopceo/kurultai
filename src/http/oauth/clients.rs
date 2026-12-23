@@ -7,7 +7,7 @@ use crate::store::{ClientKind, NewOAuthClient, Store};
 use axum::body::Bytes;
 use axum::extract::rejection::BytesRejection;
 use axum::extract::{DefaultBodyLimit, State};
-use axum::http::StatusCode;
+use axum::http::{header, HeaderValue, StatusCode};
 use axum::response::Response;
 use axum::routing::post;
 use axum::{Extension, Router};
@@ -30,6 +30,8 @@ const RATE_LIMIT: usize = 20;
 const RATE_WINDOW: Duration = Duration::from_secs(60);
 const GRANT_TYPES: [&str; 2] = ["authorization_code", "refresh_token"];
 const RESPONSE_TYPES: [&str; 1] = ["code"];
+/// Cursor's fixed callback. The only custom scheme accepted, and only verbatim.
+const CURSOR_REDIRECT: &str = "cursor://anysphere.cursor-mcp/oauth/callback";
 const LOOPBACK_PREFIXES: [&str; 3] = ["http://127.0.0.1", "http://[::1]", "http://localhost"];
 
 /// Split a plain-HTTP loopback redirect into its host prefix and the part
@@ -57,8 +59,13 @@ pub fn is_loopback_redirect(uri: &str) -> bool {
     split_loopback(uri).is_some()
 }
 
-/// Redirect rules: an absolute `https` URL, or plain-HTTP loopback on any
-/// port. No fragment, userinfo, whitespace or control characters.
+/// True for a redirect handled by an app on the user's own computer.
+pub fn is_native_redirect(uri: &str) -> bool {
+    is_loopback_redirect(uri) || uri == CURSOR_REDIRECT
+}
+
+/// Redirect rules: an absolute `https` URL, plain-HTTP loopback on any port,
+/// or exactly Cursor's callback. No fragment, userinfo, whitespace or control characters.
 pub fn validate_redirect_uri(uri: &str) -> Result<(), &'static str> {
     if uri.chars().count() > MAX_REDIRECT_URI_CHARS {
         return Err("redirect_uri is longer than 512 characters");
@@ -76,7 +83,7 @@ pub fn validate_redirect_uri(uri: &str) -> Result<(), &'static str> {
     if !url.username().is_empty() || url.password().is_some() {
         return Err("redirect_uri must not contain userinfo");
     }
-    if is_loopback_redirect(uri) || uri.starts_with("https://") {
+    if is_native_redirect(uri) || uri.starts_with("https://") {
         Ok(())
     } else {
         Err("redirect_uri must use https unless it is a loopback address")
@@ -148,7 +155,8 @@ struct RegistrationWindow {
 }
 
 impl RegistrationWindow {
-    fn try_admit(&mut self, now: Instant) -> bool {
+    /// `Err` holds how long until the window frees a slot.
+    fn try_admit(&mut self, now: Instant) -> Result<(), Duration> {
         while self
             .hits
             .front()
@@ -157,10 +165,11 @@ impl RegistrationWindow {
             self.hits.pop_front();
         }
         if self.hits.len() >= RATE_LIMIT {
-            return false;
+            let oldest = self.hits.front().copied().unwrap_or(now);
+            return Err(RATE_WINDOW.saturating_sub(now.saturating_duration_since(oldest)));
         }
         self.hits.push_back(now);
-        true
+        Ok(())
     }
 }
 
@@ -180,6 +189,14 @@ fn oauth_error(status: StatusCode, error: &str, description: &str) -> Response {
         status,
         json!({ "error": error, "error_description": description }),
     )
+}
+
+/// A temporary refusal that says when to come back.
+fn unavailable(status: StatusCode, description: &str, retry_after_secs: u64) -> Response {
+    let mut res = oauth_error(status, "temporarily_unavailable", description);
+    res.headers_mut()
+        .insert(header::RETRY_AFTER, HeaderValue::from(retry_after_secs));
+    res
 }
 
 fn invalid_metadata(description: &str) -> Response {
@@ -285,11 +302,12 @@ async fn register(
     };
 
     let mut window = admission.lock().await;
-    if !window.try_admit(Instant::now()) {
-        return oauth_error(
+    if let Err(wait) = window.try_admit(Instant::now()) {
+        // Rounded up, so a client that waits this long is admitted.
+        return unavailable(
             StatusCode::TOO_MANY_REQUESTS,
-            "temporarily_unavailable",
             "registration rate limit reached; retry in a minute",
+            wait.as_secs_f64().ceil().max(1.0) as u64,
         );
     }
     store_registration(state.brain.store().as_ref(), reg).await
@@ -301,13 +319,18 @@ async fn store_registration(store: &dyn Store, reg: Registration) -> Response {
         return store_failure("prune", e);
     }
     match store.oauth_count_clients(ClientKind::Dcr.as_str()).await {
-        Ok(n) if n >= MAX_DCR_CLIENTS => {
-            return oauth_error(
-                StatusCode::SERVICE_UNAVAILABLE,
-                "temporarily_unavailable",
-                "registered client limit reached",
-            )
-        }
+        // At the cap, a new sign-up displaces the oldest unapproved one.
+        Ok(n) if n >= MAX_DCR_CLIENTS => match store.oauth_evict_oldest_unapproved_dcr().await {
+            Ok(true) => {}
+            Ok(false) => {
+                return unavailable(
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "registered client limit reached",
+                    60,
+                )
+            }
+            Err(e) => return store_failure("evict", e),
+        },
         Ok(_) => {}
         Err(e) => return store_failure("count", e),
     }
@@ -345,10 +368,13 @@ mod tests {
         let mut window = RegistrationWindow::default();
         let start = Instant::now();
         for _ in 0..RATE_LIMIT {
-            assert!(window.try_admit(start));
+            assert!(window.try_admit(start).is_ok());
         }
-        assert!(!window.try_admit(start + Duration::from_secs(59)));
-        assert!(window.try_admit(start + RATE_WINDOW));
+        assert_eq!(
+            window.try_admit(start + Duration::from_secs(59)),
+            Err(Duration::from_secs(1))
+        );
+        assert!(window.try_admit(start + RATE_WINDOW).is_ok());
     }
 
     #[test]

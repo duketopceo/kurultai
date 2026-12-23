@@ -179,6 +179,7 @@ async fn authorization_server_metadata_fields() {
         serde_json::json!(["none"])
     );
     assert_eq!(doc["client_id_metadata_document_supported"], true);
+    assert_eq!(doc["authorization_response_iss_parameter_supported"], true);
 }
 
 #[tokio::test]
@@ -439,6 +440,11 @@ async fn register_rejects_bad_metadata() {
         json!(["https://user@client.example.com/cb"]),
         json!(["https://client.example.com/cb#frag"]),
         json!(["myapp://callback"]),
+        json!(["cursor://anysphere.cursor-mcp/oauth/callback2"]),
+        json!(["cursor://anysphere.cursor-mcp/oauth/callback?x=1"]),
+        json!(["cursor://evil/oauth/callback"]),
+        json!(["Cursor://anysphere.cursor-mcp/oauth/callback"]),
+        json!(["vscode://anysphere.cursor-mcp/oauth/callback"]),
         json!(["/relative"]),
     ] {
         assert_rejected(
@@ -474,31 +480,69 @@ async fn register_is_rate_limited() {
     }
     let res = send(&app, register_req(&good_registration())).await;
     assert_eq!(res.status(), StatusCode::TOO_MANY_REQUESTS);
+    let retry: u64 = res.headers()["retry-after"]
+        .to_str()
+        .unwrap()
+        .parse()
+        .unwrap();
+    assert!((1..=60).contains(&retry), "{retry}");
     assert_eq!(json_body(res).await["error"], "temporarily_unavailable");
 }
 
-#[tokio::test]
-async fn register_stops_at_stored_client_cap() {
-    let (app, store) = app_and_store(None, Some(oauth()));
-    let now = chrono::Utc::now();
+/// Fill the DCR cap; `dcr_seed0` is the oldest.
+async fn fill_client_cap(store: &Arc<dyn Store>, approved: bool) {
+    let start = chrono::Utc::now() - chrono::Duration::hours(1);
     for i in 0..1000 {
+        let id = format!("dcr_seed{i}");
+        let at = start + chrono::Duration::seconds(i);
         store
             .oauth_upsert_client(
                 &NewOAuthClient {
-                    client_id: format!("dcr_seed{i}"),
+                    client_id: id.clone(),
                     kind: "dcr".into(),
                     client_name: "seed".into(),
                     redirect_uris_json: r#"["http://127.0.0.1/cb"]"#.into(),
                     metadata_json: "{}".into(),
                     cache_expires_at: None,
                 },
-                now,
+                at,
             )
             .await
             .unwrap();
+        if approved {
+            store.oauth_mark_client_approved(&id, at).await.unwrap();
+        }
     }
+}
+
+async fn known(store: &Arc<dyn Store>, id: &str) -> bool {
+    store.oauth_get_client(id).await.unwrap().is_some()
+}
+
+#[tokio::test]
+async fn register_at_cap_evicts_the_oldest_unapproved_client() {
+    let (app, store) = app_and_store(None, Some(oauth()));
+    fill_client_cap(&store, false).await;
+    // The very oldest is approved, so it must survive.
+    store
+        .oauth_mark_client_approved("dcr_seed0", chrono::Utc::now())
+        .await
+        .unwrap();
+    let res = send(&app, register_req(&good_registration())).await;
+    assert_eq!(res.status(), StatusCode::CREATED);
+    assert!(known(&store, "dcr_seed0").await);
+    assert!(!known(&store, "dcr_seed1").await);
+    assert!(known(&store, "dcr_seed2").await);
+    assert_eq!(store.oauth_count_clients("dcr").await.unwrap(), 1000);
+}
+
+#[tokio::test]
+async fn register_stops_when_every_stored_client_is_approved() {
+    let (app, store) = app_and_store(None, Some(oauth()));
+    fill_client_cap(&store, true).await;
     let res = send(&app, register_req(&good_registration())).await;
     assert_eq!(res.status(), StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(res.headers()["retry-after"], "60");
     assert_eq!(json_body(res).await["error"], "temporarily_unavailable");
     assert_eq!(store.oauth_count_clients("dcr").await.unwrap(), 1000);
 }
@@ -665,8 +709,12 @@ async fn submit(
     send(app, post_authorize(&fields)).await
 }
 
+/// The seat of `client_id` when approved by the loopback approver.
 fn seat_of(client_id: &str) -> String {
-    format!("oauth-{}", &sha256_hex(client_id)[..16])
+    format!(
+        "oauth-{}",
+        &sha256_hex(&format!("{client_id}\nloopback"))[..16]
+    )
 }
 
 async fn codenames(store: &Arc<dyn Store>) -> Vec<String> {
@@ -846,7 +894,7 @@ async fn unknown_client_or_unregistered_redirect_never_redirects() {
 #[tokio::test]
 async fn bad_oauth_params_redirect_with_error_and_state() {
     let (app, store) = app_and_store(None, Some(oauth()));
-    let redirect = "https://client.example.com/cb?keep=1";
+    let redirect = "http://127.0.0.1:54321/callback?keep=1";
     seed_client(&store, "dcr_a", "Claude Code", redirect).await;
     let cases: [(&'static str, Option<&str>, &str); 8] = [
         ("response_type", Some("token"), "unsupported_response_type"),
@@ -1077,9 +1125,6 @@ async fn revoked_client_is_told_and_reenabled_on_approve() {
         Some("claude-code")
     );
     let res = submit(&app, &html, "approve", "claude-code").await;
-    assert_eq!(res.status(), StatusCode::OK);
-    let html = text_body(res).await;
-    let res = submit(&app, &html, "approve", "claude-code").await;
     assert!(redirect_params(&res, LOOPBACK_CB).contains_key("code"));
     assert_eq!(
         store
@@ -1089,6 +1134,119 @@ async fn revoked_client_is_told_and_reenabled_on_approve() {
         1,
         "seat is active again"
     );
+}
+
+#[tokio::test]
+async fn returning_client_is_not_asked_to_confirm_its_own_codename() {
+    let (app, store) = app_and_store(None, Some(oauth()));
+    seed_client(&store, "dcr_a", "Claude Code", LOOPBACK_CB).await;
+    for _ in 0..2 {
+        let html = consent(&app, "dcr_a", LOOPBACK_CB).await;
+        let res = submit(&app, &html, "approve", "claude-code").await;
+        assert!(redirect_params(&res, LOOPBACK_CB).contains_key("code"));
+    }
+    assert_eq!(codenames(&store).await, ["claude-code"]);
+}
+
+const CURSOR_CB: &str = "cursor://anysphere.cursor-mcp/oauth/callback";
+
+#[tokio::test]
+async fn cursor_redirect_registers_and_completes_authorization() {
+    let (app, _) = app_and_store(None, Some(oauth()));
+    let res = send(
+        &app,
+        register_req(&json!({"client_name": "Cursor", "redirect_uris": [CURSOR_CB]})),
+    )
+    .await;
+    assert_eq!(res.status(), StatusCode::CREATED);
+    let client_id = json_body(res).await["client_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    let res = send(&app, get_authorize(&auth_params(&client_id, CURSOR_CB))).await;
+    assert_eq!(res.status(), StatusCode::OK);
+    let csp = res.headers()["content-security-policy"].to_str().unwrap();
+    assert!(csp.ends_with("form-action 'self' cursor:"), "{csp}");
+    let html = text_body(res).await;
+    assert!(html.contains("this app runs on your computer"), "{html}");
+    assert!(!html.contains("anyone can register this name"), "{html}");
+
+    let res = submit(&app, &html, "approve", "cursor").await;
+    let q = redirect_params(&res, CURSOR_CB);
+    assert_eq!(q["code"].len(), 64);
+    assert_eq!(q["state"], "st&ate 1");
+    assert_eq!(q["iss"], ISSUER);
+}
+
+#[tokio::test]
+async fn unverified_remote_client_gets_an_error_page_for_bad_params() {
+    let (app, store) = app_and_store(None, Some(oauth()));
+    seed_client(&store, "dcr_a", "Claude Code", REMOTE_CB).await;
+    let mut params = auth_params("dcr_a", REMOTE_CB);
+    set(&mut params, "response_type", Some("token"));
+    let res = send(&app, get_authorize(&params)).await;
+    assert_error_page(res, StatusCode::BAD_REQUEST).await;
+}
+
+const CIMD_ID: &str = "https://client.example.com/meta.json";
+
+/// A CIMD client whose cached document is still fresh, so nothing is fetched.
+async fn seed_cimd(store: &Arc<dyn Store>, redirect: &str) {
+    let now = chrono::Utc::now();
+    store
+        .oauth_upsert_client(
+            &NewOAuthClient {
+                client_id: CIMD_ID.into(),
+                kind: "cimd".into(),
+                client_name: "Claude Code".into(),
+                redirect_uris_json: json!([redirect]).to_string(),
+                metadata_json: "{}".into(),
+                cache_expires_at: Some(now + chrono::Duration::hours(1)),
+            },
+            now,
+        )
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn verified_remote_client_still_redirects_bad_params() {
+    let (app, store) = app_and_store(None, Some(oauth()));
+    seed_cimd(&store, REMOTE_CB).await;
+    let mut params = auth_params(CIMD_ID, REMOTE_CB);
+    set(&mut params, "response_type", Some("token"));
+    let res = send(&app, get_authorize(&params)).await;
+    let q = redirect_params(&res, REMOTE_CB);
+    assert_eq!(q["error"], "unsupported_response_type");
+}
+
+#[tokio::test]
+async fn cimd_client_signs_in_end_to_end_and_calls_mcp() {
+    let (app, store) = app_and_store(None, Some(oauth()));
+    seed_cimd(&store, LOOPBACK_CB).await;
+    let html = consent(&app, CIMD_ID, LOOPBACK_CB).await;
+    assert!(
+        html.contains("Verified (CIMD: https://client.example.com)"),
+        "{html}"
+    );
+    let code = approve(&app, CIMD_ID).await;
+    let (access, _) = tokens(&app, &code_fields(CIMD_ID, &code)).await;
+    assert!(tool_names(&app, &access)
+        .await
+        .contains(&"remember".to_string()));
+}
+
+#[tokio::test]
+async fn unauthenticated_authorize_never_resolves_the_client() {
+    let (app, _) = app_and_store(None, Some(oauth()));
+    // Resolving this unknown URL client would fetch it and answer 400.
+    let params = auth_params("https://unknown.invalid/meta.json", REMOTE_CB);
+    let req = Request::get(authorize_uri(&params))
+        .header("host", APP_HOST)
+        .body(Body::empty())
+        .unwrap();
+    assert_error_page(send(&app, req).await, StatusCode::UNAUTHORIZED).await;
 }
 
 // ---- token endpoint ----
@@ -1333,7 +1491,7 @@ async fn refresh_rotates_and_late_replay_revokes_the_family() {
 }
 
 #[tokio::test]
-async fn refresh_replay_within_grace_returns_a_working_sibling() {
+async fn refresh_replay_within_grace_returns_the_same_pair() {
     let (app, store) = app_and_store(None, Some(oauth()));
     let (client_id, code) = register_and_approve(&app).await;
     let (a1, r1) = tokens(&app, &code_fields(&client_id, &code)).await;
@@ -1341,14 +1499,57 @@ async fn refresh_replay_within_grace_returns_a_working_sibling() {
     let mut fields = refresh_fields(&client_id, &r1);
     fields.push(("resource", &resource));
     let (a2, r2) = tokens(&app, &fields).await;
-    let (a3, r3) = tokens(&app, &fields).await;
-    assert_ne!(r2, r3);
+    let replay = tokens(&app, &fields).await;
+    assert_eq!(replay, (a2.clone(), r2.clone()));
     assert_ne!(r1, r2);
-    for access in [&a1, &a2, &a3] {
+    for access in [&a1, &a2] {
         assert!(resolves(&store, access).await);
     }
-    tokens(&app, &refresh_fields(&client_id, &r2)).await;
-    tokens(&app, &refresh_fields(&client_id, &r3)).await;
+    // One live lineage: the successor rotates once.
+    let (a3, _) = tokens(&app, &refresh_fields(&client_id, &r2)).await;
+    assert!(resolves(&store, &a3).await);
+}
+
+#[tokio::test]
+async fn refresh_replay_after_the_successor_rotated_revokes_the_family() {
+    let (app, store) = app_and_store(None, Some(oauth()));
+    let (client_id, code) = register_and_approve(&app).await;
+    let (_, r1) = tokens(&app, &code_fields(&client_id, &code)).await;
+    let (_, r2) = tokens(&app, &refresh_fields(&client_id, &r1)).await;
+    let (a3, r3) = tokens(&app, &refresh_fields(&client_id, &r2)).await;
+    assert_bad_grant(&app, &refresh_fields(&client_id, &r1)).await;
+    assert!(!resolves(&store, &a3).await);
+    assert_bad_grant(&app, &refresh_fields(&client_id, &r3)).await;
+}
+
+#[tokio::test]
+async fn refresh_replay_under_another_process_key_is_invalid_grant() {
+    let brain = brain();
+    let store = brain.store();
+    let restarted = BrainService::new(
+        Arc::clone(&store),
+        Arc::new(NullEmbedder::new(4)),
+        Arc::new(NullReranker::new()),
+        Arc::new(ExtractiveSynthesizer::new()),
+    );
+    let build = |brain| {
+        build_app_with_mcp(
+            brain,
+            Arc::new(DaemonStatus::default()),
+            HubGate::default(),
+            None,
+            Some(oauth()),
+        )
+    };
+    let (before, after) = (build(brain), build(restarted));
+    let (client_id, code) = register_and_approve(&before).await;
+    let (_, r1) = tokens(&before, &code_fields(&client_id, &code)).await;
+    let (a2, r2) = tokens(&before, &refresh_fields(&client_id, &r1)).await;
+
+    assert_bad_grant(&after, &refresh_fields(&client_id, &r1)).await;
+    // Not treated as theft: the issued successor keeps working.
+    assert!(resolves(&store, &a2).await);
+    tokens(&after, &refresh_fields(&client_id, &r2)).await;
 }
 
 #[tokio::test]
@@ -1469,7 +1670,10 @@ async fn token_refuses_client_authentication() {
     fields.push(("client_secret", "s"));
     assert_token_error(&app, token_req(&fields), unauthorized, "invalid_client").await;
 
-    tokens(&app, &code_fields(&client_id, &code)).await;
+    // An empty value counts as omitted.
+    let mut fields = code_fields(&client_id, &code);
+    fields.push(("client_secret", ""));
+    tokens(&app, &fields).await;
 }
 
 #[tokio::test]

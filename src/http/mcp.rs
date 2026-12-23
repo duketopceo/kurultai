@@ -217,8 +217,8 @@ async fn mcp_sse(State(state): State<McpHttpState>, headers: HeaderMap) -> Respo
     response
 }
 
-/// Set by `serve` once the MCP routes are mounted from a config-file secret,
-/// so `/api/onboarding` can report enablement without holding the secret.
+/// Set by `serve` once the MCP routes are mounted (shared secret or OAuth), so
+/// `/api/onboarding` can report enablement without holding the secret.
 static MCP_MOUNTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 pub(crate) fn mark_mounted() {

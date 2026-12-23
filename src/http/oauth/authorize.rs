@@ -8,7 +8,7 @@
 //! Every OAuth parameter is read from the record the nonce points at.
 
 use super::cimd::{resolve_client, ResolvedClient};
-use super::clients::{is_loopback_redirect, redirect_uri_matches};
+use super::clients::{is_native_redirect, redirect_uri_matches};
 use super::{random_hex, OAuthConfig};
 use crate::hashutil::sha256_hex;
 use crate::http::agents::validate_codename;
@@ -135,8 +135,11 @@ fn guard(mut res: Response, redirect: Option<&Url>, referrer: &'static str) -> R
     let mut form_action = "'self'".to_string();
     if let Some(url) = redirect {
         form_action.push(' ');
-        // CSP has no syntax for an IPv6 host, so allow the scheme there.
-        if url.host_str().is_some_and(|h| h.starts_with('[')) {
+        // CSP has no syntax for an IPv6 host, and an app scheme has no web
+        // origin, so allow the scheme for both.
+        if !matches!(url.scheme(), "http" | "https")
+            || url.host_str().is_some_and(|h| h.starts_with('['))
+        {
             form_action.push_str(url.scheme());
             form_action.push(':');
         } else {
@@ -366,9 +369,9 @@ fn default_codename(client_name: &str, taken: &HashSet<String>) -> String {
     }
 }
 
-/// The seat every grant to this client lives in.
-fn seat_instance_id(client_id: &str) -> String {
-    let digest = sha256_hex(client_id);
+/// The seat every grant from this approver to this client lives in.
+fn seat_instance_id(client_id: &str, approver: &str) -> String {
+    let digest = sha256_hex(&format!("{client_id}\n{approver}"));
     format!("oauth-{}", &digest[..16])
 }
 
@@ -410,7 +413,7 @@ fn consent_body(
 ) -> String {
     let client = &consent.client;
     let redirect = Url::parse(&consent.redirect_uri).ok();
-    let loopback = is_loopback_redirect(&consent.redirect_uri);
+    let native = is_native_redirect(&consent.redirect_uri);
 
     let badge = if client.verified() {
         let origin = Url::parse(&client.client_id)
@@ -436,7 +439,7 @@ fn consent_body(
             "<p class=\"warn\">You approved this client before and its seat is revoked; approving re-enables it.</p>\n",
         );
     }
-    if loopback {
+    if native {
         notices.push_str(
             "<p class=\"warn\">Warning: this app runs on your computer; only approve if you just started this connection.</p>\n",
         );
@@ -492,7 +495,10 @@ async fn render_consent(
     let seats = match state
         .brain
         .store()
-        .oauth_seats_for_instance(&seat_instance_id(&consent.client.client_id))
+        .oauth_seats_for_instance(&seat_instance_id(
+            &consent.client.client_id,
+            &consent.approver,
+        ))
         .await
     {
         Ok(seats) => seats,
@@ -580,6 +586,14 @@ async fn authorize_get(
         );
     }
     if let Some((error, description)) = parameter_error(&query, cfg) {
+        // Anyone can register a remote address, so sending a browser there
+        // without a decision would be an open redirect (RFC 9700 §4.11.2).
+        if !client.verified() && !is_native_redirect(redirect_uri) {
+            return error_page(
+                StatusCode::BAD_REQUEST,
+                &format!("The authorization request is not valid: {description}."),
+            );
+        }
         return redirect_back(
             redirect_uri,
             &[("error", error), ("error_description", description)],
@@ -668,7 +682,19 @@ async fn grant(
         Ok(taken) => taken,
         Err(e) => return store_failure("agent list", e),
     };
-    if taken.contains(&codename) && form.confirm_existing != codename {
+    let store = state.brain.store();
+    let client_id = pending.client.client_id.as_str();
+    let instance_id = seat_instance_id(client_id, &pending.approver);
+    let seats = match store.oauth_seats_for_instance(&instance_id).await {
+        Ok(seats) => seats,
+        Err(e) => return store_failure("seat lookup", e),
+    };
+    // This approver's own seat for this client is not "another agent". A
+    // revoked one qualifies only when the page announced its re-enabling.
+    let own = seats.iter().enumerate().any(|(i, seat)| {
+        seat.codename.eq_ignore_ascii_case(&codename) && (i == 0 || !seat.revoked)
+    });
+    if !own && taken.contains(&codename) && form.confirm_existing != codename {
         let retry = Retry {
             codename: Some(&codename),
             error: None,
@@ -677,9 +703,6 @@ async fn grant(
         return render_consent(state, consents, pending, retry).await;
     }
 
-    let store = state.brain.store();
-    let client_id = pending.client.client_id.as_str();
-    let instance_id = seat_instance_id(client_id);
     // The seat key is discarded: OAuth tokens stand in for it.
     let agent = match store
         .issue_agent_seat_token(&codename, &instance_id, &pending.approver)
@@ -724,7 +747,7 @@ mod tests {
     use super::*;
     use crate::daemon::DaemonStatus;
     use crate::embed::NullEmbedder;
-    use crate::http::cf_access::tests::{sign, test_gate, AUD, TEAM};
+    use crate::http::cf_access::tests::{sign, sign_as, test_gate, AUD, TEAM};
     use crate::http::{app_state, HubAuth, HubGate};
     use crate::mcp::brain::BrainService;
     use crate::metrics::MetricsRegistry;
@@ -830,11 +853,21 @@ mod tests {
     struct AccessApp {
         app: Router,
         jwt: String,
+        /// A second verified identity, `second@example.test`.
+        other_jwt: String,
         store: Arc<dyn crate::store::Store>,
         _dir: tempfile::TempDir,
     }
 
     async fn access_app(admins: &[&str], auth: HubAuth) -> AccessApp {
+        let consent = ConsentState {
+            admins: Some(admins.iter().map(|a| a.to_string()).collect()),
+            ..ConsentState::default()
+        };
+        access_app_with(routes_with(consent), auth).await
+    }
+
+    async fn access_app_with(router: Router<AppState>, auth: HubAuth) -> AccessApp {
         let dir = tempfile::tempdir().unwrap();
         let store: Arc<dyn crate::store::Store> =
             Arc::new(SqliteVecStore::open(dir.path().join("store.db"), 4).unwrap());
@@ -860,6 +893,7 @@ mod tests {
         );
         let gate = test_gate();
         let jwt = sign(&gate.enc, AUD, TEAM);
+        let other_jwt = sign_as(&gate.enc, AUD, TEAM, "second@example.test");
         let hub = HubGate {
             auth,
             cf_access: Some(Arc::new(gate.cf)),
@@ -875,13 +909,10 @@ mod tests {
             issuer: "https://api.example.test".into(),
             public_url: format!("https://{HOST}"),
         }));
-        let consent = ConsentState {
-            admins: Some(admins.iter().map(|a| a.to_string()).collect()),
-            ..ConsentState::default()
-        };
         AccessApp {
-            app: routes_with(consent).with_state(state),
+            app: router.with_state(state),
             jwt,
+            other_jwt,
             store,
             _dir: dir,
         }
@@ -981,5 +1012,101 @@ mod tests {
         assert!(t.store.list_agents().await.unwrap().is_empty());
         let res = t.app.clone().oneshot(post(Some(&t.jwt))).await.unwrap();
         assert_eq!(res.status(), StatusCode::FOUND);
+    }
+
+    fn hidden_value(html: &str, name: &str) -> String {
+        html.split(&format!("name=\"{name}\""))
+            .nth(1)
+            .and_then(|s| s.split("value=\"").nth(1))
+            .and_then(|s| s.split('"').next())
+            .unwrap()
+            .to_string()
+    }
+
+    #[tokio::test]
+    async fn each_approver_gets_a_separate_seat_on_the_same_client() {
+        let t = access_app(&[], HubAuth::None).await;
+        let page_for = |jwt: String| {
+            let app = t.app.clone();
+            async move {
+                let req = get_request(&[("cf-access-jwt-assertion", &jwt)]);
+                read(app.oneshot(req).await.unwrap()).await
+            }
+        };
+        let approve = |jwt: String, html: String, codename: &'static str| {
+            let app = t.app.clone();
+            async move {
+                let req = Request::post("/oauth/authorize")
+                    .header("host", HOST)
+                    .header("origin", format!("https://{HOST}"))
+                    .header("content-type", "application/x-www-form-urlencoded")
+                    .header("cf-access-jwt-assertion", jwt)
+                    .body(Body::from(format!(
+                        "nonce={}&action=approve&codename={codename}",
+                        hidden_value(&html, "nonce")
+                    )))
+                    .unwrap();
+                app.oneshot(req).await.unwrap()
+            }
+        };
+        let instance_of = |res: Response| {
+            let store = Arc::clone(&t.store);
+            async move {
+                assert_eq!(res.status(), StatusCode::FOUND);
+                let location = res.headers()[header::LOCATION].to_str().unwrap();
+                let code = Url::parse(location)
+                    .unwrap()
+                    .query_pairs()
+                    .find(|(k, _)| k == "code")
+                    .unwrap()
+                    .1
+                    .into_owned();
+                store
+                    .oauth_take_code(&sha256_hex(&code), Utc::now())
+                    .await
+                    .unwrap()
+                    .unwrap()
+                    .instance_id
+            }
+        };
+
+        let html = page_for(t.jwt.clone()).await;
+        let first = instance_of(approve(t.jwt.clone(), html, "first-agent").await).await;
+
+        let html = page_for(t.other_jwt.clone()).await;
+        assert!(!html.contains("first-agent"), "{html}");
+        assert_eq!(hidden_value(&html, "codename"), "claude-code");
+        let second = instance_of(approve(t.other_jwt.clone(), html, "claude-code").await).await;
+
+        assert_ne!(first, second);
+        assert_eq!(
+            hidden_value(&page_for(t.jwt.clone()).await, "codename"),
+            "first-agent"
+        );
+    }
+
+    /// The mounted [`routes`] read the admin list from the environment. It is
+    /// set on a child copy of this test binary, never on this process.
+    #[tokio::test]
+    async fn production_routes_enforce_the_admin_env_list() {
+        const CHILD: &str = "KURULTAI_TEST_ADMIN_ENV_CHILD";
+        if std::env::var_os(CHILD).is_none() {
+            let out = std::process::Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "http::oauth::authorize::tests::production_routes_enforce_the_admin_env_list",
+                ])
+                .env(CHILD, "1")
+                .env("KURULTAI_ADMIN_EMAILS", "someone-else@example.test")
+                .output()
+                .unwrap();
+            let stdout = String::from_utf8_lossy(&out.stdout);
+            assert!(out.status.success(), "{stdout}");
+            assert!(stdout.contains("1 passed"), "{stdout}");
+            return;
+        }
+        let t = access_app_with(routes(), HubAuth::None).await;
+        let req = get_request(&[("cf-access-jwt-assertion", &t.jwt)]);
+        assert_refused(&t.app, req, StatusCode::FORBIDDEN).await;
     }
 }

@@ -323,6 +323,10 @@ pub(crate) mod tests {
     }
 
     pub(crate) fn sign(enc: &EncodingKey, aud: &str, iss: &str) -> String {
+        sign_as(enc, aud, iss, "duketopceo@gmail.com")
+    }
+
+    pub(crate) fn sign_as(enc: &EncodingKey, aud: &str, iss: &str, email: &str) -> String {
         #[derive(serde::Serialize)]
         struct Claims<'a> {
             sub: &'a str,
@@ -337,7 +341,7 @@ pub(crate) mod tests {
             &header,
             &Claims {
                 sub: "u1",
-                email: "duketopceo@gmail.com",
+                email,
                 aud,
                 iss,
                 exp: (chrono::Utc::now().timestamp() + 3600) as usize,

@@ -140,7 +140,8 @@ pub struct RefreshGrant {
 pub enum RefreshOutcome {
     /// Normal rotation: the presented row is now rotated and the caller's new hashes are stored.
     Rotated(RefreshGrant),
-    /// Replay inside the grace window: a sibling pair with the caller's new hashes was stored.
+    /// Replay inside the grace window: the successor named by the caller's new
+    /// hashes is still live, so the same pair may be returned. Nothing changed.
     GraceReplay(RefreshGrant),
     /// Unknown, revoked, idle, client-mismatched or seat-revoked token. Nothing changed.
     Invalid,
@@ -226,6 +227,21 @@ pub(super) fn count_clients(conn: &Connection, kind: &str) -> Result<u64> {
         )
         .map_err(|e| store_err("oauth_count_clients", e))?;
     Ok(n.max(0) as u64)
+}
+
+/// Delete the oldest dynamically registered client nobody has approved.
+/// False when every stored one is approved.
+pub(super) fn evict_oldest_unapproved_dcr(conn: &Connection) -> Result<bool> {
+    let deleted = conn
+        .execute(
+            "DELETE FROM oauth_clients WHERE client_id = \
+                 (SELECT client_id FROM oauth_clients \
+                  WHERE kind = 'dcr' AND approved_at IS NULL \
+                  ORDER BY created_at LIMIT 1)",
+            [],
+        )
+        .map_err(|e| store_err("oauth_evict_oldest_unapproved_dcr", e))?;
+    Ok(deleted > 0)
 }
 
 pub(super) fn seats_for_instance(conn: &Connection, instance_id: &str) -> Result<Vec<OAuthSeat>> {
@@ -388,6 +404,15 @@ struct RefreshRow {
     revoked_at: Option<String>,
 }
 
+fn revoke_family(conn: &Connection, family_id: &str, now: DateTime<Utc>) -> Result<()> {
+    conn.execute(
+        "UPDATE oauth_tokens SET revoked_at = ?2 WHERE family_id = ?1 AND revoked_at IS NULL",
+        params![family_id, oauth_ts(now)],
+    )
+    .map_err(|e| store_err("oauth revoke family", e))?;
+    Ok(())
+}
+
 pub(super) fn rotate_refresh(
     conn: &mut Connection,
     refresh_hash: &str,
@@ -452,38 +477,50 @@ pub(super) fn rotate_refresh(
     };
     let outcome = match &row.rotated_at {
         None => {
+            let successor = NewOAuthTokens {
+                client_id: row.client_id,
+                agent_id: row.agent_id,
+                instance_id: row.instance_id,
+                resource: row.resource,
+                access_hash: new_access_hash.to_string(),
+                refresh_hash: new_refresh_hash.to_string(),
+            };
             tx.execute(
                 "UPDATE oauth_tokens SET rotated_at = ?2 WHERE refresh_hash = ?1",
                 params![refresh_hash, oauth_ts(now)],
             )
             .map_err(|e| store_err("oauth_rotate_refresh mark rotated", e))?;
+            insert_token_row(&tx, &row.family_id, &successor, now)?;
             RefreshOutcome::Rotated(grant)
         }
         Some(rotated_raw) => {
             let rotated = parse_ts(rotated_raw, "oauth_rotate_refresh rotated_at")?;
-            if now - rotated < REFRESH_GRACE {
-                RefreshOutcome::GraceReplay(grant)
-            } else {
-                tx.execute(
-                    "UPDATE oauth_tokens SET revoked_at = ?2 WHERE family_id = ?1 AND revoked_at IS NULL",
-                    params![row.family_id, oauth_ts(now)],
-                )
-                .map_err(|e| store_err("oauth_rotate_refresh revoke family", e))?;
+            if now - rotated >= REFRESH_GRACE {
+                revoke_family(&tx, &row.family_id, now)?;
                 RefreshOutcome::ReuseDetected
+            } else {
+                // `(rotated, revoked)` of the successor the caller derived.
+                let successor: Option<(bool, bool)> = tx
+                    .query_row(
+                        "SELECT rotated_at IS NOT NULL, revoked_at IS NOT NULL \
+                         FROM oauth_tokens WHERE refresh_hash = ?1 AND family_id = ?2",
+                        params![new_refresh_hash, row.family_id],
+                        |r| Ok((r.get(0)?, r.get(1)?)),
+                    )
+                    .optional()
+                    .map_err(|e| store_err("oauth_rotate_refresh successor", e))?;
+                match successor {
+                    Some((false, false)) => RefreshOutcome::GraceReplay(grant),
+                    // The successor was already spent: two holders of one lineage.
+                    Some((true, false)) => {
+                        revoke_family(&tx, &row.family_id, now)?;
+                        RefreshOutcome::ReuseDetected
+                    }
+                    _ => RefreshOutcome::Invalid,
+                }
             }
         }
     };
-    if outcome != RefreshOutcome::ReuseDetected {
-        let successor = NewOAuthTokens {
-            client_id: row.client_id,
-            agent_id: row.agent_id,
-            instance_id: row.instance_id,
-            resource: row.resource,
-            access_hash: new_access_hash.to_string(),
-            refresh_hash: new_refresh_hash.to_string(),
-        };
-        insert_token_row(&tx, &row.family_id, &successor, now)?;
-    }
     tx.commit()
         .map_err(|e| store_err("oauth_rotate_refresh commit", e))?;
     Ok(outcome)
@@ -791,35 +828,92 @@ mod tests {
             .is_none());
     }
 
-    #[tokio::test]
-    async fn replay_inside_grace_creates_sibling_and_family_stays_valid() {
-        let store = temp_store();
-        let s = seat(&store, "devin", "a").await;
+    /// A family whose first token was rotated to `a2`/`r2` at the returned time.
+    async fn rotated_once(store: &SqliteVecStore) -> (NewOAuthTokens, DateTime<Utc>) {
+        let s = seat(store, "devin", "a").await;
         let tok = new_tokens(&s, "1");
         store.oauth_issue_tokens(&tok, t0()).await.unwrap();
         let first = t0() + Duration::hours(1);
+        rotate(store, &tok.refresh_hash, "2", first).await;
+        (tok, first)
+    }
+
+    async fn rotate(
+        store: &SqliteVecStore,
+        refresh_hash: &str,
+        next: &str,
+        now: DateTime<Utc>,
+    ) -> RefreshOutcome {
         store
-            .oauth_rotate_refresh(&tok.refresh_hash, "client-a", &h("a2"), &h("r2"), first)
+            .oauth_rotate_refresh(
+                refresh_hash,
+                "client-a",
+                &h(&format!("a{next}")),
+                &h(&format!("r{next}")),
+                now,
+            )
             .await
-            .unwrap();
+            .unwrap()
+    }
+
+    fn row_count(store: &SqliteVecStore) -> i64 {
+        store
+            .lock()
+            .unwrap()
+            .query_row("SELECT COUNT(*) FROM oauth_tokens", [], |r| r.get(0))
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn replay_inside_grace_inserts_nothing() {
+        let store = temp_store();
+        let (tok, first) = rotated_once(&store).await;
         let replay = first + Duration::seconds(9);
-        let out = store
-            .oauth_rotate_refresh(&tok.refresh_hash, "client-a", &h("a3"), &h("r3"), replay)
-            .await
-            .unwrap();
+        let out = rotate(&store, &tok.refresh_hash, "2", replay).await;
         assert!(matches!(out, RefreshOutcome::GraceReplay(_)));
+        assert_eq!(row_count(&store), 2);
+        let out = rotate(&store, &h("r2"), "3", replay).await;
+        assert!(matches!(out, RefreshOutcome::Rotated(_)));
+    }
+
+    #[tokio::test]
+    async fn replay_without_the_matching_successor_is_invalid() {
+        let store = temp_store();
+        let (tok, first) = rotated_once(&store).await;
+        let out = rotate(&store, &tok.refresh_hash, "other", first).await;
+        assert_eq!(out, RefreshOutcome::Invalid);
+        assert_eq!(row_count(&store), 2);
+        assert!(store
+            .resolve_oauth_access(&h("a2"), first)
+            .await
+            .unwrap()
+            .is_some());
+    }
+
+    #[tokio::test]
+    async fn replay_after_the_successor_rotated_revokes_the_family() {
+        let store = temp_store();
+        let (tok, first) = rotated_once(&store).await;
+        rotate(&store, &h("r2"), "3", first).await;
+        let out = rotate(&store, &tok.refresh_hash, "2", first).await;
+        assert_eq!(out, RefreshOutcome::ReuseDetected);
         for a in ["a2", "a3"] {
             assert!(store
-                .resolve_oauth_access(&h(a), replay)
+                .resolve_oauth_access(&h(a), first)
                 .await
                 .unwrap()
-                .is_some());
+                .is_none());
         }
-        let out = store
-            .oauth_rotate_refresh(&h("r3"), "client-a", &h("a4"), &h("r4"), replay)
-            .await
-            .unwrap();
-        assert!(matches!(out, RefreshOutcome::Rotated(_)));
+    }
+
+    #[tokio::test]
+    async fn replays_inside_the_window_do_not_extend_it() {
+        let store = temp_store();
+        let (tok, first) = rotated_once(&store).await;
+        let out = rotate(&store, &tok.refresh_hash, "2", first + Duration::seconds(9)).await;
+        assert!(matches!(out, RefreshOutcome::GraceReplay(_)));
+        let out = rotate(&store, &tok.refresh_hash, "2", first + REFRESH_GRACE).await;
+        assert_eq!(out, RefreshOutcome::ReuseDetected);
     }
 
     #[tokio::test]
