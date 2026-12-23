@@ -885,30 +885,31 @@ pub async fn upsert_row(
         .iter()
         .map(|p| (p.name.as_str(), p))
         .collect();
-    let mut merged_props = Map::new();
+    // Only what the caller sent is validated strictly. Stored values the
+    // caller left alone are re-coerced when they still fit the schema and
+    // otherwise carried through unchanged, so an unrelated edit never loses
+    // data after the schema narrows or retypes a property.
+    let mut properties = validate_row_properties(&collection, &input.properties)?;
     for (key, value) in &existing_props {
         if input.properties.contains_key(key) {
             continue;
         }
-        // A stored value that no longer fits the current schema (retyped
-        // property, narrowed select options) is dropped so a partial upsert
-        // that leaves it untouched still succeeds.
         let Some(def) = prop_defs.get(key.as_str()) else {
             continue;
         };
         match coerce_property(def, value) {
-            Ok(_) => {
-                merged_props.insert(key.clone(), value.clone());
+            Ok(Some(coerced)) => {
+                properties.insert(key.clone(), coerced);
             }
+            Ok(None) => {}
             Err(e) => {
-                tracing::warn!("dropping stale property '{key}' on {collection_slug}/{row_id}: {e}")
+                tracing::warn!(
+                    "keeping stale property '{key}' on {collection_slug}/{row_id} as stored: {e}"
+                );
+                properties.insert(key.clone(), value.clone());
             }
         }
     }
-    for (key, value) in &input.properties {
-        merged_props.insert(key.clone(), value.clone());
-    }
-    let properties = validate_row_properties(&collection, &merged_props)?;
 
     let requested_title = input.title.trim();
     let title = if requested_title.is_empty() {

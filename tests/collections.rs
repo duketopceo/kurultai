@@ -815,7 +815,7 @@ async fn partial_upsert_preserves_unspecified_fields_and_null_clears() {
 }
 
 #[tokio::test]
-async fn partial_upsert_drops_stored_values_the_schema_no_longer_accepts() {
+async fn partial_upsert_keeps_stored_values_the_schema_no_longer_accepts() {
     let store = store();
     collections::create_collection(store.as_ref(), travel_collection())
         .await
@@ -869,7 +869,7 @@ async fn partial_upsert_drops_stored_values_the_schema_no_longer_accepts() {
     .expect("a title-only edit must not fail on a stale select value");
     assert_eq!(renamed.title, "Krakow old town");
     assert_eq!(renamed.properties["city"], json!("Krakow"));
-    assert!(!renamed.properties.contains_key("status"));
+    assert_eq!(renamed.properties["status"], json!("Visited"));
 
     let rejected = collections::upsert_row(
         store.as_ref(),
