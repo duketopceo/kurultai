@@ -350,6 +350,15 @@ pub async fn import_pack(
                 );
             }
 
+            for collection in src.list_collections().await? {
+                if !dest_store.insert_collection(&collection).await? {
+                    tracing::warn!(
+                        slug = %collection.slug,
+                        "combine kept existing destination collection schema; pack schema not imported"
+                    );
+                }
+            }
+
             let mut upserted = 0u64;
             let mut vectors = 0u64;
             let mut after_id: Option<String> = None;
@@ -602,6 +611,22 @@ poll_interval_secs = 300
             store.upsert(&sample_atom(id, body)).await.unwrap();
         }
 
+        let src_store = SqliteVecStore::open(src_db, 4).unwrap();
+        let schema = crate::collections::Collection {
+            slug: "vendors".into(),
+            name: "Vendors".into(),
+            description: String::new(),
+            properties: vec![crate::collections::PropertyDef {
+                name: "phone".into(),
+                kind: crate::collections::PropertyType::Text,
+                options: None,
+                relation_collection: None,
+            }],
+            created_at: String::new(),
+            updated_at: String::new(),
+        };
+        src_store.insert_collection(&schema).await.unwrap();
+
         let src_config = crate::config::load_config_from(&src_cfg).unwrap();
         let pack = tmp.path().join("c.kurultai");
         export_pack(&src_config, &src_cfg, Some(&pack)).unwrap();
@@ -615,6 +640,15 @@ poll_interval_secs = 300
         let opened = SqliteVecStore::open(dst_db, 4).unwrap();
         assert!(opened.get("from-pack").await.unwrap().is_some());
         assert!(opened.get("local-only").await.unwrap().is_some());
+        assert_eq!(
+            opened
+                .get_collection("vendors")
+                .await
+                .unwrap()
+                .expect("collection schema copied")
+                .name,
+            "Vendors"
+        );
     }
 
     #[test]

@@ -2,8 +2,8 @@
 index: kurultai/v1
 folder: src/export
 parent: src/INDEX.md
-updated: 2026-08-16
-version: 1
+updated: 2026-12-22
+version: 2
 ---
 
 # `src/export`
@@ -19,9 +19,10 @@ _None._
 
 | File | Does | Needs | Touches | Stamp | Ver | Changelog |
 |------|------|-------|---------|-------|-----|-----------|
-| [`mod.rs`](mod.rs) | .kurultai export/import packs | `src/config` · `src/error` · `src/store` · `src/types` | — | 2026-08-14 | 1 | 2026-08-16 indexed (v1 seed) |
+| [`mod.rs`](mod.rs) | .kurultai export/import packs | `src/collections` · `src/config` · `src/error` · `src/store` · `src/types` | — | 2026-12-22 | 2 | 2026-12-22 combine import copies collection schemas into empty destination · 2026-08-16 indexed (v1 seed) |
 
 ## Recent
 
+- 2026-12-22 — combine import preserves pack collection schemas (existing destination schema wins)
 - 2026-08-16 — indexed this folder (v1 seed)
 

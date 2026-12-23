@@ -2,8 +2,8 @@
 index: kurultai/v1
 folder: src/mcp
 parent: src/INDEX.md
-updated: 2026-09-30
-version: 3
+updated: 2026-12-22
+version: 4
 ---
 
 # `src/mcp`
@@ -24,10 +24,11 @@ _None._
 | [`init.rs`](init.rs) | kurultai init --agent cursor/claude/codex/hermes | `src/config` · `src/error` | `src/daemon/mod.rs` · `src/doctor.rs` · `src/http/mcp.rs` · `src/http/mod.rs` · `src/mcp/server.rs` | 2026-08-12 | 1 | 2026-08-16 indexed (v1 seed) |
 | [`interface.rs`](interface.rs) | AgentRead trait | `src/synthesize` · `src/types` | `src/daemon/mod.rs` · `src/doctor.rs` · `src/http/mcp.rs` · `src/http/mod.rs` · `src/mcp/server.rs` | 2026-07-23 | 1 | 2026-08-16 indexed (v1 seed) |
 | [`mod.rs`](mod.rs) | MCP module: stdio server + init wiring | — | `src/daemon/mod.rs` · `src/doctor.rs` · `src/http/mcp.rs` · `src/http/mod.rs` · `src/mcp/server.rs` | 2026-08-14 | 1 | 2026-08-16 indexed (v1 seed) |
-| [`server.rs`](server.rs) | MCP tool dispatch (search, ask, ontology_*, hey_*); frame/error/response helpers pub(crate) for broker_stdio | `src/error` · `src/mcp` · `src/ontology` · `src/project` · `src/write_policy` | `src/daemon/mod.rs` · `src/doctor.rs` · `src/http/mcp.rs` · `src/http/mod.rs` · `src/mcp/broker_stdio.rs` | 2026-09-30 | 5 | 2026-09-30 `read_stdin_frame`/`rpc_error`/`write_response`/`StdinFrame` → pub(crate) for broker relay · 2026-09-18 ask tool `web` param → ask_with_web · 2026-09-11 `ontology_propose` (full surface) + `ontology_proposals` (read) (#118) · 2026-09-04 hey_* message board tools + clamp + readonly list update · 2026-08-16 indexed (v1 seed) |
+| [`server.rs`](server.rs) | MCP tool dispatch (search, ask, ontology_*, hey_*, collection_*, row_upsert); frame/error/response helpers pub(crate) for broker_stdio | `src/collections` · `src/error` · `src/mcp` · `src/ontology` · `src/project` · `src/write_policy` | `src/daemon/mod.rs` · `src/doctor.rs` · `src/http/mcp.rs` · `src/http/mod.rs` · `src/mcp/broker_stdio.rs` | 2026-12-22 | 6 | 2026-12-22 `collection_list`/`collection_query` read tools + `row_upsert` write tool · 2026-09-30 `read_stdin_frame`/`rpc_error`/`write_response`/`StdinFrame` → pub(crate) for broker relay · 2026-09-18 ask tool `web` param → ask_with_web |
 
 ## Recent
 
+- 2026-12-22 — `server.rs`: `collection_list` + `collection_query` (read-only) and `row_upsert` tools for typed collections U1
 - 2026-10-02 — `brain.rs`: `ask_with_team`/`ask_with_web` populate `Answer.gaps` (local hits only)
 
 - 2026-09-30 — `broker_stdio.rs` (U3): `mcp --broker` relays JSON-RPC frames to the device broker `POST /mcp` with `X-Kurultai-Session`; `server.rs` frame helpers → pub(crate)

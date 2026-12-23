@@ -572,6 +572,58 @@ pub trait Store: Send + Sync {
     /// Return all ingestion jobs with `status = 'pending'`.
     async fn list_pending_ingestion_jobs(&self) -> Result<Vec<IngestionJob>>;
 
+    /// Typed collections (schema v20): insert or update a collection schema.
+    async fn upsert_collection(&self, c: &crate::collections::Collection) -> Result<()> {
+        let _ = c;
+        Err(KurultaiError::Store(
+            "collections are not supported on this store".into(),
+        ))
+    }
+
+    /// Insert a new collection without replacing an existing schema.
+    /// Returns `true` when inserted, `false` when the slug already exists.
+    async fn insert_collection(&self, c: &crate::collections::Collection) -> Result<bool> {
+        let _ = c;
+        Err(KurultaiError::Store(
+            "collections are not supported on this store".into(),
+        ))
+    }
+
+    async fn get_collection(&self, slug: &str) -> Result<Option<crate::collections::Collection>> {
+        let _ = slug;
+        Err(KurultaiError::Store(
+            "collections are not supported on this store".into(),
+        ))
+    }
+
+    async fn list_collections(&self) -> Result<Vec<crate::collections::Collection>> {
+        Err(KurultaiError::Store(
+            "collections are not supported on this store".into(),
+        ))
+    }
+
+    async fn delete_collection(&self, slug: &str) -> Result<()> {
+        let _ = slug;
+        Err(KurultaiError::Store(
+            "collections are not supported on this store".into(),
+        ))
+    }
+
+    /// All atoms for one exact source (collection rows), newest first, bounded.
+    async fn list_atoms_by_source(&self, source: &str, limit: usize) -> Result<Vec<KnowledgeAtom>> {
+        let _ = (source, limit);
+        Err(KurultaiError::Store(
+            "list_atoms_by_source is not supported on this store".into(),
+        ))
+    }
+
+    async fn count_atoms_by_source(&self, source: &str) -> Result<usize> {
+        let _ = source;
+        Err(KurultaiError::Store(
+            "count_atoms_by_source is not supported on this store".into(),
+        ))
+    }
+
     /// Insert or replace an ontology entity (O1).
     async fn upsert_ontology_entity(&self, e: &OntologyEntity) -> Result<()>;
 
@@ -2131,10 +2183,12 @@ impl Store for SqliteVecStore {
             .prepare(
                 "SELECT content_hash, id FROM knowledge_atoms
                  WHERE trust_lane = 'trusted' AND superseded_at IS NULL
+                   AND source NOT LIKE 'collection:%'
                    AND content_hash IS NOT NULL AND content_hash != ''
                    AND content_hash IN (
                        SELECT content_hash FROM knowledge_atoms
                        WHERE trust_lane = 'trusted' AND superseded_at IS NULL
+                         AND source NOT LIKE 'collection:%'
                          AND content_hash IS NOT NULL AND content_hash != ''
                        GROUP BY content_hash HAVING COUNT(*) > 1
                    )
@@ -2492,6 +2546,113 @@ impl Store for SqliteVecStore {
     async fn list_pending_ingestion_jobs(&self) -> Result<Vec<IngestionJob>> {
         let conn = self.lock()?;
         Self::list_pending_ingestion_jobs_sync(&conn)
+    }
+
+    async fn upsert_collection(&self, c: &crate::collections::Collection) -> Result<()> {
+        let conn = self.lock()?;
+        let schema_json = serde_json::to_string(c)
+            .map_err(|e| KurultaiError::Store(format!("collection serialize: {e}")))?;
+        conn.execute(
+            "INSERT INTO collections (slug, schema_json) VALUES (?1, ?2) \
+             ON CONFLICT(slug) DO UPDATE SET schema_json = excluded.schema_json",
+            params![c.slug, schema_json],
+        )
+        .map_err(|e| KurultaiError::Store(format!("upsert_collection: {e}")))?;
+        Ok(())
+    }
+
+    async fn insert_collection(&self, c: &crate::collections::Collection) -> Result<bool> {
+        let conn = self.lock()?;
+        let schema_json = serde_json::to_string(c)
+            .map_err(|e| KurultaiError::Store(format!("collection serialize: {e}")))?;
+        let changed = conn
+            .execute(
+                "INSERT OR IGNORE INTO collections (slug, schema_json) VALUES (?1, ?2)",
+                params![c.slug, schema_json],
+            )
+            .map_err(|e| KurultaiError::Store(format!("insert_collection: {e}")))?;
+        Ok(changed > 0)
+    }
+
+    async fn get_collection(&self, slug: &str) -> Result<Option<crate::collections::Collection>> {
+        let conn = self.lock()?;
+        let raw: Option<String> = conn
+            .query_row(
+                "SELECT schema_json FROM collections WHERE slug = ?1",
+                [slug],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(|e| KurultaiError::Store(format!("get_collection: {e}")))?;
+        match raw {
+            Some(json) => serde_json::from_str(&json)
+                .map(Some)
+                .map_err(|e| KurultaiError::Store(format!("collection parse: {e}"))),
+            None => Ok(None),
+        }
+    }
+
+    async fn list_collections(&self) -> Result<Vec<crate::collections::Collection>> {
+        let conn = self.lock()?;
+        let mut stmt = conn
+            .prepare("SELECT schema_json FROM collections ORDER BY slug ASC")
+            .map_err(|e| KurultaiError::Store(format!("list_collections prepare: {e}")))?;
+        let rows = stmt
+            .query_map([], |row| row.get::<_, String>(0))
+            .map_err(|e| KurultaiError::Store(format!("list_collections query: {e}")))?;
+        let mut out = Vec::new();
+        for raw in rows {
+            let json =
+                raw.map_err(|e| KurultaiError::Store(format!("list_collections row: {e}")))?;
+            out.push(
+                serde_json::from_str(&json)
+                    .map_err(|e| KurultaiError::Store(format!("collection parse: {e}")))?,
+            );
+        }
+        Ok(out)
+    }
+
+    async fn delete_collection(&self, slug: &str) -> Result<()> {
+        let conn = self.lock()?;
+        let changed = conn
+            .execute("DELETE FROM collections WHERE slug = ?1", [slug])
+            .map_err(|e| KurultaiError::Store(format!("delete_collection: {e}")))?;
+        if changed == 0 {
+            return Err(KurultaiError::Store(format!(
+                "delete_collection: '{slug}' not found"
+            )));
+        }
+        Ok(())
+    }
+
+    async fn list_atoms_by_source(&self, source: &str, limit: usize) -> Result<Vec<KnowledgeAtom>> {
+        let conn = self.lock()?;
+        let sql = format!(
+            "SELECT {} FROM knowledge_atoms WHERE source = ?1 ORDER BY indexed_at DESC LIMIT ?2",
+            ATOM_COLUMNS
+        );
+        let mut stmt = conn
+            .prepare(&sql)
+            .map_err(|e| KurultaiError::Store(format!("list_atoms_by_source prepare: {e}")))?;
+        let atoms = stmt
+            .query_map(params![source, limit as i64], row_to_atom)
+            .map_err(|e| KurultaiError::Store(format!("list_atoms_by_source query: {e}")))?;
+        let atoms = atoms
+            .collect::<std::result::Result<Vec<_>, _>>()
+            .map_err(|e| KurultaiError::Store(format!("list_atoms_by_source collect: {e}")))?;
+        Ok(atoms)
+    }
+
+    async fn count_atoms_by_source(&self, source: &str) -> Result<usize> {
+        let conn = self.lock()?;
+        let count: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM knowledge_atoms WHERE source = ?1",
+                [source],
+                |r| r.get(0),
+            )
+            .map_err(|e| KurultaiError::Store(format!("count_atoms_by_source: {e}")))?;
+        Ok(count.max(0) as usize)
     }
 
     async fn upsert_ontology_entity(&self, e: &OntologyEntity) -> Result<()> {
