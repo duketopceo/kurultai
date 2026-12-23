@@ -8,9 +8,15 @@ gen_key() { openssl rand -hex 32; }
 if [[ -f "$ENV_FILE" ]]; then
   set -a
   # shellcheck source=/dev/null
-  source "$ENV_FILE" 2>/dev/null || true
+  if ! source "$ENV_FILE"; then
+    echo "ERROR: $ENV_FILE does not parse as shell; fix it before regenerating" >&2
+    exit 1
+  fi
   set +a
 fi
+
+PERSONAL_ADMIN_EMAILS="${PERSONAL_ADMIN_EMAILS:-}"
+WORK_ADMIN_EMAILS="${WORK_ADMIN_EMAILS:-}"
 
 if [[ "${CLOUDFLARE_TUNNEL_TOKEN:-}" == "your_tunnel_token_here" || -z "${CLOUDFLARE_TUNNEL_TOKEN:-}" ]]; then
   CLOUDFLARE_TUNNEL_TOKEN=""
@@ -38,14 +44,20 @@ WORK_MCP_SECRET=${WORK_MCP_SECRET:-$(gen_key)}
 PERSONAL_INGEST_SECRET=${PERSONAL_INGEST_SECRET:-$(gen_key)}
 WORK_INGEST_SECRET=${WORK_INGEST_SECRET:-$(gen_key)}
 
+# Owner admin tokens are minted separately; kept when present, empty otherwise
+PERSONAL_ADMIN_TOKEN=${PERSONAL_ADMIN_TOKEN:-}
+WORK_ADMIN_TOKEN=${WORK_ADMIN_TOKEN:-}
+# Optional embeddings provider key
+PERPLEXITY_API_KEY=${PERPLEXITY_API_KEY:-}
+
 # Cloudflare Zero Trust team name (<team>.cloudflareaccess.com)
 CF_ACCESS_TEAM=${CF_ACCESS_TEAM:-}
 # Access application AUD tag(s) per instance, comma-separated
 PERSONAL_CF_ACCESS_AUDS=${PERSONAL_CF_ACCESS_AUDS:-}
 WORK_CF_ACCESS_AUDS=${WORK_CF_ACCESS_AUDS:-}
 # Access-verified emails with Hey admin rights per instance, comma-separated
-PERSONAL_ADMIN_EMAILS=${PERSONAL_ADMIN_EMAILS:-}
-WORK_ADMIN_EMAILS=${WORK_ADMIN_EMAILS:-}
+PERSONAL_ADMIN_EMAILS=${PERSONAL_ADMIN_EMAILS// /}
+WORK_ADMIN_EMAILS=${WORK_ADMIN_EMAILS// /}
 # Absolute path of the host repo checkouts
 KURULTAI_REPOS_DIR=${KURULTAI_REPOS_DIR:-$HOME/kurultai-repos}
 ENV

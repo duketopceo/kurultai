@@ -268,7 +268,7 @@ mod tests {
     use jsonwebtoken::{encode, EncodingKey, Header as JwtHeader};
 
     const TEAM: &str = "https://example-team.cloudflareaccess.com";
-    const AUD: &str = "681b5166-test-aud";
+    const AUD: &str = "example-test-aud";
 
     struct TestGate {
         cf: CfAccess,

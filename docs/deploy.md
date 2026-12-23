@@ -28,8 +28,18 @@ this page disagree, the repo wins. Secrets are **server-local** and never in git
 - **Secrets** (all in the server `.env`, consumed by compose with `:?` guards so a
   missing value fails loudly): `PERSONAL_ADMIN_TOKEN`, `PERSONAL_API_KEYS`,
   `PERSONAL_MCP_SECRET`, `PERSONAL_INGEST_SECRET`, `WORK_API_KEYS`,
-  `WORK_MCP_SECRET`, `WORK_INGEST_SECRET`, optional `PERPLEXITY_API_KEY`.
-  Regenerate with `deploy/server-001/regen-secrets.sh`.
+  `WORK_ADMIN_TOKEN`, `WORK_MCP_SECRET`, `WORK_INGEST_SECRET`, optional
+  `PERPLEXITY_API_KEY`. Regenerate with `deploy/server-001/regen-secrets.sh`
+  (it keeps existing values).
+- **Host identifiers** (also in the server `.env`, also `:?`-guarded):
+  `CF_ACCESS_TEAM`, `PERSONAL_CF_ACCESS_AUDS`, `WORK_CF_ACCESS_AUDS`,
+  `PERSONAL_ADMIN_EMAILS`, `WORK_ADMIN_EMAILS` (comma-separated, no spaces) and
+  `KURULTAI_REPOS_DIR` (absolute path of the repo checkouts).
+- **Repo sync list:** `~/kurultai-repos.list` (or `KURULTAI_REPOS_LIST`), one repo
+  name per line. Without it `sync-and-reindex-repos.sh` syncs only `kurultai`.
+- **Actions deploy** needs the production environment secrets
+  `KURULTAI_DEPLOY_HOST`, `KURULTAI_DEPLOY_USER` and `KURULTAI_DEPLOY_SSH_KEY`;
+  with any missing, the workflow skips.
 - **Do not deploy on the old pre-server box.** Its store is wiped.
 - **Always use `deploy/server-001/redeploy.sh`.** It passes `--env-file`; a bare
   `docker compose up` without it fails the secret guards (or worse, recreates

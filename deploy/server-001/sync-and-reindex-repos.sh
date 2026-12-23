@@ -5,7 +5,7 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 ENV_FILE="${KURULTAI_ENV_FILE:-$ROOT/.env}"
-REPOS_DIR="${KURULTAI_REPOS_DIR:-}"
+REPOS_DIR="${KURULTAI_REPOS_DIR:-${KURULTAI_REPOS_ROOT:-}}"
 if [[ -z "$REPOS_DIR" && -f "$ENV_FILE" ]]; then
   REPOS_DIR="$(sed -n 's/^KURULTAI_REPOS_DIR=//p' "$ENV_FILE" | tail -n 1 | tr -d "\"'")"
 fi
@@ -50,6 +50,11 @@ if [[ -e "$REPOS_LIST" ]]; then
     exit 1
   fi
 else
+  if [[ -n "${KURULTAI_REPOS_LIST:-}" ]]; then
+    echo "ERROR: KURULTAI_REPOS_LIST=$KURULTAI_REPOS_LIST is not a file; it must name a file with one repo per line" >&2
+    exit 1
+  fi
+  echo "WARN: no repo list at $REPOS_LIST; syncing kurultai only" >&2
   REPOS=(kurultai)
 fi
 

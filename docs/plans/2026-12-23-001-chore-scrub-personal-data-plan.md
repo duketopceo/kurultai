@@ -48,4 +48,10 @@ The public tree identifies the maintainer's personal and employer email addresse
 
 ## Rollout
 
-Before the next redeploy, the operator adds the new variables to the host `.env` and sets `KURULTAI_DEPLOY_USER` in the production environment's secrets.
+Before the next redeploy, the operator:
+
+- adds the new variables to the host `.env`;
+- writes `~/kurultai-repos.list` with the repos to keep syncing;
+- sets `KURULTAI_DEPLOY_USER` in the production environment's secrets.
+
+`docs/deploy.md` lists all of them.
