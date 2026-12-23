@@ -2567,7 +2567,8 @@ impl Store for SqliteVecStore {
             .map_err(|e| KurultaiError::Store(format!("collection serialize: {e}")))?;
         let changed = conn
             .execute(
-                "INSERT OR IGNORE INTO collections (slug, schema_json) VALUES (?1, ?2)",
+                "INSERT INTO collections (slug, schema_json) VALUES (?1, ?2) \
+                 ON CONFLICT(slug) DO NOTHING",
                 params![c.slug, schema_json],
             )
             .map_err(|e| KurultaiError::Store(format!("insert_collection: {e}")))?;

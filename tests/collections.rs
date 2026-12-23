@@ -815,6 +815,75 @@ async fn partial_upsert_preserves_unspecified_fields_and_null_clears() {
 }
 
 #[tokio::test]
+async fn partial_upsert_drops_stored_values_the_schema_no_longer_accepts() {
+    let store = store();
+    collections::create_collection(store.as_ref(), travel_collection())
+        .await
+        .unwrap();
+    let row = |title: &str, props: Value| RowInput {
+        row_id: "krakow".into(),
+        title: title.into(),
+        properties: serde_json::from_value(props).unwrap(),
+        content: None,
+        tags: None,
+        visibility: None,
+    };
+    collections::upsert_row(
+        store.as_ref(),
+        None,
+        &ctx(),
+        None,
+        "travel-places",
+        row("Krakow", json!({"city": "Krakow", "status": "Visited"})),
+    )
+    .await
+    .unwrap();
+
+    let mut narrowed = travel_collection();
+    for p in &mut narrowed.properties {
+        if p.name == "status" {
+            p.options = Some(vec!["Planned".into()]);
+        }
+    }
+    collections::update_collection(
+        store.as_ref(),
+        "travel-places",
+        CollectionUpdate {
+            name: None,
+            description: None,
+            properties: Some(narrowed.properties),
+        },
+    )
+    .await
+    .unwrap();
+
+    let renamed = collections::upsert_row(
+        store.as_ref(),
+        None,
+        &ctx(),
+        None,
+        "travel-places",
+        row("Krakow old town", json!({})),
+    )
+    .await
+    .expect("a title-only edit must not fail on a stale select value");
+    assert_eq!(renamed.title, "Krakow old town");
+    assert_eq!(renamed.properties["city"], json!("Krakow"));
+    assert!(!renamed.properties.contains_key("status"));
+
+    let rejected = collections::upsert_row(
+        store.as_ref(),
+        None,
+        &ctx(),
+        None,
+        "travel-places",
+        row("", json!({"status": "Visited"})),
+    )
+    .await;
+    assert!(matches!(rejected, Err(CollectionsError::Validation(_))));
+}
+
+#[tokio::test]
 async fn contained_agent_writes_quarantine_and_cannot_replace_trusted_rows() {
     let store = store();
     collections::create_collection(store.as_ref(), travel_collection())

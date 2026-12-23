@@ -880,15 +880,29 @@ pub async fn upsert_row(
         .as_ref()
         .map(parse_row_properties)
         .unwrap_or_default();
-    let defs: HashSet<&str> = collection
+    let prop_defs: HashMap<&str, &PropertyDef> = collection
         .properties
         .iter()
-        .map(|p| p.name.as_str())
+        .map(|p| (p.name.as_str(), p))
         .collect();
     let mut merged_props = Map::new();
     for (key, value) in &existing_props {
-        if defs.contains(key.as_str()) {
-            merged_props.insert(key.clone(), value.clone());
+        if input.properties.contains_key(key) {
+            continue;
+        }
+        // A stored value that no longer fits the current schema (retyped
+        // property, narrowed select options) is dropped so a partial upsert
+        // that leaves it untouched still succeeds.
+        let Some(def) = prop_defs.get(key.as_str()) else {
+            continue;
+        };
+        match coerce_property(def, value) {
+            Ok(_) => {
+                merged_props.insert(key.clone(), value.clone());
+            }
+            Err(e) => {
+                tracing::warn!("dropping stale property '{key}' on {collection_slug}/{row_id}: {e}")
+            }
         }
     }
     for (key, value) in &input.properties {
@@ -1028,6 +1042,13 @@ pub async fn upsert_row(
     let source_entity = row_entity_id(collection_slug, row_id);
     let had_entity = store.get_ontology_entity(&source_entity).await?.is_some();
     store.upsert(&atom).await?;
+    // Retire the replaced atom straight away so a later entity/link failure
+    // cannot leave two live atoms for one row_id.
+    if let Some(old) = old_id.as_deref() {
+        if old != atom.id {
+            store.delete_atom(old).await?;
+        }
+    }
     if had_entity || !relation_targets.is_empty() {
         upsert_row_entity(
             store,
@@ -1064,11 +1085,6 @@ pub async fn upsert_row(
             actor: ctx.actor(),
         };
         store.upsert_ontology_link(&link).await?;
-    }
-    if let Some(old) = old_id.as_deref() {
-        if old != atom.id {
-            store.delete_atom(old).await?;
-        }
     }
     if had_entity || !relation_targets.is_empty() {
         let links = store.list_ontology_links(Some(&source_entity)).await?;
