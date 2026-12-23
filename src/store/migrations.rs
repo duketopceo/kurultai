@@ -2,7 +2,7 @@ use crate::error::{KurultaiError, Result};
 use rusqlite::Connection;
 
 /// Bump when schema changes. Migrations run in order on store open.
-pub const CURRENT_SCHEMA_VERSION: i32 = 19;
+pub const CURRENT_SCHEMA_VERSION: i32 = 20;
 
 const MIGRATION_001: &str = r#"
 CREATE TABLE IF NOT EXISTS knowledge_atoms (
@@ -251,6 +251,52 @@ CREATE TABLE IF NOT EXISTS agent_seats (
 
 CREATE INDEX IF NOT EXISTS idx_agent_seats_key_hash ON agent_seats(key_hash);
 CREATE INDEX IF NOT EXISTS idx_agent_seats_agent ON agent_seats(agent_id);
+"#;
+
+/// OAuth 2.1 for MCP agents: registered clients, single-use authorization
+/// codes and rotating opaque tokens. One `oauth_tokens` row per refresh token;
+/// rows bind to a seat through `(agent_id, instance_id)`. Only hashes are stored.
+const MIGRATION_020: &str = r#"
+CREATE TABLE IF NOT EXISTS oauth_clients (
+    client_id TEXT PRIMARY KEY,
+    kind TEXT NOT NULL CHECK (kind IN ('cimd', 'dcr')),
+    client_name TEXT NOT NULL,
+    redirect_uris_json TEXT NOT NULL,
+    metadata_json TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    approved_at TEXT,
+    cache_expires_at TEXT
+);
+
+CREATE TABLE IF NOT EXISTS oauth_codes (
+    code_hash TEXT PRIMARY KEY,
+    client_id TEXT NOT NULL,
+    agent_id TEXT NOT NULL,
+    instance_id TEXT NOT NULL,
+    redirect_uri TEXT NOT NULL,
+    code_challenge TEXT NOT NULL,
+    resource TEXT NOT NULL,
+    expires_at TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS oauth_tokens (
+    id TEXT PRIMARY KEY,
+    family_id TEXT NOT NULL,
+    client_id TEXT NOT NULL,
+    agent_id TEXT NOT NULL,
+    instance_id TEXT NOT NULL,
+    resource TEXT NOT NULL,
+    access_hash TEXT NOT NULL UNIQUE,
+    refresh_hash TEXT NOT NULL UNIQUE,
+    access_expires_at TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    rotated_at TEXT,
+    revoked_at TEXT
+);
+
+CREATE INDEX IF NOT EXISTS idx_oauth_tokens_family ON oauth_tokens(family_id);
+CREATE INDEX IF NOT EXISTS idx_oauth_tokens_seat ON oauth_tokens(agent_id, instance_id);
 "#;
 
 fn column_exists(conn: &Connection, table: &str, column: &str) -> Result<bool> {
@@ -542,6 +588,13 @@ pub fn migrate(conn: &Connection) -> Result<()> {
         crate::provenance::backfill_legacy_provenance_sqlite(conn)?;
         conn.execute("INSERT INTO schema_migrations (version) VALUES (?1)", [19])
             .map_err(|e| KurultaiError::Store(format!("migration 019 record failed: {e}")))?;
+    }
+
+    if current < 20 {
+        conn.execute_batch(MIGRATION_020)
+            .map_err(|e| KurultaiError::Store(format!("migration 020 failed: {e}")))?;
+        conn.execute("INSERT INTO schema_migrations (version) VALUES (?1)", [20])
+            .map_err(|e| KurultaiError::Store(format!("migration 020 record failed: {e}")))?;
     }
 
     tracing::info!(version = CURRENT_SCHEMA_VERSION, "migrations complete");
