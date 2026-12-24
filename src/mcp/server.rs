@@ -38,6 +38,9 @@ const TOOL_HEY_READ: &str = "hey_read";
 const TOOL_HEY_POST: &str = "hey_post";
 const TOOL_HEY_REACT: &str = "hey_react";
 const TOOL_HEY_POLL: &str = "hey_poll";
+const TOOL_COLLECTION_LIST: &str = "collection_list";
+const TOOL_COLLECTION_QUERY: &str = "collection_query";
+const TOOL_ROW_UPSERT: &str = "row_upsert";
 
 pub(crate) enum StdinFrame {
     Eof,
@@ -503,6 +506,59 @@ fn tool_defs_for(surface: ToolSurface) -> &'static [Value] {
                     }
                 }
             }),
+            json!({
+                "name": TOOL_COLLECTION_LIST,
+                "description": "List typed collection schemas (slug, name, description, properties).",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {}
+                }
+            }),
+            json!({
+                "name": TOOL_COLLECTION_QUERY,
+                "description": "Query rows in a typed collection. Rows are schema-validated atoms; filters are [{property, op: eq|neq|contains|in|gt|gte|lt|lte, value}].",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "collection": { "type": "string" },
+                        "limit": { "type": "integer", "default": 50 },
+                        "offset": { "type": "integer", "default": 0 },
+                        "sort_by": { "type": "string" },
+                        "sort_dir": { "type": "string", "enum": ["asc", "desc"] },
+                        "filters": {
+                            "type": "array",
+                            "items": {
+                                "type": "object",
+                                "properties": {
+                                    "property": { "type": "string" },
+                                    "op": { "type": "string" },
+                                    "value": {}
+                                },
+                                "required": ["property", "value"]
+                            }
+                        },
+                        "include_superseded": { "type": "boolean" }
+                    },
+                    "required": ["collection"]
+                }
+            }),
+            json!({
+                "name": TOOL_ROW_UPSERT,
+                "description": "Create or update a row in a typed collection (idempotent by collection + row_id). On update, omitted properties, title, content, and tags are preserved; null clears one property; tags: [] clears user tags. Properties are coerced and validated against the schema. Title is required when creating a row.",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "collection": { "type": "string" },
+                        "row_id": { "type": "string" },
+                        "title": { "type": "string" },
+                        "properties": { "type": "object" },
+                        "content": { "type": "string" },
+                        "tags": { "type": "array", "items": { "type": "string" } },
+                        "visibility": { "type": "string", "enum": ["personal", "team", "company"] }
+                    },
+                    "required": ["collection", "row_id"]
+                }
+            }),
         ]
     });
     match surface {
@@ -520,6 +576,8 @@ fn tool_defs_for(surface: ToolSurface) -> &'static [Value] {
                                 | Some(TOOL_WHO_KNOWS)
                                 | Some(TOOL_ONTOLOGY_GET)
                                 | Some(TOOL_ONTOLOGY_PROPOSALS)
+                                | Some(TOOL_COLLECTION_LIST)
+                                | Some(TOOL_COLLECTION_QUERY)
                                 | Some(TOOL_HEY_THREADS)
                                 | Some(TOOL_HEY_READ)
                                 | Some(TOOL_HEY_POLL)
@@ -697,6 +755,20 @@ struct HeyPollArgs {
     since: Option<String>,
 }
 
+#[derive(Debug, Deserialize)]
+struct CollectionQueryArgs {
+    collection: String,
+    #[serde(flatten)]
+    query: crate::collections::RowQuery,
+}
+
+#[derive(Debug, Deserialize)]
+struct RowUpsertArgs {
+    collection: String,
+    #[serde(flatten)]
+    input: crate::collections::RowInput,
+}
+
 async fn resolve_agent_key(brain: &BrainService, key: &str) -> Result<crate::store::Agent> {
     let key = key.trim();
     if key.is_empty() {
@@ -748,6 +820,7 @@ async fn call_tool(
                 | TOOL_ONTOLOGY_PROMOTE
                 | TOOL_ONTOLOGY_PROPOSE
                 | TOOL_PROPOSE_MEMORY_LINK
+                | TOOL_ROW_UPSERT
                 | TOOL_HEY_POST
                 | TOOL_HEY_REACT
         )
@@ -1008,6 +1081,41 @@ async fn call_tool(
                 .await?;
             serde_json::to_string(&msg).map_err(|e| KurultaiError::Other(anyhow::anyhow!("{e}")))?
         }
+        TOOL_COLLECTION_LIST => {
+            let defs = crate::collections::list_collections(brain.store().as_ref()).await?;
+            serde_json::to_string(&defs)
+                .map_err(|e| KurultaiError::Other(anyhow::anyhow!("{e}")))?
+        }
+        TOOL_COLLECTION_QUERY => {
+            let args: CollectionQueryArgs =
+                serde_json::from_value(call.arguments).map_err(|e| {
+                    KurultaiError::Other(anyhow::anyhow!("bad collection_query args: {e}"))
+                })?;
+            let result = crate::collections::query_rows(
+                brain.store().as_ref(),
+                &args.collection,
+                args.query,
+                None,
+            )
+            .await?;
+            serde_json::to_string(&result)
+                .map_err(|e| KurultaiError::Other(anyhow::anyhow!("{e}")))?
+        }
+        TOOL_ROW_UPSERT => {
+            let args: RowUpsertArgs = serde_json::from_value(call.arguments)
+                .map_err(|e| KurultaiError::Other(anyhow::anyhow!("bad row_upsert args: {e}")))?;
+            let embedder = brain.embedder();
+            let row = crate::collections::upsert_row(
+                brain.store().as_ref(),
+                Some(embedder.as_ref()),
+                ctx,
+                None,
+                &args.collection,
+                args.input,
+            )
+            .await?;
+            serde_json::to_string(&row).map_err(|e| KurultaiError::Other(anyhow::anyhow!("{e}")))?
+        }
         TOOL_HEY_POLL => {
             let args: HeyPollArgs = serde_json::from_value(call.arguments)
                 .map_err(|e| KurultaiError::Other(anyhow::anyhow!("bad hey_poll args: {e}")))?;
@@ -1116,6 +1224,8 @@ mod tests {
             vec![
                 "ask",
                 "cite",
+                "collection_list",
+                "collection_query",
                 "hey_poll",
                 "hey_read",
                 "hey_threads",

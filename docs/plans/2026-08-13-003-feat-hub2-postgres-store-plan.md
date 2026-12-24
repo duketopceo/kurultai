@@ -18,7 +18,7 @@ merged_prs: [197]
 **Target repo:** `duketopceo/kurultai`
 **Audience:** solo (must not regress) → team (shared store foundation)
 **Base:** `main` after #195 / #196
-**Tracking:** [#176](https://github.com/duketopceo/kurultai/issues/176) · Linear [PRO-760](https://linear.app/bartlettroofs-it/issue/PRO-760/hub-2-postgres-backed-multi-tenant-store) · milestone [Tiered Access + Hosted Hub](https://github.com/duketopceo/kurultai/milestone/8)
+**Tracking:** [#176](https://github.com/duketopceo/kurultai/issues/176) · Linear PRO-760 · milestone [Tiered Access + Hosted Hub](https://github.com/duketopceo/kurultai/milestone/8)
 **Process:** PR-only
 
 ## Goal Capsule

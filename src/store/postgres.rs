@@ -890,10 +890,12 @@ impl Store for PostgresStore {
         let rows = sqlx::query_as::<_, (String, String)>(
             "SELECT content_hash, id FROM knowledge_atoms
              WHERE trust_lane = 'trusted' AND superseded_at IS NULL
+               AND source NOT LIKE 'collection:%'
                AND content_hash IS NOT NULL AND content_hash != ''
                AND content_hash IN (
                    SELECT content_hash FROM knowledge_atoms
                    WHERE trust_lane = 'trusted' AND superseded_at IS NULL
+                     AND source NOT LIKE 'collection:%'
                      AND content_hash IS NOT NULL AND content_hash != ''
                    GROUP BY content_hash HAVING COUNT(*) > 1
                )

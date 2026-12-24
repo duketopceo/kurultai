@@ -20,7 +20,7 @@ merged_prs: [246]
 **Target repo:** `duketopceo/kurultai`
 **Audience:** solo (must not regress) → team (one hosted hub every machine can reach)
 **Base:** `main` after HUB-1 (#178) + HUB-2 (#176) + API-key scaffold (#190) + write-policy (#221)
-**Tracking:** [#177](https://github.com/duketopceo/kurultai/issues/177) · Linear [PRO-763](https://linear.app/bartlettroofs-it/issue/PRO-763/hub-3-authenticated-hub-transport) / KHAN-255 · milestone [Tiered Access + Hosted Hub](https://github.com/duketopceo/kurultai/milestone/8)
+**Tracking:** [#177](https://github.com/duketopceo/kurultai/issues/177) · Linear PRO-763 / KHAN-255 · milestone [Tiered Access + Hosted Hub](https://github.com/duketopceo/kurultai/milestone/8)
 **Queue:** [000 Wave G sequence](2026-08-15-000-chore-wave-g-railway-sequence-plan.md) — **this is the next LFG**
 **Process:** PR-only
 

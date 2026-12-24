@@ -43,7 +43,7 @@ fn sample_atom(id: &str) -> KnowledgeAtom {
 // ── Seeded class tree ────────────────────────────────────────────────────────
 
 #[tokio::test]
-async fn schema_version_is_17() {
+async fn schema_version_is_current() {
     let _store = temp_store();
     assert_eq!(migrations::CURRENT_SCHEMA_VERSION, 21);
 }

@@ -590,6 +590,15 @@ pub fn migrate(conn: &Connection) -> Result<()> {
             .map_err(|e| KurultaiError::Store(format!("migration 019 record failed: {e}")))?;
     }
 
+    if current < 20 {
+        conn.execute_batch(
+            "CREATE TABLE IF NOT EXISTS collections (\n    slug TEXT PRIMARY KEY,\n    schema_json TEXT NOT NULL\n);",
+        )
+        .map_err(|e| KurultaiError::Store(format!("migration 020 failed: {e}")))?;
+        conn.execute("INSERT INTO schema_migrations (version) VALUES (?1)", [20])
+            .map_err(|e| KurultaiError::Store(format!("migration 020 record failed: {e}")))?;
+    }
+
     if current < 21 {
         conn.execute_batch(MIGRATION_021)
             .map_err(|e| KurultaiError::Store(format!("migration 021 failed: {e}")))?;

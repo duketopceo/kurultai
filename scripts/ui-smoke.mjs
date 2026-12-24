@@ -38,7 +38,6 @@ setTimeout(() => {
 
 const require = createRequire(import.meta.url);
 const PW_PATHS = [
-  '/home/lukekimball/.hermes/hermes-agent/node_modules',
   `${process.env.HOME}/.hermes/hermes-agent/node_modules`,
 ];
 const { chromium } = require(require.resolve('playwright', { paths: PW_PATHS }));

@@ -36,7 +36,7 @@ Hook (verbatim): **"Every agent has its own memory. None of them share it."**
 - ⚠️ BLOCKER: local `daemon` maxes all cores (user-observed). Profile +
   fix BEFORE ship — video shows the local command, must be true.
 
-## Verbatim strings (live demo, kurultai-demo.luke-the-duke.com)
+## Verbatim strings (live demo instance)
 
 - `/api/status` → `{"atoms":235,"brain":{"quarantine_count":15,"trusted_count":220}}`
 - Hey thread `"meridian-demo"` turn_cap 24; agents `scout`/`wright` —

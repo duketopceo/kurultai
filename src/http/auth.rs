@@ -330,6 +330,12 @@ fn is_decide_route(path: &str) -> bool {
     path.starts_with("/api/ontology/proposals/") && path.ends_with("/decide")
 }
 
+/// Typed collection schemas + rows (plan 2026-12-22-001 U1) — every mutating
+/// request under `/api/collections` is a durable write.
+fn is_collection_write_route(path: &str) -> bool {
+    path == "/api/collections" || path.starts_with("/api/collections/")
+}
+
 pub fn resolve_admin_token() -> Option<String> {
     std::env::var(ENV_ADMIN_TOKEN)
         .ok()
@@ -394,7 +400,10 @@ pub fn write_route_decision(
         axum::http::Method::POST | axum::http::Method::DELETE | axum::http::Method::PATCH
     );
     let is_write = mutating
-        && (WRITE_ROUTES.contains(&path) || is_decide_route(path) || is_ontology_write_route(path));
+        && (WRITE_ROUTES.contains(&path)
+            || is_decide_route(path)
+            || is_ontology_write_route(path)
+            || is_collection_write_route(path));
     if !is_write || mode != crate::write_policy::WriteMode::SharedClosed {
         return WriteRouteDecision::Allow;
     }

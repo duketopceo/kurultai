@@ -1,5 +1,5 @@
 ---
-title: "Rival GBrain under Bartlett constraints - Plan"
+title: "Rival GBrain under company constraints - Plan"
 date: 2026-08-12
 type: feat
 artifact_contract: ce-unified-plan/v1
@@ -7,17 +7,17 @@ artifact_readiness: implementation-ready
 product_contract_source: ce-plan-bootstrap
 execution: code
 depth: deep
-authority: "User constraints 2026-08-12 (tenant smaller than GBrain · separate CF-reachable service · GlenEnv guarantee shift · kb-it-docs hashtags · beat AI Search · ops rigor day one) · parents 001 Nimrod path + 002 GBrain patterns · duketopceo/kurultai personal · Bartlett-Roofs identity is work-only"
+authority: "User constraints 2026-08-12 (tenant smaller than GBrain · separate CF-reachable service · GlenEnv guarantee shift · it-docs hashtags · beat AI Search · ops rigor day one) · parents 001 Nimrod path + 002 GBrain patterns · duketopceo/kurultai personal · the company identity is work-only"
 origin: "docs/plans/2026-08-12-001-feat-nimrod-shared-brain-path-plan.md · docs/plans/2026-08-12-002-feat-gbrain-patterns-rust-port-plan.md"
-supersedes_note: "Canonical program plan. 001 = gap program; 002 = GBrain pattern palette. This file tightens both to Bartlett reality and the rival-GBrain end state."
+supersedes_note: "Canonical program plan. 001 = gap program; 002 = GBrain pattern palette. This file tightens both to company reality and the rival-GBrain end state."
 status: unverified
 ---
 
-# Rival GBrain under Bartlett constraints
+# Rival GBrain under company constraints
 
 **Target repo:** `duketopceo/kurultai` (personal / duketopceo)  
-**Consumer:** Nimrod `brain-worker` (Cloudflare Workers, Bartlett work org)  
-**Identity rule:** Bartlett Roofs logins and `Bartlett-Roofs/*` repos = work. `duketopceo` / personal email = this Kurultai product work. Do not mix deploy accounts or PR identity.
+**Consumer:** Nimrod `brain-worker` (Cloudflare Workers, company work org)  
+**Identity rule:** Company logins and company-org repos = work. `duketopceo` / personal email = this Kurultai product work. Do not mix deploy accounts or PR identity.
 
 **Parents (still valid as depth):**
 
@@ -30,12 +30,12 @@ status: unverified
 
 ## Goal Capsule
 
-Build a **Bartlett-sized shared brain hub** that rivals GBrain’s *isolation + ops + retrieval quality* outcomes — not GBrain’s multi-team SaaS shape — so Ask Bartlett can eventually route through Kurultai with **stronger answers and honest isolation**, without pretending Workers can embed a Rust binary.
+Build a **single-company shared brain hub** that rivals GBrain’s *isolation + ops + retrieval quality* outcomes — not GBrain’s multi-team SaaS shape — so Ask Acme can eventually route through Kurultai with **stronger answers and honest isolation**, without pretending Workers can embed a Rust binary.
 
 **Stop when:**
 
-1. **Gate 0 (cheap path):** query rewriting is proven on the *live* AI Search pipeline (or proven already-on and insufficient) with a scored before/after on “Ask Bartlett feels dumb” fixtures.
-2. **Hub v1:** Kurultai runs as a **separate** Railway (or equivalent) service with **Postgres + 2–3 RLS policy shapes** (`bartlett-private` / `bartlett-public` + KTD15 doc visibility), service-token auth, **no default public domain**, hashtag-line ingest for `kb-it-docs`, `kurultai doctor` + GlitchTip + CI boot-gates + domain-exposure checks from day one.
+1. **Gate 0 (cheap path):** query rewriting is proven on the *live* AI Search pipeline (or proven already-on and insufficient) with a scored before/after on “Ask Acme feels dumb” fixtures.
+2. **Hub v1:** Kurultai runs as a **separate** Railway (or equivalent) service with **Postgres + 2–3 RLS policy shapes** (`acme-private` / `acme-public` + KTD15 doc visibility), service-token auth, **no default public domain**, hashtag-line ingest for `it-docs`, `kurultai doctor` + GlitchTip + CI boot-gates + domain-exposure checks from day one.
 3. **Isolation honesty:** docs and AE suite state that GlenEnv compile-time “no binding” is **replaced at the retrieval boundary** by **RLS + scoped service tokens**; Nimrod still never injects a private-capable token into GlenEnv/general paths.
 4. **Beat criterion:** hub retrieval wins a fixed eval set vs AI Search baseline on relevance *or* Gate 0 alone closes the dumb-answers problem and migration is **paused** with evidence (not abandoned on vibes).
 
@@ -45,7 +45,7 @@ Build a **Bartlett-sized shared brain hub** that rivals GBrain’s *isolation + 
 - Embed Rust in Workers, or put the hub on a public Railway domain by default.
 - Ship Postgres without RLS, or RLS without doctor.
 - Migrate Nimrod production traffic before Gate 0 decision + AE suite green.
-- Quarantine `kb-it-docs` wholesale for missing YAML frontmatter.
+- Quarantine `it-docs` wholesale for missing YAML frontmatter.
 
 ---
 
@@ -55,7 +55,7 @@ Build a **Bartlett-sized shared brain hub** that rivals GBrain’s *isolation + 
 
 GBrain’s end product is a **markdown source-of-truth brain** with Postgres RLS, scope hierarchy, doctor fail-closed, synthesis/gap loops, and per-person multi-tenant slices for many teams on one instance.
 
-Kurultai’s mission is **assemble knowledge from wherever it lives** (connectors + hybrid retrieval + token budget). The rival is not “become GBrain.” The rival is **match GBrain’s isolation and ops rigor**, and **beat live Cloudflare AI Search** on Ask Bartlett quality, under Bartlett’s **one-company** reality.
+Kurultai’s mission is **assemble knowledge from wherever it lives** (connectors + hybrid retrieval + token budget). The rival is not “become GBrain.” The rival is **match GBrain’s isolation and ops rigor**, and **beat live Cloudflare AI Search** on Ask Acme quality, under a **one-company** reality.
 
 Live today: AI Search already hybrid; D1 provenance; Otto gap-detection; GlenEnv proves Glen cannot call private search. That bar is high. Full hub migration is only justified if Kurultai delivers something AI Search structurally cannot — strongest candidate: **query rewriting + open ranking control + DB-enforced visibility** — or Gate 0 shows rewrite alone is enough and migration waits.
 
@@ -73,7 +73,7 @@ Live today: AI Search already hybrid; D1 provenance; Otto gap-detection; GlenEnv
 
 #### Isolation (smaller than GBrain)
 
-- R1. Two corpus tiers only: **`bartlett-private`** (IT) and **`bartlett-public`** (everyone). Not per-person SaaS slices.
+- R1. Two corpus tiers only: **`acme-private`** (IT) and **`acme-public`** (everyone). Not per-person SaaS slices.
 - R2. Per-document **visibility** (KTD15) for “CFO > QC rep” within a tier — labels on atoms, not a third tenant graph.
 - R3. RLS is primary enforcement: **2–3 policy shapes** total (tier membership; doc visibility ⊆ principal claims; admin/migration exempt only with painful marker).
 - R4. App sets `SET LOCAL` GUCs from authenticated principal; policies do not trust client-supplied filters alone.
@@ -91,7 +91,7 @@ Live today: AI Search already hybrid; D1 provenance; Otto gap-detection; GlenEnv
 
 #### Ingest (non-negotiable)
 
-- R10. Markdown connector accepts **hashtag-line tags** (no YAML frontmatter required). `kb-it-docs` as it exists is fully searchable day one of hub ingest. Not optional polish.
+- R10. Markdown connector accepts **hashtag-line tags** (no YAML frontmatter required). `it-docs` as it exists is fully searchable day one of hub ingest. Not optional polish.
 
 #### Beat live AI Search
 
@@ -107,10 +107,10 @@ Live today: AI Search already hybrid; D1 provenance; Otto gap-detection; GlenEnv
 
 ### Acceptance examples
 
-- AE1. `bartlett-public` token never returns `bartlett-private` atoms (even by id).
+- AE1. `acme-public` token never returns `acme-private` atoms (even by id).
 - AE2. KTD15: principal with `visibility ⊆ {public, finance}` sees finance docs; QC principal with `{public}` does not.
 - AE3. Missing/invalid service token → 401; never empty-auth data dump.
-- AE4. Hashtag-only markdown fixture from kb-it-docs shape → indexed, not quarantine.
+- AE4. Hashtag-only markdown fixture from it-docs shape → indexed, not quarantine.
 - AE5. `kurultai doctor --hub` exits 1 if any non-exempt table lacks RLS.
 - AE6. Public bind / public domain without auth config → process refuses start or deploy check fails.
 - AE7. Gate 0: rewrite on/off eval recorded; migration go/no-go written in `docs/` from numbers.
@@ -131,7 +131,7 @@ Live today: AI Search already hybrid; D1 provenance; Otto gap-detection; GlenEnv
 **Outside product identity:**
 
 - Becoming a multi-tenant commercial brain SaaS
-- Bartlett work identity owning the kurultai GitHub product (product is duketopceo; *usage* is Bartlett)
+- company work identity owning the kurultai GitHub product (product is duketopceo; *usage* is the company)
 
 ---
 
@@ -145,21 +145,21 @@ Live today: AI Search already hybrid; D1 provenance; Otto gap-detection; GlenEnv
 | KTD2 | Hub is **separate service** for Workers; not in-process Rust | `(session-settled: user-directed — Workers are V8 isolates; call like OpenRouter)` |
 | KTD3 | Prefer **Railway private networking**; no public domain by default | `(session-settled: user-directed — accidental public domain was tonight’s hard lesson)` |
 | KTD4 | GlenEnv guarantee **moves** to RLS+token; call that out; dual-key Nimrod | `(session-settled: user-directed — not a wash; RLS restores strength)` |
-| KTD5 | Hashtag-line ingest is **P0 / non-negotiable** | `(session-settled: user-directed — kb-it-docs has no YAML frontmatter)` |
+| KTD5 | Hashtag-line ingest is **P0 / non-negotiable** | `(session-settled: user-directed — it-docs has no YAML frontmatter)` |
 | KTD6 | **Gate 0:** query rewrite on live AI Search first; full kurultai migration only if beat or structural win needed | `(session-settled: user-directed — cheaper to fix dumb answers before migration risk)` |
 | KTD7 | Ops: GlitchTip + CI boot-gates + domain-exposure checks **day one** | `(session-settled: user-directed — match CLAUDE.md traps, not bolt-on later)` |
-| KTD8 | Product work on **duketopceo/kurultai**; Bartlett logins stay work | `(session-settled: user-directed — identity split)` |
+| KTD8 | Product work on **duketopceo/kurultai**; company logins stay work | `(session-settled: user-directed — identity split)` |
 
 ### Key Technical Decisions (implementation)
 
 - KTD9. **Postgres + RLS + tier columns = one migration program.** Never ship hub Postgres without policies + doctor. (Aligns 002 KTD-ONE-MIG.)
-- KTD10. **Schema shape (v1):** `corpus_tier ∈ {private, public}` (map names `bartlett-private` / `bartlett-public` in config); `visibility_labels text[]` (or JSON) for KTD15; principal claims = `allowed_tiers` + `allowed_visibility[]`. No `team_id` mesh unless a third real org appears.
+- KTD10. **Schema shape (v1):** `corpus_tier ∈ {private, public}` (map names `acme-private` / `acme-public` in config); `visibility_labels text[]` (or JSON) for KTD15; principal claims = `allowed_tiers` + `allowed_visibility[]`. No `team_id` mesh unless a third real org appears.
 - KTD11. **RLS policy shapes (exactly three):** (1) tier match; (2) visibility overlap (`visibility_labels && allowed` OR empty labels = public-within-tier); (3) service role for migrations with `KURULTAI:RLS_EXEMPT` marker + doctor allowlist. No fourth policy without a new R.
 - KTD12. **Auth:** hashed service tokens; claims baked at mint time; Workers hold `KURULTAI_TOKEN_PUBLIC` and (IT-only binding) `KURULTAI_TOKEN_PRIVATE`. Admin mint via CLI.
 - KTD13. **Network:** config `network.public_host = false` default; start fails if `bind=0.0.0.0` and `auth.mode=none`; deploy recipe documents private DNS / Tailscale / Railway private domain only.
 - KTD14. **Query rewrite on Kurultai:** feature-flagged; uses existing OpenRouter path when keyed; off under FTS-only; lands after Gate 0 decision so we don’t dual-build blindly.
 - KTD15. **Doc visibility labels** are the fine-grained axis (finance, hr, ops, …) stored on atom + principal; not new tenants. Name preserved as product concept “KTD15.”
-- KTD16. **Gate 0 lives primarily in brain-worker / AI Search config** (Bartlett work repo); this plan tracks go/no-go criteria and Kurultai-side rewrite parity. Implementation PRs for Gate 0 may be cross-repo; decision artifact lands in kurultai `docs/eval/gate0-rewrite.md`.
+- KTD16. **Gate 0 lives primarily in brain-worker / AI Search config** (company work repo); this plan tracks go/no-go criteria and Kurultai-side rewrite parity. Implementation PRs for Gate 0 may be cross-repo; decision artifact lands in kurultai `docs/eval/gate0-rewrite.md`.
 - KTD17. **SQLite personal path:** no RLS; solo unchanged. Hub-only Postgres.
 
 ### High-Level Technical Design
@@ -208,7 +208,7 @@ flowchart TB
 | Guarantee feels weaker than GlenEnv | Dual keys + RLS AE1–AE2 + written isolation contract |
 | Accidental public domain | Default private; CI domain-exposure check; start-time bind+auth guard |
 | Pooler drops `SET LOCAL` | Transaction-scoped SET every request; app role without BYPASSRLS |
-| Hashtag false positives | Document convention; prefer trailing hashtag line; fixtures from real kb-it-docs samples |
+| Hashtag false positives | Document convention; prefer trailing hashtag line; fixtures from real it-docs samples |
 | Ops bolt-on later | U-units for GlitchTip/doctor/domain in same phase as first network listen |
 | Over-building scopes | Fixed scopes: `read`, `write`, `admin`, `corpus:private` claim on token — not full OAuth product |
 
@@ -247,7 +247,7 @@ flowchart TB
 
 ### U1. Plan artifact
 
-- **Goal:** Canonical program doc; parents mark 003 as authority for Bartlett constraints.
+- **Goal:** Canonical program doc; parents mark 003 as authority for company constraints.
 - **Requirements:** meta
 - **Files:** this file; short pointer paragraphs on 001/002
 - **Test expectation:** none — docs
@@ -255,16 +255,16 @@ flowchart TB
 
 ### U2. Gate 0 — query rewrite on live AI Search
 
-- **Goal:** Prove whether “Ask Bartlett feels dumb” dies with rewrite alone before betting on full hub migration.
+- **Goal:** Prove whether “Ask Acme feels dumb” dies with rewrite alone before betting on full hub migration.
 - **Requirements:** R11, R12, KTD6, KTD16
 - **Dependencies:** U1
-- **Files:** Bartlett work: brain-worker AI Search query path (exact paths in work repo); kurultai: `docs/eval/gate0-rewrite.md`, fixture question set under `docs/eval/fixtures/`
+- **Files:** company work: brain-worker AI Search query path (exact paths in work repo); kurultai: `docs/eval/gate0-rewrite.md`, fixture question set under `docs/eval/fixtures/`
 - **Approach:**
   1. Freeze 20–50 real dumb/good questions with expected doc ids or keywords.
   2. Enable or implement rewrite on AI Search pipeline (confirm CF “query rewriting” setting if already present).
   3. Score baseline vs rewrite (hit@k, human 1–5, or side-by-side).
   4. Write go/no-go: **pause migration** / **continue hub for isolation+ops** / **continue hub for quality**.
-- **Execution note:** Cross-repo; use Bartlett work identity for brain-worker PRs; duketopceo for kurultai eval doc only.
+- **Execution note:** Cross-repo; use company work identity for brain-worker PRs; duketopceo for kurultai eval doc only.
 - **Test scenarios:**
   - Rewrite off reproduces baseline scores.
   - Rewrite on improves ≥ agreed threshold **or** no material gain (either result is success of the gate).
@@ -272,12 +272,12 @@ flowchart TB
 
 ### U3. Hashtag-line markdown ingest
 
-- **Goal:** `kb-it-docs` style files never wholesale-quarantine for missing YAML tags.
+- **Goal:** `it-docs` style files never wholesale-quarantine for missing YAML tags.
 - **Requirements:** R10, AE4
 - **Dependencies:** U1
 - **Files:** `src/connectors/markdown.rs`, connector tests, `tests/fixtures/hashtag_tags.md`, AGENTS.md/README note
 - **Approach:**
-  1. If YAML `tags:` empty/missing, parse hashtag tokens from body (prefer dedicated hashtag line convention used by kb-it-docs).
+  1. If YAML `tags:` empty/missing, parse hashtag tokens from body (prefer dedicated hashtag line convention used by it-docs).
   2. Tags present → trust_lane normal path; still require ≥1 tag after hashtag parse.
   3. YAML tags win when present.
 - **Execution note:** Can ship on main independent of Postgres; unblocks local IT corpus now.
@@ -296,7 +296,7 @@ flowchart TB
 - **Approach:**
   1. Columns: `corpus_tier`, `visibility_labels`.
   2. Solo default: tier `public` or config; hub import for IT source defaults `private`.
-  3. Source config maps kb-it-docs → private + label set.
+  3. Source config maps it-docs → private + label set.
 - **Test scenarios:**
   - Migrate existing atoms: all rows non-null tier.
   - Upsert preserves labels.
@@ -315,7 +315,7 @@ flowchart TB
 
 ### U6. RLS — two tiers + visibility (2–3 shapes)
 
-- **Goal:** DB-enforced isolation spine sized for Bartlett, not GBrain SaaS.
+- **Goal:** DB-enforced isolation spine sized for one company, not GBrain SaaS.
 - **Requirements:** R3, R4, AE1, AE2, AE5, KTD9–KTD11
 - **Dependencies:** U4, U5
 - **Files:** Postgres migrations, connection wrapper, `KURULTAI:RLS_EXEMPT` convention
@@ -420,7 +420,7 @@ flowchart TB
 - **Goal:** brain-worker calls hub like OpenRouter; GlenEnv still blocks private binding on general paths; IT path holds private token only.
 - **Requirements:** R5, R9, R12
 - **Dependencies:** U2 go decision, U8–U13
-- **Files:** brain-worker (Bartlett-Roofs work identity)
+- **Files:** brain-worker (work identity)
 - **Approach:** feature flag dual-run or cutover; compare provenance; never put private token on GlenEnv.
 - **Execution note:** Separate PRs under work GitHub identity; link back to this plan.
 - **Test scenarios:** worker-level mocks: public path 403/empty on private corpus; IT path hits.
@@ -460,20 +460,20 @@ kurultai doctor --hub                     # exit 1 on RLS/schema fail
 scripts/check-domain-exposure.sh          # or CI equivalent
 ```
 
-**Gate 0 / Nimrod (work repo):** project’s own test + staging Ask Bartlett fixture run; results copied to `docs/eval/gate0-rewrite.md`.
+**Gate 0 / Nimrod (work repo):** project’s own test + staging Ask Acme fixture run; results copied to `docs/eval/gate0-rewrite.md`.
 
 **Deploy smoke (staging, private URL):**
 
 - Ready green; GlitchTip receives test error.
 - Public token cannot retrieve private fixture docs.
-- Hashtag kb-it-docs sample searchable under private token.
+- Hashtag it-docs sample searchable under private token.
 
 ---
 
 ## Definition of Done
 
 - [ ] Gate 0 decision file with scores and go/no-go
-- [ ] Hashtag ingest green; kb-it-docs sample not quarantined
+- [ ] Hashtag ingest green; it-docs sample not quarantined
 - [ ] Postgres hub: 2–3 RLS shapes; doctor fail-closed in CI
 - [ ] Service tokens + SET LOCAL; AE1–AE3 green
 - [ ] Private-default network; domain-exposure check green
@@ -481,14 +481,14 @@ scripts/check-domain-exposure.sh          # or CI equivalent
 - [ ] Isolation doc states GlenEnv → RLS guarantee move
 - [ ] Solo SQLite path green
 - [ ] Either: hub beats AI Search on eval set, **or** migration paused with Gate 0 evidence
-- [ ] Parents 001/002 linked; this file is program authority for Bartlett constraints
+- [ ] Parents 001/002 linked; this file is program authority for company constraints
 
 ---
 
 ## System-wide impact
 
 - **Nimrod / brain-worker:** new outbound dependency; secret layout; dual-run period; GlenEnv remains.
-- **Ops:** Railway project under personal deploy identity for kurultai product; Bartlett uses tokens only.
+- **Ops:** Railway project under personal deploy identity for kurultai product; The company uses tokens only.
 - **Security:** isolation trust moves to DB+token; AE suite becomes release gate.
 - **Product narrative:** Kurultai rivals GBrain on isolation/ops/retrieval control while staying multi-source assembly — not markdown-SoR mono-repo.
 
@@ -504,7 +504,7 @@ scripts/check-domain-exposure.sh          # or CI equivalent
 | `docs/scopes.md` | Token claims + IMPLIES if scopes grow |
 | README hub section | Point solo users away from hub defaults |
 
-Secrets: never commit tokens/DSN; personal 1Password for duketopceo deploy; Bartlett Bitwarden/work vault for Worker tokens if issued to the company.
+Secrets: never commit tokens/DSN; a personal password manager for the duketopceo deploy; the company secrets manager for Worker tokens if issued to the company.
 
 ---
 
@@ -535,4 +535,4 @@ Secrets: never commit tokens/DSN; personal 1Password for duketopceo deploy; Bart
 
 Not a GBrain clone. Not multi-tenant SaaS. Not “Railway the SQLite file.” Not “turn off GlenEnv and hope.” Not a migration before Gate 0.
 
-It is **Bartlett-sized DB isolation + Workers-reachable private hub + day-one ops + hashtag corpus truth + a forced cheap quality experiment before migration risk** — the concrete path for Kurultai to **rival GBrain** where it matters.
+It is **single-company-sized DB isolation + Workers-reachable private hub + day-one ops + hashtag corpus truth + a forced cheap quality experiment before migration risk** — the concrete path for Kurultai to **rival GBrain** where it matters.

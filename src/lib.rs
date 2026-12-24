@@ -3,6 +3,7 @@ pub mod app;
 pub mod art;
 pub mod brain;
 pub mod broker;
+pub mod collections;
 pub mod config;
 pub mod connect;
 pub mod connectors;

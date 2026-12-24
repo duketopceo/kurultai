@@ -18,7 +18,7 @@ merged_prs: [77]
 **Target repo:** `duketopceo/kurultai`  
 **Audience:** developer → solo → team  
 **Base:** branch including personal installer (#72 work)  
-**Process:** PR-only · push via `github.com-personal` (1Password agent → duketopceo)
+**Process:** PR-only · push via `github.com-personal` (SSH agent → duketopceo)
 
 ## Goal Capsule
 
@@ -106,5 +106,5 @@ cargo test --locked
 
 - [ ] All R* covered or explicitly deferred in PR body  
 - [ ] Tests green  
-- [ ] PR opened with duketopceo identity (1Password SSH / token)  
+- [ ] PR opened with duketopceo identity (SSH key / token)  
 - [ ] Issues #72–#76 linked  

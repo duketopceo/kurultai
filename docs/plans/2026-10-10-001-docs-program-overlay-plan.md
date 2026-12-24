@@ -76,5 +76,5 @@ For each unit, the verification in #420 stands. For this overlay: `python3 scrip
 
 ## Notes
 
-- Security observation for the owner (nothing changed here): the repository lists an outside collaborator, `LukeDuke-Bartlett`. AGENTS.md's repo standard says no outside collaborators without a reason.
+- Security observation for the owner (nothing changed here): the repository lists an outside collaborator account. AGENTS.md's repo standard says no outside collaborators without a reason.
 - Unverified: I did not read every issue body; unit evidence beyond what #420 states comes from `git ls-files`, `wc -l` and the files cited.

@@ -10,8 +10,8 @@ assert.equal(
   'duketopceo/kurultai',
 );
 assert.equal(
-  codeLatticeOf({ source: 'github', source_id: 'Bartlett-Roofs/help-dashboard/app/page.tsx' }),
-  'Bartlett-Roofs/help-dashboard',
+  codeLatticeOf({ source: 'github', source_id: 'acme-org/web-app/app/page.tsx' }),
+  'acme-org/web-app',
 );
 assert.equal(codeLatticeOf({ source: 'code', source_id: 'src/http/mod.rs' }), 'code');
 assert.equal(isCodeSource('code'), true);

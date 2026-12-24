@@ -74,8 +74,8 @@ merged_prs: [381]
 
 ### U6 — Remote bootstrap + revocation
 
-- Files: `deploy/` notes or `docs/HANDOFF-broker-node3-server001.md`; `src/broker/revoke.rs` (`kurultai broker revoke --chat <id>` / `--device`); systemd user unit example for node3/server001.
-- Dogfood: run broker on omarchy-max; board this Devin session; verify a `remember` write lands on knowledge.shippedit.dev stamped with chat identity.
+- Files: `deploy/` notes or `docs/HANDOFF-broker.md`; `src/broker/revoke.rs` (`kurultai broker revoke --chat <id>` / `--device`); systemd user unit example for node3/server001.
+- Dogfood: run broker on the laptop; board this Devin session; verify a `remember` write lands on knowledge.shippedit.dev stamped with chat identity.
 
 ## Test scenarios (per unit, enumerated in each unit above)
 

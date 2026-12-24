@@ -36,7 +36,7 @@ for current status first.
 > suggested fix below. Test no longer `#[ignore]`'d.
 
 **Feature (TA-6):** Markdown corpora without YAML frontmatter (e.g. the
-`kb-it-docs` pattern) should have their tags parsed from dedicated
+`it-docs` pattern) should have their tags parsed from dedicated
 whitespace-separated `#tag` lines so the files are not wholesale-quarantined
 by the trust-lane gate. Headings and inline `#mentions` in prose must be
 ignored; YAML frontmatter tags still win.

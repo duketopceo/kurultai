@@ -267,8 +267,8 @@ pub(crate) mod tests {
     use super::*;
     use jsonwebtoken::{encode, EncodingKey, Header as JwtHeader};
 
-    pub(crate) const TEAM: &str = "https://duketopceo.cloudflareaccess.com";
-    pub(crate) const AUD: &str = "681b5166-test-aud";
+    pub(crate) const TEAM: &str = "https://example-team.cloudflareaccess.com";
+    pub(crate) const AUD: &str = "example-test-aud";
 
     pub(crate) struct TestGate {
         pub(crate) cf: CfAccess,
@@ -323,7 +323,7 @@ pub(crate) mod tests {
     }
 
     pub(crate) fn sign(enc: &EncodingKey, aud: &str, iss: &str) -> String {
-        sign_as(enc, aud, iss, "duketopceo@gmail.com")
+        sign_as(enc, aud, iss, "owner@example.test")
     }
 
     pub(crate) fn sign_as(enc: &EncodingKey, aud: &str, iss: &str, email: &str) -> String {
@@ -365,7 +365,7 @@ pub(crate) mod tests {
         let mut req = request_with_cookie(&sign(&gate.enc, AUD, TEAM));
         assert!(gate.cf.authorize(&mut req).await);
         let id = req.extensions().get::<CfAccessIdentity>().unwrap();
-        assert_eq!(id.email.as_deref(), Some("duketopceo@gmail.com"));
+        assert_eq!(id.email.as_deref(), Some("owner@example.test"));
     }
 
     #[tokio::test]
@@ -390,16 +390,16 @@ pub(crate) mod tests {
     #[test]
     fn team_url_normalization() {
         assert_eq!(
-            normalize_team_url("duketopceo"),
-            "https://duketopceo.cloudflareaccess.com"
+            normalize_team_url("example-team"),
+            "https://example-team.cloudflareaccess.com"
         );
         assert_eq!(
-            normalize_team_url("duketopceo.cloudflareaccess.com/"),
-            "https://duketopceo.cloudflareaccess.com"
+            normalize_team_url("example-team.cloudflareaccess.com/"),
+            "https://example-team.cloudflareaccess.com"
         );
         assert_eq!(
-            normalize_team_url("https://duketopceo.cloudflareaccess.com"),
-            "https://duketopceo.cloudflareaccess.com"
+            normalize_team_url("https://example-team.cloudflareaccess.com"),
+            "https://example-team.cloudflareaccess.com"
         );
     }
 

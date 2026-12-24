@@ -22,7 +22,7 @@ merged_prs: [63]
 
 ## Goal Capsule
 
-Solo users can index a **local git/checkout tree** (Pace-Server, luke-agents, kurultai itself, etc.) into the same SQLite brain via `kind = "github"` — FTS-first, no GitHub API key, no CodeGraph/Composio.
+Solo users can index a **local git/checkout tree** (other projects, kurultai itself, etc.) into the same SQLite brain via `kind = "github"` — FTS-first, no GitHub API key, no CodeGraph/Composio.
 
 **Stop when:** fixture repo indexes to searchable atoms; missing/invalid `root_path` errors clearly; registry wires `SourceKind::GitHub`; tests + CI green on a PR; README notes GitHub filesystem slice.
 

@@ -1,4 +1,4 @@
-# Crew instance on one box (node3-fedora-16gb)
+# Crew instance on one box (16 GB Linux box)
 
 Runbook for a **shared** kurultai instance serving N Claude Code sessions that
 all run on one machine as **one unix user**.
@@ -122,7 +122,7 @@ Start with three or four doc directories, a few hundred atoms:
 [sources.it_docs]
 enabled = true
 kind = "markdown"
-root_path = "/home/<user>/dev/repos/<org>/kb-it-docs"
+root_path = "/home/<user>/dev/repos/<org>/it-docs"
 default_corpus_tier = "private"
 default_visibility_labels = "it"
 

@@ -10,14 +10,14 @@ Today every agent on every machine must individually authenticate to the hosted 
 ## Decisions (user-settled)
 
 - **D1 — Local broker daemon.** A per-device broker holds ONE upstream authed session to `knowledge.shippedit.dev`. Agents read/write through it with zero upstream credentials.
-- **D2 — Broker per machine.** omarchy-max, node3, and server001 each run their own broker; remote boxes do not depend on the laptop being online.
+- **D2 — Broker per machine.** the laptop, a second box, and the server each run their own broker; remote boxes do not depend on the laptop being online.
 - **D3 — Full MCP proxy.** The broker exposes the complete tool surface (search, cite, remember, ask, who_knows, promote, ontology_*, hey_*) — equivalent to pointing the agent at remote MCP, but through localhost.
 - **D4 — Two-layer identity.** Stable **chat identity** (chat name/id attached to all its writes forever) + **rotating session key** minted per agent launch. Resuming a week-old Devin/Cursor chat reattaches the same chat identity under a new session key.
 
 ## What already exists (do not rebuild)
 
 - `src/http/device.rs` + `device_auth.rs` — RFC 8628 device flow: `POST /api/device/code` → human approves at `/connect` (Cloudflare Access gated) → `issue_agent_seat_token` mints a `(codename, instance_id)` seat key stored in keyring/omaseal. **The broker's upstream session reuses this once per device.**
-- Cloudflare Tunnel already fronts `knowledge.shippedit.dev` (`kurultai-private/deploy/server-001/`).
+- Cloudflare Tunnel already fronts `knowledge.shippedit.dev` (`deploy/server-001/`).
 - Identity doctrine: codename = product family, `instance_id` = concurrent seat — never `devin-2`.
 
 ## Requirements
@@ -39,7 +39,7 @@ Today every agent on every machine must individually authenticate to the hosted 
 
 ## Success criteria
 
-- Fresh agent on omarchy-max/node3/server001: `kurultai init --agent <x> --broker` → agent boards, writes land on knowledge.shippedit.dev attributed to (agent, chat, session).
+- Fresh agent on laptop/second box/server: `kurultai init --agent <x> --broker` → agent boards, writes land on knowledge.shippedit.dev attributed to (agent, chat, session).
 - Resume an old chat → same chat id reattached, new session key, zero re-auth.
 - Revoke one chat's key → only that chat loses access; other chats/agents unaffected.
 - Host/laptop asleep → node3/server001 brokers still work.

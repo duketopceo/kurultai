@@ -7,8 +7,8 @@ status: unverified
 
 ## Problem
 
-Every agent on Luke's machines (local omarchy-max: cursor, claude, codex, devin,
-opencode, agy, hermes — plus agents on the ssh mini) should read and write the
+Every agent on the owner's machines (local laptop: cursor, claude, codex, devin,
+opencode, agy, hermes — plus agents on a second machine) should read and write the
 **shared** Kurultai personal brain (`knowledge.shippedit.dev`) without any
 per-session manual instruction. Today each agent would have to be told
 individually, and there is no per-chat identity carried on writes.
@@ -48,16 +48,16 @@ individually, and there is no per-chat identity carried on writes.
 
 ## Scope
 
-Primary repo: `duketopceo/luke-agents` (rules + scripts + docs).
+Primary repo: a private agents repo (rules + scripts + docs).
 Secondary: `duketopceo/kurultai` (doc updates only).
 Runtime changes: CF/server config is already correct — nothing to redeploy
 except optionally enabling `shared_write` (Unit 4).
 
 ## Implementation units
 
-### U1 — `kurultai-mcp` stdio bridge script (luke-agents)
+### U1 — `kurultai-mcp` stdio bridge script (the private agents repo)
 
-New `scripts/mcp/kurultai/` in luke-agents, matching the existing
+New `scripts/mcp/kurultai/` in the private agents repo, matching the existing
 `scripts/mcp/hetzner/` convention (wrapper scripts + README, symlinked into
 `~/.cursor/bin/` by dotfiles `link-agent-skills.sh`; also install as
 `~/bin/kurultai-mcp` for non-cursor harnesses):
@@ -80,12 +80,12 @@ fallback works without a seat token.
 Each harness's MCP config gets a `kurultai` stdio server running the U1
 script. Per omaseal `mcp status` guidance, wrap with `omaseal run` where a
 harness's env block is literal-only (codex). Document the exact config block
-per harness in the U1 README and in `docs/` of luke-agents; apply on
-omarchy-max and document the mini's equivalent. Only `opencode`/`devin`/
+per harness in the U1 README and in `docs/` of the private agents repo; apply on
+the laptop and document the second machine's equivalent. Only `opencode`/`devin`/
 `agy` codenames may need `kurultai agent add` on the server — mint only the
 missing ones (one-time admin action, not per-chat).
 
-### U3 — Canonical rule text (luke-agents AGENTS.md §0a)
+### U3 — Canonical rule text (the private agents repo AGENTS.md §0a)
 
 Amend §0a (canonical identity doctrine) with the write contract:
 *resolve `personal-<codename>-agent-token` via omaseal at session start;
@@ -121,8 +121,8 @@ implementation, fix if trivial, else record as a follow-up.
 - `/connect` and `/api/device/*` are open on `api-*` hostnames by design
   (self-gating device flow); confirm acceptable, else add hub-auth coverage —
   out of scope unless implementation reveals it blocks nothing.
-- ssh mini uses the identical recipe (same URL, same omaseal flow, its own
-  codenames or `instance_id` like `mac-mini`).
+- The second machine uses the identical recipe (same URL, same omaseal flow, its own
+  codenames or `instance_id` like `second-box`).
 
 ## Verification
 
@@ -134,5 +134,5 @@ implementation, fix if trivial, else record as a follow-up.
 3. `search`/`cite` from agent B sees prior trusted atoms; quarantined write
    invisible to default search.
 4. `hey_post` with `instance_id` shows correct `codename@instance_id`.
-5. `python3 scripts/audit-agent-index.py` green in kurultai; luke-agents
+5. `python3 scripts/audit-agent-index.py` green in kurultai; the private agents repo
    skills-index/link checks green.

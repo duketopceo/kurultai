@@ -16,7 +16,6 @@ const PRESET_CODENAMES = [
   'cursor',
   'hermes',
   'antigravity',
-  'bartlett-assistants',
 ] as const;
 
 export function resolveApiOrigin(hostname: string, origin: string): string {

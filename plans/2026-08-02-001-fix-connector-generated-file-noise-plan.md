@@ -67,7 +67,7 @@ A one-shot `kurultai prune --generated` command is safer than automatic backgrou
 - `is_minified_content` returns false for a 300-byte single-line string (below length threshold)
 - `file_to_atoms` returns empty vec when called with minified content
 
-**Verification:** `cargo test` passes; manually confirm `luke-the-duke-blog/out/_next/static/chunks/7340adf74ff47ec0.js` would be skipped at walk time (path signal) and `is_minified_content` would catch any that leak through.
+**Verification:** `cargo test` passes; manually confirm `my-blog/out/_next/static/chunks/7340adf74ff47ec0.js` would be skipped at walk time (path signal) and `is_minified_content` would catch any that leak through.
 
 ---
 
@@ -92,7 +92,7 @@ A one-shot `kurultai prune --generated` command is safer than automatic backgrou
 **Test scenarios:**
 - `kurultai prune` (no flags) exits with a non-zero status and a helpful message
 - `kurultai prune --generated` with an empty store prints "0 atoms matched, 0 deleted"
-- SQL LIKE patterns match `luke-the-duke-blog/out/_next/static/chunks/7340adf74ff47ec0.js#c0` — verify pattern covers the `#cN` chunk suffix
+- SQL LIKE patterns match `my-blog/out/_next/static/chunks/7340adf74ff47ec0.js#c0` — verify pattern covers the `#cN` chunk suffix
 - Integration: insert a fixture atom with a generated `source_id`, run prune, verify it is gone from `list_atoms`
 
 **Verification:** `kurultai prune --generated` runs to completion, prints a count, daemon is not required to be running.
@@ -123,7 +123,7 @@ A one-shot `kurultai prune --generated` command is safer than automatic backgrou
 - `cargo clippy --all-targets -- -D warnings` passes
 - `cargo fmt --check` passes
 - `kurultai prune --generated` runs without a live daemon
-- Manual spot-check: after re-indexing `luke-the-duke-blog`, no atoms with `source_id` containing `/chunks/` appear in `kurultai search code`
+- Manual spot-check: after re-indexing `my-blog`, no atoms with `source_id` containing `/chunks/` appear in `kurultai search code`
 
 ---
 

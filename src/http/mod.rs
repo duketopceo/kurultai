@@ -10,6 +10,7 @@ mod agents;
 mod approver;
 mod auth;
 pub mod cf_access;
+mod collections;
 mod device;
 mod device_auth;
 mod hey;
@@ -56,6 +57,31 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 use tower_http::trace::TraceLayer;
 use uuid::Uuid;
+
+/// Build the provenance-carrying write context for an HTTP write route.
+pub(crate) fn http_write_context(
+    principal: &MaybeHubPrincipal,
+    headers: &HeaderMap,
+    namespace_override: Option<String>,
+) -> crate::write_policy::WriteContext {
+    let agent_id = principal
+        .agent_id()
+        .map(str::to_string)
+        .or_else(|| crate::provenance::header_str(headers, "x-kurultai-agent-id"));
+    let namespace = namespace_override
+        .or_else(|| crate::provenance::header_str(headers, "x-kurultai-namespace"));
+    let mut ctx = crate::write_policy::WriteContext::resolve(
+        crate::write_policy::WriteTransport::Http,
+        agent_id.as_deref(),
+        namespace.as_deref(),
+    );
+    let hints = crate::provenance::hints_from_headers(headers);
+    crate::provenance::apply_hints(&mut ctx, &hints);
+    if let Some(seat_agent) = principal.agent_id() {
+        ctx.agent_id = Some(seat_agent.to_string());
+    }
+    ctx
+}
 
 #[derive(Clone)]
 pub(crate) struct AppState {
@@ -294,6 +320,7 @@ fn router(state: AppState) -> Router {
         .merge(hey::routes())
         .merge(proposals::routes())
         .merge(ontology_write::routes())
+        .merge(collections::routes())
         .merge(onboarding::routes())
         .merge(ui::routes())
         .merge(openrouter::routes())
@@ -1016,29 +1043,7 @@ async fn api_remember(
     let request_id = Uuid::new_v4().to_string();
     let _span = tracing::info_span!("api_remember", request_id=%request_id);
     state.status.touch_client_activity();
-    let h = |n: &str| {
-        headers
-            .get(n)
-            .and_then(|v| v.to_str().ok())
-            .map(str::trim)
-            .filter(|v| !v.is_empty())
-            .map(str::to_string)
-    };
-    let agent_id = principal
-        .agent_id()
-        .map(str::to_string)
-        .or_else(|| h("x-kurultai-agent-id"));
-    let namespace = body.project.clone().or_else(|| h("x-kurultai-namespace"));
-    let mut ctx = crate::write_policy::WriteContext::resolve(
-        crate::write_policy::WriteTransport::Http,
-        agent_id.as_deref(),
-        namespace.as_deref(),
-    );
-    let hints = crate::provenance::hints_from_headers(&headers);
-    crate::provenance::apply_hints(&mut ctx, &hints);
-    if let Some(seat_agent) = principal.agent_id() {
-        ctx.agent_id = Some(seat_agent.to_string());
-    }
+    let mut ctx = http_write_context(&principal, &headers, body.project.clone());
     crate::provenance::apply_remember_lineage(
         &mut ctx,
         body.conversation_id.as_deref(),

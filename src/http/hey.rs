@@ -642,15 +642,15 @@ mod tests {
 
     #[test]
     fn admin_email_matching_is_case_insensitive_and_exact() {
-        let admins = vec!["duketopceo@gmail.com".to_string()];
-        assert!(email_in_admin_list(Some("DukeTopCEO@gmail.com"), &admins));
-        assert!(email_in_admin_list(Some(" duketopceo@gmail.com "), &admins));
+        let admins = vec!["owner@example.test".to_string()];
+        assert!(email_in_admin_list(Some("Owner@Example.TEST"), &admins));
+        assert!(email_in_admin_list(Some(" owner@example.test "), &admins));
         assert!(!email_in_admin_list(
-            Some("duketopceo+alt@gmail.com"),
+            Some("owner+alt@example.test"),
             &admins
         ));
         assert!(!email_in_admin_list(Some("mallory@example.com"), &admins));
         assert!(!email_in_admin_list(None, &admins));
-        assert!(!email_in_admin_list(Some("duketopceo@gmail.com"), &[]));
+        assert!(!email_in_admin_list(Some("owner@example.test"), &[]));
     }
 }

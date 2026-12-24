@@ -16,7 +16,7 @@ status: unverified
 
 **Target repo:** `duketopceo/kurultai`  
 **Parent program:** [Nimrod shared brain path](2026-08-12-001-feat-nimrod-shared-brain-path-plan.md)  
-**Program authority:** [003 rival GBrain under Bartlett constraints](2026-08-12-003-feat-rival-gbrain-bartlett-hub-plan.md) — applies these patterns with **2–3 RLS shapes** (private/public + KTD15), not multi-person SaaS.  
+**Program authority:** [003 rival GBrain under company constraints](2026-08-12-003-feat-rival-gbrain-hub-plan.md) — applies these patterns with **2–3 RLS shapes** (private/public + KTD15), not multi-person SaaS.  
 **Constraint:** **Port of approach, not TypeScript.** Patterns below are implemented natively in Rust + SQL migrations + CLI.  
 **Process:** PR stack; Postgres+RLS is one migration program, not two.
 
@@ -49,7 +49,7 @@ Steal **seven high-leverage GBrain isolation/ops/retrieval patterns** and expres
 
 ### Summary
 
-Port seven GBrain **design patterns** into Kurultai as the isolation and ops spine of the shared hub. Bartlett/Nimrod needs FAQ/IT corpus isolation and support retrieval quality — not an executive people-graph.
+Port seven GBrain **design patterns** into Kurultai as the isolation and ops spine of the shared hub. Company/Nimrod needs FAQ/IT corpus isolation and support retrieval quality — not an executive people-graph.
 
 ### Requirements
 
