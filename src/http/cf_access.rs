@@ -263,22 +263,22 @@ impl CfAccess {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use jsonwebtoken::{encode, EncodingKey, Header as JwtHeader};
 
-    const TEAM: &str = "https://example-team.cloudflareaccess.com";
-    const AUD: &str = "example-test-aud";
+    pub(crate) const TEAM: &str = "https://example-team.cloudflareaccess.com";
+    pub(crate) const AUD: &str = "example-test-aud";
 
-    struct TestGate {
-        cf: CfAccess,
-        enc: EncodingKey,
+    pub(crate) struct TestGate {
+        pub(crate) cf: CfAccess,
+        pub(crate) enc: EncodingKey,
     }
 
     /// Generate an ephemeral RSA pair via the openssl CLI — no key material in
     /// git and no RSA keygen dependency (cargo-audit flags `rsa`). Both OpenSSL
     /// and LibreSSL provide `genrsa`/`rsa`.
-    fn test_gate() -> TestGate {
+    pub(crate) fn test_gate() -> TestGate {
         let dir = std::env::temp_dir().join(format!(
             "kurultai-cf-test-{}-{}",
             std::process::id(),
@@ -322,7 +322,11 @@ mod tests {
         }
     }
 
-    fn sign(enc: &EncodingKey, aud: &str, iss: &str) -> String {
+    pub(crate) fn sign(enc: &EncodingKey, aud: &str, iss: &str) -> String {
+        sign_as(enc, aud, iss, "owner@example.test")
+    }
+
+    pub(crate) fn sign_as(enc: &EncodingKey, aud: &str, iss: &str, email: &str) -> String {
         #[derive(serde::Serialize)]
         struct Claims<'a> {
             sub: &'a str,
@@ -337,7 +341,7 @@ mod tests {
             &header,
             &Claims {
                 sub: "u1",
-                email: "owner@example.test",
+                email,
                 aud,
                 iss,
                 exp: (chrono::Utc::now().timestamp() + 3600) as usize,

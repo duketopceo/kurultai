@@ -1,13 +1,16 @@
 //! MCP over HTTP + SSE (Phase 6 / #104).
 //!
-//! Opt-in when a shared secret is configured (`KURULTAI_MCP_HTTP_SECRET` or
-//! `[runtime] mcp_http_secret`). Exposes a **read-only** tool surface
-//! (`search` / `cite` / `ask` / `who_knows`) — no `remember` / `promote`.
+//! Opt-in when OAuth is configured or a shared secret is set (`KURULTAI_MCP_HTTP_SECRET` or
+//! `[runtime] mcp_http_secret`). The shared secret gets a **read-only** tool surface
+//! (`search` / `cite` / `ask` / `who_knows`) — no `remember` / `promote`. Agent seats
+//! (OAuth access tokens and seat tokens) get the full surface.
 //!
 //! Transports:
 //! - `POST /mcp` — JSON-RPC request/response (primary remote path)
+//! - `GET /mcp` — auth probe: 401 challenge when unauthenticated, else 405
 //! - `GET /mcp/sse` — SSE bootstrap: `endpoint` event points at `POST /mcp`
 
+use crate::http::oauth::OAuthConfig;
 use crate::mcp::{handle_message_with, BrainService, ToolSurface};
 use crate::write_policy::{WriteContext, WriteTransport};
 use axum::extract::State;
@@ -21,21 +24,30 @@ use std::sync::Arc;
 #[derive(Clone)]
 pub(crate) struct McpHttpState {
     pub brain: Arc<BrainService>,
-    pub secret: Arc<str>,
+    /// Shared secret (read-only surface). `None` when only OAuth is configured.
+    pub secret: Option<Arc<str>>,
+    /// Present when OAuth is on; drives the `WWW-Authenticate` challenge.
+    pub oauth: Option<Arc<OAuthConfig>>,
 }
 
 impl McpHttpState {
-    pub(crate) fn new(brain: Arc<BrainService>, secret: String) -> Self {
+    pub(crate) fn new(brain: Arc<BrainService>, secret: Option<String>) -> Self {
         Self {
             brain,
-            secret: Arc::from(secret),
+            secret: secret.map(Arc::from),
+            oauth: None,
         }
+    }
+
+    pub(crate) fn with_oauth(mut self, oauth: Option<Arc<OAuthConfig>>) -> Self {
+        self.oauth = oauth;
+        self
     }
 }
 
 pub(crate) fn routes(state: McpHttpState) -> Router {
     Router::new()
-        .route("/mcp", post(mcp_post))
+        .route("/mcp", post(mcp_post).get(mcp_get))
         .route("/mcp/sse", get(mcp_sse))
         .with_state(state)
 }
@@ -68,23 +80,79 @@ fn extract_bearer(headers: &HeaderMap) -> Option<String> {
 pub(crate) enum McpAuth {
     /// Shared-secret auth (existing deployments) — read-only surface.
     Secret,
-    /// Registered agent seat token — full surface; identity carries through
+    /// Agent seat (OAuth access token or seat token) — full surface; identity carries through
     /// to stamped writes (broker path, plan 2026-09-28-001 U4).
     Seat(String),
 }
 
-async fn authorize(headers: &HeaderMap, state: &McpHttpState) -> Result<McpAuth, StatusCode> {
-    match extract_bearer(headers) {
-        Some(token) if secrets_equal(&token, &state.secret) => Ok(McpAuth::Secret),
-        Some(token) => {
-            let hash = crate::hashutil::sha256_hex(&token);
-            match state.brain.store().resolve_agent_by_key_hash(&hash).await {
-                Ok(Some(agent)) => Ok(McpAuth::Seat(agent.codename)),
-                Ok(None) => Err(StatusCode::UNAUTHORIZED),
-                Err(_) => Err(StatusCode::INTERNAL_SERVER_ERROR),
+/// 401 for `/mcp`. With OAuth on it carries the RFC 9728 challenge; otherwise
+/// it is the bare status with no challenge header. A rejected bearer
+/// also gets `error="invalid_token"` (RFC 6750 §3.1).
+fn unauthorized(state: &McpHttpState, bearer_rejected: bool) -> Response {
+    let mut response = StatusCode::UNAUTHORIZED.into_response();
+    if let Some(oauth) = &state.oauth {
+        let error = if bearer_rejected {
+            ", error=\"invalid_token\""
+        } else {
+            ""
+        };
+        let challenge = format!(
+            "Bearer resource_metadata=\"{}\"{error}",
+            oauth.protected_resource_metadata_url()
+        );
+        match HeaderValue::from_str(&challenge) {
+            Ok(value) => {
+                response
+                    .headers_mut()
+                    .insert(header::WWW_AUTHENTICATE, value);
+            }
+            Err(e) => {
+                tracing::error!(error = %e, "invalid WWW-Authenticate challenge; sending bare 401");
             }
         }
-        None => Err(StatusCode::UNAUTHORIZED),
+    }
+    response
+}
+
+async fn authorize(headers: &HeaderMap, state: &McpHttpState) -> Result<McpAuth, Box<Response>> {
+    let Some(token) = extract_bearer(headers) else {
+        return Err(Box::new(unauthorized(state, false)));
+    };
+    if state
+        .secret
+        .as_deref()
+        .is_some_and(|secret| secrets_equal(&token, secret))
+    {
+        return Ok(McpAuth::Secret);
+    }
+    let hash = crate::hashutil::sha256_hex(&token);
+    // OAuth access tokens look like seat tokens, so they are looked up first: a
+    // token issued for another resource is refused here, not retried as a seat key.
+    if let Some(oauth) = &state.oauth {
+        match state
+            .brain
+            .store()
+            .resolve_oauth_access(&hash, chrono::Utc::now())
+            .await
+        {
+            Ok(Some(grant)) if oauth.is_resource(&grant.resource) => {
+                return Ok(McpAuth::Seat(grant.codename));
+            }
+            Ok(Some(_)) => return Err(Box::new(unauthorized(state, true))),
+            Ok(None) => {}
+            Err(e) => {
+                tracing::error!(error = %e, "OAuth access token lookup failed");
+                return Err(Box::new(StatusCode::INTERNAL_SERVER_ERROR.into_response()));
+            }
+        }
+    }
+    match state.brain.store().resolve_agent_by_key_hash(&hash).await {
+        Ok(Some(agent)) => Ok(McpAuth::Seat(agent.codename)),
+        Ok(None) => Err(Box::new(unauthorized(state, true))),
+        Err(e) => {
+            tracing::error!(error = %e, "seat token lookup failed");
+            Err(Box::new(StatusCode::INTERNAL_SERVER_ERROR.into_response()))
+        }
     }
 }
 
@@ -92,8 +160,11 @@ async fn mcp_post(
     State(state): State<McpHttpState>,
     headers: HeaderMap,
     Json(msg): Json<Value>,
-) -> Result<Response, StatusCode> {
-    let auth = authorize(&headers, &state).await?;
+) -> Response {
+    let auth = match authorize(&headers, &state).await {
+        Ok(auth) => auth,
+        Err(response) => return *response,
+    };
     let id = msg.get("id").cloned().unwrap_or(Value::Null);
     let (surface, ctx) = match auth {
         McpAuth::Secret => (
@@ -117,23 +188,36 @@ async fn mcp_post(
         }
     };
     match handle_message_with(&state.brain, msg, surface, &ctx).await {
-        Ok(Some(response)) => Ok(Json(response).into_response()),
-        Ok(None) => Ok(StatusCode::ACCEPTED.into_response()),
-        Err(e) => Ok(Json(serde_json::json!({
+        Ok(Some(response)) => Json(response).into_response(),
+        Ok(None) => StatusCode::ACCEPTED.into_response(),
+        Err(e) => Json(serde_json::json!({
             "jsonrpc": "2.0",
             "id": id,
             "error": { "code": -32000, "message": e.to_string() }
         }))
-        .into_response()),
+        .into_response(),
     }
 }
 
+/// Streamable HTTP clients probe `GET /mcp` before POSTing. Unauthenticated
+/// probes get the 401 challenge so OAuth discovery starts; authenticated ones
+/// get 405, meaning this server offers no server-to-client stream.
+async fn mcp_get(State(state): State<McpHttpState>, headers: HeaderMap) -> Response {
+    if let Err(response) = authorize(&headers, &state).await {
+        return *response;
+    }
+    let mut response = StatusCode::METHOD_NOT_ALLOWED.into_response();
+    response
+        .headers_mut()
+        .insert(header::ALLOW, HeaderValue::from_static("POST"));
+    response
+}
+
 /// Classic MCP SSE bootstrap: one `endpoint` event advertising `POST /mcp`.
-async fn mcp_sse(
-    State(state): State<McpHttpState>,
-    headers: HeaderMap,
-) -> Result<Response, StatusCode> {
-    authorize(&headers, &state).await?;
+async fn mcp_sse(State(state): State<McpHttpState>, headers: HeaderMap) -> Response {
+    if let Err(response) = authorize(&headers, &state).await {
+        return *response;
+    }
     // Keep-alive comment + endpoint event. Clients then POST JSON-RPC to /mcp.
     let body = "event: endpoint\ndata: /mcp\n\n: ping\n\n";
     let mut response = Response::new(body.to_string().into());
@@ -145,11 +229,11 @@ async fn mcp_sse(
     response
         .headers_mut()
         .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-cache"));
-    Ok(response)
+    response
 }
 
-/// Set by `serve` once the MCP routes are mounted from a config-file secret,
-/// so `/api/onboarding` can report enablement without holding the secret.
+/// Set by `serve` once the MCP routes are mounted (shared secret or OAuth), so
+/// `/api/onboarding` can report enablement without holding the secret.
 static MCP_MOUNTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 pub(crate) fn mark_mounted() {
@@ -204,7 +288,7 @@ mod tests {
             Arc::new(ExtractiveSynthesizer) as Arc<dyn Synthesizer>,
         ));
         (
-            routes(McpHttpState::new(brain, "test-secret".into())),
+            routes(McpHttpState::new(brain, Some("test-secret".into()))),
             store,
         )
     }
@@ -281,6 +365,41 @@ mod tests {
         store.revoke_agent("devin", Some("revoked")).await.unwrap();
         let (status, _) = tools_list(&app, &seat).await;
         assert_eq!(status, StatusCode::UNAUTHORIZED);
+    }
+
+    async fn get_mcp(app: &Router, bearer: Option<&str>) -> Response {
+        let mut req = Request::get("/mcp");
+        if let Some(b) = bearer {
+            req = req.header("authorization", format!("Bearer {b}"));
+        }
+        app.clone()
+            .oneshot(req.body(Body::empty()).unwrap())
+            .await
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn get_mcp_with_valid_seat_is_405_allow_post() {
+        let (app, store) = test_app();
+        let (_agent, seat) = store
+            .issue_agent_seat_token("devin", "probe", "test")
+            .await
+            .unwrap();
+        for bearer in [seat.as_str(), "test-secret"] {
+            let res = get_mcp(&app, Some(bearer)).await;
+            assert_eq!(res.status(), StatusCode::METHOD_NOT_ALLOWED);
+            assert_eq!(res.headers().get(header::ALLOW).unwrap(), "POST");
+        }
+    }
+
+    #[tokio::test]
+    async fn get_mcp_without_valid_bearer_is_401() {
+        let (app, _store) = test_app();
+        for bearer in [None, Some("not-a-real-token")] {
+            let res = get_mcp(&app, bearer).await;
+            assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
+            assert!(res.headers().get(header::WWW_AUTHENTICATE).is_none());
+        }
     }
 
     #[test]

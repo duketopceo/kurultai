@@ -19,11 +19,12 @@ version: 7
 
 | File | Does | Needs | Touches | Stamp | Ver | Changelog |
 |------|------|-------|---------|-------|-----|-----------|
+| [`acceptance_mcp_oauth.rs`](acceptance_mcp_oauth.rs) | Acceptance tests: MCP OAuth discovery, registration, consent, tokens and `/mcp` bearer validation | `src/http/oauth` · `src/store/oauth.rs` | — | 2026-12-22 | 1 | 2026-12-22 indexed |
 | [`acceptance_concurrency.rs`](acceptance_concurrency.rs) | Acceptance tests — multi-process SQLite safety (Track A: shared crew brain). | — | — | 2026-08-14 | 1 | 2026-08-16 indexed (v1 seed) |
 | [`acceptance_http.rs`](acceptance_http.rs) | Acceptance tests — HTTP API surface (KHAN-251). | — | — | 2026-08-29 | 2 | 2026-08-29 unprefixed alias auth tests · 2026-08-16 indexed (v1 seed) |
 | [`acceptance_ingest.rs`](acceptance_ingest.rs) | Acceptance tests — ingest surface (KHAN-251). | — | — | 2026-08-14 | 1 | 2026-08-16 indexed (v1 seed) |
-| [`acceptance_mcp.rs`](acceptance_mcp.rs) | Acceptance tests — MCP tool surface (KHAN-251). | — | — | 2026-12-22 | 4 | 2026-12-22 read-only list adds `collection_list`/`collection_query` · 2026-09-11 `ontology_proposals` in read-only surface list (#118) · 2026-09-04 include hey_* tools in read-only surface list |
-| [`acceptance_ontology.rs`](acceptance_ontology.rs) | Acceptance tests — ontology O1+O3 (KHAN-251, #118). | — | — | 2026-12-22 | 5 | 2026-12-22 schema version assertion sync to v20 · 2026-09-11 sync schema version assertion to v15 · 2026-09-06 sync schema version assertion to v14 |
+| [`acceptance_mcp.rs`](acceptance_mcp.rs) | Acceptance tests — MCP tool surface (KHAN-251). | — | — | 2026-12-22 | 5 | 2026-09-11 `ontology_proposals` in read-only surface list (#118) · 2026-09-04 include hey_* tools in read-only surface list · 2026-08-14 indexed (v1 seed) · 2026-12-22 read-only list adds `collection_list`/`collection_query` |
+| [`acceptance_ontology.rs`](acceptance_ontology.rs) | Acceptance tests — ontology O1+O3 (KHAN-251, #118). | — | — | 2026-12-22 | 6 | 2026-12-22 expects schema v20 · 2026-09-11 sync schema version assertion to v15 · 2026-09-06 sync schema version assertion to v14 · 2026-12-22 schema version assertion sync to v20 |
 | [`acceptance_search.rs`](acceptance_search.rs) | Acceptance tests — search surface (KHAN-251). | — | — | 2026-08-14 | 1 | 2026-08-16 indexed (v1 seed) |
 | [`acceptance_visibility.rs`](acceptance_visibility.rs) | Acceptance tests — visibility / tiered access (KHAN-251). | — | — | 2026-09-01 | 2 | 2026-09-01 HUB-5 default_visibility_scope source + pipeline tests · 2026-08-16 indexed (v1 seed) |
 | [`acceptance_write_policy.rs`](acceptance_write_policy.rs) | Acceptance tests — shared-store write containment (Track A / A2). | — | — | 2026-08-14 | 1 | 2026-08-16 indexed (v1 seed) |
@@ -43,6 +44,7 @@ version: 7
 
 ## Recent
 
+- 2026-12-22 — MCP OAuth server (`feat/mcp-oauth`): per-approver seats, stable grace refresh, DCR cap eviction, Cursor callback
 - 2026-12-22 — `collections.rs`: typed collections U1 coverage; `acceptance_mcp.rs` read-only tool list; `acceptance_ontology.rs` schema v20
 - 2026-09-30 — `cli_smoke.rs`: `daemon --demo` fails closed without config; `demo/config.toml` parses
 - 2026-09-18 — `evals_search.rs` `review_commits` flagging-judge test
@@ -55,4 +57,3 @@ version: 7
 - 2026-08-31 — added `stress_http.rs` — 1000 request mixed-load HTTP stress test
 - 2026-08-29 — acceptance tests for unprefixed query alias auth under `HubAuth::ApiKey`
 - 2026-08-29 — CLI smoke unsets ambient `KURULTAI_FEATURE_HUB` (Postgres CI job)
-- 2026-08-16 — indexed this folder (v1 seed)

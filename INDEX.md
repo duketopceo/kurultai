@@ -78,6 +78,7 @@ Live product queue: [`docs/plans/phase-6-next-work-orders.md`](docs/plans/phase-
 
 ## Recent
 
+- 2026-12-22 — MCP OAuth server (`feat/mcp-oauth`): per-approver seats, stable grace refresh, DCR cap eviction, Cursor callback
 - 2026-12-22 — typed collections U1: `src/collections.rs` + HTTP routes + MCP tools (`collection_list`, `collection_query`, `row_upsert`) + SQLite schema v20 `collections` table + tests
 - 2026-12-17 — Ontology UI class counts + proposal queue defaults (#564); store/http class-count queries
 - 2026-11-09 — Brain ribbon-field background + lane default themes (see website/)
@@ -154,4 +155,3 @@ Live product queue: [`docs/plans/phase-6-next-work-orders.md`](docs/plans/phase-
 - 2026-08-27 — added `plugin/` — Agent Zero plugin (KT-004)
 - 2026-08-19 — `README.md` recruiter-clean rewrite (Rust/axum/SQLite/MCP/Brain UI facts)
 - 2026-08-16 — seeded hierarchical agent `INDEX.md` tree (v1); protocol in `docs/agent-index.md`
-- 2026-08-16 — `AGENTS.md` / `CONTRIBUTING.md` point at the map; CI job **Agent index**

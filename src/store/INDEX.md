@@ -19,12 +19,14 @@ _None._
 
 | File | Does | Needs | Touches | Stamp | Ver | Changelog |
 |------|------|-------|---------|-------|-----|-----------|
-| [`migrations.rs`](migrations.rs) | SQLite schema migrations + `ensure_multivec_table` (lazy `atoms_multivec`) | `src/error` | `src/export/mod.rs` · `src/http/ingest.rs` · `src/ontology/mod.rs` · `src/quality/gate.rs` · `src/quality/near_dupe.rs` | 2026-12-22 | 7 | 2026-12-22 schema v20 `collections` table · 2026-10-07 `ensure_multivec_table` (lazy, no schema bump) (#424) · schema v17 `superseded_at`/`superseded_by` + idx |
-| [`mod.rs`](mod.rs) | Store trait, open_store, SqliteVecStore, multivec lane | `src/error` · `src/hashutil` · `src/memory` · `src/types` | `src/collections.rs` · `src/export/mod.rs` · `src/http/ingest.rs` · `src/ontology/mod.rs` · `src/quality/gate.rs` · `src/app/context.rs` · `src/http/device_auth.rs` · `src/http/device.rs` | 2026-12-22 | 13 | 2026-12-22 collection CRUD + `list_atoms_by_source`/`count_atoms_by_source` · 2026-12-17 ontology class list/counts + instances-of-class queries (#564) · 2026-10-07 multivec sidecar (#424) |
-| [`postgres.rs`](postgres.rs) | Optional PostgresStore (--features postgres) | `src/error` · `src/hashutil` · `src/hub/activity.rs` · `src/memory` · `src/types` | `src/export/mod.rs` · `src/http/ingest.rs` · `src/ontology/mod.rs` · `src/quality/gate.rs` · `src/quality/near_dupe.rs` | 2026-12-22 | 7 | 2026-12-22 dedupe excludes `collection:` rows · 2026-10-04 U5 `duplicate_content_groups` + `prune_stale_ontology` · 2026-10-03 U4 superseded columns ddl + predicates + `mark_superseded` |
+| [`oauth.rs`](oauth.rs) | OAuth clients, single-use codes and rotating hashed tokens (SQLite) | `src/error` · `rusqlite` | `src/store/mod.rs` · `src/http/oauth/token.rs` · `src/http/oauth/authorize.rs` | 2026-12-22 | 1 | 2026-12-22 indexed |
+| [`migrations.rs`](migrations.rs) | SQLite schema migrations + `ensure_multivec_table` (lazy `atoms_multivec`) | `src/error` | `src/export/mod.rs` · `src/http/ingest.rs` · `src/ontology/mod.rs` · `src/quality/gate.rs` · `src/quality/near_dupe.rs` | 2026-12-22 | 8 | 2026-12-22 schema v21 `oauth_clients`/`oauth_codes`/`oauth_tokens` · 2026-10-07 `ensure_multivec_table` (lazy, no schema bump) (#424) · schema v17 `superseded_at`/`superseded_by` + idx · 2026-09-16 v16 `agent_seats` + `device_flows.instance_id` · 2026-12-22 schema v20 `collections` table |
+| [`mod.rs`](mod.rs) | Store trait, open_store, SqliteVecStore, multivec lane | `src/error` · `src/hashutil` · `src/memory` · `src/types` | `src/export/mod.rs` · `src/http/ingest.rs` · `src/ontology/mod.rs` · `src/quality/gate.rs` · `src/app/context.rs` · `src/http/device_auth.rs` · `src/http/device.rs` · `src/collections.rs` | 2026-12-22 | 14 | 2026-12-22 OAuth store methods; `revoke_agent` revokes seat tokens · 2026-12-17 ontology class list/counts + instances-of-class queries (#564) · 2026-10-07 multivec sidecar (#424) · 2026-12-22 collection CRUD + `list_atoms_by_source`/`count_atoms_by_source` |
+| [`postgres.rs`](postgres.rs) | Optional PostgresStore (--features postgres) | `src/error` · `src/hashutil` · `src/hub/activity.rs` · `src/memory` · `src/types` | `src/export/mod.rs` · `src/http/ingest.rs` · `src/ontology/mod.rs` · `src/quality/gate.rs` · `src/quality/near_dupe.rs` | 2026-12-22 | 8 | U5: `duplicate_content_groups` + `prune_stale_ontology` (Postgres parity) ·2026-10-03 U4: superseded columns ddl + fts/vector predicates + `mark_superseded` ·2026-09-15 `classify_atom` in tier paths — sequester rules apply (#325) · 2026-12-22 dedupe excludes `collection:` rows · 2026-10-04 U5 `duplicate_content_groups` + `prune_stale_ontology` · 2026-10-03 U4 superseded columns ddl + predicates + `mark_superseded` |
 
 ## Recent
 
+- 2026-12-22 — MCP OAuth server (`feat/mcp-oauth`): per-approver seats, stable grace refresh, DCR cap eviction, Cursor callback
 - 2026-12-22 — `migrations.rs` schema v20 `collections` table; `mod.rs` collection upsert/get/list/delete + `list_atoms_by_source`
 - 2026-10-07 — `mod.rs`/`migrations.rs`: `atoms_multivec` sidecar — `Store::upsert_multivecs`/`get_multivecs` (defaults for other stores), lazy table, cascade delete; roundtrip+cascade tests
 
@@ -40,5 +42,4 @@ _None._
 - 2026-09-06 — v14 `device_flows` migration; `Store` device-flow + `issue_agent_token` methods
 - 2026-08-31 — review fixes: reject team atoms missing team_id, use shared hub_activity DDL
 - 2026-08-29 — `database_url_from_env` (`KURULTAI_DATABASE_URL` then `DATABASE_URL`)
-- 2026-08-16 — indexed this folder (v1 seed)
 

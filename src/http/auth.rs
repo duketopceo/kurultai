@@ -172,7 +172,7 @@ pub fn token_accepted(token: &str, keys: &[String]) -> bool {
 }
 
 /// Paths exempt from hub API-key authentication (`/health`, `/ui`, `/auth`,
-/// the `kurultai connect` device endpoints, and the `/connect` approval page —
+/// OAuth discovery and `/oauth/*`, the `kurultai connect` device endpoints, and the `/connect` approval page —
 /// those routes do their own gating in `http::device`).
 pub fn path_requires_hub_auth(path: &str) -> bool {
     if path == "/health" || path.starts_with("/health/") {
@@ -188,6 +188,10 @@ pub fn path_requires_hub_auth(path: &str) -> bool {
         return false;
     }
     if path == "/connect" {
+        return false;
+    }
+    // OAuth discovery and endpoints: clients have no hub key; each endpoint self-gates.
+    if path.starts_with("/.well-known/oauth-") || path.starts_with("/oauth/") {
         return false;
     }
     // OpenRouter redirect target: browser has no bearer; gated by single-use `state`.
@@ -457,6 +461,14 @@ mod tests {
         assert!(!path_requires_hub_auth("/api/device/code"));
         assert!(!path_requires_hub_auth("/api/device/token"));
         assert!(!path_requires_hub_auth("/connect"));
+        assert!(!path_requires_hub_auth(
+            "/.well-known/oauth-authorization-server"
+        ));
+        assert!(!path_requires_hub_auth(
+            "/.well-known/oauth-protected-resource/mcp"
+        ));
+        assert!(!path_requires_hub_auth("/oauth/token"));
+        assert!(path_requires_hub_auth("/.well-known/other"));
         assert!(!path_requires_hub_auth("/api/openrouter/callback"));
         assert!(path_requires_hub_auth("/api/openrouter/connect"));
         assert!(path_requires_hub_auth("/api/openrouter/key"));

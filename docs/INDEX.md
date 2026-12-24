@@ -2,8 +2,8 @@
 index: kurultai/v1
 folder: docs
 parent: INDEX.md
-updated: 2026-11-07
-version: 11
+updated: 2026-12-22
+version: 12
 ---
 
 # `docs`
@@ -44,6 +44,7 @@ version: 11
 
 ## Recent
 
+- 2026-12-22 — MCP OAuth server (`feat/mcp-oauth`): per-approver seats, stable grace refresh, DCR cap eviction, Cursor callback
 - 2026-11-09 — `AGENT_CONNECTION_PROMPT.md`: points to the Connect an agent panel
 - 2026-11-07 — new `archive/` for root-level historical reports
 - 2026-10-19 — `AGENT_SETUP_PROMPT.md` + `mac-dev.md`: cargo install tag refs bumped v0.4.x → v0.7.0 (stale since release)
@@ -59,5 +60,4 @@ version: 11
 - 2026-09-01 — HUB-5 ✅ (#250) · HUB-6 ✅; final stretch to v0.5.0 plan added
 - 2026-08-29 — `deploy/` HUB-3 Railway recipe; multi-user hosted-hub row
 - 2026-08-16 — `agent-index.md` protocol for the repo-wide map
-- 2026-08-16 — indexed this folder (v1 seed)
 

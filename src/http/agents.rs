@@ -49,7 +49,7 @@ fn json_error(status: StatusCode, msg: &str) -> Response {
         .into_response()
 }
 
-fn validate_codename(raw: &str) -> Result<String, &'static str> {
+pub(crate) fn validate_codename(raw: &str) -> Result<String, &'static str> {
     let codename = raw.trim().to_ascii_lowercase();
     if codename.is_empty() || codename.len() > 32 {
         return Err("codename must be 1–32 characters");
@@ -107,7 +107,7 @@ async fn require_human_approver(
     // token mint/list/revoke to emails on the admin allowlist (matches Hey admin lane).
     if state.hub.cf_access.is_some() {
         let admins = super::hey::admin_emails_from_env();
-        if !admins.is_empty() && !super::hey::email_in_admin_list(Some(&approver), &admins) {
+        if !super::approver::admin_permits(&approver, &admins) {
             return Err((
                 StatusCode::FORBIDDEN,
                 Json(serde_json::json!({
@@ -288,6 +288,7 @@ mod tests {
             #[cfg(feature = "postgres")]
             hub_activity: None,
             graph_cache: Arc::new(std::sync::Mutex::new(std::collections::HashMap::new())),
+            oauth: None,
             hub,
         };
         (state, dir)
@@ -447,6 +448,7 @@ mod tests {
             #[cfg(feature = "postgres")]
             hub_activity: None,
             graph_cache: Arc::new(std::sync::Mutex::new(std::collections::HashMap::new())),
+            oauth: None,
             hub: hub.clone(),
         };
         let app = crate::http::build_app(

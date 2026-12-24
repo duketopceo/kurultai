@@ -151,6 +151,7 @@ mod tests {
             #[cfg(feature = "postgres")]
             hub_activity: None,
             graph_cache: Arc::new(std::sync::Mutex::new(std::collections::HashMap::new())),
+            oauth: None,
             hub: HubGate::default(),
         };
         (routes().with_state(state), dir)

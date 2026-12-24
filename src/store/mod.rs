@@ -1,4 +1,5 @@
 pub mod migrations;
+pub mod oauth;
 #[cfg(feature = "postgres")]
 pub mod postgres;
 
@@ -10,6 +11,10 @@ use crate::types::{
     OntologyLinkType, OntologyProposal, SoftLabel, TrustLane, VisibilityScope,
 };
 use chrono::{DateTime, Utc};
+pub use oauth::{
+    ClientKind, NewOAuthClient, NewOAuthCode, NewOAuthTokens, OAuthAccessGrant, OAuthClient,
+    OAuthCode, OAuthSeat, RefreshGrant, RefreshOutcome,
+};
 use rusqlite::{params, Connection, OptionalExtension};
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -808,6 +813,129 @@ pub trait Store: Send + Sync {
         let _ = (device_code, token_hash, agent_id);
         Err(KurultaiError::Store(
             "device authorization not implemented for this store".into(),
+        ))
+    }
+
+    // ── OAuth (MCP agent sign-in) ─────────────────────────────────────────────
+
+    /// Register a client, or refresh its metadata (keeps `created_at` and `approved_at`).
+    async fn oauth_upsert_client(&self, client: &NewOAuthClient, now: DateTime<Utc>) -> Result<()> {
+        let _ = (client, now);
+        Err(KurultaiError::Store(
+            "oauth not implemented for this store".into(),
+        ))
+    }
+
+    /// Fetch a registered client.
+    async fn oauth_get_client(&self, client_id: &str) -> Result<Option<OAuthClient>> {
+        let _ = client_id;
+        Err(KurultaiError::Store(
+            "oauth not implemented for this store".into(),
+        ))
+    }
+
+    /// Record the first human approval of a client (no-op if already approved).
+    async fn oauth_mark_client_approved(&self, client_id: &str, now: DateTime<Utc>) -> Result<()> {
+        let _ = (client_id, now);
+        Err(KurultaiError::Store(
+            "oauth not implemented for this store".into(),
+        ))
+    }
+
+    /// Count registered clients of `kind` (`cimd` or `dcr`).
+    async fn oauth_count_clients(&self, kind: &str) -> Result<u64> {
+        let _ = kind;
+        Err(KurultaiError::Store(
+            "oauth not implemented for this store".into(),
+        ))
+    }
+
+    /// Delete the oldest unapproved DCR client; false when there is none.
+    async fn oauth_evict_oldest_unapproved_dcr(&self) -> Result<bool> {
+        Err(KurultaiError::Store(
+            "oauth not implemented for this store".into(),
+        ))
+    }
+
+    /// Seats held under `instance_id` across all codenames, newest first.
+    async fn oauth_seats_for_instance(&self, instance_id: &str) -> Result<Vec<OAuthSeat>> {
+        let _ = instance_id;
+        Err(KurultaiError::Store(
+            "oauth not implemented for this store".into(),
+        ))
+    }
+
+    /// Store a hashed authorization code valid for `AUTH_CODE_TTL`.
+    async fn oauth_create_code(&self, code: &NewOAuthCode, now: DateTime<Utc>) -> Result<()> {
+        let _ = (code, now);
+        Err(KurultaiError::Store(
+            "oauth not implemented for this store".into(),
+        ))
+    }
+
+    /// Single-use take: deletes the code and returns it only if it had not expired.
+    async fn oauth_take_code(
+        &self,
+        code_hash: &str,
+        now: DateTime<Utc>,
+    ) -> Result<Option<OAuthCode>> {
+        let _ = (code_hash, now);
+        Err(KurultaiError::Store(
+            "oauth not implemented for this store".into(),
+        ))
+    }
+
+    /// Insert the first token row of a new family and return the family id.
+    async fn oauth_issue_tokens(
+        &self,
+        tokens: &NewOAuthTokens,
+        now: DateTime<Utc>,
+    ) -> Result<String> {
+        let _ = (tokens, now);
+        Err(KurultaiError::Store(
+            "oauth not implemented for this store".into(),
+        ))
+    }
+
+    /// Rotate a refresh token (grace window, reuse detection and idle expiry apply).
+    async fn oauth_rotate_refresh(
+        &self,
+        refresh_hash: &str,
+        client_id: &str,
+        new_access_hash: &str,
+        new_refresh_hash: &str,
+        now: DateTime<Utc>,
+    ) -> Result<RefreshOutcome> {
+        let _ = (
+            refresh_hash,
+            client_id,
+            new_access_hash,
+            new_refresh_hash,
+            now,
+        );
+        Err(KurultaiError::Store(
+            "oauth not implemented for this store".into(),
+        ))
+    }
+
+    /// Resolve an access-token hash to its seat identity; `None` if revoked, expired or the seat is revoked.
+    async fn resolve_oauth_access(
+        &self,
+        access_hash: &str,
+        now: DateTime<Utc>,
+    ) -> Result<Option<OAuthAccessGrant>> {
+        let _ = (access_hash, now);
+        Err(KurultaiError::Store(
+            "oauth not implemented for this store".into(),
+        ))
+    }
+
+    /// Delete expired codes, stale unapproved DCR clients, expired unapproved
+    /// CIMD clients and idle expired token rows. Returns rows deleted.
+    async fn oauth_prune(&self, now: DateTime<Utc>) -> Result<u64> {
+        let _ = now;
+        Err(KurultaiError::Store(
+            "oauth not implemented for this store".into(),
         ))
     }
 
@@ -3213,7 +3341,7 @@ impl Store for SqliteVecStore {
     }
 
     async fn revoke_agent(&self, codename: &str, instance_id: Option<&str>) -> Result<u64> {
-        let conn = self.lock()?;
+        let mut conn = self.lock()?;
         let agent_id: Option<String> = conn
             .query_row(
                 "SELECT id FROM agents WHERE codename = ?1 COLLATE NOCASE",
@@ -3225,35 +3353,131 @@ impl Store for SqliteVecStore {
         let Some(agent_id) = agent_id else {
             return Ok(0);
         };
-        let now = Utc::now().to_rfc3339();
-        match instance_id {
+        let now = Utc::now();
+        let now_rfc = now.to_rfc3339();
+        let now_oauth = oauth::oauth_ts(now);
+        let tx = conn
+            .transaction()
+            .map_err(|e| KurultaiError::Store(format!("revoke_agent begin: {e}")))?;
+        let revoked = match instance_id {
             Some(seat) => {
-                let n = conn
+                let n = tx
                     .execute(
                         "UPDATE agent_seats SET revoked_at = ?1 \
                          WHERE agent_id = ?2 AND instance_id = ?3 AND revoked_at IS NULL",
-                        params![&now, &agent_id, seat],
+                        params![&now_rfc, &agent_id, seat],
                     )
                     .map_err(|e| KurultaiError::Store(format!("revoke_agent seat update: {e}")))?;
-                Ok(n as u64)
+                tx.execute(
+                    "UPDATE oauth_tokens SET revoked_at = ?1 \
+                     WHERE agent_id = ?2 AND instance_id = ?3 AND revoked_at IS NULL",
+                    params![&now_oauth, &agent_id, seat],
+                )
+                .map_err(|e| KurultaiError::Store(format!("revoke_agent oauth update: {e}")))?;
+                n as u64
             }
             None => {
-                let seats = conn
+                let seats = tx
                     .execute(
                         "UPDATE agent_seats SET revoked_at = ?1 \
                          WHERE agent_id = ?2 AND revoked_at IS NULL",
-                        params![&now, &agent_id],
+                        params![&now_rfc, &agent_id],
                     )
                     .map_err(|e| KurultaiError::Store(format!("revoke_agent seats update: {e}")))?;
+                tx.execute(
+                    "UPDATE oauth_tokens SET revoked_at = ?1 \
+                     WHERE agent_id = ?2 AND revoked_at IS NULL",
+                    params![&now_oauth, &agent_id],
+                )
+                .map_err(|e| KurultaiError::Store(format!("revoke_agent oauth update: {e}")))?;
                 // Scramble the codename's primary key so it stops resolving.
-                conn.execute(
+                tx.execute(
                     "UPDATE agents SET key_hash = 'revoked:' || id WHERE id = ?1",
                     params![&agent_id],
                 )
                 .map_err(|e| KurultaiError::Store(format!("revoke_agent key update: {e}")))?;
-                Ok(seats as u64 + 1)
+                seats as u64 + 1
             }
-        }
+        };
+        tx.commit()
+            .map_err(|e| KurultaiError::Store(format!("revoke_agent commit: {e}")))?;
+        Ok(revoked)
+    }
+
+    // ── OAuth implementations ────────────────────────────────────────────────
+
+    async fn oauth_upsert_client(&self, client: &NewOAuthClient, now: DateTime<Utc>) -> Result<()> {
+        oauth::upsert_client(&*self.lock()?, client, now)
+    }
+
+    async fn oauth_get_client(&self, client_id: &str) -> Result<Option<OAuthClient>> {
+        oauth::get_client(&*self.lock()?, client_id)
+    }
+
+    async fn oauth_mark_client_approved(&self, client_id: &str, now: DateTime<Utc>) -> Result<()> {
+        oauth::mark_client_approved(&*self.lock()?, client_id, now)
+    }
+
+    async fn oauth_count_clients(&self, kind: &str) -> Result<u64> {
+        oauth::count_clients(&*self.lock()?, kind)
+    }
+
+    async fn oauth_evict_oldest_unapproved_dcr(&self) -> Result<bool> {
+        oauth::evict_oldest_unapproved_dcr(&*self.lock()?)
+    }
+
+    async fn oauth_seats_for_instance(&self, instance_id: &str) -> Result<Vec<OAuthSeat>> {
+        oauth::seats_for_instance(&*self.lock()?, instance_id)
+    }
+
+    async fn oauth_create_code(&self, code: &NewOAuthCode, now: DateTime<Utc>) -> Result<()> {
+        oauth::create_code(&*self.lock()?, code, now)
+    }
+
+    async fn oauth_take_code(
+        &self,
+        code_hash: &str,
+        now: DateTime<Utc>,
+    ) -> Result<Option<OAuthCode>> {
+        oauth::take_code(&mut *self.lock()?, code_hash, now)
+    }
+
+    async fn oauth_issue_tokens(
+        &self,
+        tokens: &NewOAuthTokens,
+        now: DateTime<Utc>,
+    ) -> Result<String> {
+        oauth::issue_tokens(&*self.lock()?, tokens, now)
+    }
+
+    async fn oauth_rotate_refresh(
+        &self,
+        refresh_hash: &str,
+        client_id: &str,
+        new_access_hash: &str,
+        new_refresh_hash: &str,
+        now: DateTime<Utc>,
+    ) -> Result<RefreshOutcome> {
+        oauth::rotate_refresh(
+            &mut *self.lock()?,
+            refresh_hash,
+            client_id,
+            new_access_hash,
+            new_refresh_hash,
+            now,
+        )
+    }
+
+    async fn resolve_oauth_access(
+        &self,
+        access_hash: &str,
+        now: DateTime<Utc>,
+    ) -> Result<Option<OAuthAccessGrant>> {
+        oauth::resolve_access(&*self.lock()?, access_hash, now)
+    }
+
+    async fn oauth_prune(&self, now: DateTime<Utc>) -> Result<u64> {
+        oauth::prune(&mut *self.lock()?, now)
     }
 
     // ── Device authorization implementations ──────────────────────────────────

@@ -19,11 +19,12 @@ _None._
 
 | File | Does | Needs | Touches | Stamp | Ver | Changelog |
 |------|------|-------|---------|-------|-----|-----------|
-| [`mod.rs`](mod.rs) | Entity/Link helpers + O3 proposal queue (submit/decide) + human-lane direct writes + re-exports `extract` | `src/error` · `src/store` · `src/types` · `src/ontology/extract.rs` | `src/mcp/server.rs` · `src/http/proposals.rs` · `src/http/ontology_write.rs` · `src/pipeline/mod.rs` | 2026-12-22 | 8 | 2026-12-22 test schema version sync to v20 · `extract_supersedes`/`resolve_supersede_targets` re-exports · 2026-10-02 `pub mod extract` + re-exports (U3) |
+| [`mod.rs`](mod.rs) | Entity/Link helpers + O3 proposal queue (submit/decide) + human-lane direct writes + re-exports `extract` | `src/error` · `src/store` · `src/types` · `src/ontology/extract.rs` | `src/mcp/server.rs` · `src/http/proposals.rs` · `src/http/ontology_write.rs` · `src/pipeline/mod.rs` | 2026-12-22 | 9 | 2026-12-22 test expects schema v20 · `extract_supersedes`/`resolve_supersede_targets` re-exports · 2026-10-02 `pub mod extract` + re-exports (U3) · 2026-12-22 test schema version sync to v20 |
 | [`extract.rs`](extract.rs) | Zero-LLM edge extraction: `[[wiki-links]]`, `@mentions`, frontmatter `related:`/`depends_on:` → `references` links + entity stubs at index time | `src/error` · `src/store` · `src/types` | `src/pipeline/mod.rs` | 2026-10-03 | 2 | U4: `extract_supersedes` (fm_supersedes metadata + raw-fm fallback) + `resolve_supersede_targets`; fm_* metadata rels merged into mentions ·2026-10-02 indexed (U3 zero-LLM edge extraction) |
 
 ## Recent
 
+- 2026-12-22 — MCP OAuth server (`feat/mcp-oauth`): per-approver seats, stable grace refresh, DCR cap eviction, Cursor callback
 - 2026-12-22 — `mod.rs`: test schema version assertion sync to v20 (collections table)
 - 2026-10-03 — U4: `extract_supersedes` + `resolve_supersede_targets`; frontmatter rels now read `fm_*` atom metadata (fix: ingest strips `---` from content)
 
@@ -33,4 +34,3 @@ _None._
 - 2026-09-11 — O3 proposal queue: `submit_proposal` (validate + dedupe, no mutation) / `decide_proposal` (approve applies entity/link, reject no-ops); kinds promote_atom/new_link/new_entity (#118)
 - 2026-09-06 — sync schema version assertion to v14
 - 2026-09-04 — sync schema version assertion to v12
-- 2026-08-16 — indexed this folder (v1 seed)

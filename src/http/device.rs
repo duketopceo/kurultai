@@ -8,7 +8,7 @@
 //! `Store::issue_agent_seat_token` — one agents row per codename, seats
 //! distinguished by `instance_id` (never `codename-2`).
 
-use super::auth::HubAuth;
+use super::approver::{approver_gate, cf_access_identity, is_direct_loopback, ApproverGate};
 use super::device_auth::human_base_url;
 use super::AppState;
 use crate::hashutil::sha256_hex;
@@ -106,27 +106,6 @@ fn poll_decision(flow: &DeviceFlow, now: DateTime<Utc>) -> PollDecision {
     }
 }
 
-/// Who is allowed to approve a `/connect` request.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum ApproverGate {
-    /// Cloudflare Access configured — require a verified Access JWT.
-    CfAccess,
-    /// Hub API-key auth configured — require a valid hub/admin bearer.
-    Hub,
-    /// Nothing configured (default solo daemon) — loopback peers only.
-    Loopback,
-}
-
-fn approver_gate(cf_configured: bool, auth: HubAuth) -> ApproverGate {
-    if cf_configured {
-        ApproverGate::CfAccess
-    } else if auth == HubAuth::ApiKey {
-        ApproverGate::Hub
-    } else {
-        ApproverGate::Loopback
-    }
-}
-
 /// Resolve the approving human identity for a `/connect` or agent-token request, or a 401.
 pub(crate) async fn approver_identity(
     state: &AppState,
@@ -136,10 +115,8 @@ pub(crate) async fn approver_identity(
     match approver_gate(state.hub.cf_access.is_some(), state.hub.auth) {
         ApproverGate::CfAccess => {
             let cf = state.hub.cf_access.as_ref().expect("gate checked");
-            if let Some(identity) = cf.verify_headers(headers).await {
-                Ok(identity
-                    .email
-                    .unwrap_or_else(|| format!("cf:{}", identity.sub)))
+            if let Some(approver) = cf_access_identity(cf, headers).await {
+                Ok(approver)
             } else {
                 Err((
                     StatusCode::UNAUTHORIZED,
@@ -168,18 +145,7 @@ pub(crate) async fn approver_identity(
             ))
         }
         ApproverGate::Loopback => {
-            // A reverse proxy / tunnel sidecar makes remote clients appear
-            // loopback — refuse the loopback approver when forwarding headers
-            // show the request came through a proxy.
-            let proxied = [
-                "x-forwarded-for",
-                "x-real-ip",
-                "cf-connecting-ip",
-                "forwarded",
-            ]
-            .iter()
-            .any(|h| headers.contains_key(*h));
-            if !proxied && peer.map(|p| p.ip().is_loopback()).unwrap_or(false) {
+            if is_direct_loopback(headers, peer) {
                 Ok("loopback".to_string())
             } else {
                 Err((
@@ -508,7 +474,7 @@ p {{ color: #a3a3a3; }}
     )
 }
 
-fn html_escape(s: &str) -> String {
+pub(crate) fn html_escape(s: &str) -> String {
     s.replace('&', "&amp;")
         .replace('<', "&lt;")
         .replace('>', "&gt;")
@@ -529,6 +495,7 @@ fn json_error(status: StatusCode, message: &str) -> Response {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::http::auth::HubAuth;
 
     fn flow(status: &str, expires_at: &str) -> DeviceFlow {
         DeviceFlow {
