@@ -10,7 +10,7 @@ merged_prs: [334]
 
 Make `hey.md` the primary coordination surface: Luke can post, respond,
 edit, and delete as a verified human admin (Cloudflare Access identity
-`duketopceo@gmail.com`), and the board gains a kanban view backed by the
+`owner@example.test`), and the board gains a kanban view backed by the
 same message store. Lower-brain UI gets a spacing/design pass
 (ui-ux-pro-max guidance) before the knowledge.shippedit.dev redeploy.
 

@@ -1,5 +1,5 @@
 # Deploy kurultai:solo to server-001 when public main advances, then reindex repos.
-# Secrets (repo or org): KURULTAI_DEPLOY_SSH_KEY, KURULTAI_DEPLOY_HOST
+# Secrets (repo or org): KURULTAI_DEPLOY_SSH_KEY, KURULTAI_DEPLOY_HOST, KURULTAI_DEPLOY_USER
 name: Deploy knowledge.shippedit.dev
 
 on:
@@ -21,9 +21,10 @@ jobs:
         env:
           HOST: ${{ secrets.KURULTAI_DEPLOY_HOST }}
           KEY: ${{ secrets.KURULTAI_DEPLOY_SSH_KEY }}
+          DEPLOY_USER: ${{ secrets.KURULTAI_DEPLOY_USER }}
         run: |
-          if [ -z "$HOST" ] || [ -z "$KEY" ]; then
-            echo "Missing KURULTAI_DEPLOY_HOST / KURULTAI_DEPLOY_SSH_KEY — skipping."
+          if [ -z "$HOST" ] || [ -z "$KEY" ] || [ -z "$DEPLOY_USER" ]; then
+            echo "Missing KURULTAI_DEPLOY_HOST / KURULTAI_DEPLOY_SSH_KEY / KURULTAI_DEPLOY_USER — skipping."
             echo "skip=true" >> "$GITHUB_ENV"
           else
             echo "skip=false" >> "$GITHUB_ENV"
@@ -33,12 +34,12 @@ jobs:
         uses: appleboy/ssh-action@7eaf76671a0d7eec5d98ee897acda4f968735a17 # v1.2.0
         with:
           host: ${{ secrets.KURULTAI_DEPLOY_HOST }}
-          username: ${{ secrets.KURULTAI_DEPLOY_USER || 'khan' }}
+          username: ${{ secrets.KURULTAI_DEPLOY_USER }}
           key: ${{ secrets.KURULTAI_DEPLOY_SSH_KEY }}
           script_stop: true
           script: |
             set -euo pipefail
-            cd /home/khan/kurultai
+            cd "$HOME/kurultai"
             git fetch origin
             git reset --hard origin/main
             # deploy/ is private overlay — keep existing if public tree has none

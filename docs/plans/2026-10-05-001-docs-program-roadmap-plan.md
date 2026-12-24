@@ -73,13 +73,13 @@ Planning has accumulated faster than it has been reconciled. `docs/plans/` holds
 
 ### Key Technical Decisions
 
-- KTD1. **One program index, many child plans.** This file owns sequencing and status; child plans own implementation detail. Chosen over folding detail in because 67 existing plans already carry it, and `docs/plans/2026-08-12-003-feat-rival-gbrain-bartlett-hub-plan.md` shows the failure mode of a "canonical program plan" that goes stale in its own frontmatter.
+- KTD1. **One program index, many child plans.** This file owns sequencing and status; child plans own implementation detail. Chosen over folding detail in because 67 existing plans already carry it, and `docs/plans/2026-08-12-003-feat-rival-gbrain-hub-plan.md` shows the failure mode of a "canonical program plan" that goes stale in its own frontmatter.
 - KTD2. **Status is derived from git and issues, recorded with a pointer.** Each unit cites a PR number, issue state or file path. Plans carry no status field by the artifact contract, so unit status lives in this body and is refreshed when a stage flips, matching the `ROADMAP.md` rule "update when a stage flips, not per PR".
 - KTD3. **No paid model calls in any unit's verification.** Tests run FTS-only with `NullEmbedder` when `OPENROUTER_API_KEY` is unset (`CONCEPTS.md`, FTS-first). Eval and review spend, where a unit needs it, goes through the dedicated `orch` wrapper and the cheaper-model ceiling in the project's preferences. Hosted embeddings (pplx-embed, OpenRouter) are production configuration, not test inputs.
 - KTD4. **Solo kernel stays SQLite; shared tier stays Postgres/pgvector** behind the `hub` feature flag, never a converted personal `store.db` (carried from `ROADMAP.md` Stage 2).
 - KTD5. **Ontology writes are human-decided.** Agents propose through `ontology_propose`, humans decide in the Brain UI (carried from `ROADMAP.md` Stage 3; shipped as O3 #313).
 - KTD6. **Brain visuals are not changed by roadmap work** without asking first (`AGENTS.md`). UI units here are scoped to function, data and performance.
-- KTD7. **Public repo is the source of truth.** `duketopceo/kurultai-private` is archived and read-only; deploy recipes live in `deploy/server-001/` of the public repo; secrets live only in the host `.env`.
+- KTD7. **Public repo is the source of truth.** The old private repo is archived and read-only; deploy recipes live in `deploy/server-001/` of the public repo; secrets live only in the host `.env`.
 
 ### Verified Current State
 
@@ -97,7 +97,7 @@ Planning has accumulated faster than it has been reconciled. `docs/plans/` holds
 | Hey | Board and agent identity #267 #268, repo and instance claims #274, admin kanban #334, MCP `hey_*` tools, `hey.md` | PRs; `hey.md` |
 | Hub | HUB-1 scopes #192, HUB-2 Postgres #197, HUB-3 Railway transport #246, HUB-4 device keys and write log #247, HUB-5 ingest visibility #250, behind `KURULTAI_FEATURE_HUB` | PRs |
 | Deployment | `deploy/server-001/` ported from the private repo #378; compose services `kurultai-personal` (8421), `kurultai-work` (8422), `landing`; image `kurultai:solo`; demo stack `docker-compose.demo.yml` #379 #388 #390 #391; `deploy-server-001.yml` deploys on push to `main` | files; PRs |
-| Repo split | `duketopceo/kurultai-private`: PRIVATE and archived; `duketopceo/kurultai_people`: PUBLIC, active, last push 2026-09-30 | `gh repo view` |
+| Repo split | the old private repo: PRIVATE and archived; `duketopceo/kurultai_people`: PUBLIC, active, last push 2026-09-30 | `gh repo view` |
 | Agent Zero | In-repo `plugin/` shipped #234; separate `kurultai_people` repo exposes `kurultai_search`, `kurultai_recall`, `kurultai_cite`, merged PRs #2-#5 including a sync from the monorepo | `plugin/`, `gh` |
 | CI | `ci.yml` jobs: agent-index, check, ui, macos-smoke, security, postgres-store, container-build; plus `argus-reviewer.yml`, `release.yml`, `deploy.yml`, `deploy-server-001.yml`; `self-hosted.yml` is disabled with `if: false` | `.github/workflows/` |
 
@@ -240,7 +240,7 @@ Now units (U1-U6) have no mutual blockers except as drawn. Next units open once 
 - **Approach:**
   - Index a real work corpus into `kurultai-work` and run `scripts/recall-harness.py` against it using the MCP transport added in #297.
   - Complete the #333 audit; fix #362 with a human-readable response.
-  - Keep secrets in the host `.env` at `/home/khan/kurultai` and always redeploy through `deploy/server-001/redeploy.sh`.
+  - Keep secrets in the host `.env` at `$HOME/kurultai` and always redeploy through `deploy/server-001/redeploy.sh`.
 - **Test scenarios:**
   - Happy path: harness recall on the work corpus meets the same thresholds as `evals/golden.json` for personal.
   - Failure path: compose refuses to start with a missing secret (the `:?` guard).
@@ -269,7 +269,7 @@ Now units (U1-U6) have no mutual blockers except as drawn. Next units open once 
 
 - **Status:** next.
 - **Goal:** a second person joins a hub with a per-device key and sees only `team` and `company` atoms.
-- **Child plans:** `docs/plans/2026-08-12-002-feat-tiered-access-atom-scope-plan.md` (HUB-1, done), `docs/plans/2026-08-12-001-feat-company-brain-hub-plan.md`, `docs/plans/2026-08-12-003-feat-rival-gbrain-bartlett-hub-plan.md`, `docs/plans/2026-07-25-009-feat-web-github-login-multiuser-plan.md`.
+- **Child plans:** `docs/plans/2026-08-12-002-feat-tiered-access-atom-scope-plan.md` (HUB-1, done), `docs/plans/2026-08-12-001-feat-company-brain-hub-plan.md`, `docs/plans/2026-08-12-003-feat-rival-gbrain-hub-plan.md`, `docs/plans/2026-07-25-009-feat-web-github-login-multiuser-plan.md`.
 - **Requirements:** R1, R4.
 - **Evidence:** HUB-1..5 merged; open: #115 (RBAC on search and ask), #188 (claim-level permissions), #79 (sign-in, owned by U15). `web/` Next.js and Clerk scaffold shipped but protected routes need keys.
 - **Files:** `src/hub/`, `src/security/`, `src/store/`, `web/`, `tests/acceptance_visibility.rs`.
@@ -402,7 +402,7 @@ Now units (U1-U6) have no mutual blockers except as drawn. Next units open once 
 
 - **Status:** done.
 - **Child plans:** `docs/plans/2026-08-12-002-feat-tiered-access-atom-scope-plan.md`, `docs/plans/2026-08-13-003-feat-hub2-postgres-store-plan.md`, `docs/plans/2026-08-15-001-feat-hub3-railway-transport-plan.md`, `docs/plans/2026-08-15-002-feat-hub4-agent-ids-write-log-plan.md`.
-- **Evidence:** HUB-1..5 merged; `deploy/server-001/` (host `server-001`, path `/home/khan/kurultai`): compose services `kurultai-personal`, `kurultai-work`, `landing`, with `cloudflared` supplied by the bartlett project rather than this compose file (#386); `redeploy.sh` passes `--env-file`; `deploy-server-001.yml` runs SSH deploy and reindex on push to `main` under the `production` environment; `sync-and-reindex-repos.sh` mirrors `duketopceo/*` to `/home/khan/kurultai-repos`; demo stack `kurultai-demo` isolated on a fixture corpus (#379). `docs/deploy/railway-hub.md` covers the Railway transport.
+- **Evidence:** HUB-1..5 merged; `deploy/server-001/` (host `server-001`, path `$HOME/kurultai`): compose services `kurultai-personal`, `kurultai-work`, `landing`, with `cloudflared` supplied by a separate compose project rather than this compose file (#386); `redeploy.sh` passes `--env-file`; `deploy-server-001.yml` runs SSH deploy and reindex on push to `main` under the `production` environment; `sync-and-reindex-repos.sh` mirrors `duketopceo/*` to `$HOME/kurultai-repos`; demo stack `kurultai-demo` isolated on a fixture corpus (#379). `docs/deploy/railway-hub.md` covers the Railway transport.
 - **Test expectation:** none -- delivered.
 - **Verification:** CI `container-build` and `postgres-store` jobs.
 
@@ -425,9 +425,9 @@ Now units (U1-U6) have no mutual blockers except as drawn. Next units open once 
 ### U21. Delivered: public/private repo split
 
 - **Status:** done.
-- **Evidence:** `duketopceo/kurultai-private` is PRIVATE and archived; its description names the public repo as canonical; server-001 deploy recipes were ported to `deploy/server-001/` in #378 on 2026-09-29; `AGENTS.md` records it as archived and read-only. `duketopceo/kurultai_people` stays a separate public repo (U11).
+- **Evidence:** The old private repo is PRIVATE and archived; its description names the public repo as canonical; server-001 deploy recipes were ported to `deploy/server-001/` in #378 on 2026-09-29; `AGENTS.md` records it as archived and read-only. `duketopceo/kurultai_people` stays a separate public repo (U11).
 - **Test expectation:** none -- delivered.
-- **Verification:** `gh repo view duketopceo/kurultai-private --json isArchived` returns true.
+- **Verification:** `gh repo view <old-private-repo> --json isArchived` returns true.
 
 ---
 
@@ -465,7 +465,7 @@ Deferred (none block this plan):
 ## Sources
 
 - Repo files: `ROADMAP.md`, `AGENTS.md`, `CONCEPTS.md`, `SECURITY.md`, `docs/plans/INDEX.md`, `docs/plans/YEAR-1-MILESTONES.md`, `docs/plans/phase-6-next-work-orders.md`, `deploy/server-001/`, `.github/workflows/`, `src/mcp/server.rs`, `src/connectors/`.
-- GitHub: `gh pr list --state merged --limit 200` (back to #167), `gh pr list --state open`, `gh issue list --state open`, `gh repo view` for `duketopceo/kurultai-private` and `duketopceo/kurultai_people`.
+- GitHub: `gh pr list --state merged --limit 200` (back to #167), `gh pr list --state open`, `gh issue list --state open`, `gh repo view` for the old private repo and `duketopceo/kurultai_people`.
 
 ---
 
@@ -516,7 +516,7 @@ Classes: `done` (shipped, evidence cited); `active` (in flight); `stale-status` 
 | `docs/plans/2026-08-12-002-feat-config-not-code-adapters-plan.md` | stale-status | Shipped #194 (inbox, loopback ingest); frontmatter still `status: draft` | U4 |
 | `docs/plans/2026-08-12-002-feat-gbrain-patterns-rust-port-plan.md` | stale-status | Pattern palette; doctor (#214) and scopes (#192) landed; carries retired `artifact_readiness` | U7 |
 | `docs/plans/2026-08-12-002-feat-tiered-access-atom-scope-plan.md` | done | HUB-1 #192 | U18 |
-| `docs/plans/2026-08-12-003-feat-rival-gbrain-bartlett-hub-plan.md` | stale-status | Self-described canonical program plan for the hub; HUB-1..5 done; superseded as program index by this plan; carries retired `artifact_readiness` | U7 |
+| `docs/plans/2026-08-12-003-feat-rival-gbrain-hub-plan.md` | stale-status | Self-described canonical program plan for the hub; HUB-1..5 done; superseded as program index by this plan; carries retired `artifact_readiness` | U7 |
 | `docs/plans/2026-08-13-001-feat-solo-docs-ondevice-setup-plan.md` | done | feat(cli): `init --docs` #195 | U16 |
 | `docs/plans/2026-08-13-002-feat-v041-production-release-plan.md` | done | v0.4.1 production prep #196; tag v0.4.1 | U20 |
 | `docs/plans/2026-08-13-003-feat-hub2-postgres-store-plan.md` | done | HUB-2 #197; CI job `postgres-store` | U18 |

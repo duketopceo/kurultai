@@ -12,6 +12,8 @@
 #
 # Always run on the server from the repo root. Secrets come from the
 # server-local .env (never committed); it is passed with --env-file.
+# KURULTAI_REPOS_DIR (shell, then .env) defaults to $HOME/kurultai-repos; set it
+# in .env so a manual `docker compose` run resolves the same directory.
 # Env knobs: KURULTAI_ENV_FILE, KURULTAI_BACKUP_DIR, KEEP_BACKUPS (7),
 # HEALTH_TIMEOUT seconds (120), SERVICES, KURULTAI_IMAGE_REPO.
 set -euo pipefail
@@ -36,7 +38,11 @@ preflight() {
   command -v docker >/dev/null || die "docker not found"
   [[ -f "$ENV_FILE" ]] || die "missing $ENV_FILE (server-local secrets file)"
   [[ -f "$COMPOSE" ]] || die "missing $COMPOSE"
-  mkdir -p /home/khan/kurultai-repos "$BACKUP_DIR"
+  local repos_dir
+  repos_dir="${KURULTAI_REPOS_DIR:-$(sed -n 's/^KURULTAI_REPOS_DIR=//p' "$ENV_FILE" | tail -n 1 | tr -d "\"'")}"
+  export KURULTAI_REPOS_DIR="${repos_dir:-$HOME/kurultai-repos}"
+  mkdir -p "$KURULTAI_REPOS_DIR" "$BACKUP_DIR"
+  dc config -q || die "compose config invalid (check the variables in $ENV_FILE)"
 }
 
 # Name of the volume mounted at /data in a container (empty if no container).
@@ -113,7 +119,7 @@ while (($#)); do
   case "$1" in
     deploy | backup | rollback) cmd="$1" ;;
     --pull) shift; pull_tag="${1:?--pull needs a tag, e.g. v0.7.1}" ;;
-    -h | --help) sed -n '2,12p' "$0"; exit 0 ;;
+    -h | --help) sed -n '2,14p' "$0"; exit 0 ;;
     *) die "unknown argument: $1" ;;
   esac
   shift

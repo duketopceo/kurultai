@@ -30,7 +30,7 @@ version: 11
 
 | File | Does | Needs | Touches | Stamp | Ver | Changelog |
 |------|------|-------|---------|-------|-----|-----------|
-| [`AGENT_CONNECTION_PROMPT.md`](AGENT_CONNECTION_PROMPT.md) | Copy-paste agent prompt for reading/writing the Kurultai brain (local MCP + hosted instances) | — | — | 2026-11-09 | 3 | 2026-11-09 notes the in-app Connect an agent panel · 2026-10-06 §B corrected: seat-token bearer on /mcp grants full write surface, `api-*` hostnames bearer-only · 2026-09-29 ported from archived kurultai-private |
+| [`AGENT_CONNECTION_PROMPT.md`](AGENT_CONNECTION_PROMPT.md) | Copy-paste agent prompt for reading/writing the Kurultai brain (local MCP + hosted instances) | — | — | 2026-11-09 | 3 | 2026-11-09 notes the in-app Connect an agent panel · 2026-10-06 §B corrected: seat-token bearer on /mcp grants full write surface, `api-*` hostnames bearer-only · 2026-09-29 ported from the archived private repo |
 | [`self-host.md`](self-host.md) | One-page self-host guide: Docker, TLS/tunnels, embeddings, backup, upgrade | `docker-compose.yml` | — | 2026-11-07 | 1 | 2026-11-07 added |
 | [`deploy.md`](deploy.md) | Hosted deploy flow: topology, redeploy, health, backup, rollback | `deploy/server-001/` | — | 2026-11-07 | 1 | 2026-11-07 added |
 | [`AGENT_SETUP_PROMPT.md`](AGENT_SETUP_PROMPT.md) | Copy-paste agent setup prompt | — | — | 2026-10-19 | 2 | 2026-10-19 install tag v0.4.0 → v0.7.0 · 2026-08-16 indexed (v1 seed) |
@@ -38,7 +38,6 @@ version: 11
 | [`agent-index.md`](agent-index.md) | Agent INDEX.md schema, skip list, update ritual | — | — | 2026-08-16 | 1 | 2026-08-16 indexed (v1 seed) |
 | [`crew-instance-node3.md`](crew-instance-node3.md) | Crew instance notes | — | — | 2026-08-14 | 1 | 2026-08-16 indexed (v1 seed) |
 | [`mac-dev.md`](mac-dev.md) | macOS dev setup | — | — | 2026-10-19 | 2 | 2026-10-19 install tag v0.4.1 → v0.7.0 · 2026-08-16 indexed (v1 seed) |
-| [`HANDOFF-omarchy-macbook-m1.md`](HANDOFF-omarchy-macbook-m1.md) | m1→max migration handoff: shipped PRs, watcher hot-loop bug, new-machine connect bootstrap | — | — | 2026-09-19 | 1 | 2026-09-19 added |
 | [`multi-user-kurultai.md`](multi-user-kurultai.md) | Multi-user / hub product notes | — | — | 2026-08-29 | 2 | 2026-08-29 hosted-hub row points at railway-hub.md · 2026-08-16 indexed (v1 seed) |
 | [`upstream-inspiration.md`](upstream-inspiration.md) | Upstream inspiration notes | — | — | 2026-07-21 | 1 | 2026-08-16 indexed (v1 seed) |
 | [`openrouter-connect.md`](openrouter-connect.md) | OpenRouter Connect: CLI, hosted flow, key storage, expiry handling | — | `src/openrouter_connect.rs` | 2026-11-07 | 2 | 2026-11-07 browser flow via @openrouter/sdk · 2026-11-07 added |
@@ -51,8 +50,8 @@ version: 11
 - 2026-10-05 — plans/ added 2026-10-05-001 program roadmap plan (U1-U21, plan classification)
 - 2026-09-30 — plans/ added 2026-09-30-001 load + chaos harness plan (scripts/hammer.mjs + tests/chaos.rs); hosted write-hammer evidence: ~133 wps, zero errors
 - 2026-10-06 — `AGENT_CONNECTION_PROMPT.md`: remote MCP section documents seat-token write surface + api-* hostnames
-- 2026-09-29 — `AGENT_CONNECTION_PROMPT.md` added: agent connect prompt ported from kurultai-private
-- 2026-09-19 — `HANDOFF-omarchy-macbook-m1.md` migration handoff + `brainstorms/` connect-flow requirements doc
+- 2026-09-29 — `AGENT_CONNECTION_PROMPT.md` added: agent connect prompt ported from the archived private repo
+- 2026-09-19 — `brainstorms/` connect-flow requirements doc
 - 2026-09-12 — plans/ added 2026-09-12-001 Brain neuron-motif visual language plan (first-principles derivation)
 - 2026-09-05 — plans/ added 002 Brain 0→100 showcase + A2A chatboard plan
 - 2026-09-03 — `docs/plans/2026-09-03-001-feat-agent-message-board-plan.md` added

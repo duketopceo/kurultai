@@ -61,7 +61,7 @@ function ownerRepoFromPath(path: string): string | null {
       b.length >= 2 &&
       !GENERIC_DIR.has(b.toLowerCase())
     ) {
-      // Bartlett-Roofs/yam, duketopceo/kurultai
+      // acme-org/widgets, duketopceo/kurultai
       if (/^[A-Za-z0-9-]+$/.test(a) && /^[A-Za-z0-9._-]+$/.test(b)) {
         return `${a}/${b}`;
       }

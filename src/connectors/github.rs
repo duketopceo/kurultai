@@ -1,6 +1,6 @@
 //! Local filesystem code connector (`kind = "github"`).
 //!
-//! Indexes a checkout on disk (Pace-Server, luke-agents, etc.). No GitHub API —
+//! Indexes a checkout on disk (one directory per repo). No GitHub API —
 //! name matches the Phase 4 roadmap “GitHub/Code” source.
 
 use crate::connectors::Connector;

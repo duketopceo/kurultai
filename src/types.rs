@@ -299,7 +299,7 @@ impl Default for KnowledgeAtom {
     }
 }
 
-/// Bartlett-sized corpus isolation. Not a multi-person SaaS tenant.
+/// Single-organisation corpus isolation. Not a multi-person SaaS tenant.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum CorpusTier {

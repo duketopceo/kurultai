@@ -20,7 +20,7 @@ Kurultai indexes your notes, chats, JSON dumps, Dayflow, Pond and local code che
 
 | | |
 |---|---|
-| **Author** | [Luke Kimball](https://github.com/duketopceo) (`duketopceo@gmail.com`) |
+| **Author** | [Luke Kimball](https://github.com/duketopceo) |
 | **Repo** | Public — [github.com/duketopceo/kurultai](https://github.com/duketopceo/kurultai) |
 | **Release** | [v0.7.0](https://github.com/duketopceo/kurultai/releases/tag/v0.7.0) (crate `0.7.0`) |
 

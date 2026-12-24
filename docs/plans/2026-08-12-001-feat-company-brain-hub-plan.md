@@ -6,7 +6,7 @@ artifact_contract: ce-unified-plan/v1
 artifact_readiness: implementation-ready
 product_contract_source: legacy-requirements
 execution: code
-authority: "docs/brainstorms/2026-08-07---tiered-access-hosted-hub-requirements.md · help-dashboard ideation 2026-08-12 · session-settled gates"
+authority: "docs/brainstorms/2026-08-07---tiered-access-hosted-hub-requirements.md · helpdesk-app ideation 2026-08-12 · session-settled gates"
 depth: deep
 origin: "docs/brainstorms/2026-08-07---tiered-access-hosted-hub-requirements.md"
 status: completed
@@ -16,20 +16,20 @@ merged_prs: [190, 192]
 # feat: Company brain hub — beat-live, then Postgres scopes, then Workers
 
 **Home repo:** `duketopceo/kurultai` (this plan)
-**Companion repo:** `Bartlett-Roofs/help-dashboard`
-**Audience:** kurultai maintainers + Bartlett IT brain operators
+**Companion repo:** a private help-desk app repo
+**Audience:** kurultai maintainers + company IT brain operators
 **Base:** `main`
 **Process:** PR-only · branch `feature/company-brain-hub`
 
 ## Goal Capsule
 
-Make kurultai a **one-org hosted hub** (personal SQLite + shared Postgres) that help-dashboard Workers can call, **only after** a measurable beat-live proof on today's AI Search stack. "Big company brain" and "tiered access" are the same architecture: `personal | team | company` scopes, not two products.
+Make kurultai a **one-org hosted hub** (personal SQLite + shared Postgres) that helpdesk-app Workers can call, **only after** a measurable beat-live proof on today's AI Search stack. "Big company brain" and "tiered access" are the same architecture: `personal | team | company` scopes, not two products.
 
-**Stop when (this LFG / first PR):** Phase A is green — bounded query rewrite exists with compile-time isolation proofs; an eval harness can record pass/fail vs live AI Search; the help-dashboard roadmap Fork 3 recommendation is updated. Phase B/C units are specified here but **must not ship in the same PR** unless a recorded eval pass exists.
+**Stop when (this LFG / first PR):** Phase A is green — bounded query rewrite exists with compile-time isolation proofs; an eval harness can record pass/fail vs live AI Search; the helpdesk-app roadmap Fork 3 recommendation is updated. Phase B/C units are specified here but **must not ship in the same PR** unless a recorded eval pass exists.
 
 **Do not:** multi-tenant SaaS across unrelated orgs; password/session accounts on the hub; Brain UI redesign; vendor hybrid FTS+RRF into brain-worker as the primary path; rewrite Otto gap→PR; markdown hashtag convention, doctor CLI, or container packaging as this PR's acceptance.
 
-**Product Contract preservation:** Carried from origin R1–R10 / A1–A4 / F1–F5 / AE1–AE5. Added R11–R16 for the help-dashboard beat-live and Workers isolation constraints (session-settled, not origin). Origin "Deferred" and "Outside" preserved below.
+**Product Contract preservation:** Carried from origin R1–R10 / A1–A4 / F1–F5 / AE1–AE5. Added R11–R16 for the helpdesk-app beat-live and Workers isolation constraints (session-settled, not origin). Origin "Deferred" and "Outside" preserved below.
 
 ---
 
@@ -49,7 +49,7 @@ Make kurultai a **one-org hosted hub** (personal SQLite + shared Postgres) that 
 | R8 | Local daemon `ask`/`search` merges personal SQLite + remote hub results in one call (origin) |
 | R9 | Connectors tag visibility at ingest; scope is never inferred after the fact (origin) |
 | R10 | Admin CLI: issue/revoke device API keys, define `team_id`/`org_id` boundaries, list hub scopes (origin) |
-| R11 | Beat-live gate: bounded query rewrite on help-dashboard **before** betting retrieval on kurultai |
+| R11 | Beat-live gate: bounded query rewrite on helpdesk-app **before** betting retrieval on kurultai |
 | R12 | Fail of the beat-live eval **pauses** Postgres/hub spend; do not implement R7 in the same PR as a failed or unrun eval |
 | R13 | Glen/IT isolation remains enforceable when retrieval is a network call (separate keys/endpoints or equivalent; `GlenEnv` still cannot reach private corpus) |
 | R14 | Post-retrieval `clearsVisibility()` stays mandatory; hub must return `visibility` metadata |
@@ -64,7 +64,7 @@ Make kurultai a **one-org hosted hub** (personal SQLite + shared Postgres) that 
 | A2 | Team member on a shared hub (origin) |
 | A3 | Hub admin — keys and org boundaries (origin) |
 | A4 | External self-hoster — public transport (origin) |
-| A5 | Help-dashboard brain-worker (Glen, IT chat, Otto) calling retrieval |
+| A5 | Helpdesk-app brain-worker (Glen, IT chat, Otto) calling retrieval |
 | A6 | Eval operator running beat-live vs live AI Search |
 
 | ID | Flow |
@@ -75,7 +75,7 @@ Make kurultai a **one-org hosted hub** (personal SQLite + shared Postgres) that 
 | F4 | Connector ingest: channel → `team`; DM → `personal`, never hub (origin) |
 | F5 | Key revoked → hub 401; local personal queries unaffected (origin) |
 | F6 | Ambiguous retrieval (score 0.55–0.82) → synonym-append rewrite → second retrieve; pass/gap skip rewrite |
-| F7 | Worker with public-only credentials cannot retrieve `bartlett-private` / `company` private atoms |
+| F7 | Worker with public-only credentials cannot retrieve `acme-private` / `company` private atoms |
 
 ### Acceptance Examples
 
@@ -110,10 +110,10 @@ Make kurultai a **one-org hosted hub** (personal SQLite + shared Postgres) that 
 
 ### Deferred to Follow-Up Work
 
-- Markdown hashtag-line convention for `kb-it-docs` (trust-lane untagged quarantine)
+- Markdown hashtag-line convention for `it-docs` (trust-lane untagged quarantine)
 - Doctor CLI for CPU / merge-backlog anomalies
 - Dockerfile / Railway / Fly packaging (after Postgres lands)
-- Query rewrite **inside** kurultai (help-dashboard rewrite is the beat-live proof)
+- Query rewrite **inside** kurultai (helpdesk-app rewrite is the beat-live proof)
 - Vendoring FTS+RRF into brain-worker (fallback if Phase A fails or Phase B stalls)
 - Otto gap→draft→PR rewrite
 - Federated router over personal kurultai atoms + D1 (ideation idea 12)
@@ -126,11 +126,11 @@ Make kurultai a **one-org hosted hub** (personal SQLite + shared Postgres) that 
 
 | KTD | Decision | Why |
 |-----|----------|-----|
-| KTD1 | **Three gates, one architecture** `(session-settled: user-approved — chosen over treating "big brain" vs "tiered" as two options: they are the same at scale)` | Matches origin R1–R3 and help-dashboard `bartlett-private` / `bartlett-public` |
+| KTD1 | **Three gates, one architecture** `(session-settled: user-approved — chosen over treating "big brain" vs "tiered" as two options: they are the same at scale)` | Matches origin R1–R3 and helpdesk-app `acme-private` / `acme-public` |
 | KTD2 | **Beat-live first; fail pauses Postgres** `(session-settled: user-approved — chosen over building hub in parallel: do not spend R7 until rewrite eval can beat live AI Search)` | Strongest testable reason to migrate |
 | KTD3 | **Fork 3 flips to "network brain behind proof"** `(session-settled: user-approved — chosen over "port the algorithm, not the project": deploy kurultai as hub if gates pass; port-algorithm is fallback)` | User challenged the 2026-08-12 recommendation |
 | KTD4 | **Origin R1–R10 / F1–F5 / AE1–AE5 are Phase B backbone** `(session-settled: user-approved — chosen over a parallel multi-user spec)` | One product contract |
-| KTD5 | **Roadmap HTML is a companion edit in help-dashboard, not a second plan** `(session-settled: user-approved)` | Single planning unit |
+| KTD5 | **Roadmap HTML is a companion edit in helpdesk-app, not a second plan** `(session-settled: user-approved)` | Single planning unit |
 | KTD6 | **Items 5–9 (hashtags, embed keys, volume, kurultai-side rewrite, doctor) are follow-ons** `(session-settled: user-approved)` | Keep first milestone shippable |
 | KTD7 | **This PR implements Phase A only** unless `docs/eval/beat-live-result.md` records a pass | Prevents LFG from landing Postgres without proof |
 | KTD8 | **Rewrite is synonym-append, gated to related band 0.55–0.82**, signature is `string → string` with `@ts-expect-error` isolation proof | Matches ideation idea 5; cannot retarget corpus |
@@ -143,7 +143,7 @@ Make kurultai a **one-org hosted hub** (personal SQLite + shared Postgres) that 
 ### Assumptions
 
 - Beat-live "pass" means gap rate on the ambiguous band drops vs a recorded baseline of ≥20 questions, without rewrite similarity falling below 0.9 when embeddings are available; if embeddings unavailable, human spot-check that rewrites only append aliases.
-- Help-dashboard stays on Cloudflare AI Search until Phase C; Phase A does not swap the retrieval backend.
+- Helpdesk-app stays on Cloudflare AI Search until Phase C; Phase A does not swap the retrieval backend.
 - `sqlx` + `pgvector` is the Postgres stack unless implementation finds an existing Rust store crate already in-tree (none today).
 - Device API keys are hashed at rest (SHA-256 of token) with prefix display; plaintext shown once at issue time.
 
@@ -190,7 +190,7 @@ stateDiagram-v2
 
 ## Implementation Units
 
-### U1. Bounded query rewrite + isolation proof (help-dashboard)
+### U1. Bounded query rewrite + isolation proof (helpdesk-app)
 
 **Goal:** Insert synonym-append rewrite on the ambiguous band without letting rewrite retarget corpus.
 **Requirements:** R11, F6, AE6–AE8, KTD8
@@ -211,7 +211,7 @@ stateDiagram-v2
 - Rewrite output contains original tokens plus aliases; does not contain a corpus/tier name.
 **Verification:** `brain-worker` typecheck + rewrite tests pass.
 
-### U2. Beat-live eval harness + roadmap Fork 3 update (help-dashboard)
+### U2. Beat-live eval harness + roadmap Fork 3 update (helpdesk-app)
 
 **Goal:** Record pass/fail vs live AI Search; update ideation HTML so Fork 3 matches KTD3.
 **Requirements:** R12, AE9, KTD3, KTD5, KTD13
@@ -273,7 +273,7 @@ stateDiagram-v2
 - Covers R8. Both stores configured → results include both scopes the caller may see.
 **Verification:** CLI + merge tests.
 
-### U6. Workers hub client with narrowed env (help-dashboard)
+### U6. Workers hub client with narrowed env (helpdesk-app)
 
 **Goal:** Optional retrieval backend behind flag; Glen cannot hold private credentials.
 **Requirements:** R13–R15, F7, AE10, KTD12
@@ -292,7 +292,7 @@ stateDiagram-v2
 ## Verification Contract
 
 - **kurultai:** `cargo test` for units touched; no production bind in tests.
-- **help-dashboard:** `brain-worker` tests + `tsc` / existing package test script.
+- **helpdesk-app:** `brain-worker` tests + `tsc` / existing package test script.
 - **Phase A DoD:** U1–U3 green; U2 result file present (PENDING allowed); HTML Fork 3 updated.
 - **Phase B/C DoD:** only if result file `status: pass`.
 - **Regression:** solo loopback unauthenticated API still works (AE1).
@@ -306,7 +306,7 @@ stateDiagram-v2
 
 ## System-Wide Impact
 
-Help-dashboard retrieval quality (Glen/IT/Otto) changes in Phase A (extra model call on related band). Kurultai operators gain optional hub auth. Bartlett Workers cannot embed Rust; Phase C is HTTP. Isolation model shifts from compile-time missing binding to credentials + RLS — tests must keep proving Glen cannot see private.
+Helpdesk-app retrieval quality (Glen/IT/Otto) changes in Phase A (extra model call on related band). Kurultai operators gain optional hub auth. Company Workers cannot embed Rust; Phase C is HTTP. Isolation model shifts from compile-time missing binding to credentials + RLS — tests must keep proving Glen cannot see private.
 
 ## Risk Analysis & Mitigation
 

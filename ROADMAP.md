@@ -45,7 +45,7 @@ Update this file when a stage flips or a scope decision changes — not per PR.
 | Connectors: AppFlowy, CodeGraph, more sources | Open | [#4](https://github.com/duketopceo/kurultai/issues/4) · [#78](https://github.com/duketopceo/kurultai/issues/78) · [#121](https://github.com/duketopceo/kurultai/issues/121) |
 | Sign in with Anthropic (website account login) | Open | [#79](https://github.com/duketopceo/kurultai/issues/79) |
 
-**Exit criteria:** fresh machine runs `init → index → ask → /ui/` without surprises; Luke's agents dogfood it daily without retrieval noise; Brain showcase holds at real corpus size.
+**Exit criteria:** fresh machine runs `init → index → ask → /ui/` without surprises; the owner's agents dogfood it daily without retrieval noise; Brain showcase holds at real corpus size.
 
 ## Stage 2 — Team: shared brain
 
