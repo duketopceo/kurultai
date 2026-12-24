@@ -2,8 +2,8 @@
 index: kurultai/v1
 folder: src
 parent: INDEX.md
-updated: 2026-11-07
-version: 10
+updated: 2026-12-22
+version: 11
 ---
 
 # `src`
@@ -44,12 +44,13 @@ version: 10
 |------|------|-------|---------|-------|-----|-----------|
 | [`activity.rs`](activity.rs) | In-memory activity events for Brain UI / status | — | `src/mcp/brain.rs` | 2026-07-25 | 1 | 2026-08-16 indexed (v1 seed) |
 | [`art.rs`](art.rs) | Yurt terminal banner art | — | `src/config/file.rs` · `src/config/loader.rs` | 2026-07-26 | 1 | 2026-08-16 indexed (v1 seed) |
+| [`collections.rs`](collections.rs) | Typed collections: schema validation, property coercion, collection/row CRUD on atoms, relation links, visibility, query | `src/embed` · `src/error` · `src/hashutil` · `src/provenance` · `src/store` · `src/types` · `src/write_policy` | `src/export/mod.rs` · `src/http/collections.rs` · `src/mcp/server.rs` | 2026-12-22 | 1 | 2026-12-22 added — typed collections U1 |
 | [`doctor.rs`](doctor.rs) | kurultai doctor PASS/FAIL/WARN diagnostics | `src/config` · `src/embed` · `src/environment` · `src/error` · `src/mcp` | — | 2026-08-13 | 1 | 2026-08-16 indexed (v1 seed) |
 | [`environment.rs`](environment.rs) | KURULTAI_ENV paths (dev/staging/prod store locations) | `src/error` | `src/app/context.rs` · `src/config/loader.rs` · `src/doctor.rs` · `src/logging.rs` · `src/types.rs` | 2026-08-01 | 1 | 2026-08-16 indexed (v1 seed) |
 | [`error.rs`](error.rs) | KurultaiError and Result | — | `src/app/context.rs` · `src/config/loader.rs` · `src/config/mod.rs` · `src/connectors/appflowy.rs` · `src/connectors/dayflow.rs` | 2026-07-18 | 1 | 2026-08-16 indexed (v1 seed) |
 | [`features.rs`](features.rs) | Versioned feature flags (fts, brain_ui, mcp_http, shared_write, remote_ingest, hub, web_search) | — | — | 2026-10-03 | 4 | 2026-10-03 `remote_ingest` flag (non-loopback /ingest) · 2026-09-17 `web_search` flag (ask --web) · 2026-08-29 hub summary names HUB-3 transport · 2026-08-16 indexed (v1 seed) |
 | [`hashutil.rs`](hashutil.rs) | Content hashing for incremental index skip | — | `src/connectors/dayflow.rs` · `src/connectors/github.rs` · `src/connectors/pond.rs` · `src/http/auth.rs` · `src/http/ingest.rs` | 2026-07-21 | 1 | 2026-08-16 indexed (v1 seed) |
-| [`lib.rs`](lib.rs) | Crate root: module graph and public error/env re-exports | — | — | 2026-09-17 | 5 | 2026-09-17 `eval` + `web` module exports · 2026-09-16 `connect` module export · 2026-09-15 `webui` module export (#329) |
+| [`lib.rs`](lib.rs) | Crate root: module graph and public error/env re-exports | — | — | 2026-12-22 | 6 | 2026-12-22 export `collections` module · 2026-09-17 `eval` + `web` module exports · 2026-09-16 `connect` module export |
 | [`logging.rs`](logging.rs) | tracing-subscriber setup | `src/environment` · `src/error` | — | 2026-07-21 | 1 | 2026-08-16 indexed (v1 seed) |
 | [`connect.rs`](connect.rs) | `kurultai connect` device-authorization CLI — code → poll → omaseal/key-file → `wire_agent`; persistent seat-id + seat-scoped credential names | `src/error` · `src/mcp` · `src/security` · `src/webui` · `reqwest` | — | 2026-09-19 | 2 | 2026-09-19 seat file `<config>/seat-id` (`{hostname}-{rand}`) + `{lane}-{codename}-{seat}-agent-token` cred names · 2026-09-16 added |
 | [`login.rs`](login.rs) | `kurultai login` device-code flow for hosted agent tokens | `src/error` · `reqwest` · `dirs` | — | 2026-09-06 | 1 | 2026-09-06 added |
@@ -67,6 +68,7 @@ version: 10
 
 ## Recent
 
+- 2026-12-22 — typed collections U1: `collections.rs` schema/row CRUD + coercion + relations; `http/collections.rs` routes + write guard; MCP `collection_list`/`collection_query`/`row_upsert`; schema v20 `collections` table
 - 2026-12-16 — Foundry-inspired exact provenance ship 1: `AtomProvenance` + schema v18 `provenance_json`; `provenance.rs` stamps remember/ingest/index/MCP HTTP seat path
 - 2026-11-09 — live OpenRouter key reload: shared `KeyHolder` (security/embed/rerank/synthesize/app/http); `/api/onboarding` MCP flags
 - 2026-11-07 — `selfhost.rs`: zero-config container bootstrap

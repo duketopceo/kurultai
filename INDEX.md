@@ -1,8 +1,8 @@
 ---
 index: kurultai/v1
 folder: .
-updated: 2026-12-17
-version: 22
+updated: 2026-12-22
+version: 23
 ---
 
 # `.`
@@ -79,6 +79,7 @@ Live product queue: [`docs/plans/phase-6-next-work-orders.md`](docs/plans/phase-
 
 ## Recent
 
+- 2026-12-22 — typed collections U1: `src/collections.rs` + HTTP routes + MCP tools (`collection_list`, `collection_query`, `row_upsert`) + SQLite schema v20 `collections` table + tests
 - 2026-12-17 — Ontology UI class counts + proposal queue defaults (#564); store/http class-count queries
 - 2026-11-09 — Brain ribbon-field background + lane default themes (see website/)
 - 2026-11-09 — Connect an agent panel + live OpenRouter key reload (see src/, website/)
