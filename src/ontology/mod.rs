@@ -604,9 +604,16 @@ async fn apply_proposal(store: &dyn Store, p: &OntologyProposal) -> Result<()> {
                 .get("atom_id")
                 .and_then(|v| v.as_str())
                 .map(str::to_string);
+            let id = payload_str(&p.payload, "id")?;
+            // Submit-time validation can be stale: never overwrite a live entity.
+            if store.get_ontology_entity(id).await?.is_some() {
+                return Err(KurultaiError::Store(format!(
+                    "ontology_decide: entity id {id} already exists"
+                )));
+            }
             store
                 .upsert_ontology_entity(&OntologyEntity {
-                    id: payload_str(&p.payload, "id")?.to_string(),
+                    id: id.to_string(),
                     kind: payload_str(&p.payload, "entity_kind")?.to_string(),
                     name: payload_str(&p.payload, "name")?.to_string(),
                     atom_id,
@@ -698,8 +705,8 @@ pub async fn decide_proposal(
 /// Semantic tier for filters and bulk ordering: class → entity → link.
 pub fn proposal_apply_tier(p: &OntologyProposal) -> &'static str {
     match p.kind.as_str() {
-        PROPOSAL_PROMOTE_ATOM => "class",
-        PROPOSAL_NEW_LINK => "link",
+        PROPOSAL_PROMOTE_ATOM | PROPOSAL_PROPOSE_CLASS => "class",
+        PROPOSAL_NEW_LINK | PROPOSAL_MEMORY_LINK => "link",
         PROPOSAL_NEW_ENTITY => {
             if p.payload
                 .get("entity_kind")
@@ -1002,6 +1009,117 @@ mod tests {
             metadata: HashMap::new(),
             ..Default::default()
         }
+    }
+
+    async fn propose(
+        store: &SqliteVecStore,
+        kind: &str,
+        payload: serde_json::Value,
+    ) -> OntologyProposal {
+        submit_proposal(store, kind, payload, "agent:a", None, Default::default())
+            .await
+            .unwrap()
+    }
+
+    async fn status_of(store: &SqliteVecStore, id: &str) -> String {
+        store
+            .get_ontology_proposal(id)
+            .await
+            .unwrap()
+            .unwrap()
+            .status
+    }
+
+    #[tokio::test]
+    async fn approving_a_second_class_with_the_same_id_fails_without_renaming() {
+        let store = temp_store();
+        let first = propose(
+            &store,
+            PROPOSAL_PROPOSE_CLASS,
+            serde_json::json!({"id": "class:twin", "name": "First"}),
+        )
+        .await;
+        let second = propose(
+            &store,
+            PROPOSAL_PROPOSE_CLASS,
+            serde_json::json!({"id": "class:twin", "name": "Second"}),
+        )
+        .await;
+        decide_proposal(&store, &first.id, true, "luke")
+            .await
+            .unwrap();
+        let err = decide_proposal(&store, &second.id, true, "luke")
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("already exists"), "{err}");
+        let class = store.get_ontology_entity("class:twin").await.unwrap();
+        assert_eq!(class.unwrap().name, "First");
+        assert_eq!(status_of(&store, &second.id).await, PROPOSAL_PENDING);
+    }
+
+    #[tokio::test]
+    async fn approval_cannot_overwrite_an_entity_created_after_submission() {
+        for (kind, payload) in [
+            (
+                PROPOSAL_PROPOSE_CLASS,
+                serde_json::json!({"id": "class:late", "name": "Draft"}),
+            ),
+            (
+                PROPOSAL_NEW_ENTITY,
+                serde_json::json!({"id": "class:late", "name": "Draft", "entity_kind": "class"}),
+            ),
+        ] {
+            let store = temp_store();
+            let draft = propose(&store, kind, payload).await;
+            store
+                .upsert_ontology_entity(&OntologyEntity {
+                    id: "class:late".into(),
+                    kind: "metric".into(),
+                    name: "Taken".into(),
+                    atom_id: None,
+                    attributes: serde_json::json!({}),
+                })
+                .await
+                .unwrap();
+            let err = decide_proposal(&store, &draft.id, true, "luke")
+                .await
+                .unwrap_err();
+            assert!(err.to_string().contains("already exists"), "{kind}: {err}");
+            let kept = store
+                .get_ontology_entity("class:late")
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(
+                (kept.kind.as_str(), kept.name.as_str()),
+                ("metric", "Taken")
+            );
+            assert_eq!(status_of(&store, &draft.id).await, PROPOSAL_PENDING);
+        }
+    }
+
+    #[tokio::test]
+    async fn category_and_memory_link_drafts_have_class_and_link_tiers() {
+        let store = temp_store();
+        store.upsert(&sample_atom("tier-a")).await.unwrap();
+        store.upsert(&sample_atom("tier-b")).await.unwrap();
+        let link = propose(
+            &store,
+            PROPOSAL_MEMORY_LINK,
+            serde_json::json!({"from_atom_id": "tier-a", "to_atom_id": "tier-b"}),
+        )
+        .await;
+        let class = propose(
+            &store,
+            PROPOSAL_PROPOSE_CLASS,
+            serde_json::json!({"name": "Tiered"}),
+        )
+        .await;
+        assert_eq!(proposal_apply_tier(&class), "class");
+        assert_eq!(proposal_apply_tier(&link), "link");
+        let mut queue = vec![link.clone(), class.clone()];
+        sort_proposals_for_decide(&mut queue);
+        assert_eq!(queue[0].id, class.id);
     }
 
     #[tokio::test]

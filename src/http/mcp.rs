@@ -192,6 +192,7 @@ async fn mcp_post(
             WriteContext::from_env(WriteTransport::Mcp),
         ),
         McpAuth::Seat(cred) => {
+            let proposer = Some(super::hey::proposer_label(&cred));
             // Seat identity is authenticated; headers only fill device/chat/message gaps.
             // With `provenance_scope` on, the seat instance is also the device, so
             // the header hint does not apply: a seat must be able to read its own writes.
@@ -210,6 +211,7 @@ async fn mcp_post(
                 device_id,
                 conversation_id: None,
                 message_id: None,
+                proposer,
             };
             let hints = crate::provenance::hints_from_headers(&headers);
             crate::provenance::apply_hints(&mut ctx, &hints);

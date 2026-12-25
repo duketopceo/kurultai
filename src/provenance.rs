@@ -332,6 +332,7 @@ mod tests {
             device_id: Some("device-1".into()),
             conversation_id: Some("chat-override".into()),
             message_id: Some("msg-99".into()),
+            proposer: None,
         };
         stamp_atom(&mut atom, &ctx, "agent_write");
         assert_eq!(atom.provenance.capture_kind, "agent_write");
@@ -368,6 +369,7 @@ mod tests {
             device_id: None,
             conversation_id: Some("already".into()),
             message_id: None,
+            proposer: None,
         };
         let hints = ProvenanceHints {
             device_id: Some("dev".into()),
@@ -451,6 +453,7 @@ mod tests {
             device_id: None,
             conversation_id: Some("from-header".into()),
             message_id: None,
+            proposer: None,
         };
         apply_remember_lineage(&mut ctx, Some("from-param"), Some("msg-1"));
         assert_eq!(ctx.conversation_id.as_deref(), Some("from-param"));

@@ -182,15 +182,20 @@ fn agent_write_ctx(
         Some(&cred.agent.codename),
         header_agent.as_deref(),
     );
-    let scope = cred.provenance_scope();
+    // Same device precedence as other HTTP writes: the header hint applies
+    // unless `provenance_scope` makes the seat instance the device.
+    let device_id = crate::features::enabled(crate::provenance::FEATURE_PROVENANCE_SCOPE)
+        .then(|| cred.provenance_scope().device_id)
+        .flatten();
     let mut ctx = WriteContext {
         agent_id,
         namespace: None,
         transport: WriteTransport::Http,
         mode: crate::write_policy::WriteMode::from_env(),
-        device_id: scope.device_id,
+        device_id,
         conversation_id: None,
         message_id: None,
+        proposer: None,
     };
     apply_hints(&mut ctx, &hints_from_headers(headers));
     ctx

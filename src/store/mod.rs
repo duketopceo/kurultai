@@ -5111,6 +5111,7 @@ mod tests {
             mode: WriteMode::Solo,
             conversation_id: None,
             message_id: None,
+            proposer: None,
         };
         let filter = SearchFilter::default().with_provenance_caller(None, Some(&ctx));
         assert!(!filter.atom_visible(&atom));

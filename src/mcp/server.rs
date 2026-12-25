@@ -420,7 +420,7 @@ fn tool_defs_for(surface: ToolSurface) -> &'static [Value] {
             }),
             json!({
                 "name": TOOL_PROPOSE_CATEGORY,
-                "description": "Propose a new ontology class (category). Pending until human approve via ontology_decide.",
+                "description": "Propose a new ontology class (category). Pending until a human approves it in the Brain review panel.",
                 "inputSchema": {
                     "type": "object",
                     "properties": {
@@ -434,7 +434,7 @@ fn tool_defs_for(surface: ToolSurface) -> &'static [Value] {
             }),
             json!({
                 "name": TOOL_PROPOSE_MEMORY_LINK,
-                "description": "Propose a typed link between two memory atoms. Creates a pending proposal only — the link is invisible to search/graph until a human approves via ontology_decide or the Brain review panel.",
+                "description": "Propose a typed link between two memory atoms. Creates a pending proposal only — the link is invisible to search/graph until a human approves it in the Brain review panel.",
                 "inputSchema": {
                     "type": "object",
                     "properties": {
@@ -852,6 +852,16 @@ fn refuse_scoped_rows(ctx: &WriteContext) -> Result<()> {
     Ok(())
 }
 
+/// Proposal attribution. A seat is named by its own label and codename, never
+/// by the agent a scope grant lets it read as.
+fn proposal_attribution(ctx: &WriteContext) -> (String, crate::types::AtomProvenance) {
+    let mut provenance = crate::provenance::provenance_from_write_context(ctx);
+    if let Some(label) = &ctx.proposer {
+        provenance.agent_id = label.split('@').next().map(str::to_string);
+    }
+    (ctx.proposer_label(), provenance)
+}
+
 async fn call_tool(
     brain: &BrainService,
     params: Value,
@@ -1053,7 +1063,7 @@ async fn call_tool(
             for id in [&args.from_atom_id, &args.to_atom_id] {
                 ensure_atom_visible(brain, ctx, "propose_memory_link", id).await?;
             }
-            let proposer = ctx.agent_id.clone().unwrap_or_else(|| ctx.actor());
+            let (proposer, provenance) = proposal_attribution(ctx);
             let proposal = ontology::submit_memory_link_proposal(
                 brain.store().as_ref(),
                 &args.from_atom_id,
@@ -1061,7 +1071,7 @@ async fn call_tool(
                 args.rel.as_deref(),
                 &proposer,
                 args.reason,
-                crate::provenance::provenance_from_write_context(ctx),
+                provenance,
             )
             .await?;
             serde_json::to_string(&proposal)
@@ -1078,7 +1088,7 @@ async fn call_tool(
             let args: CategoryArgs = serde_json::from_value(call.arguments).map_err(|e| {
                 KurultaiError::Other(anyhow::anyhow!("bad propose_category args: {e}"))
             })?;
-            let proposer = ctx.agent_id.clone().unwrap_or_else(|| ctx.actor());
+            let (proposer, provenance) = proposal_attribution(ctx);
             let proposal = ontology::submit_class_proposal(
                 brain.store().as_ref(),
                 &args.name,
@@ -1086,7 +1096,7 @@ async fn call_tool(
                 args.attributes,
                 &proposer,
                 args.reason,
-                crate::provenance::provenance_from_write_context(ctx),
+                provenance,
             )
             .await?;
             serde_json::to_string(&proposal)
@@ -1105,14 +1115,14 @@ async fn call_tool(
                     "ontology_propose: atom not found".into(),
                 ));
             }
-            let proposer = ctx.agent_id.clone().unwrap_or_else(|| ctx.actor());
+            let (proposer, provenance) = proposal_attribution(ctx);
             let proposal = ontology::submit_proposal(
                 brain.store().as_ref(),
                 args.kind.trim(),
                 args.payload,
                 &proposer,
                 args.reason,
-                crate::provenance::provenance_from_write_context(ctx),
+                provenance,
             )
             .await?;
             serde_json::to_string(&proposal)
@@ -1525,6 +1535,25 @@ mod tests {
         let ltext = list["result"]["content"][0]["text"].as_str().unwrap_or("");
         let proposals: Vec<serde_json::Value> = serde_json::from_str(ltext).unwrap();
         assert!(proposals.iter().any(|p| p["id"] == proposal["id"]));
+    }
+
+    #[tokio::test]
+    async fn stdio_proposals_keep_the_mcp_prefix() {
+        let brain = brain_with_fixture().await;
+        let ctx = WriteContext::resolve(crate::write_policy::WriteTransport::Mcp, Some("s1"), None);
+        let resp = handle_message_with(
+            &brain,
+            json!({"jsonrpc":"2.0","id":1,"method":"tools/call",
+                   "params":{"name":"propose_category","arguments":{"name":"Stdio kind"}}}),
+            ToolSurface::Full,
+            &ctx,
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        let text = resp["result"]["content"][0]["text"].as_str().unwrap_or("");
+        let proposal: serde_json::Value = serde_json::from_str(text).unwrap();
+        assert_eq!(proposal["proposed_by"], "mcp:s1");
     }
 
     #[tokio::test]

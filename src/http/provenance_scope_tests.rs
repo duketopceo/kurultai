@@ -526,3 +526,121 @@ async fn device_flow_lowercases_the_codename() {
         .unwrap();
     assert_eq!(flow.codename, "devin");
 }
+
+async fn stored_proposal(hub: &Hub, body: &str) -> crate::types::OntologyProposal {
+    let v: Value = serde_json::from_str(body).unwrap();
+    let id = v["proposal"]["id"].as_str().expect(body).to_string();
+    hub.store.get_ontology_proposal(&id).await.unwrap().unwrap()
+}
+
+async fn category_with_headers(hub: &Hub, name: &str) -> crate::types::OntologyProposal {
+    let (status, body) = hub
+        .send(
+            "POST",
+            "/api/ontology/proposals/category",
+            Some(json!({ "name": name, "reason": "r" })),
+            &[
+                ("x-kurultai-device", "laptop"),
+                ("x-kurultai-chat", "chat-7"),
+                ("x-kurultai-message-id", "msg-3"),
+            ],
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    stored_proposal(hub, &body).await
+}
+
+/// JSON-RPC tool body → the proposal row it created.
+async fn tool_proposal(hub: &Hub, name: &str, args: Value) -> crate::types::OntologyProposal {
+    let raw = hub.tool(name, args).await;
+    let rpc: Value = serde_json::from_str(&raw).unwrap();
+    let text = rpc["result"]["content"][0]["text"].as_str().expect(&raw);
+    let v: Value = serde_json::from_str(text).unwrap();
+    let id = v["id"].as_str().unwrap().to_string();
+    hub.store.get_ontology_proposal(&id).await.unwrap().unwrap()
+}
+
+#[tokio::test]
+async fn category_endpoint_round_trips_provenance_and_approves_into_a_class() {
+    let _flag = scope_off();
+    let hub = hub().await;
+    let p = category_with_headers(&hub, "Runbook").await;
+    assert_eq!(p.kind, "propose_class");
+    assert_eq!(p.proposed_by, "alpha@a-mac");
+    let prov = &p.proposer_provenance;
+    assert_eq!(prov.agent_id.as_deref(), Some("alpha"));
+    assert_eq!(prov.conversation_id.as_deref(), Some("chat-7"));
+    assert_eq!(prov.message_id.as_deref(), Some("msg-3"));
+    assert_eq!(prov.write_transport.as_deref(), Some("http"));
+    assert!(prov.captured_at.is_some());
+
+    crate::ontology::decide_proposal(hub.store.as_ref(), &p.id, true, "luke")
+        .await
+        .unwrap();
+    let class = hub
+        .store
+        .get_ontology_entity("class:runbook")
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(class.kind, "class");
+}
+
+#[tokio::test]
+async fn flag_off_proposal_provenance_takes_the_device_header() {
+    let _flag = scope_off();
+    let hub = hub().await;
+    let p = category_with_headers(&hub, "Header device").await;
+    assert_eq!(p.proposer_provenance.device_id.as_deref(), Some("laptop"));
+}
+
+#[tokio::test]
+async fn flag_on_proposal_provenance_device_is_the_seat_instance() {
+    let _flag = scope_on();
+    let hub = hub().await;
+    let p = category_with_headers(&hub, "Seat device").await;
+    assert_eq!(p.proposer_provenance.device_id.as_deref(), Some("a-mac"));
+}
+
+#[tokio::test]
+async fn mcp_proposals_are_attributed_to_the_seat_not_its_scope_grant() {
+    let _flag = scope_on();
+    let hub = hub().await;
+    rusqlite::Connection::open(hub._dir.path().join("store.db"))
+        .unwrap()
+        .execute(
+            "UPDATE agent_seats SET scope_agent_id = 'bravo' WHERE instance_id = 'a-mac'",
+            [],
+        )
+        .unwrap();
+    let category = tool_proposal(&hub, "propose_category", json!({ "name": "Playbook" })).await;
+    let generic = tool_proposal(
+        &hub,
+        "ontology_propose",
+        json!({ "kind": "new_entity",
+                "payload": { "entity_kind": "metric", "name": "Uptime" } }),
+    )
+    .await;
+    for p in [category, generic] {
+        assert_eq!(p.proposed_by, "alpha@a-mac", "{}", p.kind);
+        assert_eq!(p.proposer_provenance.agent_id.as_deref(), Some("alpha"));
+        assert_eq!(
+            p.proposer_provenance.write_transport.as_deref(),
+            Some("mcp")
+        );
+    }
+}
+
+#[tokio::test]
+async fn mcp_memory_link_proposal_carries_the_seat_label() {
+    let _flag = scope_off();
+    let hub = hub().await;
+    let p = tool_proposal(
+        &hub,
+        "propose_memory_link",
+        json!({ "from_atom_id": "alpha-hit", "to_atom_id": "alpha-other" }),
+    )
+    .await;
+    assert_eq!(p.proposed_by, "alpha@a-mac");
+    assert_eq!(p.proposer_provenance.agent_id.as_deref(), Some("alpha"));
+}
