@@ -60,6 +60,11 @@ PERSONAL_ADMIN_EMAILS=${PERSONAL_ADMIN_EMAILS// /}
 WORK_ADMIN_EMAILS=${WORK_ADMIN_EMAILS// /}
 # Absolute path of the host repo checkouts
 KURULTAI_REPOS_DIR=${KURULTAI_REPOS_DIR:-$HOME/kurultai-repos}
+# MCP OAuth per instance: issuer = public API host, public URL = human UI host (set both; an issuer alone fails startup)
+PERSONAL_OAUTH_ISSUER=${PERSONAL_OAUTH_ISSUER:-}
+PERSONAL_PUBLIC_URL=${PERSONAL_PUBLIC_URL:-}
+WORK_OAUTH_ISSUER=${WORK_OAUTH_ISSUER:-}
+WORK_PUBLIC_URL=${WORK_PUBLIC_URL:-}
 ENV
 
 echo "$ENV_FILE written"

@@ -1,7 +1,7 @@
 ---
 title: "chore: scrub personal and infrastructure identifiers from the public tree"
 type: chore
-status: active
+status: completed
 date: 2026-12-23
 ---
 
