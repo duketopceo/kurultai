@@ -13,31 +13,29 @@ interface Page {
   rows: StoreRow[];
   total: number;
   sources: string[];
+  /** The filters these rows answer; anything else on screen is still loading. */
+  filters: StoreFilters | null;
+  error: string | null;
 }
 
 export function StoreScreen() {
   const [filters, setFilters] = useState<StoreFilters>(FIRST);
-  const [page, setPage] = useState<Page>({ rows: [], total: 0, sources: [] });
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const [page, setPage] = useState<Page>({ rows: [], total: 0, sources: [], filters: null, error: null });
   const [openId, setOpenId] = useState<string | null>(null);
   const [detail, setDetail] = useState<StoreDetail | null>(null);
   const [detailAttempt, setDetailAttempt] = useState(0);
+  const loading = page.filters !== filters;
 
   useEffect(() => {
     const ac = new AbortController();
-    setLoading(true);
-    setError(null);
     fetchDbTable('atoms', storeRequest(filters), ac.signal).then(
       (data) => {
         if (ac.signal.aborted) return;
-        setPage({ rows: data.rows.map(storeRow), total: data.total, sources: data.sources ?? [] });
-        setLoading(false);
+        setPage({ rows: data.rows.map(storeRow), total: data.total, sources: data.sources ?? [], filters, error: null });
       },
       (e) => {
         if (ac.signal.aborted) return;
-        setError(loadErrorText(e, 'Store'));
-        setLoading(false);
+        setPage((p) => ({ ...p, filters, error: loadErrorText(e, 'Store') }));
       },
     );
     return () => ac.abort();
@@ -61,7 +59,7 @@ export function StoreScreen() {
       sources={page.sources}
       filters={filters}
       loading={loading}
-      error={error}
+      error={loading ? null : page.error}
       onFilter={(patch) => setFilters((f) => ({ ...f, ...patch }))}
       onSort={(sortColumn, sortDirection) => setFilters((f) => ({ ...f, sortColumn, sortDirection, page: 0 }))}
       onPage={(n) => setFilters((f) => ({ ...f, page: n }))}
