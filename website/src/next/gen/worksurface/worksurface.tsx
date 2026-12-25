@@ -137,6 +137,13 @@ export interface ClassInstance {
   atomId: string | null;
 }
 
+export interface InstanceRelation {
+  key: string;
+  /** How the focused instance relates to `target`. */
+  label: string;
+  target: ClassInstance;
+}
+
 export interface OntologyClass {
   id: string;
   name: string;
@@ -167,6 +174,7 @@ export interface OntologyProps {
   onOpen: () => void;
   onOpenAtom: (atomId: string, title: string) => void;
   onExpandClass: (classId: string) => void;
+  onLoadRelations: (entityId: string) => Promise<readonly InstanceRelation[]>;
   onRetryClass: (classId: string) => void;
   onRetry: (section: "classes" | "proposals") => void;
   onDecide: (
@@ -1085,12 +1093,22 @@ function Ontology(props: OntologyProps & { visible: boolean }) {
   useEffect(() => {
     if (visible) reload.current();
   }, [visible]);
+  const [focused, setFocused] = useState<ClassInstance | null>(null);
 
   return (
     <div className="ws-ontology">
       <aside className="ws-class-pane" aria-label="Ontology classes">
         <div className="ws-section-heading"><h2>Class tree</h2></div>
         <Hint>Instances come from approved proposals, board edits and names extracted from indexed text.</Hint>
+        {focused && (
+          <InstanceRelations
+            instance={focused}
+            onLoad={props.onLoadRelations}
+            onFocus={setFocused}
+            onOpenAtom={props.onOpenAtom}
+            onClose={() => setFocused(null)}
+          />
+        )}
         <Resource value={props.classes} onRetry={() => props.onRetry("classes")}>
           {(classes) => classes.length === 0 ? <Hint>No ontology classes yet.</Hint> : (
             <ul className="ws-class-tree">
@@ -1101,6 +1119,7 @@ function Ontology(props: OntologyProps & { visible: boolean }) {
                   onExpand={() => props.onExpandClass(item.id)}
                   onRetry={() => props.onRetryClass(item.id)}
                   onOpenAtom={props.onOpenAtom}
+                  onFocus={setFocused}
                 />
               ))}
             </ul>
@@ -1127,8 +1146,8 @@ function Ontology(props: OntologyProps & { visible: boolean }) {
           {(proposals) =>
             proposals.length === 0 ? (
               <Hint>
-                {props.showProposalHistory ? "No proposals yet." : "No pending proposals."} Indexing does not
-                create them: agents propose changes and the owner decides.
+                {props.showProposalHistory ? "No proposals yet." : "No pending proposals."} Indexing and
+                agents propose changes; the owner decides.
               </Hint>
             ) : (
               <ul className="ws-proposal-list">
@@ -1154,11 +1173,13 @@ function ClassRow({
   onExpand,
   onRetry,
   onOpenAtom,
+  onFocus,
 }: {
   item: OntologyClass;
   onExpand: () => void;
   onRetry: () => void;
   onOpenAtom: (atomId: string, title: string) => void;
+  onFocus: (instance: ClassInstance) => void;
 }) {
   const [expanded, setExpanded] = useState(false);
   const id = useId();
@@ -1204,7 +1225,15 @@ function ClassRow({
                         </button>
                       ) : (
                         <>{instance.label} <span className="ws-muted">no source document</span></>
-                      )}
+                      )}{" "}
+                      <button
+                        type="button"
+                        className="ws-link ws-muted"
+                        aria-label={`Relations of ${instance.label}`}
+                        onClick={() => onFocus(instance)}
+                      >
+                        relations
+                      </button>
                     </li>
                   ))}
                 </ul>
@@ -1214,6 +1243,85 @@ function ClassRow({
         )}
       </div>
     </li>
+  );
+}
+
+function InstanceRelations({
+  instance,
+  onLoad,
+  onFocus,
+  onOpenAtom,
+  onClose,
+}: {
+  instance: ClassInstance;
+  onLoad: OntologyProps["onLoadRelations"];
+  onFocus: (instance: ClassInstance) => void;
+  onOpenAtom: (atomId: string, title: string) => void;
+  onClose: () => void;
+}) {
+  const [result, setResult] = useState<{ id: string; value: Loadable<readonly InstanceRelation[]> }>({
+    id: instance.id,
+    value: { status: "loading" },
+  });
+  const [attempt, setAttempt] = useState(0);
+  const load = useRef(onLoad);
+  load.current = onLoad;
+
+  useEffect(() => {
+    let current = true;
+    const id = instance.id;
+    setResult({ id, value: { status: "loading" } });
+    load.current(id).then(
+      (data) => current && setResult({ id, value: { status: "ready", data } }),
+      (error: unknown) =>
+        current &&
+        setResult({
+          id,
+          value: { status: "error", error: error instanceof Error ? error.message : String(error) },
+        }),
+    );
+    return () => {
+      current = false;
+    };
+  }, [instance.id, attempt]);
+
+  const value: Loadable<readonly InstanceRelation[]> =
+    result.id === instance.id ? result.value : { status: "loading" };
+
+  return (
+    <section className="ws-relations" aria-label={`Relations of ${instance.label}`}>
+      <div className="ws-proposal-top">
+        <strong>{instance.label}</strong>
+        <button type="button" className="ws-link" onClick={onClose}>Close</button>
+      </div>
+      {instance.atomId && (
+        <button
+          type="button"
+          className="ws-link"
+          onClick={() => onOpenAtom(instance.atomId as string, instance.label)}
+        >
+          Open source in Inspect
+        </button>
+      )}
+      <Resource value={value} onRetry={() => setAttempt((n) => n + 1)}>
+        {(relations) =>
+          relations.length === 0 ? (
+            <Hint>No relations yet.</Hint>
+          ) : (
+            <ul>
+              {relations.map((relation) => (
+                <li key={relation.key}>
+                  <span className="ws-muted">{relation.label}</span>{" "}
+                  <button type="button" className="ws-link" onClick={() => onFocus(relation.target)}>
+                    {relation.target.label}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )
+        }
+      </Resource>
+    </section>
   );
 }
 

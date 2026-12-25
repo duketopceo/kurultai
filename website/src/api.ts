@@ -5,6 +5,7 @@ import type {
   GraphNode,
   OntologyEntity,
   OntologyLink,
+  OntologyRelation,
   OntologyResponse,
   ActivityPage,
   Answer,
@@ -309,6 +310,17 @@ export async function fetchOntologyClassInstances(
     signal,
   );
   return expectArray<OntologyEntity>(data.instances, '/api/ontology/class');
+}
+
+export async function fetchOntologyRelations(
+  id: string,
+  signal?: AbortSignal,
+): Promise<OntologyRelation[]> {
+  const data = await getJson<{ relations?: OntologyRelation[] }>(
+    `/api/ontology/relations?${new URLSearchParams({ id })}`,
+    signal,
+  );
+  return expectArray<OntologyRelation>(data.relations, '/api/ontology/relations');
 }
 
 export type OntologyPromoteResult = {

@@ -19,8 +19,8 @@ _None._
 
 | File | Does | Needs | Touches | Stamp | Ver | Changelog |
 |------|------|-------|---------|-------|-----|-----------|
-| [`worksurface.css`](worksurface.css) | design-lab winner output — see ../INDEX.md | — | — | 2026-09-27 | 1 | 2026-09-27 extracted (plan U4) |
-| [`worksurface.tsx`](worksurface.tsx) | design-lab winner output — see ../INDEX.md | — | — | 2026-09-27 | 1 | 2026-09-27 extracted (plan U4) |
+| [`worksurface.css`](worksurface.css) | design-lab winner output — see ../INDEX.md | — | — | 2026-12-25 | 2 | 2026-12-25 relations panel · 2026-09-27 extracted (plan U4) |
+| [`worksurface.tsx`](worksurface.tsx) | design-lab winner output — see ../INDEX.md | — | — | 2026-12-25 | 2 | 2026-12-25 instance relations panel · 2026-09-27 extracted (plan U4) |
 
 ## Recent
 
