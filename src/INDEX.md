@@ -3,7 +3,7 @@ index: kurultai/v1
 folder: src
 parent: INDEX.md
 updated: 2026-12-25
-version: 23
+version: 24
 ---
 
 # `src`
@@ -59,7 +59,7 @@ version: 23
 | [`metrics.rs`](metrics.rs) | Prometheus text for GET /api/metrics + client-perf sample store | — | `src/http/mod.rs` | 2026-09-20 | 2 | 2026-09-20 client family: per-metric bounds (fps vs ms), `observe_client` + `ClientReport` for POST /api/metrics/client (#102) · 2026-08-16 indexed (v1 seed) |
 | [`project.rs`](project.rs) | project_id namespacing for shared-store sessions (#184) | — | `src/mcp/server.rs` | 2026-08-14 | 1 | 2026-08-16 indexed (v1 seed) |
 | [`sweep.rs`](sweep.rs) | Consolidation sweep (U5): content-hash dedupe→supersede, stale ontology prune, tier/quarantine census, Hey report post | `src/memory` · `src/store` · `src/types` | `src/main.rs` · `src/daemon/mod.rs` | 2026-10-04 | 1 | 2026-10-04 added (U5) |
-| [`types.rs`](types.rs) | KnowledgeAtom, Config, search/ask types, visibility scope, OntologyProposal | `src/environment` | `src/brain/mod.rs` · `src/config/loader.rs` · `src/config/mod.rs` · `src/connectors/appflowy.rs` · `src/connectors/dayflow.rs` · `src/pipeline/mod.rs` · `tests/acceptance_visibility.rs` · `src/ontology/mod.rs` | 2026-12-25 | 7 | 2026-12-25 `SearchResult.degraded` · `KnowledgeAtom.superseded_at/superseded_by` (U4) ·2026-10-02 `Answer.gaps` field |
+| [`types.rs`](types.rs) | KnowledgeAtom, Config, search/ask types, visibility scope, OntologyProposal | `src/environment` | `src/brain/mod.rs` · `src/config/loader.rs` · `src/config/mod.rs` · `src/connectors/appflowy.rs` · `src/connectors/dayflow.rs` · `src/pipeline/mod.rs` · `tests/acceptance_visibility.rs` · `src/ontology/mod.rs` | 2026-12-25 | 8 | 2026-12-25 `OntologyConfig`, `ClassifiedMarker` · 2026-12-25 `SearchResult.degraded` · `KnowledgeAtom.superseded_at/superseded_by` (U4) ·2026-10-02 `Answer.gaps` field |
 | [`testutil.rs`](testutil.rs) | Test-only process-env isolation: `EnvGuard` serializes `set_var` mutations + restores on drop (nextest-safe) | — | `src/http` tests · `src/app` tests | 2026-09-30 | 1 | 2026-09-30 added for parallel env tests |
 | [`selfhost.rs`](selfhost.rs) | `KURULTAI_SELFHOST=1` bootstrap: first-run config (notes source) + minted access key | `src/config` · `src/mcp/init.rs` | `src/main.rs` | 2026-11-07 | 1 | 2026-11-07 added |
 | [`webui.rs`](webui.rs) | `kurultai webui` — probe/spawn daemon, print URL, open browser | `src/error` | `src/main.rs` · `src/connect.rs` | 2026-09-16 | 2 | 2026-09-16 `open_browser` pub(crate) for `connect` · 2026-09-15 added (#329) |
@@ -70,6 +70,7 @@ version: 23
 
 ## Recent
 
+- 2026-12-25 — ontology auto-classification at index time (agent-lane proposals), no entities from code, one instance per document
 - 2026-12-25 — `features.rs`: feature ids match any case; `main.rs`: index prints good sources before failing
 - 2026-12-25 — with `provenance_scope` on, by-id reads and writes, neighbor text, ontology listings, collection rows and activity follow the seat scope
 - 2026-12-25 — with `provenance_scope` off, seat writes keep the header device and stored codename

@@ -6,6 +6,7 @@
 use crate::connectors::Connector;
 use crate::error::{KurultaiError, Result};
 use crate::hashutil::{atom_id_from_hash, sha256_hex};
+use crate::ontology::document::record_document;
 use crate::security::validate_readable_path;
 use crate::types::{KnowledgeAtom, SourceConfig};
 use async_trait::async_trait;
@@ -475,7 +476,7 @@ fn file_to_atoms(
     }
     let pieces = split_by_words(content, MAX_CHUNK_WORDS);
     let chunk_count = pieces.len() as u32;
-    pieces
+    let mut atoms: Vec<KnowledgeAtom> = pieces
         .into_iter()
         .enumerate()
         .map(|(i, body)| {
@@ -495,7 +496,10 @@ fn file_to_atoms(
                 chunk_count,
             )
         })
-        .collect()
+        .collect();
+    // Read from the whole file: word chunking loses line breaks.
+    record_document(&mut atoms, rel_path, content);
+    atoms
 }
 
 fn split_by_words(text: &str, max_words: usize) -> Vec<String> {

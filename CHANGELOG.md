@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+**Ontology auto-classification:**
+
+- Indexing now queues class proposals (proposer `auto-classify`) for documents. A human approves or rejects them; no class link is written directly. Configure under `[ontology]`; the model picker is off by default. Activity sources (`dayflow`, `pond`) and quarantined documents are skipped.
+- Code files no longer produce `@mention` or `[[link]]` entities, so annotations and decorators stop appearing as people. Re-indexing removes the stubs earlier versions created.
+- One instance per document, named from front-matter title, first heading, or file name instead of chunk paths.
+- The Ontology view shows an instance's relations (`GET /api/ontology/relations`).
+- Schema v25 adds `ontology_classified`.
+
 **Settings page and agent access controls:**
 
 - A full Settings page in the Brain UI, backed by admin-only `GET`/`PATCH /api/settings`. Synthesizer, reranker and judge models, the `web_search` switch and each GitHub source's repo list apply without a restart. Stored values override the environment, which overrides `config.toml`; a feature switched off with `KURULTAI_FEATURE_<ID>=false` stays off. Secrets are only ever reported as set or not set.

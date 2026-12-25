@@ -2,7 +2,7 @@ use crate::error::{KurultaiError, Result};
 use rusqlite::Connection;
 
 /// Bump when schema changes. Migrations run in order on store open.
-pub const CURRENT_SCHEMA_VERSION: i32 = 24;
+pub const CURRENT_SCHEMA_VERSION: i32 = 25;
 
 const MIGRATION_001: &str = r#"
 CREATE TABLE IF NOT EXISTS knowledge_atoms (
@@ -305,6 +305,17 @@ CREATE TABLE IF NOT EXISTS oauth_tokens (
 
 CREATE INDEX IF NOT EXISTS idx_oauth_tokens_family ON oauth_tokens(family_id);
 CREATE INDEX IF NOT EXISTS idx_oauth_tokens_seat ON oauth_tokens(agent_id, instance_id);
+"#;
+
+/// Which documents auto-classification has already handled. No foreign key:
+/// rows survive the delete-then-insert of a full sync.
+const MIGRATION_025: &str = r#"
+CREATE TABLE IF NOT EXISTS ontology_classified (
+    entity_id TEXT PRIMARY KEY,
+    content_hash TEXT NOT NULL,
+    outcome TEXT NOT NULL,
+    atom_id TEXT NOT NULL
+);
 "#;
 
 fn column_exists(conn: &Connection, table: &str, column: &str) -> Result<bool> {
@@ -644,6 +655,13 @@ pub fn migrate(conn: &Connection) -> Result<()> {
             .map_err(|e| KurultaiError::Store(format!("migration 024 failed: {e}")))?;
         conn.execute("INSERT INTO schema_migrations (version) VALUES (?1)", [24])
             .map_err(|e| KurultaiError::Store(format!("migration 024 record failed: {e}")))?;
+    }
+
+    if current < 25 {
+        conn.execute_batch(MIGRATION_025)
+            .map_err(|e| KurultaiError::Store(format!("migration 025 failed: {e}")))?;
+        conn.execute("INSERT INTO schema_migrations (version) VALUES (?1)", [25])
+            .map_err(|e| KurultaiError::Store(format!("migration 025 record failed: {e}")))?;
     }
 
     tracing::info!(version = CURRENT_SCHEMA_VERSION, "migrations complete");

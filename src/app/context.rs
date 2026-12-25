@@ -85,11 +85,23 @@ impl App {
                 overrides,
             )) as Arc<dyn Reranker>
         };
+        let class_picker = config.ontology.llm.then(|| {
+            let model = config
+                .ontology
+                .llm_model
+                .clone()
+                .unwrap_or_else(|| crate::synthesize::DEFAULT_SYNTHESIS_MODEL.into());
+            Arc::new(crate::ontology::classify::OpenRouterClassPicker::new(
+                key.clone(),
+                model,
+            )) as Arc<dyn crate::ontology::classify::ClassPicker>
+        });
         let synthesizer = synthesizer_with_holder(None, key);
         let connectors = ConnectorRegistry::from_config(&config).await?;
         let mut pipeline = IndexPipeline::new(Arc::clone(&store), Arc::clone(&embedder));
         pipeline.with_late_embedder(Arc::clone(&late_embedder));
         pipeline.register_sources(&config.sources);
+        pipeline.with_classification(config.ontology.clone(), class_picker);
 
         tracing::info!(
             env = %environment,
@@ -284,6 +296,7 @@ mod tests {
             judge_model: None,
             broker: Default::default(),
             embed_late: Default::default(),
+            ontology: Default::default(),
         }
     }
 

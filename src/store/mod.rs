@@ -7,8 +7,8 @@ use crate::error::{KurultaiError, Result};
 use crate::hashutil::sha256_hex;
 use crate::memory::{classify_atom, GraphNode, MemoryTier, TierPolicy};
 use crate::types::{
-    normalize_soft_labels, CorpusTier, KnowledgeAtom, OntologyEntity, OntologyLink,
-    OntologyLinkType, OntologyProposal, SoftLabel, TrustLane, VisibilityScope,
+    normalize_soft_labels, ClassifiedMarker, CorpusTier, KnowledgeAtom, OntologyEntity,
+    OntologyLink, OntologyLinkType, OntologyProposal, SoftLabel, TrustLane, VisibilityScope,
 };
 use chrono::{DateTime, Utc};
 pub use oauth::{
@@ -872,6 +872,21 @@ pub trait Store: Send + Sync {
 
     /// Board v2 (#320): delete a link by id. Missing id is an error.
     async fn delete_ontology_link(&self, id: &str) -> Result<()>;
+
+    /// Per-document auto-classification markers, keyed by document instance id.
+    /// Stores without them skip auto-classification.
+    async fn ontology_markers(&self) -> Result<HashMap<String, ClassifiedMarker>> {
+        Err(KurultaiError::Store(
+            "ontology_markers: not supported by this store".into(),
+        ))
+    }
+
+    /// Insert or replace one auto-classification marker.
+    async fn put_ontology_marker(&self, _m: &ClassifiedMarker) -> Result<()> {
+        Err(KurultaiError::Store(
+            "put_ontology_marker: not supported by this store".into(),
+        ))
+    }
 
     /// O3: queue an ontology mutation proposal for human review (#118).
     async fn insert_ontology_proposal(&self, p: &OntologyProposal) -> Result<()>;
@@ -3466,6 +3481,41 @@ impl Store for SqliteVecStore {
     }
 
     // ── O3: ontology proposals (#118) ─────────────────────────────────────────
+
+    async fn ontology_markers(&self) -> Result<HashMap<String, ClassifiedMarker>> {
+        let conn = self.lock()?;
+        let mut stmt = conn
+            .prepare("SELECT entity_id, content_hash, outcome, atom_id FROM ontology_classified")
+            .map_err(|e| KurultaiError::Store(format!("ontology_markers prepare: {e}")))?;
+        let rows = stmt
+            .query_map([], |r| {
+                Ok(ClassifiedMarker {
+                    entity_id: r.get(0)?,
+                    content_hash: r.get(1)?,
+                    outcome: r.get(2)?,
+                    atom_id: r.get(3)?,
+                })
+            })
+            .map_err(|e| KurultaiError::Store(format!("ontology_markers query: {e}")))?;
+        rows.map(|m| m.map(|m| (m.entity_id.clone(), m)))
+            .collect::<std::result::Result<_, _>>()
+            .map_err(|e| KurultaiError::Store(format!("ontology_markers collect: {e}")))
+    }
+
+    async fn put_ontology_marker(&self, m: &ClassifiedMarker) -> Result<()> {
+        let conn = self.lock()?;
+        conn.execute(
+            "INSERT INTO ontology_classified (entity_id, content_hash, outcome, atom_id)
+             VALUES (?1, ?2, ?3, ?4)
+             ON CONFLICT(entity_id) DO UPDATE SET
+                content_hash = excluded.content_hash,
+                outcome = excluded.outcome,
+                atom_id = excluded.atom_id",
+            params![m.entity_id, m.content_hash, m.outcome, m.atom_id],
+        )
+        .map_err(|e| KurultaiError::Store(format!("put_ontology_marker: {e}")))?;
+        Ok(())
+    }
 
     async fn insert_ontology_proposal(&self, p: &OntologyProposal) -> Result<()> {
         let conn = self.lock()?;

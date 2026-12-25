@@ -9,6 +9,8 @@ use serde::Deserialize;
 use std::time::Duration;
 
 const OPENROUTER_CHAT_URL: &str = "https://openrouter.ai/api/v1/chat/completions";
+/// Chat model used when none is configured.
+pub const DEFAULT_SYNTHESIS_MODEL: &str = "openai/gpt-4o-mini";
 const MAX_HITS: usize = 8;
 const EXCERPT_CAP: usize = 400;
 
@@ -223,7 +225,7 @@ pub fn synthesizer_with_holder(
 ) -> std::sync::Arc<dyn Synthesizer> {
     let model = model
         .filter(|m| !m.trim().is_empty())
-        .unwrap_or("openai/gpt-4o-mini")
+        .unwrap_or(DEFAULT_SYNTHESIS_MODEL)
         .to_string();
     std::sync::Arc::new(OpenRouterSynthesizer::with_holder(key, model))
 }

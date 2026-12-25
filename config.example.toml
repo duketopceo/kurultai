@@ -114,6 +114,17 @@ reranker_model = "openai/gpt-4o-mini"
 # open_hub_store("postgres://…", embed_dim). One database per organization.
 # Copy team/company atoms only — never personal, never in-place convert of store.db.
 
+# --- Ontology ---------------------------------------------------------------
+# Documents are classified as they are indexed. Results are queued as proposals
+# from `auto-classify`; nothing is classed until a human approves.
+
+# [ontology]
+# auto_classify = true
+# max_proposals_per_run = 50
+# max_pending = 200        # stop queueing while this many wait for review
+# llm = false              # true sends titles and excerpts to OpenRouter
+# llm_model = "openai/gpt-4o-mini"
+
 # --- CLI presentation -------------------------------------------------------
 
 [cli]

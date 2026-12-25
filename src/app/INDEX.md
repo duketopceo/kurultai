@@ -19,7 +19,7 @@ _None._
 
 | File | Does | Needs | Touches | Stamp | Ver | Changelog |
 |------|------|-------|---------|-------|-----|-----------|
-| [`context.rs`](context.rs) | AppContext: config + store + embedder wiring | `src/config` · `src/connectors` · `src/embed` · `src/environment` · `src/error` · `src/store` | — | 2026-12-25 | 6 | 2026-12-25 load stored settings; live reranker · 2026-11-09 one global `KeyHolder` shared by embedder/reranker/synthesizer · 2026-10-02 `perplexity` embed backend → PerplexityEmbedder via PERPLEXITY_API_KEY |
+| [`context.rs`](context.rs) | AppContext: config + store + embedder wiring | `src/config` · `src/connectors` · `src/embed` · `src/environment` · `src/error` · `src/store` | — | 2026-12-25 | 7 | 2026-12-25 wires classification · 2026-12-25 load stored settings; live reranker · 2026-11-09 one global `KeyHolder` shared by embedder/reranker/synthesizer · 2026-10-02 `perplexity` embed backend → PerplexityEmbedder via PERPLEXITY_API_KEY |
 | [`mod.rs`](mod.rs) | CLI App orchestration (index/search/ask/status) | — | — | 2026-08-13 | 1 | 2026-08-16 indexed (v1 seed) |
 
 ## Recent

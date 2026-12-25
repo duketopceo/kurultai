@@ -147,6 +147,7 @@ fn default_config(env: Environment) -> Result<Config> {
         judge_model: None,
         broker: crate::config::file::FileBrokerConfig::default(),
         embed_late: Default::default(),
+        ontology: Default::default(),
     })
 }
 
@@ -224,6 +225,7 @@ fn file_to_runtime(file: FileConfig, env: Environment, explicit_storage: bool) -
         judge_enabled: file.judge.enabled.unwrap_or(true),
         judge_model: file.judge.model,
         broker: file.broker,
+        ontology: file.ontology,
         embed_late: {
             let late = file.embed.late;
             let backend = late
@@ -484,6 +486,18 @@ banner = "sometimes"
     fn default_config_toml_documents_cli_banner() {
         assert!(default_config_toml().contains("[cli]"));
         assert!(default_config_toml().contains("banner"));
+    }
+
+    #[test]
+    fn loads_ontology_settings_with_defaults() {
+        let dir = tempfile_dir("cfg-ontology");
+        let path = dir.join("config.toml");
+        std::fs::write(&path, "[ontology]\nmax_proposals_per_run = 7\n").unwrap();
+        let cfg = load_config_from(&path).unwrap();
+        assert!(cfg.ontology.auto_classify);
+        assert!(!cfg.ontology.llm);
+        assert_eq!(cfg.ontology.max_proposals_per_run, 7);
+        assert_eq!(cfg.ontology.max_pending, 200);
     }
 
     #[test]

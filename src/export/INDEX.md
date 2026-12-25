@@ -19,7 +19,7 @@ _None._
 
 | File | Does | Needs | Touches | Stamp | Ver | Changelog |
 |------|------|-------|---------|-------|-----|-----------|
-| [`mod.rs`](mod.rs) | .kurultai export/import packs | `src/collections` · `src/config` · `src/error` · `src/store` · `src/types` | — | 2026-12-22 | 2 | 2026-12-22 combine import copies collection schemas into empty destination · 2026-08-16 indexed (v1 seed) |
+| [`mod.rs`](mod.rs) | .kurultai export/import packs | `src/collections` · `src/config` · `src/error` · `src/store` · `src/types` | — | 2026-12-25 | 3 | 2026-12-25 `ontology` field · 2026-12-22 combine import copies collection schemas into empty destination · 2026-08-16 indexed (v1 seed) |
 
 ## Recent
 

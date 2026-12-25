@@ -139,6 +139,7 @@ mod tests {
             judge_model: None,
             broker: Default::default(),
             embed_late: Default::default(),
+            ontology: Default::default(),
         };
         assert!(validate(&config).is_err());
     }
