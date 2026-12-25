@@ -6,6 +6,7 @@ use axum::extract::{FromRequestParts, Request, State};
 use axum::http::{header, request::Parts, HeaderMap, StatusCode};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
+use std::net::SocketAddr;
 use std::sync::Arc;
 
 #[cfg(feature = "postgres")]
@@ -343,6 +344,159 @@ pub fn resolve_admin_token() -> Option<String> {
         .filter(|s| !s.is_empty())
 }
 
+/// Whether `presented` is the operator admin token. The configured value is a
+/// literal secret compared in constant time, even when it looks like a SHA-256
+/// digest. Every admin-token site uses this, so they cannot disagree.
+pub(crate) fn admin_token_matches(expected: &str, presented: &str) -> bool {
+    !expected.is_empty() && secrets_equal(presented, expected)
+}
+
+/// Inputs to every human-write check: the write guard, the Hey writer lane,
+/// the agent-token routes and the `/api/status` write flags.
+///
+/// Production reads it from the environment on each request. A request
+/// extension of this type wins, so tests inject values without `set_var`;
+/// clients cannot set extensions.
+#[derive(Debug, Clone)]
+pub(crate) struct WriteAuthConfig {
+    pub mode: crate::write_policy::WriteMode,
+    pub admin_token: Option<String>,
+    /// Lower-cased `KURULTAI_ADMIN_EMAILS`. Empty permits nobody.
+    pub admin_emails: Vec<String>,
+    /// `KURULTAI_PUBLIC_URL`, an accepted same-origin authority.
+    pub public_url: Option<String>,
+}
+
+impl WriteAuthConfig {
+    fn from_env() -> Self {
+        Self {
+            mode: crate::write_policy::WriteMode::from_env(),
+            admin_token: resolve_admin_token(),
+            admin_emails: super::hey::admin_emails_from_env(),
+            public_url: std::env::var(super::oauth::ENV_PUBLIC_URL)
+                .ok()
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty()),
+        }
+    }
+
+    pub(crate) fn resolve(extensions: &axum::http::Extensions) -> Self {
+        extensions
+            .get::<Self>()
+            .cloned()
+            .unwrap_or_else(Self::from_env)
+    }
+}
+
+/// Refusal body for human-write checks. `read_only` lets a client tell "this
+/// sign-in may not write" apart from `hub_api_auth`'s `unauthorized` (bad token).
+pub(crate) fn read_only_response(status: StatusCode, message: &str) -> Response {
+    (
+        status,
+        axum::Json(serde_json::json!({
+            "ok": false,
+            "error": "read_only",
+            "message": message,
+        })),
+    )
+        .into_response()
+}
+
+/// Email of a verified Cloudflare Access sign-in that is in the instance admin
+/// list. An empty list admits nobody.
+pub(crate) async fn verified_admin_email(
+    gate: &HubGate,
+    config: &WriteAuthConfig,
+    headers: &HeaderMap,
+) -> Option<String> {
+    let identity = gate.cf_access.as_ref()?.verify_headers(headers).await?;
+    let email = identity.email?;
+    super::hey::email_in_admin_list(Some(&email), &config.admin_emails).then_some(email)
+}
+
+/// `host[:port]`, lower-cased, with the scheme's default port removed.
+fn normalized_authority(authority: &str, scheme: &str) -> String {
+    let lower = authority.trim().to_ascii_lowercase();
+    let default_port = match scheme {
+        "https" => ":443",
+        "http" => ":80",
+        _ => return lower,
+    };
+    lower
+        .strip_suffix(default_port)
+        .map(str::to_string)
+        .unwrap_or(lower)
+}
+
+/// Positive evidence that the browser sent this request from our own pages:
+/// `Sec-Fetch-Site: same-origin`, or an `Origin` whose authority matches the
+/// request host or `KURULTAI_PUBLIC_URL`. No evidence means `false`.
+fn is_same_origin(headers: &HeaderMap, uri: &axum::http::Uri, public_url: Option<&str>) -> bool {
+    let header_str = |name: &str| headers.get(name).and_then(|v| v.to_str().ok());
+    if header_str("sec-fetch-site") == Some("same-origin") {
+        return true;
+    }
+    let Some((scheme, authority)) = header_str("origin").and_then(|o| o.split_once("://")) else {
+        return false;
+    };
+    let scheme = scheme.to_ascii_lowercase();
+    let origin = normalized_authority(authority, &scheme);
+    if origin.is_empty() {
+        return false;
+    }
+    let host = header_str("host").or_else(|| uri.authority().map(|a| a.as_str()));
+    let public = public_url
+        .and_then(|url| url.split_once("://"))
+        .and_then(|(_, rest)| rest.split('/').next());
+    [host, public]
+        .into_iter()
+        .flatten()
+        .any(|candidate| normalized_authority(candidate, &scheme) == origin)
+}
+
+/// The zero-friction solo path: no auth surface at all (no hub keys, no
+/// Cloudflare Access, no admin token) and a loopback peer. The loopback check
+/// matters because `daemon --bind tailscale|all` with zero auth is a documented
+/// config.
+pub(crate) fn is_zero_auth_loopback(
+    gate: &HubGate,
+    config: &WriteAuthConfig,
+    peer: Option<SocketAddr>,
+) -> bool {
+    peer.is_some_and(|p| p.ip().is_loopback())
+        && gate.auth == HubAuth::None
+        && gate.api_keys.is_empty()
+        && gate.cf_access.is_none()
+        && config.admin_token.is_none()
+}
+
+/// Whether the UI should offer guarded write controls to this caller
+/// (`can_write` on `/api/status`). Mirrors what [`write_route_guard`] and the
+/// handlers would decide for a request that already passed hub auth, without
+/// the per-request same-origin evidence, which a browser does not attach to a
+/// plain GET. Agents propose and humans write, so an agent is always `false`.
+pub(crate) async fn can_write(
+    gate: &HubGate,
+    config: &WriteAuthConfig,
+    headers: &HeaderMap,
+    is_agent: bool,
+) -> bool {
+    if is_agent {
+        return false;
+    }
+    match config.mode {
+        // The guard is a no-op.
+        crate::write_policy::WriteMode::Solo => true,
+        crate::write_policy::WriteMode::SharedClosed => {
+            let admin_token_presented = match (&config.admin_token, extract_bearer(headers)) {
+                (Some(expected), Some(token)) => admin_token_matches(expected, &token),
+                _ => false,
+            };
+            admin_token_presented || verified_admin_email(gate, config, headers).await.is_some()
+        }
+    }
+}
+
 /// Fail-closed guard on daemon write routes.
 ///
 /// `hub_api_auth` returns `next.run(req)` unconditionally whenever
@@ -350,33 +504,58 @@ pub fn resolve_admin_token() -> Option<String> {
 /// daemon configuration any local process could `POST /api/promote` and flip a
 /// quarantined atom to trusted with no credential at all.
 ///
-/// Under [`crate::write_policy::WriteMode::SharedClosed`] this guard requires a bearer
-/// token matching `KURULTAI_ADMIN_TOKEN` on those routes, and returns 503 when no token
-/// is configured (fail closed rather than fail open). Under `Solo` it is a no-op, so
-/// the single-operator path is unchanged.
+/// Under [`crate::write_policy::WriteMode::SharedClosed`] this guard requires, on
+/// those routes, either a bearer token matching `KURULTAI_ADMIN_TOKEN` or a
+/// verified Cloudflare Access sign-in from `KURULTAI_ADMIN_EMAILS` with
+/// same-origin evidence. With no token configured, everyone else gets 503 (fail
+/// closed rather than fail open). Under `Solo` it is a no-op, so the
+/// single-operator path is unchanged.
 ///
 /// Caveat, stated plainly: on a shared box the admin token is readable from the
 /// daemon's `/proc/<pid>/environ` by the same uid. This guard removes the
 /// zero-credential hole and forces an explicit operator opt-in; it is not isolation.
-pub async fn write_route_guard(req: Request, next: Next) -> Result<Response, StatusCode> {
+pub async fn write_route_guard(State(gate): State<HubGate>, req: Request, next: Next) -> Response {
+    let config = WriteAuthConfig::resolve(req.extensions());
     let decision = write_route_decision(
         req.method(),
         req.uri().path(),
-        crate::write_policy::WriteMode::from_env(),
-        resolve_admin_token().as_deref(),
+        config.mode,
+        config.admin_token.as_deref(),
         extract_bearer(req.headers()).as_deref(),
     );
-    match decision {
-        WriteRouteDecision::Allow => Ok(next.run(req).await),
-        WriteRouteDecision::NoTokenConfigured => {
-            tracing::warn!(
-                path = %req.uri().path(),
-                "write route refused: shared_write policy active but KURULTAI_ADMIN_TOKEN is unset"
-            );
-            Err(StatusCode::SERVICE_UNAVAILABLE)
-        }
-        WriteRouteDecision::Unauthorized => Err(StatusCode::UNAUTHORIZED),
+    if decision == WriteRouteDecision::Allow {
+        return next.run(req).await;
     }
+    if verified_admin_email(&gate, &config, req.headers())
+        .await
+        .is_some()
+    {
+        if is_same_origin(req.headers(), req.uri(), config.public_url.as_deref()) {
+            return next.run(req).await;
+        }
+        tracing::warn!(
+            path = %req.uri().path(),
+            "write route refused: admin sign-in without same-origin evidence"
+        );
+        return read_only_response(
+            StatusCode::FORBIDDEN,
+            "cross-origin write refused: send this request from the Kurultai UI",
+        );
+    }
+    if decision == WriteRouteDecision::NoTokenConfigured {
+        tracing::warn!(
+            path = %req.uri().path(),
+            "write route refused: shared_write policy active but KURULTAI_ADMIN_TOKEN is unset"
+        );
+        return read_only_response(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "read-only: writes need an admin sign-in, or set KURULTAI_ADMIN_TOKEN",
+        );
+    }
+    read_only_response(
+        StatusCode::UNAUTHORIZED,
+        "read-only: writes need an admin sign-in or the admin token",
+    )
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -411,7 +590,7 @@ pub fn write_route_decision(
         return WriteRouteDecision::NoTokenConfigured;
     };
     match bearer {
-        Some(token) if secrets_equal(token, expected) => WriteRouteDecision::Allow,
+        Some(token) if admin_token_matches(expected, token) => WriteRouteDecision::Allow,
         _ => WriteRouteDecision::Unauthorized,
     }
 }

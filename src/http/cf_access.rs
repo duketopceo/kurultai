@@ -25,6 +25,19 @@ pub const ENV_CF_ACCESS_AUDS: &str = "KURULTAI_CF_ACCESS_AUDS";
 
 const JWKS_TTL: Duration = Duration::from_secs(300);
 
+/// Ceiling on a team-certs fetch: sign-in checks wait on it.
+const CERTS_TIMEOUT: Duration = Duration::from_secs(10);
+
+fn certs_client() -> reqwest::Client {
+    reqwest::Client::builder()
+        .timeout(CERTS_TIMEOUT)
+        .build()
+        .unwrap_or_else(|e| {
+            tracing::warn!(error = %e, "CF Access client build failed; using defaults");
+            reqwest::Client::new()
+        })
+}
+
 /// Identity extracted from a verified Access JWT, attached to request extensions.
 #[derive(Debug, Clone)]
 pub struct CfAccessIdentity {
@@ -72,7 +85,7 @@ pub fn resolve_from_env() -> Option<Arc<CfAccess>> {
         (Some(team), false) => Some(Arc::new(CfAccess {
             team_url: normalize_team_url(&team),
             auds,
-            client: reqwest::Client::new(),
+            client: certs_client(),
             jwks: RwLock::new(None),
         })),
         (None, false) => {
@@ -172,6 +185,8 @@ impl CfAccess {
         let mut validation = Validation::new(Algorithm::RS256);
         validation.set_issuer(std::slice::from_ref(&self.team_url));
         validation.set_audience(&self.auds);
+        // Matching values are not enough: a token omitting one must fail too.
+        validation.set_required_spec_claims(&["exp", "iss", "aud"]);
         let data =
             decode::<AccessClaims>(token, &key, &validation).map_err(|e| format!("verify: {e}"))?;
         Ok(CfAccessIdentity {
@@ -375,6 +390,34 @@ pub(crate) mod tests {
         assert!(!gate.cf.authorize(&mut req).await);
         let mut req = request_with_cookie(&sign(&gate.enc, AUD, "https://evil.example.com"));
         assert!(!gate.cf.authorize(&mut req).await);
+    }
+
+    /// A validly signed token that simply omits a claim must not pass: an
+    /// absent `aud` or `iss` is not a matching one.
+    #[tokio::test]
+    async fn token_missing_a_required_claim_is_rejected() {
+        let gate = test_gate();
+        let full = serde_json::json!({
+            "sub": "u1",
+            "email": "owner@example.test",
+            "aud": AUD,
+            "iss": TEAM,
+            "exp": chrono::Utc::now().timestamp() + 3600,
+        });
+        let mut header = JwtHeader::new(Algorithm::RS256);
+        header.kid = Some("test-kid".to_string());
+        let authorizes = |claims: serde_json::Value| {
+            let token = encode(&header, &claims, &gate.enc).unwrap();
+            let mut req = request_with_cookie(&token);
+            let cf = &gate.cf;
+            async move { cf.authorize(&mut req).await }
+        };
+        assert!(authorizes(full.clone()).await, "control token");
+        for claim in ["aud", "iss", "exp"] {
+            let mut claims = full.clone();
+            claims.as_object_mut().unwrap().remove(claim);
+            assert!(!authorizes(claims).await, "accepted without {claim}");
+        }
     }
 
     #[tokio::test]

@@ -6,7 +6,7 @@ use crate::embed::Embedder;
 use crate::error::{KurultaiError, Result};
 use crate::hashutil::atom_id;
 use crate::mcp::interface::{AgentRead, AgentWrite};
-use crate::memory::{GraphNode, MemoryTier, TierPolicy};
+use crate::memory::{classify_atom, GraphNode, MemoryTier, TierPolicy};
 use crate::project::{normalize_project, resolve_project, PROJECT_METADATA_KEY};
 use crate::quality::{apply_gate, evaluate, promote_atom, PromoteResult};
 use crate::query::{expand_markdown_context, hybrid_search_filtered};
@@ -332,17 +332,18 @@ impl BrainService {
 
     /// Return up to `limit` atoms ordered newest-first (dashboard default view).
     pub async fn list_atoms(&self, limit: usize) -> Result<Vec<KnowledgeAtom>> {
-        self.list_atoms_filtered(limit, false).await
+        self.list_atoms_filtered(limit, false, None).await
     }
 
     pub async fn list_atoms_filtered(
         &self,
         limit: usize,
         include_quarantine: bool,
+        hub_team_id: Option<&str>,
     ) -> Result<Vec<KnowledgeAtom>> {
-        self.store
-            .list_atoms(limit, SearchFilter::trusted(!include_quarantine))
-            .await
+        let mut filter = SearchFilter::trusted(!include_quarantine);
+        filter.hub_team_id = hub_team_id.map(str::to_string);
+        self.store.list_atoms(limit, filter).await
     }
 
     /// Explicit promote (never called from remember).
@@ -356,6 +357,16 @@ impl BrainService {
         self.activity
             .record("promote", atom_id, vec![atom_id.to_string()], None);
         Ok(res)
+    }
+
+    /// Which synthesizer an ask would use now (`openrouter` or `extractive`).
+    pub fn synthesizer_name(&self) -> &str {
+        self.synthesizer.name()
+    }
+
+    /// Hot / warm / cold for one atom under the configured [`TierPolicy`].
+    pub fn memory_tier(&self, atom: &KnowledgeAtom) -> MemoryTier {
+        classify_atom(atom, Utc::now(), &self.tier_policy)
     }
 
     pub fn store(&self) -> Arc<dyn Store> {
@@ -630,6 +641,11 @@ impl BrainService {
             .into_iter()
             .map(|r| AgentAtomView::from_atom(&r.atom, r.score, DEFAULT_EXCERPT_CAP))
             .collect())
+    }
+
+    /// The configured memory-tier policy.
+    pub fn tier_policy(&self) -> TierPolicy {
+        self.tier_policy.clone()
     }
 
     /// Hot / warm / cold counts under the configured [`TierPolicy`].

@@ -6,7 +6,7 @@
 //! keys are refused on the decide route so agents can't approve their own.
 
 use super::auth::MaybeHubPrincipal;
-use super::hey::require_agent;
+use super::hey::{is_agent_caller, require_agent};
 use super::{http_actor, json_error, AppState};
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
@@ -201,7 +201,7 @@ async fn decide(
 
     // Registered agent keys are authorized callers in general, but deciding is
     // a human lane — refuse them here rather than letting agents self-approve.
-    if principal.agent_id().is_some() || require_agent(&state, &headers).await.is_ok() {
+    if is_agent_caller(&state, &principal, &headers).await {
         return Err(json_error(
             StatusCode::FORBIDDEN,
             "agents propose; humans decide",

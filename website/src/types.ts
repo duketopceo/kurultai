@@ -10,6 +10,8 @@ export interface Atom {
   last_accessed_at: string;
   score: number;
   tier: 'hot' | 'warm' | 'cold';
+  /** The server's classification; set on `/api/atoms` rows. */
+  memory_tier?: string;
   lean: boolean;
 }
 
@@ -26,6 +28,7 @@ export interface ApiAtomResult {
   indexed_at?: string;
   last_accessed_at?: string;
   tier?: string;
+  memory_tier?: string;
   metadata?: Record<string, unknown>;
 }
 
@@ -100,16 +103,124 @@ export interface StatusResponse {
     mode?: 'cloudflare' | 'token' | 'open';
     cf_access?: boolean;
   };
-  atom_count?: number;
+  /** Total atoms in the store. */
+  atoms?: number;
+  /** Whether this viewer may use write controls. */
+  can_write?: boolean;
+  /** Whether this viewer may post to Hey; absent means `can_write`. */
+  can_post?: boolean;
+  /** Configured synthesizer: `openrouter`, `extractive`, ... */
+  synthesizer?: string;
+  brain?: {
+    trusted_count?: number;
+    quarantine_count?: number;
+    merge_candidates_pending?: number;
+  };
+  memory?: { hot: number; warm: number; cold: number } | null;
   indexed_at?: string;
 }
 
-export interface ActivityItem {
+export interface ActivityEvent {
+  seq: number;
+  ts_unix: number;
+  tool: string;
+  query: string;
+  atom_ids: string[];
+  detail?: string;
+}
+
+export interface ActivityPage {
+  next_seq: number;
+  events: ActivityEvent[];
+}
+
+/** `GET /api/atoms/{id}` (the fields the UI reads). */
+export interface FullAtom {
   id: string;
-  event: string;
-  source?: string;
-  title?: string;
-  ts?: string;
+  source: string;
+  source_id: string;
+  title: string;
+  content: string;
+  tags: string[];
+  trust_lane: string;
+  memory_tier: 'hot' | 'warm' | 'cold';
+  corpus_tier?: string;
+  quarantine_reason?: string;
+  indexed_at: string;
+  last_accessed_at?: string;
+  source_updated_at?: string;
+  metadata?: Record<string, string>;
+}
+
+export interface Citation {
+  /** Absent for web citations, which link by `url`. */
+  atom_id?: string;
+  source: string;
+  source_id: string;
+  title: string;
+  url?: string | null;
+  excerpt: string;
+  file_path?: string;
+}
+
+export interface Answer {
+  question: string;
+  answer: string;
+  citations: Citation[];
+  confidence: number;
+  gaps?: string[];
+  synthesizer?: string;
+}
+
+export interface RepoSummary {
+  repo: string;
+  owner: string;
+  name: string;
+  files: number;
+  chunks: number;
+  quarantined: number;
+  last_indexed: string | null;
+}
+
+export interface RepoList {
+  repos: RepoSummary[];
+  last_indexed: string | null;
+}
+
+export interface RepoFolderEntry {
+  path: string;
+  files: number;
+}
+
+export interface RepoFileEntry {
+  path: string;
+  chunks: number;
+  bytes: number;
+  quarantined: number;
+  last_indexed: string | null;
+}
+
+/** Both lists are flat with repo-relative paths; folder counts are recursive. */
+export interface RepoTree {
+  repo: string;
+  folders: RepoFolderEntry[];
+  files: RepoFileEntry[];
+}
+
+export interface RepoChunk {
+  id: string;
+  source_id: string;
+  title: string;
+  chunk: number;
+  bytes: number;
+  trust_lane: string;
+  indexed_at: string;
+}
+
+export interface RepoFile {
+  repo: string;
+  path: string;
+  chunks: RepoChunk[];
 }
 
 export type LayoutMode = 'brain' | 'ontology';

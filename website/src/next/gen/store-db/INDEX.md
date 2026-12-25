@@ -20,8 +20,9 @@ _None._
 | File | Does | Needs | Touches | Stamp | Ver | Changelog |
 |------|------|-------|---------|-------|-----|-----------|
 | [`store-db.css`](store-db.css) | design-lab winner output — see ../INDEX.md | — | — | 2026-09-27 | 1 | 2026-09-27 extracted (plan U4) |
-| [`store-view.tsx`](store-view.tsx) | design-lab winner output — see ../INDEX.md | — | — | 2026-09-27 | 1 | 2026-09-27 extracted (plan U4) |
+| [`store-view.tsx`](store-view.tsx) | Atoms table with source, lane and memory-tier filters, paging and full-atom inspector (design-lab base) | `website/src/storeQuery.ts` · `./store-db.css` | `website/src/next/StoreScreen.tsx` | 2026-12-25 | 2 | 2026-12-25 wired to `/api/db/atoms` · 2026-09-27 extracted (plan U4) |
 
 ## Recent
 
+- 2026-12-25 — mounted as the Store view; atoms only
 - 2026-09-27 — extracted from design-lab/out; indexed (plan U4)

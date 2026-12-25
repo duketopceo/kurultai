@@ -3,7 +3,8 @@
  * Loaded with a dynamic import so the SDK stays out of the main bundle. The key is posted
  * to the daemon and is never logged or rendered.
  */
-import { authHeaders } from './auth';
+import { fetchOnboarding } from './api.ts';
+import { authHeaders } from './auth.ts';
 
 const VERIFIER_KEY = 'kurultai:or-verifier';
 export const CONNECT_PARAM = 'or_connect';
@@ -65,7 +66,10 @@ export async function finishConnectIfReturning(): Promise<ConnectResult> {
       headers: authHeaders({ 'Content-Type': 'application/json' }),
       body: JSON.stringify({ key: res.key }),
     });
-    if (!r.ok) return { kind: 'error', message: `Daemon refused the key (${r.status}).` };
+    if (!r.ok) {
+      const refusal = (await r.json().catch(() => ({}))) as { message?: string };
+      return { kind: 'error', message: refusal.message || `Daemon refused the key (${r.status}).` };
+    }
     const body = (await r.json()) as { restart_required?: boolean };
     return { kind: 'ok', restartRequired: body.restart_required !== false };
   } catch {
@@ -80,24 +84,14 @@ export async function finishConnectIfReturning(): Promise<ConnectResult> {
 
 export type McpInfo = { enabled: boolean; path: string };
 
-/** Hosted MCP availability from `/api/onboarding` (a flag only; the secret is never returned). */
-export async function fetchMcpInfo(): Promise<McpInfo | null> {
-  try {
-    const r = await fetch('/api/onboarding', { cache: 'no-store', headers: authHeaders() });
-    if (!r.ok) return null;
-    const b = (await r.json()) as { mcp_http_enabled?: boolean; mcp_path?: string };
-    return { enabled: b.mcp_http_enabled === true, path: b.mcp_path || '/mcp' };
-  } catch {
-    return null;
-  }
-}
-
-export async function fetchKeyPresent(): Promise<boolean> {
-  try {
-    const r = await fetch('/api/onboarding', { cache: 'no-store', headers: authHeaders() });
-    if (!r.ok) return false;
-    return Boolean(((await r.json()) as { openrouter_key_present?: boolean }).openrouter_key_present);
-  } catch {
-    return false;
-  }
+/**
+ * Hosted MCP availability and whether an OpenRouter key is stored, from one
+ * `/api/onboarding` read (flags only; the secret is never returned).
+ */
+export async function fetchConnectInfo(): Promise<{ mcp: McpInfo; keyPresent: boolean }> {
+  const b = await fetchOnboarding();
+  return {
+    mcp: { enabled: b.mcp_http_enabled === true, path: b.mcp_path || '/mcp' },
+    keyPresent: Boolean(b.openrouter_key_present),
+  };
 }
