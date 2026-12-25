@@ -139,6 +139,8 @@ export interface FullAtom {
   tags: string[];
   trust_lane: string;
   memory_tier: 'hot' | 'warm' | 'cold';
+  corpus_tier?: string;
+  quarantine_reason?: string;
   indexed_at: string;
   last_accessed_at?: string;
   source_updated_at?: string;

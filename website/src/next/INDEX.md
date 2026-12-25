@@ -26,11 +26,13 @@ version: 5
 | [`bridge.css`](bridge.css) | Font import, `--k-*`/`--kt-*` global var bridge onto `tokens.css`, app-shell layout | `./tokens.css` | `gen/chrome` · `gen/brain-hero` | 2026-09-27 | 1 | 2026-09-27 added |
 | [`main.tsx`](main.tsx) | ui-next Vite entry: auth probe + gen HumanAccess gate | `../auth` · `./App` · `gen/settings-access` | — | 2026-09-27 | 1 | 2026-09-27 added |
 | [`tokens.css`](tokens.css) | Design tokens (design-lab tokens winner: opus-5.5 v2) — canvas/accent/text/surface scale | — | `bridge.css` · `gen/*` | 2026-09-27 | 1 | 2026-09-27 extracted from `design-lab/out/tokens/anthropic-claude-opus-5.5-2.md` |
+| [`StoreScreen.tsx`](StoreScreen.tsx) | Store view: filters, paging and row detail bound to `gen/store-db/store-view` | `website/src/api.ts` · `website/src/storeQuery.ts` | `website/src/next/App.tsx` | 2026-12-25 | 1 | 2026-12-25 added |
 | [`AnswerView.tsx`](AnswerView.tsx) | One answer: text, synthesizer badge, no-LLM note, gaps, clickable citations | `website/src/answer` · `website/src/types` | `website/src/next/V2Shell.tsx` · `website/src/next/gen/worksurface/worksurface.tsx` | 2026-12-25 | 1 | 2026-12-25 added |
 | [`answer-view.css`](answer-view.css) | AnswerView styles | — | `website/src/next/AnswerView.tsx` | 2026-12-25 | 1 | 2026-12-25 added |
 
 ## Recent
 
+- 2026-12-25 — Store is a fourth canvas view (R18, R19)
 - 2026-12-25 — Repos view is `repos/RepoBrowser`; full-canvas views pad for the open side panel
 - 2026-12-25 — Inspect loads the full atom, Ask shows citations, Pulse uses server counts, Hey threads/reactions/tasks/polling work; write controls follow `can_write`
 

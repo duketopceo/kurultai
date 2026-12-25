@@ -9,8 +9,8 @@
 .v2-search { position: relative; display: flex; gap: 8px; align-items: center; }
 .v2-search input, .v2-palette input { background: var(--canvas-3); color: var(--text-1); border: 1px solid var(--v2-line); border-radius: 6px; padding: 6px 10px; min-width: 220px; font: inherit; }
 .v2-search input:focus-visible, .v2-palette input:focus-visible, .v2-app button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-.v2-app button:where(:not(.ws button)) { background: transparent; color: var(--text-2); border: 1px solid var(--v2-line); border-radius: 6px; padding: 4px 10px; font: 12px/16px ui-monospace, "JetBrains Mono", monospace; cursor: pointer; }
-.v2-app button:where(:not(.ws button)):hover { color: var(--text-1); border-color: var(--text-4); }
+.v2-app button:where(:not(.ws button, .store-view button)) { background: transparent; color: var(--text-2); border: 1px solid var(--v2-line); border-radius: 6px; padding: 4px 10px; font: 12px/16px ui-monospace, "JetBrains Mono", monospace; cursor: pointer; }
+.v2-app button:where(:not(.ws button, .store-view button)):hover { color: var(--text-1); border-color: var(--text-4); }
 .v2-results { position: absolute; top: 36px; left: 0; width: 100%; margin: 0; padding: 4px; list-style: none; background: var(--canvas-3); border: 1px solid var(--v2-line); border-radius: 8px; z-index: 5; }
 .v2-results button { width: 100%; text-align: left; border: 0; font: inherit; color: var(--text-1); }
 .v2-right { position: relative; display: flex; gap: 10px; align-items: center; }
@@ -110,7 +110,7 @@
 .v2-themes button.on { color: var(--text-1); border-color: var(--v2-hi); }
 .v2-app, .v2-app .v2-panel, .v2-app .v2-palette, .v2-app .v2-menu-pop { color: var(--text-1); }
 /* light: the generated worksurface components hard-code a dark skin; invert them (hue-rotate keeps the ember amber) */
-:root[data-theme="light"] .v2-app .ws, :root[data-theme="light"] .v2-app .v2-view .ws { filter: invert(0.92) hue-rotate(180deg); }
+:root[data-theme="light"] .v2-app .ws, :root[data-theme="light"] .v2-app .v2-view .ws, :root[data-theme="light"] .v2-app .store-view { filter: invert(0.92) hue-rotate(180deg); }
 
 /* Agents & tokens modal */
 .v2-agent-modal { width: min(620px, calc(100% - 32px)); max-height: 78vh; display: flex; flex-direction: column; gap: 10px; padding: 14px; overflow: hidden; }
@@ -148,3 +148,5 @@
   .ws .ws-back { display: inline-flex; flex-shrink: 0; }
   .ws .ws-thread-heading { flex-wrap: wrap; gap: 4px 12px; }
 }
+/* Store fills the canvas under the top bar, not the whole viewport. */
+.v2-view .store-view { height: 100%; min-height: 0; }

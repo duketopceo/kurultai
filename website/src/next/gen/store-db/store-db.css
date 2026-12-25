@@ -278,11 +278,12 @@
   font-size: 11px;
 }
 
-.store-col-title { width: 35%; }
-.store-col-tier { width: 8%; }
-.store-col-lane { width: 13%; }
-.store-col-source { width: 22%; }
-.store-col-date { width: 22%; }
+.store-col-title { width: 30%; }
+.store-col-tier { width: 11%; }
+.store-col-lane { width: 12%; }
+.store-col-source { width: 18%; }
+.store-col-date { width: 18%; }
+.store-content { max-height: 40vh; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
 
 .store-grid thead th {
   position: sticky;

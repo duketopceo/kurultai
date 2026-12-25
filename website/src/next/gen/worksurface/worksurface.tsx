@@ -10,6 +10,7 @@ import {
 } from "react";
 import { AnswerView, type AnswerViewProps } from "../../AnswerView";
 import type { PulseStats } from "../../../activity";
+import type { MemoryTierLabel } from "../../../memoryTier";
 import { presenceAge } from "../../../hey";
 import type { Answer } from "../../../types";
 import "./worksurface.css";
@@ -175,13 +176,16 @@ export interface AskProps extends Omit<AnswerViewProps, "answer"> {
 export interface Atom {
   id: string;
   title: string;
-  tier: "hot" | "warm" | "cold";
+  tier: MemoryTierLabel;
   indexedAt: string | null;
 }
 
 export interface StoreProps {
   atoms: Loadable<readonly Atom[]>;
-  onRetry: () => void;
+  /** Stable across renders; called whenever the tab is shown, and on retry. */
+  onLoad: () => void;
+  /** Opens the full Store view; absent where the host has none. */
+  onOpenStore?: () => void;
 }
 
 export interface WorkSurfaceProps {
@@ -342,7 +346,7 @@ export default function WorkSurface({
     pulse: <Pulse {...pulse} visible={visible && active === "pulse"} />,
     ontology: <Ontology {...ontology} />,
     ask: <Ask {...ask} />,
-    store: <Store {...store} />,
+    store: <Store {...store} visible={visible && active === "store"} />,
   };
 
   return (
@@ -1297,17 +1301,23 @@ function Ask({ onAsk, ...view }: AskProps) {
   );
 }
 
-function Store({ atoms, onRetry }: StoreProps) {
+function Store({ atoms, onLoad, onOpenStore, visible }: StoreProps & { visible: boolean }) {
+  useEffect(() => {
+    if (visible) onLoad();
+  }, [visible, onLoad]);
+
   return (
     <div className="ws-padded">
       <div className="ws-section-heading">
         <h2>Recent atoms</h2>
-        <a className="ws-link" href="#/db">Open Store →</a>
+        {onOpenStore && (
+          <button type="button" className="ws-link" onClick={onOpenStore}>Open Store →</button>
+        )}
       </div>
-      <Resource value={atoms} onRetry={onRetry}>
+      <Resource value={atoms} onRetry={onLoad}>
         {(items) =>
           items.length === 0 ? (
-            <Hint>No atoms yet — open Store to ingest your first source.</Hint>
+            <Hint>No atoms yet. Index a source to fill the store.</Hint>
           ) : (
             <div className="ws-table-scroll">
               <table className="ws-table">

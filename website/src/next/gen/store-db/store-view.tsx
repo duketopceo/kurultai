@@ -6,53 +6,51 @@ import {
   useState,
   type CSSProperties,
 } from "react";
-import "./store-view.css";
+import "./store-db.css";
+import {
+  STORE_PAGE,
+  type StoreColumn,
+  type StoreFilters,
+  type StoreRow,
+  type SortDirection,
+} from "../../../storeQuery";
+import type { FullAtom } from "../../../types";
 
-export type StoreTable = "atoms" | "sources" | "threads" | "proposals";
-export type StoreTier = "hot" | "warm" | "cold";
-export type StoreLane = "trusted" | "quarantine";
-export type StoreColumn = "title" | "tier" | "lane" | "source" | "indexed_at";
-export type SortDirection = "asc" | "desc";
-
-export interface StoreRow {
-  id: string | number;
-  title: string | null;
-  tier: StoreTier | null;
-  lane: StoreLane | null;
-  source: string | null;
-  indexed_at: string | null;
-  [field: string]: unknown;
-}
-
-export interface StoreFilters {
-  search: string;
-  lane: StoreLane | "all";
-  tier: StoreTier | "all";
-  sortColumn: StoreColumn;
-  sortDirection: SortDirection;
-  /** Zero-based page. The data provider must use a fixed limit of 50. */
-  page: number;
-}
+/** The full atom behind the open row. */
+export type StoreDetail =
+  | { status: "loading" }
+  | { status: "error"; error: string }
+  | { status: "ready"; atom: FullAtom };
 
 export interface StoreViewProps {
-  table: StoreTable;
   rows: StoreRow[];
   total: number;
+  /** Distinct atom sources, for the source filter. */
+  sources: readonly string[];
   filters: StoreFilters;
-  /** Apply the patch and fetch matching data; table changes use this callback too. */
-  onFilter: (patch: Partial<StoreFilters> & { table?: StoreTable }) => void;
+  /** Apply the patch and fetch matching data. */
+  onFilter: (patch: Partial<StoreFilters>) => void;
   /** Apply sorting and reset the page to zero. */
   onSort: (column: StoreColumn, direction: SortDirection) => void;
-  /** Fetch this zero-based page with limit 50. */
+  /** Fetch this zero-based page. */
   onPage: (page: number) => void;
   onOpenRow: (row: StoreRow) => void;
+  detail: StoreDetail | null;
+  onRetryDetail: () => void;
   loading: boolean;
-  error: string | Error | null;
+  error: string | null;
 }
 
-const TABLES: StoreTable[] = ["atoms", "sources", "threads", "proposals"];
-const COLUMNS: StoreColumn[] = ["title", "tier", "lane", "source", "indexed_at"];
-const LIMIT = 50;
+const COLUMNS: StoreColumn[] = ["title", "tier", "corpus_tier", "lane", "source", "indexed_at"];
+const COLUMN_LABEL: Record<StoreColumn, string> = {
+  title: "title",
+  tier: "memory tier",
+  corpus_tier: "corpus tier",
+  lane: "lane",
+  source: "source",
+  indexed_at: "indexed_at",
+};
+const LIMIT = STORE_PAGE;
 const number = new Intl.NumberFormat("en-US");
 
 function dateLabel(value: string | null): string {
@@ -63,30 +61,17 @@ function dateLabel(value: string | null): string {
     : date.toISOString().slice(0, 19).replace("T", " ");
 }
 
-function fieldLabel(value: unknown): string {
-  if (value === null) return "null";
-  if (value === undefined) return "undefined";
-  if (typeof value === "string") return value;
-  try {
-    return JSON.stringify(
-      value,
-      (_, item) => (typeof item === "bigint" ? String(item) : item),
-      2,
-    ) ?? String(value);
-  } catch {
-    return String(value);
-  }
-}
-
 export default function StoreView({
-  table,
   rows,
   total,
+  sources,
   filters,
   onFilter,
   onSort,
   onPage,
   onOpenRow,
+  detail,
+  onRetryDetail,
   loading,
   error,
 }: StoreViewProps) {
@@ -107,7 +92,7 @@ export default function StoreView({
   useEffect(() => {
     setSearch(filters.search);
     if (searchTimer.current) clearTimeout(searchTimer.current);
-  }, [filters.search, table]);
+  }, [filters.search]);
 
   useEffect(
     () => () => {
@@ -120,11 +105,11 @@ export default function StoreView({
     setSelected(null);
     gridRegion.current?.scrollTo({ top: 0 });
   }, [
-    table,
     filters.page,
     filters.search,
     filters.lane,
     filters.tier,
+    filters.source,
     filters.sortColumn,
     filters.sortDirection,
   ]);
@@ -133,12 +118,11 @@ export default function StoreView({
     if (selected) closeButton.current?.focus();
   }, [selected?.id]);
 
-  const errorMessage = error instanceof Error ? error.message : error;
   const hasError = error !== null;
   const busy = loading || hasError;
   const start = filters.page * LIMIT;
   const activeFilters =
-    Number(filters.lane !== "all") + Number(filters.tier !== "all");
+    Number(filters.lane !== "all") + Number(filters.tier !== "all") + Number(filters.source !== "all");
   const selectedCurrent =
     selected && (rows.find((row) => row.id === selected.id) ?? selected);
 
@@ -150,7 +134,7 @@ export default function StoreView({
     }, 300);
   }
 
-  function changeFilter(patch: Partial<StoreFilters> & { table?: StoreTable }) {
+  function changeFilter(patch: Partial<StoreFilters>) {
     if (searchTimer.current) clearTimeout(searchTimer.current);
     onFilter({ search, ...patch, page: 0 });
   }
@@ -182,28 +166,12 @@ export default function StoreView({
         <div className="store-identity">
           <span className="store-mark" aria-hidden="true">▤</span>
           <h1 id={`${id}-heading`}>Store</h1>
-          <span className="store-route">#/db</span>
-        </div>
-
-        <div className="store-tabs" role="group" aria-label="Database table">
-          {TABLES.map((name) => (
-            <button
-              key={name}
-              type="button"
-              aria-pressed={table === name}
-              onClick={() => {
-                if (table !== name) changeFilter({ table: name });
-              }}
-            >
-              {name}
-            </button>
-          ))}
         </div>
       </header>
 
       <div className="store-toolbar">
         <label className="store-search">
-          <span className="store-sr-only">Search {table}</span>
+          <span className="store-sr-only">Search atoms</span>
           <svg
             width="14"
             height="14"
@@ -217,7 +185,7 @@ export default function StoreView({
           <input
             type="search"
             value={search}
-            placeholder={`search ${table}…`}
+            placeholder="search atoms…"
             onChange={(event) => updateSearch(event.target.value)}
             autoComplete="off"
             spellCheck={false}
@@ -240,6 +208,19 @@ export default function StoreView({
           className={`store-filters${filtersExpanded ? " is-expanded" : ""}`}
         >
           <label className="store-control">
+            <span>source</span>
+            <select
+              value={filters.source}
+              onChange={(event) => changeFilter({ source: event.target.value })}
+            >
+              <option value="all">all</option>
+              {sources.map((source) => (
+                <option key={source} value={source}>{source}</option>
+              ))}
+            </select>
+          </label>
+
+          <label className="store-control">
             <span>lane</span>
             <select
               value={filters.lane}
@@ -254,7 +235,7 @@ export default function StoreView({
           </label>
 
           <label className="store-control">
-            <span>tier</span>
+            <span>memory tier</span>
             <select
               value={filters.tier}
               onChange={(event) =>
@@ -278,7 +259,7 @@ export default function StoreView({
                 }
               >
                 {COLUMNS.map((column) => (
-                  <option key={column} value={column}>{column}</option>
+                  <option key={column} value={column}>{COLUMN_LABEL[column]}</option>
                 ))}
               </select>
             </label>
@@ -308,17 +289,18 @@ export default function StoreView({
             ref={gridRegion}
             className="store-grid-scroll"
             role="region"
-            aria-label={`${table} data, horizontally scrollable`}
+            aria-label="atoms, horizontally scrollable"
             aria-busy={loading}
             tabIndex={0}
           >
             <table className="store-grid">
               <caption className="store-sr-only">
-                {table} records. Select a title to inspect a row. Indexed timestamps
+                Atom records. Select a title to inspect a row. Indexed timestamps
                 are displayed in UTC.
               </caption>
               <colgroup>
                 <col className="store-col-title" />
+                <col className="store-col-tier" />
                 <col className="store-col-tier" />
                 <col className="store-col-lane" />
                 <col className="store-col-source" />
@@ -340,7 +322,7 @@ export default function StoreView({
                       }
                     >
                       <button type="button" onClick={() => sort(column)}>
-                        {column}
+                        {COLUMN_LABEL[column]}
                         <span
                           className={
                             filters.sortColumn === column
@@ -376,10 +358,10 @@ export default function StoreView({
                   ))
                 ) : hasError ? (
                   <tr>
-                    <td colSpan={5} className="store-state-cell">
+                    <td colSpan={COLUMNS.length} className="store-state-cell">
                       <div className="store-state store-error" role="alert">
                         <strong>query failed</strong>
-                        <pre>{errorMessage || "Unable to load rows."}</pre>
+                        <pre>{error || "Unable to load rows."}</pre>
                         <button type="button" onClick={() => onPage(filters.page)}>
                           retry ↻
                         </button>
@@ -388,7 +370,7 @@ export default function StoreView({
                   </tr>
                 ) : rows.length === 0 ? (
                   <tr>
-                    <td colSpan={5} className="store-state-cell">
+                    <td colSpan={COLUMNS.length} className="store-state-cell">
                       <div className="store-state">
                         no rows match — widen filters
                       </div>
@@ -424,6 +406,7 @@ export default function StoreView({
                           {row.tier ?? "—"}
                         </span>
                       </td>
+                      <td>{row.corpus_tier ?? "—"}</td>
                       <td>
                         <span className={`store-lane ${row.lane === "quarantine" ? "is-quarantine" : ""}`}>
                           {row.lane ?? "—"}
@@ -504,20 +487,40 @@ export default function StoreView({
               </button>
             </header>
             <div className="store-inspector-body">
-              <p className="store-inspector-table">{table} / {selectedCurrent.id}</p>
+              <p className="store-inspector-table">atoms / {selectedCurrent.id}</p>
               <h3>{selectedCurrent.title ?? "Untitled row"}</h3>
-              <dl>
-                {Object.entries(selectedCurrent).map(([field, value]) => (
-                  <div key={field}>
-                    <dt>{field}</dt>
-                    <dd>
-                      <pre className={value == null ? "store-null" : undefined}>
-                        {fieldLabel(value)}
-                      </pre>
-                    </dd>
-                  </div>
-                ))}
-              </dl>
+              {selectedCurrent.quarantine_reason && (
+                <p className="store-state store-error">quarantined: {selectedCurrent.quarantine_reason}</p>
+              )}
+              {detail?.status === "loading" && <p role="status">loading memory…</p>}
+              {detail?.status === "error" && (
+                <p className="store-error" role="alert">
+                  Could not load this memory: {detail.error}{" "}
+                  <button type="button" onClick={onRetryDetail}>retry ↻</button>
+                </p>
+              )}
+              {detail?.status === "ready" && (
+                <>
+                  <dl>
+                    {([
+                      ["source", detail.atom.source],
+                      ["source id", detail.atom.source_id],
+                      ["memory tier", detail.atom.memory_tier],
+                      ["corpus tier", detail.atom.corpus_tier],
+                      ["lane", detail.atom.trust_lane],
+                      ["tags", detail.atom.tags.join(", ")],
+                      ["indexed at", detail.atom.indexed_at],
+                      ["last accessed", detail.atom.last_accessed_at],
+                    ] as const).map(([field, value]) => (
+                      <div key={field}>
+                        <dt>{field}</dt>
+                        <dd><pre className={value ? undefined : "store-null"}>{value || "—"}</pre></dd>
+                      </div>
+                    ))}
+                  </dl>
+                  <pre className="store-content">{detail.atom.content || "This memory has no content."}</pre>
+                </>
+              )}
             </div>
           </aside>
         )}

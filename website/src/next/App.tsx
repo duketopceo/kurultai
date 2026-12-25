@@ -25,6 +25,8 @@ import { HUMAN_CODENAME, buildTranscript } from '../hey';
 import { connectStartRequested, fetchKeyPresent, fetchMcpInfo, type McpInfo, finishConnectIfReturning, startConnect } from '../openrouterConnect';
 import { computeWhatsNew, readLastVisit, safeLocalStorage, writeLastVisit } from '../brain/v2/whatsNew';
 import { RepoBrowser } from '../repos/RepoBrowser';
+import { memoryTierLabel, type MemoryTierLabel } from '../memoryTier';
+import { StoreScreen } from './StoreScreen';
 import { useMode32 } from '../brain/v2/mode32';
 import { useReduceEffects, useTheme } from '../brain/v2/theme';
 
@@ -63,6 +65,8 @@ const LANE_TO_STATUS: Record<string, TaskStatus> = {
   doing: 'doing',
   done: 'done',
 };
+/** Rows on the panel's recent-atoms tab; each one reads its real memory tier. */
+const RECENT_ATOMS = 20;
 /** How often the Pulse view polls status and activity. */
 const PULSE_POLL_MS = 5_000;
 
@@ -203,7 +207,7 @@ export function NextApp() {
   const [classes, setClasses] = useState<L<OntologyClassTree>>(loading);
   const [proposalHistory, setProposalHistory] = useState(false);
   const [proposals, setProposals] = useState<L<readonly { id: string; description: string; status: 'pending' | 'approved' | 'rejected' }[]>>(loading);
-  const [storeAtoms, setStoreAtoms] = useState<L<readonly { id: string; title: string; tier: 'hot' | 'warm' | 'cold'; indexedAt: string | null }[]>>(loading);
+  const [storeAtoms, setStoreAtoms] = useState<L<readonly { id: string; title: string; tier: MemoryTierLabel; indexedAt: string | null }[]>>(loading);
 
   useEffect(() => { initPerf(); }, []);
 
@@ -445,11 +449,16 @@ export function NextApp() {
 
   const loadStore = useCallback(async () => {
     try {
-      const list = await api.fetchAtoms(50);
-      setStoreAtoms(ready(list.map((a) => ({
-        id: a.id, title: a.title, tier: a.tier, indexedAt: a.indexed_at,
-      }))));
-    } catch (e) { setStoreAtoms(failed(e)); }
+      const list = await api.fetchAtoms(RECENT_ATOMS);
+      const rows = await Promise.all(list.map(async (a) => ({
+        id: a.id,
+        title: a.title,
+        indexedAt: a.indexed_at,
+        // One unreadable atom shows an unknown tier rather than failing the list.
+        tier: await api.fetchAtom(a.id).then((full) => memoryTierLabel(full.memory_tier), () => memoryTierLabel(null)),
+      })));
+      setStoreAtoms(ready(rows));
+    } catch (e) { setStoreAtoms(failed(api.loadErrorText(e, 'Store'))); }
   }, []);
 
   // ── polling ───────────────────────────────────────────────────────
@@ -462,8 +471,8 @@ export function NextApp() {
   useEffect(() => { setPerfTier(perfTierOf(tier)); void loadGraph(tier); }, [tier, loadGraph]);
 
   useEffect(() => {
-    void loadThreads(); void loadPresence(); void loadOntologyClasses(); void loadStore();
-  }, [loadThreads, loadPresence, loadOntologyClasses, loadStore]);
+    void loadThreads(); void loadPresence(); void loadOntologyClasses();
+  }, [loadThreads, loadPresence, loadOntologyClasses]);
 
   useEffect(() => {
     void loadProposals();
@@ -589,7 +598,7 @@ export function NextApp() {
 
   const storeProps = {
     atoms: storeAtoms,
-    onRetry: () => void loadStore(),
+    onLoad: loadStore,
   };
 
   // ── inspector adapter ─────────────────────────────────────────────
@@ -618,13 +627,13 @@ export function NextApp() {
     onOpenAtom: openAtom,
     onConnectOpenRouter: connectOpenRouter,
   };
-  const workSurface = (tab: 'hey' | 'pulse' | 'ontology' | 'ask' | 'store', visible = true) => (
+  const workSurface = (tab: 'hey' | 'pulse' | 'ontology' | 'ask' | 'store', visible = true, openStore?: () => void) => (
     <WorkSurface
       hey={heyProps}
       pulse={{ subscribe: subscribePulse }}
       ontology={ontologyProps}
       ask={askProps}
-      store={storeProps}
+      store={{ ...storeProps, onOpenStore: openStore }}
       tab={tab}
       visible={visible}
     />
@@ -712,8 +721,11 @@ export function NextApp() {
           )}
           mode32={mode32}
           onMode32={setMode32}
-          availableViews={['repos', 'ontology']}
-          renderView={(v) => (v === 'ontology' ? workSurface('ontology') : <RepoBrowser onOpenAtom={openAtom} />)}
+          availableViews={['repos', 'ontology', 'store']}
+          renderView={(v) => {
+            if (v === 'ontology') return workSurface('ontology');
+            return v === 'store' ? <StoreScreen /> : <RepoBrowser onOpenAtom={openAtom} />;
+          }}
           themePref={themeCtl.pref}
           onThemePref={themeCtl.setPref}
           reduceEffects={reduceFx}

@@ -28,6 +28,7 @@ const VIEWS: { key: ViewKey; label: string }[] = [
   { key: 'brain', label: 'Brain' },
   { key: 'repos', label: 'Repos' },
   { key: 'ontology', label: 'Ontology' },
+  { key: 'store', label: 'Store' },
 ];
 
 function readPanelW(): number {
@@ -48,7 +49,7 @@ export interface V2ShellProps {
   onSelectResult: (r: SearchResult) => void;
   onReset: () => void;
   /** Panel body for hey/pulse/ask/store. Stays mounted; `visible` is false while hidden. */
-  renderSurface: (tab: SurfaceKey, visible: boolean) => ReactNode;
+  renderSurface: (tab: SurfaceKey, visible: boolean, openStore: () => void) => ReactNode;
   /** Views offered in the top-bar switch besides Brain, and their full-canvas bodies. */
   availableViews?: ViewKey[];
   renderView?: (view: Exclude<ViewKey, 'brain'>) => ReactNode;
@@ -127,11 +128,14 @@ export function V2Shell(p: V2ShellProps) {
     setPaletteOpen(false);
     setMenuOpen(false);
     if (c.surface) setPanel(c.surface as PanelTab);
+    else if (c.view === 'store') openStore();
     else if (c.view) setView(c.view);
     else if (c.action === 'settings') p.onOpenSettings();
     else if (c.action === 'mode32') p.onMode32(!p.mode32);
     else if (c.action === 'reset') { setView('brain'); p.onReset(); }
   };
+
+  const openStore = useCallback(() => { setView('store'); setPanel(null); }, []);
 
   const ask = async (atom: Atom) => {
     setAsking(true);
@@ -351,7 +355,7 @@ export function V2Shell(p: V2ShellProps) {
           )}
           {/* Mounted for the whole session: drafts and answers survive tab switches. */}
           <div className="v2-surface" hidden={!panel || panel === 'inspect'}>
-            {p.renderSurface(surfaceTab.current, panel !== null && panel !== 'inspect')}
+            {p.renderSurface(surfaceTab.current, panel !== null && panel !== 'inspect', openStore)}
           </div>
         </div>
       </aside>
