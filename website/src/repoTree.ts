@@ -1,5 +1,5 @@
 /** Drill-down over the flat `/api/repos/tree` lists. Pure. */
-import type { RepoFileEntry, RepoFolderEntry, RepoTree } from './types';
+import type { RepoFileEntry, RepoFolderEntry, RepoSummary, RepoTree } from './types';
 
 export type Named<T> = T & { name: string };
 
@@ -25,4 +25,11 @@ export function breadcrumbs(dir: string): { name: string; path: string }[] {
   if (!dir) return [];
   const parts = dir.split('/');
   return parts.map((name, i) => ({ name, path: parts.slice(0, i + 1).join('/') }));
+}
+
+/** The repo with the most files, or `null` when nothing is indexed. */
+export function defaultRepo(repos: readonly RepoSummary[]): string | null {
+  let best: RepoSummary | null = null;
+  for (const r of repos) if (!best || r.files > best.files) best = r;
+  return best?.repo ?? null;
 }

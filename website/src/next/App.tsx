@@ -24,7 +24,7 @@ import { EMPTY_FEED, applyActivityPage, pulseStats, type ActivityFeed } from '..
 import { HUMAN_CODENAME, buildTranscript } from '../hey';
 import { connectStartRequested, fetchKeyPresent, fetchMcpInfo, type McpInfo, finishConnectIfReturning, startConnect } from '../openrouterConnect';
 import { computeWhatsNew, readLastVisit, safeLocalStorage, writeLastVisit } from '../brain/v2/whatsNew';
-import { RepoFloorplan } from '../repos/RepoFloorplan';
+import { RepoBrowser } from '../repos/RepoBrowser';
 import { useMode32 } from '../brain/v2/mode32';
 import { useReduceEffects, useTheme } from '../brain/v2/theme';
 
@@ -713,7 +713,7 @@ export function NextApp() {
           mode32={mode32}
           onMode32={setMode32}
           availableViews={['repos', 'ontology']}
-          renderView={(v) => (v === 'ontology' ? workSurface('ontology') : <RepoFloorplan onClose={() => undefined} />)}
+          renderView={(v) => (v === 'ontology' ? workSurface('ontology') : <RepoBrowser onOpenAtom={openAtom} />)}
           themePref={themeCtl.pref}
           onThemePref={themeCtl.setPref}
           reduceEffects={reduceFx}

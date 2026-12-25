@@ -158,10 +158,9 @@ export function V2Shell(p: V2ShellProps) {
   }, []);
 
   const { onPanelInset } = p;
-  useEffect(() => {
-    const narrow = typeof window !== 'undefined' && window.innerWidth <= 640;
-    onPanelInset?.(panel && !narrow ? width : 0);
-  }, [panel, width, onPanelInset]);
+  const narrow = typeof window !== 'undefined' && window.innerWidth <= 640;
+  const inset = panel && !narrow ? width : 0;
+  useEffect(() => { onPanelInset?.(inset); }, [inset, onPanelInset]);
 
   const statusLabel = p.daemonStatus === 'online' ? 'online' : p.daemonStatus === 'connecting' ? 'connecting' : 'offline';
   const sel = p.selected;
@@ -173,7 +172,11 @@ export function V2Shell(p: V2ShellProps) {
   return (
     <div className="v2-app" data-view={view}>
       <div className="v2-brain" style={{ visibility: overlayView ? 'hidden' : 'visible' }}>{p.brain}</div>
-      {overlayView && <div className="v2-view" key={view}>{overlayView}</div>}
+      {overlayView && (
+        <div className="v2-view" key={view} style={{ paddingRight: inset ? `min(${inset}px, calc(100% - 80px))` : undefined }}>
+          {overlayView}
+        </div>
+      )}
 
       <div className="v2-top">
         <div className="v2-search">

@@ -16,7 +16,7 @@ export interface PaletteCommand {
 
 export const PALETTE_COMMANDS: PaletteCommand[] = [
   { id: 'brain', label: 'Brain view', hint: 'whole graph', view: 'brain' },
-  { id: 'repos', label: 'Repos view', hint: 'floorplan view', view: 'repos' },
+  { id: 'repos', label: 'Repos view', hint: 'files by folder', view: 'repos' },
   { id: 'ontology', label: 'Ontology view', hint: 'classes and proposals', view: 'ontology' },
   { id: 'hey', label: 'Hey', hint: 'agent board', surface: 'hey' },
   { id: 'pulse', label: 'Pulse', hint: 'activity and stats', surface: 'pulse' },

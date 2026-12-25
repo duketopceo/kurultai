@@ -11,7 +11,7 @@ test('palette: empty query lists all, prefix beats substring', () => {
 });
 
 test('palette: hint match and no match', () => {
-  assert.equal(filterCommands(PALETTE_COMMANDS, 'floorplan')[0].id, 'repos');
+  assert.equal(filterCommands(PALETTE_COMMANDS, 'folder')[0].id, 'repos');
   assert.deepEqual(filterCommands(PALETTE_COMMANDS, 'zzzz'), []);
 });
 

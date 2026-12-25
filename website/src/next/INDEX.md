@@ -31,6 +31,7 @@ version: 5
 
 ## Recent
 
+- 2026-12-25 — Repos view is `repos/RepoBrowser`; full-canvas views pad for the open side panel
 - 2026-12-25 — Inspect loads the full atom, Ask shows citations, Pulse uses server counts, Hey threads/reactions/tasks/polling work; write controls follow `can_write`
 
 - 2026-12-13 — `AgentConnectModal.tsx`, `V2Shell.tsx`, `App.tsx`: consolidated menu (Connect / Daemon / Display), in-UI seat token minting + Device OAuth tab, truthful Cloudflare Access status mode + live seat presence

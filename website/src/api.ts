@@ -84,6 +84,12 @@ export class ApiError extends Error {
   }
 }
 
+/** The line a page shows when a load fails; 501 means this hub lacks the read. */
+export function loadErrorText(e: unknown, what: string): string {
+  if (e instanceof ApiError && e.status === 501) return `${what} is not supported on this hub.`;
+  return e instanceof Error ? e.message : String(e);
+}
+
 async function toApiError(path: string, r: Response): Promise<ApiError> {
   const raw = (await r.text().catch(() => '')).trim();
   let body: { error?: string; message?: string; hint?: string } = {};

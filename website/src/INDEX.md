@@ -13,7 +13,7 @@ version: 14
 
 ## Children
 
-- [`repos/`](repos/INDEX.md) — optional Repos floorplan view (v2)
+- [`repos/`](repos/INDEX.md) — Repos folder browser (v2)
 - [`assets/`](assets/INDEX.md) — Static source assets (GLB etc.)
 - [`brain/`](brain/INDEX.md) — 3D view
 - [`components/`](components/INDEX.md) — Dashboard panels
@@ -47,7 +47,7 @@ version: 14
 | [`api.test.ts`](api.test.ts) | Client response shapes, rejections and read-only refusals | `website/src/api` · `website/src/auth` | — | 2026-12-25 | 1 | 2026-12-25 added |
 | [`answer.ts`](answer.ts) | Citation link target and confidence label (pure) | `website/src/types` | `website/src/next/AnswerView.tsx` | 2026-12-25 | 1 | 2026-12-25 added |
 | [`memoryTier.ts`](memoryTier.ts) | Memory tier label (pure) | — | — | 2026-12-25 | 1 | 2026-12-25 added |
-| [`repoTree.ts`](repoTree.ts) | Folder listing and breadcrumbs over flat repo tree lists (pure) | `website/src/types` | — | 2026-12-25 | 1 | 2026-12-25 added |
+| [`repoTree.ts`](repoTree.ts) | Folder listing, breadcrumbs and default repo over the flat repo lists (pure) | `website/src/types` | — | 2026-12-25 | 1 | 2026-12-25 added |
 | [`textEntry.ts`](textEntry.ts) | Whether Escape belongs to the focused field (pure) | — | `website/src/next/V2Shell.tsx` | 2026-12-25 | 1 | 2026-12-25 added |
 | [`ui.test.ts`](ui.test.ts) | Tests for answer, memoryTier, repoTree and textEntry | `website/src/answer` · `website/src/memoryTier` · `website/src/repoTree` · `website/src/textEntry` | — | 2026-12-25 | 1 | 2026-12-25 added |
 
