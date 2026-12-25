@@ -371,6 +371,54 @@ async fn extracted_document_is_classed_by_link_under_its_title() {
         .is_some());
 }
 
+#[tokio::test]
+async fn human_reference_links_survive_cleanup() {
+    let f = Fixture::new(&[(
+        "a.md",
+        &note("Alpha", "See [[Deploy Runbook]] for the steps."),
+    )]);
+    f.index().await;
+    let id = document_entity_id("notes", "a.md");
+    kurultai::ontology::create_link(f.store.as_ref(), &id, "class:note", "references", "owner")
+        .await
+        .unwrap();
+    std::fs::remove_file(f.dir.path().join("src/a.md")).unwrap();
+    f.index().await;
+    assert!(f.store.get_ontology_entity(&id).await.unwrap().is_some());
+}
+
+#[tokio::test]
+async fn incremental_edit_moves_the_instance_to_the_new_content() {
+    let f = Fixture::new(&[("a.md", &note("Alpha", "First."))]);
+    let embedder: Arc<dyn Embedder> = Arc::new(NullEmbedder::new(4));
+    let mut pipeline = IndexPipeline::new(Arc::clone(&f.store), embedder);
+    pipeline.with_classification(OntologyConfig::default(), None);
+    let mut connector = MarkdownConnector::new();
+    let root = f.dir.path().join("src");
+    connector
+        .init(&source("notes", SourceKind::Markdown, &root))
+        .await
+        .unwrap();
+    pipeline
+        .index_connector("notes", &connector, false)
+        .await
+        .unwrap();
+    let pending = f.proposals(Some("pending")).await;
+    assert_eq!(pending.len(), 1);
+
+    tokio::time::sleep(std::time::Duration::from_millis(1100)).await;
+    f.write("a.md", &note("Alpha", "Second version."));
+    pipeline
+        .index_connector("notes", &connector, false)
+        .await
+        .unwrap();
+    f.decide(&pending[0].id, "approved").await;
+    let instance = f.instances().await.remove(0);
+    let atom = f.store.get(&instance.atom_id.unwrap()).await.unwrap();
+    assert!(atom.unwrap().content.contains("Second version"));
+    assert_eq!(f.proposals(None).await.len(), 1);
+}
+
 struct FixedPicker(&'static str, AtomicUsize);
 
 #[async_trait::async_trait]

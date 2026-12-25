@@ -900,6 +900,9 @@ struct RelationsQuery {
     id: String,
 }
 
+/// Most relations returned for one entity; a class can have thousands.
+const RELATIONS_LIMIT: usize = 200;
+
 /// One entity with its approved links in both directions. An entity outside the
 /// caller's scope is reported like a missing one.
 async fn api_ontology_relations(
@@ -911,6 +914,8 @@ async fn api_ontology_relations(
     let request_id = Uuid::new_v4().to_string();
     let _span = tracing::info_span!("api_ontology_relations", request_id=%request_id);
     state.status.touch_client_activity();
+    // Scoped views do not filter by team, so issued keys are refused.
+    refuse_hub_key_unscoped(&principal, "ontology relations", &request_id)?;
     let internal = |e: KurultaiError| {
         json_error(
             StatusCode::INTERNAL_SERVER_ERROR,
@@ -933,10 +938,12 @@ async fn api_ontology_relations(
             &request_id,
         ));
     };
-    let links = store
+    let mut links = store
         .list_ontology_links(Some(&entity.id))
         .await
         .map_err(internal)?;
+    let truncated = links.len() > RELATIONS_LIMIT;
+    links.truncate(RELATIONS_LIMIT);
     let mut relations = Vec::new();
     for link in view.links(links).await.map_err(internal)? {
         let outgoing = link.from_id == entity.id;
@@ -960,6 +967,7 @@ async fn api_ontology_relations(
         "request_id": &request_id,
         "entity": entity,
         "relations": relations,
+        "truncated": truncated,
     })))
 }
 

@@ -12,9 +12,7 @@
 //! collide with real entities. All writes are upserts — re-index is safe.
 
 use crate::error::Result;
-use crate::ontology::document::{
-    atom_document_title, document_entity_id, document_path, is_code_atom,
-};
+use crate::ontology::document::{atom_document_title, atom_entity_id, is_code_atom};
 use crate::store::Store;
 use crate::types::{KnowledgeAtom, OntologyEntity, OntologyLink, OntologyLinkType};
 use std::collections::BTreeMap;
@@ -359,7 +357,7 @@ pub async fn apply_extracted_edges(
         return Ok((0, 0));
     }
 
-    let from_id = document_entity_id(&atom.source, &document_path(atom));
+    let from_id = atom_entity_id(atom);
     if store.get_ontology_entity(&from_id).await?.is_none() {
         store
             .upsert_ontology_entity(&OntologyEntity {
@@ -431,18 +429,16 @@ pub(super) fn extracted(entity: &OntologyEntity) -> bool {
 /// Point a document's instance at its current first chunk. A full sync deletes
 /// atoms first, which nulls `atom_id` through the foreign key.
 pub async fn repoint_instance(store: &dyn Store, anchor: &KnowledgeAtom) -> Result<()> {
-    let id = document_entity_id(&anchor.source, &document_path(anchor));
+    let id = atom_entity_id(anchor);
     let Some(mut entity) = store.get_ontology_entity(&id).await? else {
         return Ok(());
     };
-    let dangling = match &entity.atom_id {
-        Some(atom_id) => store.get(atom_id).await?.is_none(),
-        None => true,
-    };
+    // An incremental poll keeps the old atoms, so compare rather than probe.
+    let moved = entity.atom_id.as_deref() != Some(anchor.id.as_str());
     // An approved name stays; an extractor name follows the document.
     let title = atom_document_title(anchor);
     let renamed = extracted(&entity) && entity.name != title;
-    if dangling || renamed {
+    if moved || renamed {
         entity.atom_id = Some(anchor.id.clone());
         if renamed {
             entity.name = title;
@@ -450,6 +446,41 @@ pub async fn repoint_instance(store: &dyn Store, anchor: &KnowledgeAtom) -> Resu
         store.upsert_ontology_entity(&entity).await?;
     }
     Ok(())
+}
+
+/// Entity ids that cleanup must keep: anything linked to, the source of a link
+/// the extractor did not write, and anything a pending proposal depends on.
+/// The extractor writes below 1.0; human and approved links are 1.0.
+async fn held_ids(store: &dyn Store) -> Result<std::collections::HashSet<String>> {
+    let mut held = std::collections::HashSet::new();
+    for l in store.list_ontology_links(None).await? {
+        let own = l.confidence < 1.0
+            && (l.rel == OntologyLinkType::References
+                || (l.rel == OntologyLinkType::InstanceOf && l.to_id == super::CLASS_PERSON));
+        if !own {
+            held.insert(l.from_id);
+        }
+        held.insert(l.to_id);
+    }
+    for p in store
+        .list_ontology_proposals(Some(super::PROPOSAL_PENDING), 100_000)
+        .await?
+    {
+        let field = |key: &str| p.payload.get(key).and_then(|v| v.as_str());
+        held.extend(
+            ["from_id", "to_id"]
+                .into_iter()
+                .filter_map(field)
+                .map(str::to_string),
+        );
+        held.extend(
+            ["from_atom_id", "to_atom_id"]
+                .into_iter()
+                .filter_map(field)
+                .map(|id| format!("ent:{id}")),
+        );
+    }
+    Ok(held)
 }
 
 /// Delete the per-chunk `ent:<atom_id>` instances earlier extraction created,
@@ -469,18 +500,10 @@ pub async fn drop_chunk_instances(store: &dyn Store, atoms: &[KnowledgeAtom]) ->
     if found.is_empty() {
         return Ok(0);
     }
-    let links = store.list_ontology_links(None).await?;
-    let mut held = std::collections::HashSet::new();
-    for l in &links {
-        held.insert(l.to_id.as_str());
-        if l.rel != OntologyLinkType::References {
-            held.insert(l.from_id.as_str());
-        }
-    }
-    let pending = pending_endpoints(store).await?;
+    let held = held_ids(store).await?;
     let mut removed = 0;
     for id in found {
-        if !held.contains(id.as_str()) && !pending.contains(&id) {
+        if !held.contains(&id) {
             store.delete_ontology_entity(&id).await?;
             removed += 1;
         }
@@ -488,54 +511,17 @@ pub async fn drop_chunk_instances(store: &dyn Store, atoms: &[KnowledgeAtom]) ->
     Ok(removed)
 }
 
-/// Entity ids a pending proposal depends on.
-async fn pending_endpoints(store: &dyn Store) -> Result<std::collections::HashSet<String>> {
-    let mut ids = std::collections::HashSet::new();
-    for p in store
-        .list_ontology_proposals(Some(super::PROPOSAL_PENDING), 100_000)
-        .await?
-    {
-        for key in ["from_id", "to_id"] {
-            if let Some(id) = p.payload.get(key).and_then(|v| v.as_str()) {
-                ids.insert(id.to_string());
-            }
-        }
-        for key in ["from_atom_id", "to_atom_id"] {
-            if let Some(id) = p.payload.get(key).and_then(|v| v.as_str()) {
-                ids.insert(format!("ent:{id}"));
-            }
-        }
-    }
-    Ok(ids)
-}
-
 /// Delete extractor entities that have no source document and that nothing
 /// references, such as the Person stubs earlier extraction created from code.
 /// An entity with a link of any other shape, or a pending proposal, is kept.
 pub async fn prune_orphan_stubs(store: &dyn Store) -> Result<usize> {
-    let links = store.list_ontology_links(None).await?;
-    let mut held = std::collections::HashSet::new();
-    for l in &links {
-        held.insert(l.to_id.as_str());
-        let own = l.rel == OntologyLinkType::References
-            || (l.rel == OntologyLinkType::InstanceOf
-                && l.to_id == super::CLASS_PERSON
-                && l.confidence < 1.0);
-        if !own {
-            held.insert(l.from_id.as_str());
-        }
-    }
-    let pending = pending_endpoints(store).await?;
+    let held = held_ids(store).await?;
     let mut removed = 0;
     for e in store
         .list_ontology_entities_by_kind("instance", 100_000)
         .await?
     {
-        if e.atom_id.is_none()
-            && extracted(&e)
-            && !held.contains(e.id.as_str())
-            && !pending.contains(&e.id)
-        {
+        if e.atom_id.is_none() && extracted(&e) && !held.contains(&e.id) {
             store.delete_ontology_entity(&e.id).await?;
             removed += 1;
         }

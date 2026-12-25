@@ -4,7 +4,8 @@
 //! proposal through [`submit_proposal`], which a human approves or rejects.
 
 use super::document::{
-    atom_document_title, chunk_index, document_entity_id, document_path, is_code_atom,
+    atom_document_title, atom_entity_id, chunk_order, document_path, has_stable_identity,
+    is_code_atom,
 };
 use super::{
     matches_proposal_blocklist, submit_proposal, CLASS_CODE, CLASS_DECISION, CLASS_MEMORY,
@@ -121,11 +122,11 @@ pub struct Candidate {
 pub fn candidates(atoms: &[KnowledgeAtom]) -> Vec<Candidate> {
     let mut documents: BTreeMap<String, Vec<&KnowledgeAtom>> = BTreeMap::new();
     for atom in atoms {
-        if SKIPPED_SOURCES.contains(&atom.source.as_str()) {
+        if SKIPPED_SOURCES.contains(&atom.source.as_str()) || !has_stable_identity(atom) {
             continue;
         }
         documents
-            .entry(document_entity_id(&atom.source, &document_path(atom)))
+            .entry(atom_entity_id(atom))
             .or_default()
             .push(atom);
     }
@@ -135,7 +136,7 @@ pub fn candidates(atoms: &[KnowledgeAtom]) -> Vec<Candidate> {
             if chunks.iter().any(|a| a.trust_lane != TrustLane::Trusted) {
                 return None;
             }
-            chunks.sort_by_key(|a| (chunk_index(a), a.source_id.clone()));
+            chunks.sort_by(|a, b| chunk_order(a).cmp(&chunk_order(b)));
             let first = *chunks.first()?;
             let hashes: String = chunks.iter().map(|a| sha256_hex(&a.content)).collect();
             Some(Candidate {
@@ -315,7 +316,6 @@ pub async fn propose_classes(
         let mut class_id = by_heuristic[doc.entity_id.as_str()].clone();
         let mut how = "path and content rules";
         if let Some(picker) = picker.filter(|_| config.llm && !doc.private && !doc.code) {
-            // Code is never a person, whatever the model says; code skips it.
             if let Some(picked) = picker
                 .pick(&doc.title, &doc.excerpt, &class_ids)
                 .await

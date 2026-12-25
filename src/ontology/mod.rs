@@ -784,11 +784,12 @@ async fn apply_proposal(store: &dyn Store, p: &OntologyProposal) -> Result<()> {
                 _ => ensure_entity_id_free(store, &entity_id).await?,
             }
             // An edited document has new atom ids; use its current first chunk.
-            let atom_id = match atom_id {
-                Some(id) if store.get(&id).await?.is_none() => {
-                    classify::current_atom_of(store, &entity_id).await?
-                }
-                other => other,
+            let atom_id = match classify::current_atom_of(store, &entity_id).await? {
+                Some(current) if atom_id.is_some() => Some(current),
+                _ => match atom_id {
+                    Some(id) if store.get(&id).await?.is_some() => Some(id),
+                    _ => None,
+                },
             };
             // Every check runs before the first write: no instance without a class.
             let class_id = match entity_kind {

@@ -63,6 +63,9 @@ Out: Settings page (#609), fonts and design system, brain canvas. Postgres hub s
 
 ### Assumptions
 
+- A JSON record is identified by its `id` field. Records without one are not classified, because a position is not an identity.
+- The relations endpoint returns at most 200 links and refuses team-scoped hub keys.
+
 - `dayflow` and `pond` records are activity logs, not documents, and are not classified.
 - Auto-classification defaults on for the heuristic, because the owner asked for it at index time.
 - Class rules: code extension to `class:code`; front-matter `type` or `class` matching an existing class wins; `people/` or `contacts/` paths to person; `decisions/`, `adr/`, or ADR titles to decision; `runbooks/`, `architecture/`, `systems/`, `services/` to system; other prose to note.

@@ -53,9 +53,17 @@ pub fn is_code_atom(atom: &KnowledgeAtom) -> bool {
     !atom.metadata.contains_key("record_index") && is_code_path(&document_path(atom))
 }
 
-/// The path or id shared by every chunk of one document.
+/// The path or id shared by every chunk of one document. A JSON record with its
+/// own `id` keeps it when records move within the file.
 pub fn document_path(atom: &KnowledgeAtom) -> String {
-    if !atom.metadata.contains_key("record_index") {
+    if atom.metadata.contains_key("record_index") {
+        if let (Some(rel), Some(id)) = (
+            atom.metadata.get("rel_path"),
+            atom.metadata.get("external_id"),
+        ) {
+            return format!("{rel}/id:{id}");
+        }
+    } else {
         if let Some(rel) = atom.metadata.get("rel_path").filter(|r| !r.is_empty()) {
             return rel.clone();
         }
@@ -74,6 +82,17 @@ fn strip_chunk_suffix(source_id: &str) -> &str {
 pub fn document_entity_id(source: &str, path: &str) -> String {
     let hash = sha256_hex(&format!("{source}\0{path}"));
     format!("{DOCUMENT_ID_PREFIX}{}", &hash[..16])
+}
+
+/// Instance id of the document an atom belongs to.
+pub fn atom_entity_id(atom: &KnowledgeAtom) -> String {
+    document_entity_id(&atom.source, &document_path(atom))
+}
+
+/// A JSON record without an `id` is known only by its position, which is not an
+/// identity a proposal or a marker can rest on.
+pub fn has_stable_identity(atom: &KnowledgeAtom) -> bool {
+    !atom.metadata.contains_key("record_index") || atom.metadata.contains_key("external_id")
 }
 
 /// Single line, no control or invisible characters, bounded length.
@@ -205,12 +224,14 @@ pub fn atom_document_title(atom: &KnowledgeAtom) -> String {
     }
 }
 
-/// Lower chunk index first; atoms without one sort as the first chunk.
-pub fn chunk_index(atom: &KnowledgeAtom) -> u32 {
-    atom.metadata
+/// Sort key within a document; the smallest is the anchor chunk.
+pub fn chunk_order(atom: &KnowledgeAtom) -> (u32, &str) {
+    let index = atom
+        .metadata
         .get("chunk_index")
         .and_then(|v| v.parse().ok())
-        .unwrap_or(0)
+        .unwrap_or(0);
+    (index, &atom.source_id)
 }
 
 #[cfg(test)]
@@ -265,6 +286,17 @@ mod tests {
         );
         assert!(!is_code_atom(&record));
         assert_eq!(document_path(&record), "dump.json/0");
+        assert!(!has_stable_identity(&record));
+        let keyed = atom(
+            "dump.json/3",
+            &[
+                ("rel_path", "dump.json"),
+                ("record_index", "3"),
+                ("external_id", "r-9"),
+            ],
+        );
+        assert_eq!(document_path(&keyed), "dump.json/id:r-9");
+        assert!(has_stable_identity(&keyed));
         assert!(is_code_atom(&atom("a.rs", &[("rel_path", "a.rs")])));
     }
 

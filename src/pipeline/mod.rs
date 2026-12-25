@@ -3,7 +3,7 @@ use crate::embed::{Embedder, MultiVectorEmbedder};
 use crate::error::{KurultaiError, Result};
 use crate::hashutil::sha256_hex;
 use crate::ontology::classify::{candidates, propose_classes, Candidate, ClassPicker};
-use crate::ontology::document::{chunk_index, document_entity_id, document_path};
+use crate::ontology::document::{atom_entity_id, chunk_order};
 use crate::quality::{apply_gate, evaluate};
 use crate::store::Store;
 use crate::types::{CorpusTier, KnowledgeAtom, OntologyConfig, SourceConfig, VisibilityScope};
@@ -193,9 +193,8 @@ impl IndexPipeline {
     ) -> HashMap<String, &'a KnowledgeAtom> {
         let mut anchors: HashMap<String, &KnowledgeAtom> = HashMap::new();
         for atom in atoms {
-            let key = document_entity_id(&atom.source, &document_path(atom));
-            let anchor = anchors.entry(key).or_insert(atom);
-            if chunk_index(atom) < chunk_index(anchor) {
+            let anchor = anchors.entry(atom_entity_id(atom)).or_insert(atom);
+            if chunk_order(atom) < chunk_order(anchor) {
                 *anchor = atom;
             }
         }
@@ -401,8 +400,7 @@ impl IndexPipeline {
             let mut edge_atoms = 0usize;
             let mut edge_links = 0usize;
             for atom in &enriched {
-                let key = document_entity_id(&atom.source, &document_path(atom));
-                let anchor = anchors.get(&key).copied().unwrap_or(atom);
+                let anchor = anchors.get(&atom_entity_id(atom)).copied().unwrap_or(atom);
                 match crate::ontology::apply_extracted_edges(
                     self.store.as_ref(),
                     atom,
