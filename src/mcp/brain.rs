@@ -632,6 +632,11 @@ impl BrainService {
             .collect())
     }
 
+    /// The configured memory-tier policy.
+    pub fn tier_policy(&self) -> TierPolicy {
+        self.tier_policy.clone()
+    }
+
     /// Hot / warm / cold counts under the configured [`TierPolicy`].
     pub async fn tier_counts(&self) -> Result<(u64, u64, u64)> {
         self.store.count_by_tier(self.tier_policy.clone()).await

@@ -142,8 +142,8 @@ const ATOM_COLUMNS: &str = "id, source, source_id, title, summary, content, ques
 
 /// Read-only browse query for the `/ui/db` table view (`GET /api/db/{table}`).
 /// `table` selects a whitelist arm; `sort` is whitelisted per arm; `q` is a
-/// parameterized text filter; `lane`/`tier` are whitelisted exact-match
-/// filters; `limit` is capped at 500.
+/// parameterized text filter; `lane`/`source` are exact-match filters; `tier`
+/// is the memory tier derived under `policy`; `limit` is capped at 500.
 #[derive(Debug, Clone, Default)]
 pub struct DbBrowse {
     pub table: String,
@@ -152,6 +152,8 @@ pub struct DbBrowse {
     pub q: Option<String>,
     pub lane: Option<String>,
     pub tier: Option<String>,
+    pub source: Option<String>,
+    pub policy: TierPolicy,
     pub limit: usize,
     pub offset: usize,
 }
@@ -481,7 +483,21 @@ pub trait Store: Send + Sync {
     /// shared-tag links). Default: unsupported — only the SQLite store
     /// implements it today.
     async fn db_rows(&self, _browse: &DbBrowse) -> Result<Vec<serde_json::Value>> {
-        Err(KurultaiError::Store(
+        Err(KurultaiError::Unsupported(
+            "db browse not supported on this store".into(),
+        ))
+    }
+
+    /// Rows matching `browse` before `limit` / `offset` are applied.
+    async fn db_count(&self, _browse: &DbBrowse) -> Result<u64> {
+        Err(KurultaiError::Unsupported(
+            "db browse not supported on this store".into(),
+        ))
+    }
+
+    /// Distinct atom sources, sorted, ignoring every filter.
+    async fn db_sources(&self) -> Result<Vec<String>> {
+        Err(KurultaiError::Unsupported(
             "db browse not supported on this store".into(),
         ))
     }
@@ -1252,15 +1268,8 @@ impl SqliteVecStore {
     /// parameterized, `limit` capped at 500. Unknown tables error.
     pub fn db_rows_sync(&self, browse: &DbBrowse) -> Result<Vec<serde_json::Value>> {
         let conn = self.lock()?;
-        let limit = browse.limit.clamp(1, 500) as i64;
-        let offset = browse.offset as i64;
-        let (table, sort, desc) = (browse.table.as_str(), browse.sort.as_str(), browse.desc);
-        let (q, lane, tier) = (
-            browse.q.as_deref(),
-            browse.lane.as_deref(),
-            browse.tier.as_deref(),
-        );
-        match table {
+        let limit = browse.limit.clamp(1, 500);
+        match browse.table.as_str() {
             "atoms" => {
                 const SORTABLE: &[&str] = &[
                     "id",
@@ -1271,177 +1280,147 @@ impl SqliteVecStore {
                     "indexed_at",
                     "last_accessed_at",
                 ];
-                let sort = if SORTABLE.contains(&sort) {
-                    sort
+                let sort = if SORTABLE.contains(&browse.sort.as_str()) {
+                    browse.sort.as_str()
                 } else {
                     "indexed_at"
                 };
-                let dir = if desc { "DESC" } else { "ASC" };
-                let pat = q.map(|s| format!("%{}%", s.trim())).unwrap_or_default();
-                let row_map = |row: &rusqlite::Row<'_>| -> rusqlite::Result<serde_json::Value> {
-                    Ok(serde_json::json!({
-                        "id": row.get::<_, String>(0)?,
-                        "source": row.get::<_, String>(1)?,
-                        "title": row.get::<_, String>(2)?,
-                        "tags_json": row.get::<_, String>(3)?,
-                        "trust_lane": row.get::<_, String>(4)?,
-                        "corpus_tier": row.get::<_, Option<String>>(5)?,
-                        "indexed_at": row.get::<_, String>(6)?,
-                        "last_accessed_at": row.get::<_, Option<String>>(7)?,
-                        "quarantine_reason": row.get::<_, Option<String>>(8)?,
-                    }))
-                };
-                // Whitelisted exact-match filters (lane/tier) + parameterized
-                // text filter — anonymous `?` placeholders bind in order.
-                let mut wh: Vec<String> = Vec::new();
-                let mut binds: Vec<rusqlite::types::Value> = Vec::new();
-                if !pat.is_empty() {
-                    wh.push("(title LIKE ? OR source LIKE ? OR tags_json LIKE ?)".into());
-                    for _ in 0..3 {
-                        binds.push(pat.clone().into());
-                    }
-                }
-                if let Some(l) = lane.filter(|l| matches!(*l, "trusted" | "quarantine")) {
-                    wh.push("trust_lane = ?".into());
-                    binds.push(l.to_string().into());
-                }
-                if let Some(t) = tier.filter(|t| matches!(*t, "hot" | "warm" | "cold")) {
-                    wh.push("corpus_tier = ?".into());
-                    binds.push(t.to_string().into());
-                }
-                binds.push(limit.into());
-                binds.push(offset.into());
-                let where_sql = if wh.is_empty() {
-                    String::new()
+                let dir = if browse.desc { "DESC" } else { "ASC" };
+                let (where_sql, mut binds) = db_atom_where(browse);
+                let tier = db_memory_tier(browse);
+                // A memory-tier filter is applied after classification, so it
+                // pages in Rust rather than in SQL.
+                let page_sql = if tier.is_some() {
+                    ""
                 } else {
-                    format!("WHERE {}", wh.join(" AND "))
+                    binds.push((limit as i64).into());
+                    binds.push((browse.offset as i64).into());
+                    "LIMIT ? OFFSET ?"
                 };
                 let sql = format!(
                     "SELECT id, source, title, tags_json, trust_lane, corpus_tier, \
                      indexed_at, last_accessed_at, quarantine_reason \
-                     FROM knowledge_atoms {where_sql} ORDER BY {sort} {dir} LIMIT ? OFFSET ?"
+                     FROM knowledge_atoms {where_sql} ORDER BY {sort} {dir}, id {page_sql}"
                 );
-                let rows: Vec<serde_json::Value> = conn
-                    .prepare(&sql)
-                    .and_then(|mut st| {
-                        st.query_map(rusqlite::params_from_iter(binds.iter()), row_map)
-                            .and_then(|r| r.collect())
-                    })
-                    .map_err(|e| KurultaiError::Store(format!("db_rows atoms: {e}")))?;
-                Ok(rows)
+                let err = |e: rusqlite::Error| KurultaiError::Store(format!("db_rows atoms: {e}"));
+                let now = Utc::now();
+                let mut stmt = conn.prepare(&sql).map_err(err)?;
+                let mut rows = stmt
+                    .query(rusqlite::params_from_iter(binds.iter()))
+                    .map_err(err)?;
+                let mut out = Vec::new();
+                let mut skip = if tier.is_some() { browse.offset } else { 0 };
+                while out.len() < limit {
+                    let Some(row) = rows.next().map_err(err)? else {
+                        break;
+                    };
+                    let source: String = row.get(1).map_err(err)?;
+                    let tags_json: String = row.get(3).map_err(err)?;
+                    let trust_lane: String = row.get(4).map_err(err)?;
+                    let indexed_at: String = row.get(6).map_err(err)?;
+                    let last_accessed_at: Option<String> = row.get(7).map_err(err)?;
+                    let memory_tier = classify_columns(
+                        &source,
+                        &tags_json,
+                        &trust_lane,
+                        &indexed_at,
+                        last_accessed_at.as_deref(),
+                        now,
+                        &browse.policy,
+                    );
+                    if tier.is_some_and(|t| t != memory_tier) {
+                        continue;
+                    }
+                    if skip > 0 {
+                        skip -= 1;
+                        continue;
+                    }
+                    out.push(serde_json::json!({
+                        "id": row.get::<_, String>(0).map_err(err)?,
+                        "source": source,
+                        "title": row.get::<_, String>(2).map_err(err)?,
+                        "tags_json": tags_json,
+                        "trust_lane": trust_lane,
+                        "corpus_tier": row.get::<_, Option<String>>(5).map_err(err)?,
+                        "memory_tier": memory_tier.as_str(),
+                        "indexed_at": indexed_at,
+                        "last_accessed_at": last_accessed_at,
+                        "quarantine_reason": row.get::<_, Option<String>>(8).map_err(err)?,
+                    }));
+                }
+                Ok(out)
             }
-            // Synapse links are derived, not stored: same shared-tag pairing
-            // the Brain UI does (≤30 members per tag, strength = shared count).
-            "links" => {
-                let mut stmt = conn
-                    .prepare(
-                        "SELECT id, title, tags_json FROM knowledge_atoms \
-                         WHERE trust_lane = 'trusted'",
-                    )
-                    .map_err(|e| KurultaiError::Store(format!("db_rows links: {e}")))?;
-                let atoms: Vec<(String, String, Vec<String>)> = stmt
-                    .query_map([], |row| {
-                        Ok((
-                            row.get::<_, String>(0)?,
-                            row.get::<_, String>(1)?,
-                            row.get::<_, String>(2)?,
-                        ))
-                    })
-                    .map_err(|e| KurultaiError::Store(format!("db_rows links: {e}")))?
-                    .collect::<std::result::Result<Vec<_>, _>>()
-                    .map_err(|e| KurultaiError::Store(format!("db_rows links: {e}")))?
-                    .into_iter()
-                    .map(|(id, title, tags_json)| {
-                        let tags: Vec<String> =
-                            serde_json::from_str(&tags_json).unwrap_or_default();
-                        (id, title, tags)
-                    })
-                    .collect();
-
-                let mut tag_index: HashMap<&str, Vec<usize>> = HashMap::new();
-                for (i, (_, _, tags)) in atoms.iter().enumerate() {
-                    for t in tags {
-                        tag_index.entry(t.as_str()).or_default().push(i);
-                    }
-                }
-                let mut pair: HashMap<(usize, usize), Vec<String>> = HashMap::new();
-                for (t, ids) in &tag_index {
-                    for i in 0..ids.len().min(30) {
-                        for j in (i + 1)..ids.len().min(30) {
-                            let (a, b) = if ids[i] < ids[j] {
-                                (ids[i], ids[j])
-                            } else {
-                                (ids[j], ids[i])
-                            };
-                            pair.entry((a, b)).or_default().push((*t).to_string());
-                        }
-                    }
-                }
-                let qlc = q.map(|s| s.trim().to_lowercase()).unwrap_or_default();
-                let mut rows: Vec<serde_json::Value> = pair
-                    .into_iter()
-                    .map(|((a, b), tags)| {
-                        serde_json::json!({
-                            "a": atoms[a].0,
-                            "a_title": atoms[a].1,
-                            "b": atoms[b].0,
-                            "b_title": atoms[b].1,
-                            "shared_tags": tags,
-                            "strength": tags.len(),
-                        })
-                    })
-                    .filter(|v| {
-                        qlc.is_empty()
-                            || v["a_title"]
-                                .as_str()
-                                .unwrap_or("")
-                                .to_lowercase()
-                                .contains(&qlc)
-                            || v["b_title"]
-                                .as_str()
-                                .unwrap_or("")
-                                .to_lowercase()
-                                .contains(&qlc)
-                            || v["shared_tags"]
-                                .as_array()
-                                .map(|t| {
-                                    t.iter().any(|x| {
-                                        x.as_str().unwrap_or("").to_lowercase().contains(&qlc)
-                                    })
-                                })
-                                .unwrap_or(false)
-                    })
-                    .collect();
-                match (sort, desc) {
-                    ("a", false) => {
-                        rows.sort_by(|x, y| x["a_title"].as_str().cmp(&y["a_title"].as_str()))
-                    }
-                    ("a", true) => {
-                        rows.sort_by(|x, y| y["a_title"].as_str().cmp(&x["a_title"].as_str()))
-                    }
-                    ("b", false) => {
-                        rows.sort_by(|x, y| x["b_title"].as_str().cmp(&y["b_title"].as_str()))
-                    }
-                    ("b", true) => {
-                        rows.sort_by(|x, y| y["b_title"].as_str().cmp(&x["b_title"].as_str()))
-                    }
-                    (_, false) => {
-                        rows.sort_by(|x, y| x["strength"].as_u64().cmp(&y["strength"].as_u64()))
-                    }
-                    (_, true) => {
-                        rows.sort_by(|x, y| y["strength"].as_u64().cmp(&x["strength"].as_u64()))
-                    }
-                }
-                Ok(rows
-                    .into_iter()
-                    .skip(offset as usize)
-                    .take(limit as usize)
-                    .collect())
-            }
-            _ => Err(KurultaiError::Store(format!(
-                "unknown db table '{table}' (allowed: atoms, links)"
-            ))),
+            "links" => Ok(db_link_rows(&conn, browse)?
+                .into_iter()
+                .skip(browse.offset)
+                .take(limit)
+                .collect()),
+            table => Err(unknown_db_table(table)),
         }
+    }
+
+    /// Total rows matching `browse`, ignoring `limit` / `offset`.
+    pub fn db_count_sync(&self, browse: &DbBrowse) -> Result<u64> {
+        let conn = self.lock()?;
+        match browse.table.as_str() {
+            "atoms" => {
+                let (where_sql, binds) = db_atom_where(browse);
+                let err = |e: rusqlite::Error| KurultaiError::Store(format!("db_count atoms: {e}"));
+                let Some(tier) = db_memory_tier(browse) else {
+                    let n: i64 = conn
+                        .query_row(
+                            &format!("SELECT COUNT(*) FROM knowledge_atoms {where_sql}"),
+                            rusqlite::params_from_iter(binds.iter()),
+                            |r| r.get(0),
+                        )
+                        .map_err(err)?;
+                    return Ok(n.max(0) as u64);
+                };
+                let sql = format!(
+                    "SELECT source, tags_json, trust_lane, indexed_at, last_accessed_at \
+                     FROM knowledge_atoms {where_sql}"
+                );
+                let now = Utc::now();
+                let mut stmt = conn.prepare(&sql).map_err(err)?;
+                let mut rows = stmt
+                    .query(rusqlite::params_from_iter(binds.iter()))
+                    .map_err(err)?;
+                let mut total = 0u64;
+                while let Some(row) = rows.next().map_err(err)? {
+                    let source: String = row.get(0).map_err(err)?;
+                    let tags_json: String = row.get(1).map_err(err)?;
+                    let trust_lane: String = row.get(2).map_err(err)?;
+                    let indexed_at: String = row.get(3).map_err(err)?;
+                    let last_accessed_at: Option<String> = row.get(4).map_err(err)?;
+                    let memory_tier = classify_columns(
+                        &source,
+                        &tags_json,
+                        &trust_lane,
+                        &indexed_at,
+                        last_accessed_at.as_deref(),
+                        now,
+                        &browse.policy,
+                    );
+                    if memory_tier == tier {
+                        total += 1;
+                    }
+                }
+                Ok(total)
+            }
+            "links" => Ok(db_link_rows(&conn, browse)?.len() as u64),
+            table => Err(unknown_db_table(table)),
+        }
+    }
+
+    /// Distinct atom sources, sorted.
+    pub fn db_sources_sync(&self) -> Result<Vec<String>> {
+        let conn = self.lock()?;
+        let err = |e: rusqlite::Error| KurultaiError::Store(format!("db_sources: {e}"));
+        let mut stmt = conn
+            .prepare("SELECT DISTINCT source FROM knowledge_atoms ORDER BY source")
+            .map_err(err)?;
+        let rows = stmt.query_map([], |r| r.get(0)).map_err(err)?;
+        rows.collect::<rusqlite::Result<Vec<String>>>().map_err(err)
     }
 
     /// Return up to `limit` atoms ordered by indexed_at DESC (newest first).
@@ -2105,6 +2084,14 @@ impl Store for SqliteVecStore {
 
     async fn db_rows(&self, browse: &DbBrowse) -> Result<Vec<serde_json::Value>> {
         self.db_rows_sync(browse)
+    }
+
+    async fn db_count(&self, browse: &DbBrowse) -> Result<u64> {
+        self.db_count_sync(browse)
+    }
+
+    async fn db_sources(&self) -> Result<Vec<String>> {
+        self.db_sources_sync()
     }
 
     async fn list_atoms(&self, limit: usize, filter: SearchFilter) -> Result<Vec<KnowledgeAtom>> {
@@ -4217,6 +4204,163 @@ fn embedding_f32s_from_blob(bytes: &[u8]) -> Result<Vec<f32>> {
         out.push(f32::from_le_bytes(*chunk));
     }
     Ok(out)
+}
+
+fn unknown_db_table(table: &str) -> KurultaiError {
+    KurultaiError::Store(format!(
+        "unknown db table '{table}' (allowed: atoms, links)"
+    ))
+}
+
+/// Exact-match and text filters for the atoms browse; placeholders bind in order.
+fn db_atom_where(browse: &DbBrowse) -> (String, Vec<rusqlite::types::Value>) {
+    let mut wh: Vec<&str> = Vec::new();
+    let mut binds: Vec<rusqlite::types::Value> = Vec::new();
+    if let Some(q) = browse.q.as_deref() {
+        let pat = format!("%{}%", q.trim());
+        wh.push("(title LIKE ? OR source LIKE ? OR tags_json LIKE ?)");
+        for _ in 0..3 {
+            binds.push(pat.clone().into());
+        }
+    }
+    if let Some(l) = browse
+        .lane
+        .as_deref()
+        .filter(|l| matches!(*l, "trusted" | "quarantine"))
+    {
+        wh.push("trust_lane = ?");
+        binds.push(l.to_string().into());
+    }
+    if let Some(source) = browse.source.as_deref().filter(|s| !s.is_empty()) {
+        wh.push("source = ?");
+        binds.push(source.to_string().into());
+    }
+    let where_sql = if wh.is_empty() {
+        String::new()
+    } else {
+        format!("WHERE {}", wh.join(" AND "))
+    };
+    (where_sql, binds)
+}
+
+fn db_memory_tier(browse: &DbBrowse) -> Option<MemoryTier> {
+    browse.tier.as_deref().and_then(MemoryTier::parse)
+}
+
+/// [`classify_atom`] over the columns it reads, without loading content.
+fn classify_columns(
+    source: &str,
+    tags_json: &str,
+    trust_lane: &str,
+    indexed_at: &str,
+    last_accessed_at: Option<&str>,
+    now: DateTime<Utc>,
+    policy: &TierPolicy,
+) -> MemoryTier {
+    let indexed_at = parse_dt(indexed_at);
+    let last_accessed_at = last_accessed_at
+        .filter(|raw| !raw.is_empty())
+        .map_or(indexed_at, parse_dt);
+    let atom = KnowledgeAtom {
+        source: source.to_string(),
+        tags: serde_json::from_str(tags_json).unwrap_or_default(),
+        trust_lane: TrustLane::parse(trust_lane),
+        indexed_at,
+        last_accessed_at,
+        ..Default::default()
+    };
+    classify_atom(&atom, now, policy)
+}
+
+/// Every derived shared-tag link matching `browse`, sorted, unpaged.
+fn db_link_rows(conn: &Connection, browse: &DbBrowse) -> Result<Vec<serde_json::Value>> {
+    let (sort, desc, q) = (browse.sort.as_str(), browse.desc, browse.q.as_deref());
+    let mut stmt = conn
+        .prepare(
+            "SELECT id, title, tags_json FROM knowledge_atoms \
+             WHERE trust_lane = 'trusted'",
+        )
+        .map_err(|e| KurultaiError::Store(format!("db_rows links: {e}")))?;
+    let atoms: Vec<(String, String, Vec<String>)> = stmt
+        .query_map([], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+            ))
+        })
+        .map_err(|e| KurultaiError::Store(format!("db_rows links: {e}")))?
+        .collect::<std::result::Result<Vec<_>, _>>()
+        .map_err(|e| KurultaiError::Store(format!("db_rows links: {e}")))?
+        .into_iter()
+        .map(|(id, title, tags_json)| {
+            let tags: Vec<String> = serde_json::from_str(&tags_json).unwrap_or_default();
+            (id, title, tags)
+        })
+        .collect();
+
+    let mut tag_index: HashMap<&str, Vec<usize>> = HashMap::new();
+    for (i, (_, _, tags)) in atoms.iter().enumerate() {
+        for t in tags {
+            tag_index.entry(t.as_str()).or_default().push(i);
+        }
+    }
+    let mut pair: HashMap<(usize, usize), Vec<String>> = HashMap::new();
+    for (t, ids) in &tag_index {
+        for i in 0..ids.len().min(30) {
+            for j in (i + 1)..ids.len().min(30) {
+                let (a, b) = if ids[i] < ids[j] {
+                    (ids[i], ids[j])
+                } else {
+                    (ids[j], ids[i])
+                };
+                pair.entry((a, b)).or_default().push((*t).to_string());
+            }
+        }
+    }
+    let qlc = q.map(|s| s.trim().to_lowercase()).unwrap_or_default();
+    let mut rows: Vec<serde_json::Value> = pair
+        .into_iter()
+        .map(|((a, b), tags)| {
+            serde_json::json!({
+                "a": atoms[a].0,
+                "a_title": atoms[a].1,
+                "b": atoms[b].0,
+                "b_title": atoms[b].1,
+                "shared_tags": tags,
+                "strength": tags.len(),
+            })
+        })
+        .filter(|v| {
+            qlc.is_empty()
+                || v["a_title"]
+                    .as_str()
+                    .unwrap_or("")
+                    .to_lowercase()
+                    .contains(&qlc)
+                || v["b_title"]
+                    .as_str()
+                    .unwrap_or("")
+                    .to_lowercase()
+                    .contains(&qlc)
+                || v["shared_tags"]
+                    .as_array()
+                    .map(|t| {
+                        t.iter()
+                            .any(|x| x.as_str().unwrap_or("").to_lowercase().contains(&qlc))
+                    })
+                    .unwrap_or(false)
+        })
+        .collect();
+    match (sort, desc) {
+        ("a", false) => rows.sort_by(|x, y| x["a_title"].as_str().cmp(&y["a_title"].as_str())),
+        ("a", true) => rows.sort_by(|x, y| y["a_title"].as_str().cmp(&x["a_title"].as_str())),
+        ("b", false) => rows.sort_by(|x, y| x["b_title"].as_str().cmp(&y["b_title"].as_str())),
+        ("b", true) => rows.sort_by(|x, y| y["b_title"].as_str().cmp(&x["b_title"].as_str())),
+        (_, false) => rows.sort_by(|x, y| x["strength"].as_u64().cmp(&y["strength"].as_u64())),
+        (_, true) => rows.sort_by(|x, y| y["strength"].as_u64().cmp(&x["strength"].as_u64())),
+    }
+    Ok(rows)
 }
 
 fn row_to_atom(row: &rusqlite::Row<'_>) -> rusqlite::Result<KnowledgeAtom> {

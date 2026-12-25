@@ -637,6 +637,8 @@ async fn api_db_table(
         q: params.get("q").cloned(),
         lane: params.get("lane").cloned(),
         tier: params.get("tier").cloned(),
+        source: params.get("source").cloned(),
+        policy: state.brain.tier_policy(),
         limit: params
             .get("limit")
             .and_then(|s| s.parse::<usize>().ok())
@@ -646,19 +648,30 @@ async fn api_db_table(
             .and_then(|s| s.parse::<usize>().ok())
             .unwrap_or(0),
     };
-    match state.brain.store().db_rows(&browse).await {
-        Ok(rows) => Ok(Json(serde_json::json!({
+    let store = state.brain.store();
+    let page = async {
+        let rows = store.db_rows(&browse).await?;
+        let total = store.db_count(&browse).await?;
+        let sources = store.db_sources().await?;
+        Ok::<_, crate::KurultaiError>((rows, total, sources))
+    };
+    match page.await {
+        Ok((rows, total, sources)) => Ok(Json(serde_json::json!({
             "ok": true,
             "request_id": &request_id,
             "table": table,
             "count": rows.len(),
+            "total": total,
+            "sources": sources,
             "rows": rows,
         }))),
-        Err(e) => Err(json_error(
-            StatusCode::BAD_REQUEST,
-            e.to_string(),
-            &request_id,
-        )),
+        Err(e) => {
+            let status = match e {
+                crate::KurultaiError::Unsupported(_) => StatusCode::NOT_IMPLEMENTED,
+                _ => StatusCode::BAD_REQUEST,
+            };
+            Err(json_error(status, e.to_string(), &request_id))
+        }
     }
 }
 
@@ -2182,6 +2195,180 @@ mod tests {
             .unwrap();
         let body: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
         assert!(body["error"].as_str().unwrap().contains("unknown db table"));
+    }
+
+    fn browse_atom(
+        id: &str,
+        source: &str,
+        indexed_days: i64,
+        accessed_days: i64,
+    ) -> crate::types::KnowledgeAtom {
+        let now = chrono::Utc::now();
+        crate::types::KnowledgeAtom {
+            id: id.into(),
+            source: source.into(),
+            source_id: format!("{id}.md"),
+            title: format!("title {id}"),
+            content: format!("content {id}"),
+            source_updated_at: now,
+            indexed_at: now - chrono::Duration::days(indexed_days),
+            last_accessed_at: now - chrono::Duration::days(accessed_days),
+            ..Default::default()
+        }
+    }
+
+    async fn browse_app(
+        atoms: &[crate::types::KnowledgeAtom],
+        policy: crate::memory::TierPolicy,
+    ) -> (Router, Arc<BrainService>, tempfile::TempDir) {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Arc::new(SqliteVecStore::open(dir.path().join("store.db"), 4).unwrap());
+        store.upsert_batch(atoms).await.unwrap();
+        let brain = Arc::new(
+            BrainService::new(
+                store,
+                Arc::new(NullEmbedder::new(4)),
+                Arc::new(NullReranker::new()),
+                Arc::new(ExtractiveSynthesizer::new()),
+            )
+            .with_tier_policy(policy),
+        );
+        let app = router(app_state(
+            Arc::clone(&brain),
+            Arc::new(crate::daemon::DaemonStatus::default()),
+            MetricsRegistry::shared(),
+            HubGate::default(),
+        ));
+        (app, brain, dir)
+    }
+
+    async fn browse_json(app: &Router, uri: &str) -> serde_json::Value {
+        let resp = app
+            .clone()
+            .oneshot(Request::builder().uri(uri).body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK, "{uri}");
+        let bytes = axum::body::to_bytes(resp.into_body(), 4 * 1024 * 1024)
+            .await
+            .unwrap();
+        serde_json::from_slice(&bytes).unwrap()
+    }
+
+    fn row_ids(body: &serde_json::Value) -> Vec<String> {
+        body["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|r| r["id"].as_str().unwrap().to_string())
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn api_db_atoms_pages_with_total_and_filters_source() {
+        let atoms: Vec<_> = (0..120)
+            .map(|i| {
+                let source = if i < 30 { "repos" } else { "notes" };
+                browse_atom(&format!("a{i:03}"), source, 1, 1)
+            })
+            .collect();
+        let (app, _, _dir) = browse_app(&atoms, Default::default()).await;
+
+        let body = browse_json(&app, "/api/db/atoms?limit=50&offset=50").await;
+        assert_eq!(body["rows"].as_array().unwrap().len(), 50);
+        assert_eq!(body["count"], 50);
+        assert_eq!(body["total"], 120);
+        assert_eq!(body["sources"], serde_json::json!(["notes", "repos"]));
+
+        let body = browse_json(&app, "/api/db/atoms?source=repos&limit=10").await;
+        assert_eq!(body["total"], 30);
+        assert_eq!(body["rows"].as_array().unwrap().len(), 10);
+        assert!(body["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|r| r["source"] == "repos"));
+        assert_eq!(body["sources"], serde_json::json!(["notes", "repos"]));
+
+        // Equal sort keys must not repeat or drop rows across pages.
+        let mut seen = std::collections::HashSet::new();
+        for offset in (0..120).step_by(50) {
+            let uri = format!("/api/db/atoms?sort=source&limit=50&offset={offset}");
+            seen.extend(row_ids(&browse_json(&app, &uri).await));
+        }
+        assert_eq!(seen.len(), 120);
+
+        let body = browse_json(&app, "/api/db/atoms?source=none").await;
+        assert_eq!(body["total"], 0);
+        assert!(body["rows"].as_array().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn api_db_atoms_memory_tier_matches_count_by_tier() {
+        let atoms = vec![
+            browse_atom("accessed", "notes", 400, 1),
+            browse_atom("fresh", "notes", 1, 400),
+            browse_atom("warm", "notes", 30, 30),
+            browse_atom("cold", "notes", 400, 400),
+            browse_atom("capped", "pond", 1, 1),
+        ];
+        let policy = crate::memory::TierPolicy {
+            rules: vec![crate::memory::TierRule {
+                source: Some("pond".into()),
+                tag: None,
+                trust_lane: None,
+                cap: crate::memory::MemoryTier::Cold,
+            }],
+            ..Default::default()
+        };
+        let (app, brain, _dir) = browse_app(&atoms, policy).await;
+        let (hot, warm, cold) = brain.tier_counts().await.unwrap();
+        assert_eq!((hot, warm, cold), (2, 1, 2));
+
+        for (tier, expected) in [("hot", hot), ("warm", warm), ("cold", cold)] {
+            let body = browse_json(&app, &format!("/api/db/atoms?tier={tier}")).await;
+            assert_eq!(body["total"], expected, "{tier}");
+            assert_eq!(body["rows"].as_array().unwrap().len() as u64, expected);
+            assert!(body["rows"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|r| r["memory_tier"] == tier));
+        }
+
+        let body = browse_json(
+            &app,
+            "/api/db/atoms?tier=hot&sort=id&dir=asc&limit=1&offset=1",
+        )
+        .await;
+        assert_eq!(row_ids(&body), ["fresh"]);
+        assert_eq!(body["total"], 2);
+        assert!(body["rows"][0]["corpus_tier"].is_string());
+
+        let body = browse_json(&app, "/api/db/atoms?tier=hot&source=pond").await;
+        assert_eq!(body["total"], 0);
+    }
+
+    #[tokio::test]
+    async fn api_db_atoms_quarantine_row_carries_reason_and_links_have_total() {
+        let mut bad = browse_atom("bad", "notes", 1, 1);
+        bad.trust_lane = crate::types::TrustLane::Quarantine;
+        bad.quarantine_reason = Some("duplicate".into());
+        let mut a = browse_atom("a", "notes", 1, 1);
+        let mut b = browse_atom("b", "notes", 1, 1);
+        let mut c = browse_atom("c", "notes", 1, 1);
+        for atom in [&mut a, &mut b, &mut c] {
+            atom.tags = vec!["shared".into()];
+        }
+        let (app, _, _dir) = browse_app(&[bad, a, b, c], Default::default()).await;
+
+        let body = browse_json(&app, "/api/db/atoms?lane=quarantine").await;
+        assert_eq!(body["total"], 1);
+        assert_eq!(body["rows"][0]["quarantine_reason"], "duplicate");
+
+        let body = browse_json(&app, "/api/db/links?limit=2").await;
+        assert_eq!(body["total"], 3);
+        assert_eq!(body["rows"].as_array().unwrap().len(), 2);
     }
 
     #[tokio::test]
