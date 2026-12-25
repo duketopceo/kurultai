@@ -357,9 +357,8 @@ pub async fn propose_classes(
             agent_id: Some(CLASSIFIER_ACTOR.into()),
             ..Default::default()
         };
-        // The marker goes first: a crash between the two loses one suggestion
-        // rather than queueing it twice.
-        mark(store, doc, OUTCOME_PROPOSED).await?;
+        // Marked only after the outcome is known: a store error leaves the
+        // document to be retried, and pending dedupe absorbs a repeat.
         match submit_proposal(
             store,
             kind,
@@ -370,13 +369,19 @@ pub async fn propose_classes(
         )
         .await
         {
-            Ok(_) => submitted += 1,
+            Ok(_) => {
+                mark(store, doc, OUTCOME_PROPOSED).await?;
+                submitted += 1;
+            }
             // Already queued, or refused by proposal rules.
             Err(KurultaiError::Store(msg)) if msg.starts_with("ontology_propose:") => {
                 tracing::debug!(entity = %doc.entity_id, %msg, "classifier proposal refused");
-                if !msg.contains("pending") {
-                    mark(store, doc, OUTCOME_REFUSED).await?;
-                }
+                let outcome = if msg.contains("pending") {
+                    OUTCOME_PROPOSED
+                } else {
+                    OUTCOME_REFUSED
+                };
+                mark(store, doc, outcome).await?;
             }
             Err(e) => return Err(e),
         }

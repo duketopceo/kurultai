@@ -128,7 +128,10 @@ fn file_title(path: &str) -> String {
 }
 
 fn frontmatter(text: &str) -> Option<&str> {
-    let rest = text.trim_start_matches('\u{feff}').strip_prefix("---\n")?;
+    let text = text.trim_start_matches('\u{feff}');
+    let rest = text
+        .strip_prefix("---\n")
+        .or_else(|| text.strip_prefix("---\r\n"))?;
     rest.find("\n---").map(|end| &rest[..end])
 }
 
@@ -272,6 +275,8 @@ mod tests {
             "Real Title"
         );
         assert_eq!(document_title("a/x.md", "plain body"), "x.md");
+        let crlf = "---\r\ntitle: Windows Note\r\n---\r\nbody\r\n";
+        assert_eq!(document_title("a/x.md", crlf), "Windows Note");
         assert_eq!(
             document_title("src/store/mod.rs", "# comment"),
             "store/mod.rs"
