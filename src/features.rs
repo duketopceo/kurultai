@@ -76,7 +76,9 @@ pub const ALL: &[FeatureSpec] = &[
 
 /// Whether `id` is on after env overlay.
 pub fn enabled(id: &str) -> bool {
-    let spec = ALL.iter().find(|f| f.id.eq_ignore_ascii_case(id));
+    let id = id.to_ascii_lowercase();
+    let id = id.as_str();
+    let spec = ALL.iter().find(|f| f.id == id);
     let default = spec.map(|s| s.default_on).unwrap_or(false);
     let env = env_value(id);
     // An env `false` is a kill switch: no stored override turns it back on.
@@ -153,6 +155,16 @@ mod tests {
         let on = enabled("web_search");
         global.set("feature.web_search", None);
         assert!(!on);
+    }
+
+    #[test]
+    fn a_stored_override_applies_whatever_case_the_id_is_asked_in() {
+        let _env = crate::testutil::EnvGuard::remove("KURULTAI_FEATURE_WEB_SEARCH");
+        let global = crate::settings::Overrides::global();
+        global.set("feature.web_search", Some("true"));
+        let on = enabled("WEB_SEARCH");
+        global.set("feature.web_search", None);
+        assert!(on);
     }
 
     #[test]

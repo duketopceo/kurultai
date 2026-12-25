@@ -371,6 +371,8 @@ async fn patch_refuses_unsafe_keys_bad_values_and_writes_nothing() {
         r#"{"changes":{"feature.shared_write":null}}"#,
         r#"{"changes":{"storage.path":"/tmp/other.db"}}"#,
         r#"{"changes":{"repos.nope":"a/b"}}"#,
+        r#"{"changes":{"judge.enabled":"yes"}}"#,
+        r#"{"changes":{"repos.code":"a"}}"#,
         r#"{"changes":{"judge.enabled":true,"judge.model":"sk-or-v1-leakedleaked"}}"#,
         r#"{"changes":{}}"#,
         r#"not json sk-or-v1-leakedleaked"#,
@@ -685,8 +687,28 @@ fn refused(status: StatusCode) -> bool {
 #[tokio::test]
 async fn model_key_routes_admit_only_admins() {
     // Both hub auth modes: `hub_api_auth` must not be what saves us.
+    let shared = || WriteAuthConfig {
+        mode: WriteMode::SharedClosed,
+        ..write_config(Some(TOKEN))
+    };
+    let api_key = || HubGate {
+        auth: HubAuth::ApiKey,
+        api_keys: vec![HUB_KEY.into()],
+        ..HubGate::default()
+    };
     let cf_only = fixture_with(HubGate::default(), true, write_config(Some(TOKEN))).await;
-    for (mode, f) in [("api_key", hosted().await), ("cf only", cf_only)] {
+    for (mode, f) in [
+        ("api_key", hosted().await),
+        ("cf only", cf_only),
+        (
+            "api_key, shared_write",
+            fixture_with(api_key(), true, shared()).await,
+        ),
+        (
+            "cf only, shared_write",
+            fixture_with(HubGate::default(), true, shared()).await,
+        ),
+    ] {
         let store = f.store.as_ref();
         client_and_grant(store).await;
         let (_, revoked) = store

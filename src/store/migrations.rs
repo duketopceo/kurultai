@@ -758,3 +758,55 @@ pub fn meta_set(conn: &Connection, key: &str, value: &str) -> Result<()> {
     .map_err(|e| KurultaiError::Store(format!("meta_set failed: {e}")))?;
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Put a current database back to how `version` left it.
+    fn rewind(conn: &Connection, version: i32) {
+        conn.execute_batch("DROP TABLE settings_overrides;")
+            .unwrap();
+        if version < 23 {
+            conn.execute_batch(
+                "ALTER TABLE ontology_proposals DROP COLUMN provenance_json;
+                 ALTER TABLE agent_seats DROP COLUMN scope_device_id;
+                 ALTER TABLE agent_seats DROP COLUMN scope_agent_id;",
+            )
+            .unwrap();
+        }
+        conn.execute(
+            "DELETE FROM schema_migrations WHERE version > ?1",
+            [version],
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn v22_to_v24_apply_on_fresh_v21_and_v23_databases() {
+        crate::store::register_sqlite_vec();
+        for from in [None, Some(21), Some(23)] {
+            let conn = Connection::open_in_memory().unwrap();
+            migrate(&conn).unwrap();
+            if let Some(version) = from {
+                rewind(&conn, version);
+                assert_eq!(current_applied_version(&conn), version);
+                migrate(&conn).unwrap();
+            }
+            let applied: Vec<i32> = conn
+                .prepare("SELECT version FROM schema_migrations WHERE version >= 22 ORDER BY rowid")
+                .unwrap()
+                .query_map([], |r| r.get(0))
+                .unwrap()
+                .collect::<std::result::Result<_, _>>()
+                .unwrap();
+            assert_eq!(applied, [22, 23, 24], "from {from:?}");
+            conn.prepare("SELECT scope_device_id, scope_agent_id FROM agent_seats")
+                .unwrap();
+            conn.prepare("SELECT provenance_json FROM ontology_proposals")
+                .unwrap();
+            conn.prepare("SELECT key, value, updated_at, updated_by FROM settings_overrides")
+                .unwrap();
+        }
+    }
+}

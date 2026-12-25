@@ -509,6 +509,26 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn an_unconfigured_live_reranker_passes_candidates_through() {
+        let dir = tempfile::tempdir().unwrap();
+        let (store, _) = degraded_fixture(&dir).await;
+        let e: Arc<dyn Embedder> = Arc::new(TestEmbedder {
+            dim: 4,
+            fail: false,
+        });
+        let r: Arc<dyn Reranker> = Arc::new(crate::settings::LiveReranker::new(
+            crate::security::KeyHolder::fixed("k".into()),
+            None,
+            crate::settings::Overrides::default(),
+        ));
+        let out = hybrid_search_outcome(&store, &e, &r, "quokka", 5, SearchFilter::default())
+            .await
+            .unwrap();
+        assert!(out.degraded.is_empty(), "{:?}", out.degraded);
+        assert_eq!(out.results.len(), 1);
+    }
+
+    #[tokio::test]
     async fn all_arms_failing_reports_all_with_empty_hits() {
         let dir = tempfile::tempdir().unwrap();
         let (store, path) = degraded_fixture(&dir).await;

@@ -599,7 +599,11 @@ struct UpdateRequest {
 }
 
 /// Validate one change. `Ok(None)` resets the key.
-fn checked(config: Option<&Config>, key: &str, value: &Value) -> Result<Option<String>, String> {
+async fn checked(
+    config: Option<&Config>,
+    key: &str,
+    value: &Value,
+) -> Result<Option<String>, String> {
     if let Some(source) = key.strip_prefix(settings::REPOS_PREFIX) {
         let known = config.is_some_and(|c| {
             c.sources
@@ -631,7 +635,20 @@ fn checked(config: Option<&Config>, key: &str, value: &Value) -> Result<Option<S
             .and_then(|c| c.sources.iter().find(|s| s.name == source))
             .and_then(|s| s.extra.get("root_path"))
             .and_then(|p| crate::config::expand_path(p).ok());
-        if root.is_some_and(|root| matches_no_checkout(&root, &value)) {
+        let missing = match root {
+            Some(root) => {
+                let list = value.clone();
+                // Directory reads block; keep them off the request workers.
+                tokio::task::spawn_blocking(move || matches_no_checkout(&root, &list))
+                    .await
+                    .map_err(|e| {
+                        tracing::warn!(error = %e, "checkout scan failed");
+                        "could not check the repository list".to_string()
+                    })?
+            }
+            None => false,
+        };
+        if missing {
             return Err("none of those repositories is checked out under this source".into());
         }
     }
@@ -690,7 +707,7 @@ async fn update(
     // Everything validates before anything is written.
     let mut accepted = Vec::new();
     for (key, value) in &body.changes {
-        match checked(state.brain.config(), key, value) {
+        match checked(state.brain.config(), key, value).await {
             Ok(v) => accepted.push((key.clone(), v)),
             Err(message) => return error(StatusCode::BAD_REQUEST, &message),
         }

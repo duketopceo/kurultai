@@ -516,13 +516,14 @@ async fn main() -> Result<()> {
             if index {
                 let app = bootstrap_app(&cli).await?;
                 tracing::info!(full = true, "starting index");
-                let stats = app.pipeline.index_all(&app.connectors, true).await?;
-                for s in &stats {
+                let report = app.pipeline.index_each(&app.connectors, true).await;
+                for s in &report.stats {
                     println!(
                         "  {} — fetched {}, indexed {} ({}ms)",
                         s.source, s.atoms_fetched, s.atoms_indexed, s.duration_ms
                     );
                 }
+                report.into_result()?;
             }
             if doctor {
                 kurultai::doctor::run(cli.env.as_deref(), Some(config_path.as_ref())).await?;
@@ -566,14 +567,14 @@ async fn main() -> Result<()> {
                 env!("CARGO_PKG_VERSION")
             );
             tracing::info!(full, "starting index");
-            let stats = app.pipeline.index_all(&app.connectors, full).await?;
-            for s in &stats {
+            let report = app.pipeline.index_each(&app.connectors, full).await;
+            for s in &report.stats {
                 println!(
                     "  {} — fetched {}, indexed {} ({}ms)",
                     s.source, s.atoms_fetched, s.atoms_indexed, s.duration_ms
                 );
             }
-            if stats.is_empty() {
+            if report.into_result()?.is_empty() {
                 println!(
                     "No enabled sources configured. Add sources to ~/.config/kurultai/config.toml"
                 );

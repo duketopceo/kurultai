@@ -19,6 +19,31 @@ pub struct IndexStats {
     pub full_sync: bool,
 }
 
+/// Outcome of a run over every source: what indexed and what failed.
+#[derive(Debug, Default)]
+pub struct IndexReport {
+    pub stats: Vec<IndexStats>,
+    pub failures: Vec<KurultaiError>,
+}
+
+impl IndexReport {
+    /// The stats if every source succeeded, otherwise an error naming all
+    /// that failed.
+    pub fn into_result(mut self) -> Result<Vec<IndexStats>> {
+        match self.failures.len() {
+            0 => Ok(self.stats),
+            1 => Err(self.failures.remove(0)),
+            n => {
+                let all: Vec<String> = self.failures.iter().map(ToString::to_string).collect();
+                Err(KurultaiError::Pipeline(format!(
+                    "{n} sources failed: {}",
+                    all.join("; ")
+                )))
+            }
+        }
+    }
+}
+
 /// Orchestrates connector → embed → store flow.
 pub struct IndexPipeline {
     store: Arc<dyn Store>,
@@ -60,23 +85,27 @@ impl IndexPipeline {
         }
     }
 
-    /// Index all registered connectors.
+    /// Index all registered connectors, failing if any source failed.
     pub async fn index_all(
         &self,
         registry: &ConnectorRegistry,
         full: bool,
     ) -> Result<Vec<IndexStats>> {
-        let _span = tracing::info_span!("ingest_index_all", full, connectors = registry.len());
-        let mut results = Vec::new();
+        self.index_each(registry, full).await.into_result()
+    }
 
-        // One failing source must not starve the others; report it afterwards.
-        let mut failed = None;
+    /// Index all registered connectors. One failing source does not stop the
+    /// others.
+    pub async fn index_each(&self, registry: &ConnectorRegistry, full: bool) -> IndexReport {
+        let _span = tracing::info_span!("ingest_index_all", full, connectors = registry.len());
+        let mut report = IndexReport::default();
+
         for (name, connector) in registry.iter() {
             match self.index_connector(name, connector, full).await {
-                Ok(stats) => results.push(stats),
+                Ok(stats) => report.stats.push(stats),
                 Err(e) => {
                     tracing::warn!(source = %name, error = %e, "source index failed");
-                    failed.get_or_insert(e);
+                    report.failures.push(e);
                 }
             }
         }
@@ -94,10 +123,7 @@ impl IndexPipeline {
             }
         });
 
-        match failed {
-            Some(e) => Err(e),
-            None => Ok(results),
-        }
+        report
     }
 
     /// Index a single connector by name.
@@ -384,6 +410,50 @@ mod tests {
     use std::collections::HashMap;
     use std::path::PathBuf;
     use std::sync::Arc;
+
+    struct Stub(Option<&'static str>);
+
+    #[async_trait::async_trait]
+    impl Connector for Stub {
+        fn name(&self) -> &str {
+            "stub"
+        }
+        async fn init(&mut self, _config: &SourceConfig) -> Result<()> {
+            Ok(())
+        }
+        async fn poll(&self) -> Result<Vec<crate::types::KnowledgeAtom>> {
+            match self.0 {
+                Some(reason) => Err(KurultaiError::Other(anyhow::anyhow!(reason))),
+                None => Ok(Vec::new()),
+            }
+        }
+        async fn full_sync(&self) -> Result<Vec<crate::types::KnowledgeAtom>> {
+            self.poll().await
+        }
+    }
+
+    #[tokio::test]
+    async fn every_failing_source_is_reported() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Arc::new(SqliteVecStore::open(dir.path().join("store.db"), 4).unwrap());
+        let pipeline = IndexPipeline::new(store, Arc::new(NullEmbedder::new(4)));
+        let mut registry = ConnectorRegistry::new();
+        registry.register("good".into(), Box::new(Stub(None)));
+        registry.register("bad".into(), Box::new(Stub(Some("first boom"))));
+        registry.register("worse".into(), Box::new(Stub(Some("second boom"))));
+
+        let err = pipeline
+            .index_all(&registry, false)
+            .await
+            .unwrap_err()
+            .to_string();
+        let report = pipeline.index_each(&registry, false).await;
+        assert_eq!(report.stats.len(), 1);
+        assert_eq!(report.stats[0].source, "good");
+        assert_eq!(report.failures.len(), 2);
+        assert!(err.contains("first boom"), "{err}");
+        assert!(err.contains("second boom"), "{err}");
+    }
 
     #[tokio::test]
     async fn index_fixture_vault_fts_hit() {
