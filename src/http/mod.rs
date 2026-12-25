@@ -23,6 +23,8 @@ mod openrouter;
 mod proposals;
 mod repos;
 mod ui;
+#[cfg(test)]
+mod write_guard_tests;
 
 #[cfg(feature = "postgres")]
 pub use auth::HubPrincipal;
@@ -47,7 +49,7 @@ use crate::metrics::{MetricOp, MetricsRegistry, TimedObserve};
 use crate::synthesize::WhoKnowsEntry;
 use crate::types::{Answer, Citation, SearchResult};
 use auth::hub_api_auth;
-use axum::extract::{Path, Query, Request, State};
+use axum::extract::{ConnectInfo, Path, Query, Request, State};
 use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
@@ -336,7 +338,10 @@ fn router(state: AppState) -> Router {
         ))
         // Outermost of the two: runs before hub auth, and fails closed on write
         // routes regardless of `HubAuth` (which is `None` by default).
-        .layer(middleware::from_fn(auth::write_route_guard))
+        .layer(middleware::from_fn_with_state(
+            state.hub.clone(),
+            auth::write_route_guard,
+        ))
         .layer(middleware::from_fn(no_store_api))
         .layer(TraceLayer::new_for_http())
         .with_state(state)
@@ -484,6 +489,8 @@ async fn api_metrics_client(
 
 async fn api_status(
     State(state): State<AppState>,
+    headers: HeaderMap,
+    extensions: axum::http::Extensions,
 ) -> Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
     let request_id = Uuid::new_v4().to_string();
     let _span = tracing::info_span!("api_status", request_id=%request_id);
@@ -511,6 +518,15 @@ async fn api_status(
                 } else {
                     "open"
                 };
+                let can_write = auth::can_write(
+                    &state.hub,
+                    &auth::WriteAuthConfig::resolve(&extensions),
+                    &headers,
+                    extensions
+                        .get::<ConnectInfo<SocketAddr>>()
+                        .map(|info| info.0),
+                )
+                .await;
                 Ok(Json(serde_json::json!({
                     "ok": true,
                     "service": "kurultai",
@@ -521,6 +537,7 @@ async fn api_status(
                         "cf_access": cf_access,
                     },
                     "atoms": atoms,
+                    "can_write": can_write,
                     "request_id": &request_id,
                     "brain": {
                         "trusted_count": trusted,
