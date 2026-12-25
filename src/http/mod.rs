@@ -51,7 +51,7 @@ use crate::synthesize::WhoKnowsEntry;
 use crate::types::{Answer, Citation};
 use auth::hub_api_auth;
 use axum::extract::{ConnectInfo, Path, Query, Request, State};
-use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
+use axum::http::{header, Extensions, HeaderMap, HeaderValue, StatusCode};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
@@ -1103,18 +1103,31 @@ async fn api_remember(
     State(state): State<AppState>,
     principal: MaybeHubPrincipal,
     headers: HeaderMap,
+    extensions: Extensions,
     Json(body): Json<RememberHttpBody>,
 ) -> Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
     let request_id = Uuid::new_v4().to_string();
     let _span = tracing::info_span!("api_remember", request_id=%request_id);
     state.status.touch_client_activity();
-    let registered = hey::require_agent(&state, &headers).await.ok();
+    let config = auth::WriteAuthConfig::resolve(&extensions);
     let mut ctx = http_write_context(&principal, &headers, body.project.clone());
-    ctx.agent_id = auth::resolve_write_agent_id(
+    ctx.mode = config.mode;
+    ctx.agent_id = auth::remember_agent_id(
+        &state.hub,
+        &config,
+        &headers,
         principal.agent_id(),
-        registered.as_ref().map(|a| a.codename.as_str()),
         ctx.agent_id.as_deref(),
-    );
+    )
+    .await
+    .map_err(|status| {
+        let message = if status == StatusCode::UNAUTHORIZED {
+            "unknown or revoked bearer token"
+        } else {
+            "agent key lookup failed"
+        };
+        json_error(status, message, &request_id)
+    })?;
     crate::provenance::apply_remember_lineage(
         &mut ctx,
         body.conversation_id.as_deref(),
@@ -1715,16 +1728,12 @@ mod tests {
     }
 
     fn proposal_app(brain: Arc<BrainService>) -> Router {
-        router(AppState {
+        router(app_state(
             brain,
-            status: Arc::new(crate::daemon::DaemonStatus::default()),
-            metrics: MetricsRegistry::shared(),
-            #[cfg(feature = "postgres")]
-            hub_activity: None,
-            graph_cache: Arc::new(std::sync::Mutex::new(std::collections::HashMap::new())),
-            oauth: None,
-            hub: HubGate::default(),
-        })
+            Arc::new(crate::daemon::DaemonStatus::default()),
+            MetricsRegistry::shared(),
+            HubGate::default(),
+        ))
     }
 
     #[tokio::test]

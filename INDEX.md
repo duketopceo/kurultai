@@ -2,7 +2,7 @@
 index: kurultai/v1
 folder: .
 updated: 2026-12-25
-version: 28
+version: 31
 ---
 
 # `.`
@@ -79,6 +79,9 @@ Live product queue: [`docs/plans/phase-6-next-work-orders.md`](docs/plans/phase-
 
 ## Recent
 
+- 2026-12-25 — `docs/deploy.md`: who may `POST /api/remember`
+- 2026-12-25 — `tests/`: `/api/remember` write-route cases
+- 2026-12-25 — `src/http/`: `/api/remember` guarded under SharedClosed: admin or agent key (quarantined), `agent_id` bound to the key, unknown bearer 401
 - 2026-12-25 — `kurultai connect` names a Cloudflare Access login redirect instead of failing to parse HTML (#362)
 - 2026-12-25 — ontology board renders in `/ui/?brain=v1` (#604)
 - 2026-12-25 — `src/`: search degraded arms reported

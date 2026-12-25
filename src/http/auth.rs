@@ -1,7 +1,7 @@
 //! Hub REST auth (public-mode API keys). Solo/loopback default is no auth.
 
 use crate::hashutil::sha256_hex;
-use crate::store::Store;
+use crate::store::{Agent, Store};
 use axum::extract::{FromRequestParts, Request, State};
 use axum::http::{header, request::Parts, HeaderMap, StatusCode};
 use axum::middleware::Next;
@@ -332,8 +332,13 @@ fn is_decide_route(path: &str) -> bool {
     path.starts_with("/api/ontology/proposals/") && path.ends_with("/decide")
 }
 
-/// Resolve `agent_id` stamped on HTTP writes. Precedence: registered agent bearer
-/// (codename) → hub principal → self-asserted header (solo / unauthenticated only).
+/// Pick the `agent_id` stamped on an HTTP write: registered agent bearer
+/// (codename) → hub principal → self-asserted `x-kurultai-agent-id` header.
+///
+/// The header applies to every caller with no agent identity: the admin token,
+/// an admin sign-in (any Cloudflare Access sign-in under `Solo`), static hub-key
+/// callers and unauthenticated solo calls. Callers go through
+/// [`remember_agent_id`], which refuses unknown bearers first.
 pub(crate) fn resolve_write_agent_id(
     hub_principal_agent: Option<&str>,
     registered_agent_codename: Option<&str>,
@@ -352,6 +357,68 @@ pub(crate) fn resolve_write_agent_id(
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(str::to_string)
+}
+
+/// The registered agent holding this key (codename or seat key). `Err` means
+/// the lookup itself failed, which callers must not treat as "no agent".
+async fn registered_agent(gate: &HubGate, token: &str) -> Result<Option<Agent>, StatusCode> {
+    let Some(store) = &gate.agent_store else {
+        return Ok(None);
+    };
+    store
+        .resolve_agent_by_key_hash(&sha256_hex(token))
+        .await
+        .map_err(|e| {
+            tracing::warn!(error = %e, "agent key lookup failed");
+            StatusCode::INTERNAL_SERVER_ERROR
+        })
+}
+
+/// Whether this bearer is an agent key: hub-issued or registered.
+async fn is_agent_key(gate: &HubGate, token: &str) -> Result<bool, StatusCode> {
+    // Only under `ApiKey` does `hub_api_auth` attach the principal that binds
+    // the write to the key's agent.
+    #[cfg(feature = "postgres")]
+    if let (HubAuth::ApiKey, Some(store)) = (gate.auth, &gate.key_store) {
+        let principal = store.resolve_token(token).await.map_err(|e| {
+            tracing::warn!(error = %e, "hub key lookup failed");
+            StatusCode::INTERNAL_SERVER_ERROR
+        })?;
+        if principal.is_some() {
+            return Ok(true);
+        }
+    }
+    Ok(registered_agent(gate, token).await?.is_some())
+}
+
+/// `agent_id` for `POST /api/remember`. A bearer must be a credential this
+/// daemon knows: an unknown one is refused (401), never downgraded to the
+/// self-asserted header, and a failed lookup is an error (500).
+pub(crate) async fn remember_agent_id(
+    gate: &HubGate,
+    config: &WriteAuthConfig,
+    headers: &HeaderMap,
+    hub_principal_agent: Option<&str>,
+    header_agent_id: Option<&str>,
+) -> Result<Option<String>, StatusCode> {
+    let mut registered = None;
+    if let Some(token) = extract_bearer(headers) {
+        let known_non_agent = hub_principal_agent.is_some()
+            || config
+                .admin_token
+                .as_deref()
+                .is_some_and(|admin| admin_token_matches(admin, &token))
+            || token_accepted(&token, &gate.api_keys);
+        if !known_non_agent {
+            let agent = registered_agent(gate, &token).await?;
+            registered = Some(agent.ok_or(StatusCode::UNAUTHORIZED)?);
+        }
+    }
+    Ok(resolve_write_agent_id(
+        hub_principal_agent,
+        registered.as_ref().map(|a| a.codename.as_str()),
+        header_agent_id,
+    ))
 }
 
 /// Typed collection schemas + rows (plan 2026-12-22-001 U1) — every mutating
@@ -534,6 +601,9 @@ pub(crate) async fn can_write(
 /// closed rather than fail open). Under `Solo` it is a no-op, so the
 /// single-operator path is unchanged.
 ///
+/// One exception: `/api/remember` also admits agent keys, because containment
+/// quarantines what they write.
+///
 /// Caveat, stated plainly: on a shared box the admin token is readable from the
 /// daemon's `/proc/<pid>/environ` by the same uid. This guard removes the
 /// zero-credential hole and forces an explicit operator opt-in; it is not isolation.
@@ -548,6 +618,15 @@ pub async fn write_route_guard(State(gate): State<HubGate>, req: Request, next: 
     );
     if decision == WriteRouteDecision::Allow {
         return next.run(req).await;
+    }
+    if req.uri().path() == "/api/remember" {
+        if let Some(token) = extract_bearer(req.headers()) {
+            match is_agent_key(&gate, &token).await {
+                Ok(true) => return next.run(req).await,
+                Ok(false) => {}
+                Err(status) => return status.into_response(),
+            }
+        }
     }
     if verified_admin_email(&gate, &config, req.headers())
         .await

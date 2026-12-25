@@ -3,7 +3,7 @@ index: kurultai/v1
 folder: src/http
 parent: src/INDEX.md
 updated: 2026-12-25
-version: 17
+version: 18
 ---
 
 # `src/http`
@@ -22,7 +22,7 @@ version: 17
 | [`approver.rs`](approver.rs) | Shared human-approver gate: verified Cloudflare Access JWT or direct loopback, plus admin list | `src/http/cf_access.rs` · `src/http/auth.rs` · `src/http/hey.rs` | `src/http/device.rs` · `src/http/agents.rs` · `src/http/oauth/authorize.rs` | 2026-12-22 | 1 | 2026-12-22 indexed |
 | [`agents.rs`](agents.rs) | Browser/operator endpoints (`GET /api/agents`, `POST /api/agents/token`, `POST /api/agents/revoke`) self-gated by human approver | `src/http/device` · `src/http/auth` · `src/store` | `src/http/mod.rs` | 2026-12-25 | 4 | 2026-12-25 literal admin-token compare; approver check reads `WriteAuthConfig` · 2026-12-22 approver checks moved to `approver.rs` · 2026-12-13 added — in-UI seat token minting + revocation |
 | [`atoms.rs`](atoms.rs) | `GET /api/atoms/{id}`: full atom without embedding, with `memory_tier`; hub team visibility | `src/mcp/brain.rs` · `src/store` · `src/http/auth.rs` | `src/http/mod.rs` | 2026-12-25 | 2 | 2026-12-25 test: the `/api/atoms` list is team-scoped · 2026-12-25 added |
-| [`auth.rs`](auth.rs) | Hub API-key / admin token gate + CF Access fallback | `src/hashutil` · `src/hub/keys.rs` · `src/http/cf_access.rs` | `src/daemon/mod.rs` | 2026-12-25 | 12 | 2026-12-25 `admin_token_matches` for every admin-token site; `can_write` mirrors `WriteMode` and refuses agents · 2026-12-22 OAuth discovery, register and token paths exempt from hub auth · 2026-11-07 `/api/openrouter/key` in WRITE_ROUTES |
+| [`auth.rs`](auth.rs) | Hub API-key / admin token gate + CF Access fallback | `src/hashutil` · `src/hub/keys.rs` · `src/http/cf_access.rs` | `src/daemon/mod.rs` | 2026-12-25 | 13 | 2026-12-25 SharedClosed guards `/api/remember`, admitting agent keys; unknown bearers get 401 (`remember_agent_id`) · 2026-12-25 `admin_token_matches` for every admin-token site; `can_write` mirrors `WriteMode` and refuses agents · 2026-12-22 OAuth discovery, register and token paths exempt from hub auth |
 | [`cf_access.rs`](cf_access.rs) | Verify Cloudflare Access JWTs (`CF_Authorization` cookie / `Cf-Access-Jwt-Assertion`) for human browser auth | `jsonwebtoken` · `reqwest` | `src/http/auth.rs` | 2026-12-25 | 4 | 2026-12-25 require `exp`/`iss`/`aud`; 10s certs fetch timeout · 2026-12-22 test helper signs for a chosen email · 2026-09-06 added — Google/OTP Access login satisfies `/api/*` auth |
 | [`device.rs`](device.rs) | `kurultai connect` endpoints: `POST /api/device/code`, `/api/device/token`, `GET/POST /connect` approval page (CF Access → hub key → loopback gate) | `src/http` · `src/store` · `src/hashutil` | `src/http/mod.rs` · `src/http/agents.rs` | 2026-12-25 | 5 | 2026-12-25 literal admin-token compare · 2026-12-22 approver gate moved to `approver.rs` · 2026-12-13 export `approver_identity` for `agents.rs` |
 | [`collections.rs`](collections.rs) | Collections REST (`/api/collections`, schema CRUD, row upsert/query/delete) | `src/collections` · `src/error` · `src/write_policy` · `src/brain` | `src/http/mod.rs` · `src/http/auth.rs` | 2026-12-22 | 1 | 2026-12-22 added — typed collections U1 |
@@ -37,13 +37,14 @@ version: 17
 | [`hub_listen.rs`](hub_listen.rs) | Pure bind × auth start-fail (HUB-3) | `src/http/auth.rs` · `src/error` | `src/http/mod.rs` · `src/main.rs` | 2026-09-15 | 2 | 2026-09-15 `resolve_listen_socket_flag` + `resolve_tailscale_ip` for `--bind` (#329) |
 | [`ingest.rs`](ingest.rs) | Opt-in POST /ingest dump; `remote_ingest` flag admits secret-authenticated non-loopback callers | `src/embed` · `src/hashutil` · `src/ingest` · `src/quality` · `src/store` · `src/features` | `src/daemon/mod.rs` · `src/connectors/inbox.rs` · `src/connectors/json.rs` · `src/connectors/markdown.rs` · `src/query/hybrid.rs` | 2026-10-03 | 2 | 2026-10-03 remote_ingest flag + peer audit log · 2026-08-16 indexed (v1 seed) |
 | [`mcp.rs`](mcp.rs) | MCP HTTP/SSE transport — shared secret → read-only; seat token → full surface + stamped WriteContext | `src/mcp` · `src/write_policy` | `src/daemon/mod.rs` · `src/doctor.rs` · `src/http/mod.rs` · `src/mcp/server.rs` | 2026-12-22 | 5 | 2026-12-22 OAuth access tokens and 401 resource-metadata challenge · 2026-11-09 `mcp_http_enabled()` flag helper · 2026-09-30 `McpAuth` seat-token auth via `resolve_agent_by_key_hash` + `X-Kurultai-*` stamp headers (plan 2026-09-28-001 U4) · 2026-08-16 indexed (v1 seed) |
-| [`mod.rs`](mod.rs) | Axum daemon: /api/*, /ui/, /auth/*, /connect, optional /mcp SSE | `src/brain` · `src/daemon` · `src/error` · `src/mcp` · `src/metrics` · `src/http/agents.rs` · `src/http/hub_listen.rs` · `src/http/device_auth.rs` · `src/http/device.rs` | `src/daemon/mod.rs` | 2026-12-25 | 15 | 2026-12-25 `X-Kurultai-Degraded` header on search and recall · 2026-12-25 `/api/open` mount goes through `open::may_mount` · 2026-12-25 `/api/open` moves to `open.rs`, mounted for solo loopback only |
-| [`write_guard_tests.rs`](write_guard_tests.rs) | Test-only: admin-write guard, same-origin, `read_only` refusal and `can_write` scenarios | `src/http/auth.rs` · `src/http/cf_access.rs` · `src/http/hey.rs` | `src/http/mod.rs` | 2026-12-25 | 2 | 2026-12-25 64-hex admin token and `can_write`/`can_post` scenarios · 2026-12-25 added |
+| [`mod.rs`](mod.rs) | Axum daemon: /api/*, /ui/, /auth/*, /connect, optional /mcp SSE | `src/brain` · `src/daemon` · `src/error` · `src/mcp` · `src/metrics` · `src/http/agents.rs` · `src/http/hub_listen.rs` · `src/http/device_auth.rs` · `src/http/device.rs` | `src/daemon/mod.rs` | 2026-12-25 | 16 | 2026-12-25 `/api/remember` binds `agent_id` to the authenticated agent · 2026-12-25 `X-Kurultai-Degraded` header on search and recall · 2026-12-25 `/api/open` mount goes through `open::may_mount` |
+| [`write_guard_tests.rs`](write_guard_tests.rs) | Test-only: admin-write guard, same-origin, `read_only` refusal and `can_write` scenarios | `src/http/auth.rs` · `src/http/cf_access.rs` · `src/http/hey.rs` | `src/http/mod.rs` | 2026-12-25 | 3 | 2026-12-25 `/api/remember` caller classes, containment and key-lookup failure · 2026-12-25 64-hex admin token and `can_write`/`can_post` scenarios · 2026-12-25 added |
 | [`ui.rs`](ui.rs) | Embedded ui/ static; `/ui/` serves ui-next (new surface), `brain.html` still reachable | — | `src/daemon/mod.rs` | 2026-09-30 | 2 | 2026-09-30 default route → ui-next.html · 2026-08-16 indexed (v1 seed) |
 | [`openrouter.rs`](openrouter.rs) | `POST /api/openrouter/connect` + `GET /api/openrouter/callback` — hosted OpenRouter PKCE connect | `src/openrouter_connect` · `src/http/device_auth.rs` | `src/http/mod.rs` | 2026-11-09 | 3 | 2026-11-09 `set_key` swaps live holder, `restart_required:false` · 2026-11-07 add `POST /api/openrouter/key` (browser SDK flow hands over key; restart required) · 2026-11-07 added |
 
 ## Recent
 
+- 2026-12-25 — `/api/remember` guarded under SharedClosed: admin or agent key (quarantined), `agent_id` bound to the key, unknown bearer 401
 - 2026-12-25 — `mod.rs`: `X-Kurultai-Degraded` header on search and recall
 - 2026-12-25 — `/api/open`: custom header required, HEAD refused, not mounted with OAuth or admin token
 - 2026-12-25 — `open.rs`: `/api/open` locked down (loopback peer + host, no proxy/cross-site, confined to indexed roots, openable extensions only); mounted only for solo loopback daemons, `ServeOptions.open_roots` from watch roots
@@ -67,7 +68,6 @@ version: 17
 - 2026-09-16 — `device.rs`: `kurultai connect` device-authorization endpoints + `/connect` approval page; `auth.rs` exempts those paths + 401 `run kurultai connect` hint; `device_auth.rs` `create_device_flow` gains `instance_id`
 - 2026-09-15 — `hub_listen.rs`: `--bind` flag path + tailnet IP resolution (#329)
 - 2026-09-15 — `ontology_write.rs` DELETE routes (`entity/{id}`, `link/{id}`); `auth.rs` write guard gains DELETE + prefix predicate for ontology write paths (#320)
-- 2026-12-16 — `/api/remember` joins `WRITE_ROUTES` (SharedClosed admin gate); bearer-bound `agent_id` via `resolve_write_agent_id`
 - 2026-09-14 — `ontology_write.rs`: human-lane `POST /api/ontology/entity` + `/link` for the board (agents 403 — propose-only lane); both join SharedClosed WRITE_ROUTES (#316)
 - 2026-09-11 — `proposals.rs`: `/api/ontology/proposals` list+submit (agent bearer) and `/{id}/decide` (human-only; agent keys 403); decide path joins SharedClosed write guard (#118)
 - 2026-09-08 — `GET /api/db/{table}` (atoms|links) read-only browse, whitelisted sort/filter, 500-row cap
