@@ -803,6 +803,19 @@ mod tests {
         }
     }
 
+    /// Only an allowlist matching nothing is refused. With one listed repo
+    /// absent the full sync returns the present ones, so a reindex drops the
+    /// absent repo's atoms; the sync script aborts before that happens.
+    #[tokio::test]
+    async fn full_sync_proceeds_when_only_some_listed_repos_exist() {
+        let dir = org_tree();
+        let c = connector_for(dir.path(), Some("o/a,o/missing")).await;
+        assert_eq!(
+            indexed_paths(&c.full_sync().await.unwrap()),
+            ["o/a/src/lib.rs"]
+        );
+    }
+
     #[tokio::test]
     async fn full_sync_refuses_allowlist_matching_no_directory() {
         let dir = org_tree();

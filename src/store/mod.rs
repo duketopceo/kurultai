@@ -5570,6 +5570,35 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn source_chunks_excludes_superseded_atoms() {
+        let store = temp_store(4);
+        for id in ["old", "new"] {
+            store
+                .upsert(&sample_atom(id, id, &format!("chunk {id}"), None))
+                .await
+                .unwrap();
+        }
+        let source = store.get("old").await.unwrap().unwrap().source;
+        let ids = || async {
+            let mut ids: Vec<String> = store
+                .source_chunks(&source, None)
+                .await
+                .unwrap()
+                .into_iter()
+                .map(|c| c.id)
+                .collect();
+            ids.sort();
+            ids
+        };
+        assert_eq!(ids().await, ["new", "old"]);
+        store
+            .mark_superseded(&["old".to_string()], "new", Utc::now())
+            .await
+            .unwrap();
+        assert_eq!(ids().await, ["new"]);
+    }
+
+    #[tokio::test]
     async fn supersede_mark_exclude_include_and_as_of() {
         let store = temp_store(4);
         // indexed_at must precede the `as_of` probe times below.
