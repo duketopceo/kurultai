@@ -826,7 +826,7 @@ async fn remember_reports_a_failed_key_lookup_as_a_server_error() {
 
 #[cfg(feature = "postgres")]
 #[tokio::test]
-async fn remember_admits_a_hub_issued_agent_key_under_shared_closed() {
+async fn remember_refuses_an_issued_hub_key_under_shared_closed() {
     let url = match std::env::var("KURULTAI_TEST_DATABASE_URL") {
         Ok(url) if !url.is_empty() => url,
         _ if std::env::var("CI").is_ok() => {
@@ -835,7 +835,10 @@ async fn remember_admits_a_hub_issued_agent_key_under_shared_closed() {
         _ => return,
     };
     let keys = crate::hub::HubKeyStore::connect(&url).await.unwrap();
-    let (key, id) = keys.issue("hub-scout", "eng").await.unwrap();
+    let (key, id) = keys
+        .issue("hub-scout", "eng", crate::hub::HubRole::Admin)
+        .await
+        .unwrap();
     let keys = Arc::new(keys);
     let hub = HubGate {
         auth: HubAuth::ApiKey,
@@ -850,10 +853,8 @@ async fn remember_admits_a_hub_issued_agent_key_under_shared_closed() {
         .await;
     keys.revoke_by_id(id).await.unwrap();
 
-    assert_eq!(status, StatusCode::OK, "{response}");
-    let atom = stored_atom(&f, &response).await;
-    assert_eq!(atom.trust_lane, TrustLane::Quarantine);
-    assert_eq!(atom.provenance.agent_id.as_deref(), Some("hub-scout"));
+    assert_eq!(status, StatusCode::FORBIDDEN, "{response}");
+    assert_eq!(f.store.count().await.unwrap(), 0);
 }
 
 // ── Who may approve a device flow ────────────────────────────────────────────
@@ -1175,5 +1176,51 @@ fn solo_with_token() -> WriteAuthConfig {
     WriteAuthConfig {
         admin_token: Some(TOKEN.into()),
         ..solo()
+    }
+}
+
+/// Surfaces that hold other teams' text, or that a team-scoped key cannot use.
+#[cfg(feature = "postgres")]
+const HUB_KEY_REFUSED: [(&str, &str, &str); 3] = [
+    ("GET", "/api/activity?since=0", ""),
+    (
+        "POST",
+        "/api/remember",
+        r#"{"title":"Note","summary":"A note worth keeping","tags":["hub"]}"#,
+    ),
+    (
+        "POST",
+        "/api/onboarding/note",
+        r#"{"title":"Note","body":"A first note worth keeping","tags":["hub"]}"#,
+    ),
+];
+
+#[cfg(feature = "postgres")]
+#[tokio::test]
+async fn hub_keys_are_refused_on_activity_and_note_writes() {
+    use crate::hub::HubRole;
+
+    let f = fixture_with(solo(), false);
+    let mut served = Vec::new();
+    for role in [HubRole::Viewer, HubRole::Contributor, HubRole::Admin] {
+        for (method, uri, body) in HUB_KEY_REFUSED {
+            let (status, json) = f.send(hub_request(method, uri, body, Some(role))).await;
+            if status != StatusCode::FORBIDDEN {
+                served.push(format!("{role} {method} {uri} -> {status} {json}"));
+            }
+        }
+    }
+    assert!(served.is_empty(), "{served:#?}");
+}
+
+#[cfg(feature = "postgres")]
+#[tokio::test]
+async fn admin_token_still_reaches_activity_and_note_writes() {
+    for config in [solo_with_token(), config()] {
+        let f = fixture_with(config, false);
+        for (method, uri, body) in HUB_KEY_REFUSED {
+            let (status, json) = f.send(hub_request(method, uri, body, None)).await;
+            assert_eq!(status, StatusCode::OK, "{method} {uri}: {json}");
+        }
     }
 }

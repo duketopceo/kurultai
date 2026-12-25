@@ -6,7 +6,8 @@
 
 - Roles for issued hub keys — `viewer < contributor < admin`, `kurultai hub key issue --role`; per-route role guard (promote, ontology promote, activity log and the model key are admin-only; ontology entity/link writes and proposal decide stay human-only, so no hub key can use them). Keys minted by older binaries after the upgrade default to `viewer`. Existing keys migrate as `admin`; new keys default to `contributor`.
 - **Security:** ask's multi-hop second pass searched with an unscoped filter, so a team-scoped caller could receive other teams' atoms in an answer. Hop queries now carry the caller's lane, and every hit is re-checked in Rust (`SearchFilter::admits`).
-- Lane scoping on list, recall, cite, touch, promote and ontology promote; `/api/graph`, `/api/db/*` and `/api/repos*` return 403 for issued keys; hub keys are refused on collections routes; `/api/openrouter/*` is admin-only; `/api/hub/activity` is per-team. Single-row cite and neighbor lookups apply the team condition in the store query, so teams sharing a `source_id` or `rel_path` each get their own row.
+- Lane scoping on list, recall, cite, touch, promote and ontology promote; `/api/graph`, `/api/db/*` and `/api/repos*` return 403 for issued keys; hub keys are refused on collections routes, `/api/activity`, `/api/remember` and `/api/onboarding/note` (remember for hub keys is not available yet); `/api/openrouter/*` is admin-only; `/api/hub/activity` is per-team. Single-row cite and neighbor lookups apply the team condition in the store query, so teams sharing a `source_id` or `rel_path` each get their own row.
+- `kurultai hub key issue` rejects a blank `--team`, and an existing blank-team key is unauthorized. `/mcp` answers `401` (previously `500`) for a bearer that a store without an agent registry does not know. Concurrent first boots tolerate a duplicate table or index.
 
 ## [0.7.0] — 2026-10-06
 

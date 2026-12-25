@@ -157,3 +157,35 @@ impl HubActivityStore {
             .collect()
     }
 }
+
+#[cfg(all(test, feature = "postgres"))]
+mod tests {
+    use super::*;
+    use crate::hub::HubKeyStore;
+
+    #[tokio::test]
+    async fn list_scoped_returns_only_the_requested_team() {
+        let Ok(url) = std::env::var("KURULTAI_TEST_DATABASE_URL") else {
+            assert!(
+                std::env::var("CI").is_err(),
+                "KURULTAI_TEST_DATABASE_URL must be set in CI for hub activity tests"
+            );
+            return;
+        };
+        let keys = HubKeyStore::connect(&url).await.unwrap();
+        let store = HubActivityStore::new(keys.pool().clone());
+        let run = uuid::Uuid::new_v4().simple().to_string();
+        let (mine, theirs) = (format!("mine-{run}"), format!("theirs-{run}"));
+        for team in [&mine, &theirs] {
+            store
+                .append("agent", team, "remember", "http", None, None)
+                .await
+                .unwrap();
+        }
+        let scoped = store.list_scoped(Some(&mine), 500).await.unwrap();
+        assert_eq!(scoped.len(), 1, "{scoped:?}");
+        assert_eq!(scoped[0].team_id, mine);
+        let all = store.list_scoped(None, 500).await.unwrap();
+        assert!(all.iter().any(|e| e.team_id == theirs), "operator sees all");
+    }
+}

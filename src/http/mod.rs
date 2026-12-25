@@ -1116,6 +1116,9 @@ async fn api_remember(
 ) -> Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
     let request_id = Uuid::new_v4().to_string();
     let _span = tracing::info_span!("api_remember", request_id=%request_id);
+    // A Postgres hub stores only team/company atoms and remember does not stamp
+    // a team yet, so issued keys are refused up front (#115).
+    refuse_hub_key_unscoped(&principal, "remember", &request_id)?;
     state.status.touch_client_activity();
     let config = auth::WriteAuthConfig::resolve(&extensions);
     let mut ctx = http_write_context(&principal, &headers, body.project.clone());
@@ -1153,15 +1156,11 @@ async fn api_remember(
         )
         .await
     {
-        Ok(id) => {
-            #[cfg(feature = "postgres")]
-            log_hub_write(&state, &principal, "remember", "http", None, Some(&id)).await;
-            Ok(Json(serde_json::json!({
-                "ok": true,
-                "request_id": &request_id,
-                "atom_id": id,
-            })))
-        }
+        Ok(id) => Ok(Json(serde_json::json!({
+            "ok": true,
+            "request_id": &request_id,
+            "atom_id": id,
+        }))),
         Err(e) => {
             let status = match &e {
                 KurultaiError::Config(_) => StatusCode::BAD_REQUEST,
@@ -1224,19 +1223,24 @@ async fn api_promote(
     }
 }
 
+/// The recent-activity ring is shared by every caller (questions, answers, atom
+/// ids) and carries no team, so issued hub keys are refused.
 async fn api_activity(
     State(state): State<AppState>,
+    principal: MaybeHubPrincipal,
     Query(params): Query<std::collections::HashMap<String, String>>,
-) -> Json<serde_json::Value> {
+) -> Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
+    let request_id = Uuid::new_v4().to_string();
+    refuse_hub_key_unscoped(&principal, "activity", &request_id)?;
     let since: u64 = params
         .get("since")
         .and_then(|v| v.parse().ok())
         .unwrap_or(0);
     let (next_seq, events) = state.brain.activity().since(since);
-    Json(serde_json::json!({
+    Ok(Json(serde_json::json!({
         "next_seq": next_seq,
         "events": events,
-    }))
+    })))
 }
 
 #[cfg(feature = "postgres")]

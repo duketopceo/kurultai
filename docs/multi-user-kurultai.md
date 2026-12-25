@@ -59,16 +59,18 @@ kurultai hub key list                                                 # shows ro
 | Role | Can |
 |------|-----|
 | `viewer` | search, ask, who_knows, recall, cite, list atoms |
-| `contributor` | viewer + durable writes: remember, touch |
+| `contributor` | viewer + durable writes such as touch |
 | `admin` | contributor + `/api/openrouter/*` (instance model key), `POST /api/promote`, `POST /api/ontology/promote`, `GET /api/hub/activity` |
 
-A role never turns a hub key into an agent key or a human. Message-board posts and ontology proposal submit need a registered agent key (`401`). Ontology `entity`/`link` writes and proposal decide are human-only (`403`, even for `admin`): agents propose, humans decide. With `shared_write` on, promote, touch, ontology promote and the model key also need the admin token or a Cloudflare Access admin sign-in, so hub keys are refused there.
+A role never turns a hub key into an agent key or a human. Hub keys cannot remember yet: `POST /api/remember` and `POST /api/onboarding/note` return `403` for every role. `--team` must not be blank; a stored key with a blank team is rejected (`401`). Message-board posts and ontology proposal submit need a registered agent key (`401`). Ontology `entity`/`link` writes and proposal decide are human-only (`403`, even for `admin`): agents propose, humans decide. With `shared_write` on, promote, touch, ontology promote and the model key also need the admin token or a Cloudflare Access admin sign-in, so hub keys are refused there.
 
 Keys issued before roles existed keep their old all-access behavior (migrated as `admin`); new keys default to `contributor`. Unknown stored roles resolve to `viewer`. Any new mutating route defaults to `contributor`.
 
-**Lane scoping.** A key's reads are limited to `company` atoms plus `team` atoms whose `team_id` matches the key's team; `personal` atoms are never returned. This is enforced in SQL (Postgres) **and** re-checked in Rust on every hit, including ask's multi-hop second pass, list, recall, cite and who_knows. By-id mutations (`touch`, `promote`, `ontology/promote`) treat out-of-lane ids as `404`. `/api/graph`, `/api/db/*`, `/api/repos*` and `/api/collections*` are not team-aware yet and return `403` for issued keys. `/api/hub/activity` shows only the caller's team.
+**Lane scoping.** A key's reads are limited to `company` atoms plus `team` atoms whose `team_id` matches the key's team; `personal` atoms are never returned. This is enforced in SQL (Postgres) **and** re-checked in Rust on every hit, including ask's multi-hop second pass, list, recall, cite and who_knows. By-id mutations (`touch`, `promote`, `ontology/promote`) treat out-of-lane ids as `404`. `/api/graph`, `/api/db/*`, `/api/repos*`, `/api/collections*` and `/api/activity` are not team-aware yet and return `403` for issued keys. `/api/hub/activity` shows only the caller's team.
 
-**Not yet (tracked on #115):** personal→shared promote API with actor audit, company-tier org boundaries, `/mcp` scoping for hub keys, team-aware graph/db/repo/collections browse, and scoping for ontology and proposal reads, `/api/activity`, the message board and `/api/status` counts, which today show every team.
+`KURULTAI_MCP_HTTP_SECRET` is an operator secret, not a team credential: it reads every team through `/mcp` and must never be given to team users. Issued hub keys do not work on `/mcp` (`401`).
+
+**Not yet (tracked on #115):** remember for hub keys, personal→shared promote API with actor audit, company-tier org boundaries, `/mcp` scoping for hub keys, team-aware graph/db/repo/collections/activity browse, and scoping for ontology and proposal reads, the message board and `/api/status` counts, which today show every team.
 
 ## Three layers
 

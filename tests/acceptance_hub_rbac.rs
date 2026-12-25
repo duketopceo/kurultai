@@ -19,10 +19,12 @@ use axum::Router;
 use chrono::Utc;
 use kurultai::daemon::DaemonStatus;
 use kurultai::embed::NullEmbedder;
-use kurultai::http::{build_app, HubGate};
-use kurultai::hub::{HubPrincipal, HubRole};
+use kurultai::hashutil::sha256_hex;
+use kurultai::http::{build_app, build_app_with_mcp, HubAuth, HubGate, OAuthConfig};
+use kurultai::hub::{HubKeyStore, HubPrincipal, HubRole};
 use kurultai::mcp::brain::BrainService;
 use kurultai::rerank::NullReranker;
+use kurultai::store::postgres::PostgresStore;
 use kurultai::store::{SqliteVecStore, Store};
 use kurultai::synthesize::ExtractiveSynthesizer;
 use kurultai::types::{KnowledgeAtom, VisibilityScope};
@@ -283,6 +285,29 @@ async fn admin_cannot_promote_or_touch_another_teams_atom() {
     )
     .await;
     assert_eq!(s, StatusCode::OK, "own-team atom still touchable");
+}
+
+#[tokio::test]
+async fn admin_cannot_ontology_promote_another_teams_atom() {
+    let app = app_as(key("eng", HubRole::Admin)).await;
+    let promote = |id: &str| format!(r#"{{"atom_id":"{id}","class_id":"class:note"}}"#);
+    let (s, body) = call(
+        &app,
+        Method::POST,
+        "/api/ontology/promote",
+        Some(&promote(SALES_ID)),
+    )
+    .await;
+    assert_eq!(s, StatusCode::NOT_FOUND, "out-of-lane id: {body}");
+    assert!(!body.contains("SALESSECRET"), "leaked content: {body}");
+    let (s, body) = call(
+        &app,
+        Method::POST,
+        "/api/ontology/promote",
+        Some(&promote(ENG_ID)),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "own-team atom promotable: {body}");
 }
 
 // ── Lane scoping on every read path ───────────────────────────────────────────
@@ -579,4 +604,128 @@ async fn no_principal_sees_everything_and_is_never_role_checked() {
     .await;
     assert_eq!(s, StatusCode::OK);
     assert!(body.contains(SALES_ID), "solo cite unscoped: {body}");
+}
+
+// ── Real bearer auth on a Postgres hub (needs KURULTAI_TEST_DATABASE_URL) ─────
+
+fn database_url() -> Option<String> {
+    match std::env::var("KURULTAI_TEST_DATABASE_URL") {
+        Ok(url) if !url.is_empty() => Some(url),
+        _ if std::env::var("CI").is_ok() => {
+            panic!("KURULTAI_TEST_DATABASE_URL must be set in CI for hub auth tests");
+        }
+        _ => None,
+    }
+}
+
+async fn get_with_bearer(app: &Router, uri: &str, token: &str) -> StatusCode {
+    let req = Request::builder()
+        .uri(uri)
+        .header("authorization", format!("Bearer {token}"))
+        .body(Body::empty())
+        .unwrap();
+    app.clone().oneshot(req).await.unwrap().status()
+}
+
+/// A row with no team (issued before blank teams were rejected) must not turn
+/// into an unscoped caller.
+#[tokio::test]
+async fn blank_team_key_is_unauthorized() {
+    let Some(url) = database_url() else {
+        return;
+    };
+    let keys = Arc::new(HubKeyStore::connect(&url).await.unwrap());
+    let hub = HubGate {
+        auth: HubAuth::ApiKey,
+        key_store: Some(Arc::clone(&keys)),
+        ..HubGate::default()
+    };
+    let app = build_app(brain().await, Arc::new(DaemonStatus::default()), hub);
+    for team in ["", "  \t "] {
+        let token = format!("krt_blank_{}", uuid::Uuid::new_v4().simple());
+        let (id,): (i64,) = sqlx::query_as(
+            "INSERT INTO hub_api_keys (key_hash, key_prefix, agent_id, team_id, role, created_at)
+             VALUES ($1, 'krt_blank', 'blank', $2, 'admin', 'now') RETURNING id",
+        )
+        .bind(sha256_hex(&token))
+        .bind(team)
+        .fetch_one(keys.pool())
+        .await
+        .unwrap();
+        let status = get_with_bearer(&app, "/api/atoms", &token).await;
+        keys.revoke_by_id(id).await.unwrap();
+        assert_eq!(status, StatusCode::UNAUTHORIZED, "team {team:?}");
+    }
+}
+
+/// A Postgres hub has no agent registry and no OAuth grants: a bearer that is
+/// not the shared secret is unauthorized there, not a server error.
+#[tokio::test]
+async fn postgres_hub_mcp_refuses_hub_keys_and_unknown_bearers() {
+    let Some(url) = database_url() else {
+        return;
+    };
+    let keys = Arc::new(HubKeyStore::connect(&url).await.unwrap());
+    let (hub_key, key_id) = keys
+        .issue("mcp-agent", "eng", HubRole::Admin)
+        .await
+        .unwrap();
+    let store: Arc<dyn Store> = Arc::new(PostgresStore::connect(&url, 4).await.unwrap());
+
+    let oauth = OAuthConfig {
+        issuer: "https://api.example.test".into(),
+        public_url: "https://kt.example.test".into(),
+    };
+    let mut wrong = Vec::new();
+    for (auth, oauth) in [
+        (HubAuth::ApiKey, None),
+        (HubAuth::ApiKey, Some(oauth.clone())),
+        (HubAuth::None, None),
+        (HubAuth::None, Some(oauth)),
+    ] {
+        let has_oauth = oauth.is_some();
+        let brain = BrainService::new(
+            Arc::clone(&store),
+            Arc::new(NullEmbedder::new(4)),
+            Arc::new(NullReranker::new()),
+            Arc::new(ExtractiveSynthesizer::new()),
+        );
+        let hub = HubGate {
+            auth,
+            key_store: Some(Arc::clone(&keys)),
+            ..HubGate::default()
+        };
+        let app = build_app_with_mcp(
+            brain,
+            Arc::new(DaemonStatus::default()),
+            hub,
+            Some("shared-secret".into()),
+            oauth,
+        );
+        for (method, uri) in [
+            (Method::POST, "/mcp"),
+            (Method::GET, "/mcp"),
+            (Method::GET, "/mcp/sse"),
+        ] {
+            for (who, token) in [("hub key", hub_key.as_str()), ("unknown", "nope")] {
+                let req = Request::builder()
+                    .method(method.clone())
+                    .uri(uri)
+                    .header("authorization", format!("Bearer {token}"))
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#,
+                    ))
+                    .unwrap();
+                let status = app.clone().oneshot(req).await.unwrap().status();
+                if status != StatusCode::UNAUTHORIZED {
+                    wrong.push(format!(
+                        "{auth:?} oauth={has_oauth} {method} {uri} {who} -> {status}"
+                    ));
+                }
+            }
+        }
+    }
+    keys.revoke_by_id(key_id).await.unwrap();
+    assert!(wrong.is_empty(), "{wrong:#?}");
 }

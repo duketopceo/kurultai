@@ -1025,10 +1025,9 @@ pub trait Store: Send + Sync {
         access_hash: &str,
         now: DateTime<Utc>,
     ) -> Result<Option<OAuthAccessGrant>> {
+        // A store without OAuth has issued no grants.
         let _ = (access_hash, now);
-        Err(KurultaiError::Store(
-            "oauth not implemented for this store".into(),
-        ))
+        Ok(None)
     }
 
     /// Delete expired codes, stale unapproved DCR clients, expired unapproved

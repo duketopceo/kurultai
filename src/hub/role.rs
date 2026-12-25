@@ -12,8 +12,9 @@ use axum::http::Method;
 pub enum HubRole {
     /// Read-only: search, ask, who_knows, recall, cite, list.
     Viewer,
-    /// Viewer + durable writes such as remember and touch. Board posts and
-    /// proposal submit need an agent key, so a hub key gets 401 there.
+    /// Viewer + durable writes such as touch. Hub keys cannot remember yet
+    /// (403). Board posts and proposal submit need an agent key, so a hub key
+    /// gets 401 there.
     Contributor,
     /// Contributor + promote, ontology promote, hub activity log, instance
     /// model key. Ontology entity/link writes and proposal decide stay

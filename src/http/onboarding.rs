@@ -16,7 +16,7 @@
 //! embedding choice are made with mounts and environment variables (see
 //! `docs/self-host.md`), so a remote caller cannot repoint the instance.
 
-use super::{ui, AppState};
+use super::{auth::MaybeHubPrincipal, refuse_hub_key_unscoped, ui, AppState};
 use axum::extract::{Query, State};
 use axum::http::{header, StatusCode};
 use axum::response::{IntoResponse, Redirect, Response};
@@ -94,8 +94,12 @@ struct NoteBody {
 
 async fn api_onboarding_note(
     State(state): State<AppState>,
+    principal: MaybeHubPrincipal,
     Json(note): Json<NoteBody>,
 ) -> Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
+    // Same rule as `/api/remember`: a first note is a remember (#115).
+    let request_id = uuid::Uuid::new_v4().to_string();
+    refuse_hub_key_unscoped(&principal, "remember", &request_id)?;
     let mut tags: Vec<String> = note
         .tags
         .iter()

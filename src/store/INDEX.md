@@ -3,7 +3,7 @@ index: kurultai/v1
 folder: src/store
 parent: src/INDEX.md
 updated: 2026-12-25
-version: 11
+version: 12
 ---
 
 # `src/store`
@@ -21,11 +21,12 @@ _None._
 |------|------|-------|---------|-------|-----|-----------|
 | [`oauth.rs`](oauth.rs) | OAuth clients, single-use codes and rotating hashed tokens (SQLite) | `src/error` · `rusqlite` | `src/store/mod.rs` · `src/http/oauth/token.rs` · `src/http/oauth/authorize.rs` | 2026-12-22 | 1 | 2026-12-22 indexed |
 | [`migrations.rs`](migrations.rs) | SQLite schema migrations + `ensure_multivec_table` (lazy `atoms_multivec`) | `src/error` | `src/export/mod.rs` · `src/http/ingest.rs` · `src/ontology/mod.rs` · `src/quality/gate.rs` · `src/quality/near_dupe.rs` | 2026-12-22 | 8 | 2026-12-22 schema v21 `oauth_clients`/`oauth_codes`/`oauth_tokens` · 2026-10-07 `ensure_multivec_table` (lazy, no schema bump) (#424) · schema v17 `superseded_at`/`superseded_by` + idx · 2026-09-16 v16 `agent_seats` + `device_flows.instance_id` · 2026-12-22 schema v20 `collections` table |
-| [`mod.rs`](mod.rs) | Store trait, open_store, SqliteVecStore, multivec lane | `src/error` · `src/hashutil` · `src/memory` · `src/types` | `src/export/mod.rs` · `src/http/ingest.rs` · `src/ontology/mod.rs` · `src/quality/gate.rs` · `src/app/context.rs` · `src/http/device_auth.rs` · `src/http/device.rs` · `src/collections.rs` | 2026-12-25 | 17 | 2026-12-25 `get_by_source_id_scoped` / `get_by_chunk_meta_scoped` (#115) · 2026-12-25 a store with no agent registry returns no agent instead of an error · 2026-12-25 test: `source_chunks` excludes superseded atoms |
-| [`postgres.rs`](postgres.rs) | Optional PostgresStore (--features postgres) | `src/error` · `src/hashutil` · `src/hub/activity.rs` · `src/memory` · `src/types` | `src/export/mod.rs` · `src/http/ingest.rs` · `src/ontology/mod.rs` · `src/quality/gate.rs` · `src/quality/near_dupe.rs` | 2026-12-25 | 10 | 2026-12-25 team condition in scoped single-row lookups; role default `viewer` (#115) · 2026-12-25 test: an unknown agent key hash is `None` · U5: `duplicate_content_groups` + `prune_stale_ontology` (Postgres parity) ·2026-10-03 U4: superseded columns ddl + fts/vector predicates + `mark_superseded` ·2026-09-15 `classify_atom` in tier paths — sequester rules apply (#325) |
+| [`mod.rs`](mod.rs) | Store trait, open_store, SqliteVecStore, multivec lane | `src/error` · `src/hashutil` · `src/memory` · `src/types` | `src/export/mod.rs` · `src/http/ingest.rs` · `src/ontology/mod.rs` · `src/quality/gate.rs` · `src/app/context.rs` · `src/http/device_auth.rs` · `src/http/device.rs` · `src/collections.rs` | 2026-12-25 | 18 | 2026-12-25 no agent registry / OAuth store resolves to `None` (401, not 500) · 2026-12-25 `get_by_source_id_scoped` / `get_by_chunk_meta_scoped` (#115) · 2026-12-25 a store with no agent registry returns no agent instead of an error |
+| [`postgres.rs`](postgres.rs) | Optional PostgresStore (--features postgres) | `src/error` · `src/hashutil` · `src/hub/activity.rs` · `src/memory` · `src/types` | `src/export/mod.rs` · `src/http/ingest.rs` · `src/ontology/mod.rs` · `src/quality/gate.rs` · `src/quality/near_dupe.rs` | 2026-12-25 | 11 | 2026-12-25 `duplicate_table` (42P07) is a benign catalog race · 2026-12-25 team condition in scoped single-row lookups; role default `viewer` (#115) · 2026-12-25 test: an unknown agent key hash is `None` |
 
 ## Recent
 
+- 2026-12-25 — `mod.rs`: missing agent registry resolves to `None`; `postgres.rs`: 42P07 tolerated
 - 2026-12-25 — `mod.rs`, `postgres.rs`: scoped single-row lookups apply the team condition in SQL (#115)
 - 2026-12-25 — `mod.rs`: `SearchFilter::admits` Rust-side hub lane predicate (#115); `postgres.rs`: `hub_api_keys.role` DDL
 - 2026-12-25 — `mod.rs`: agent key lookup defaults to no agent, so an unknown bearer is 401 on Postgres

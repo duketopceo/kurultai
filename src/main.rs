@@ -426,7 +426,7 @@ enum HubKeyCommands {
         agent: String,
         #[arg(long)]
         team: String,
-        /// viewer (read-only) | contributor (+ remember, touch) | admin (+ promote, activity log, model key)
+        /// viewer (read-only) | contributor (+ touch) | admin (+ promote, activity log, model key)
         #[arg(long, default_value = "contributor")]
         role: String,
     },

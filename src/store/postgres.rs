@@ -631,7 +631,8 @@ async fn exec_ddl(conn: &mut sqlx::postgres::PgConnection, sql: &str, ctx: &str)
 pub(crate) fn is_benign_catalog_race(err: &sqlx::Error) -> bool {
     match err {
         sqlx::Error::Database(db) => {
-            matches!(db.code().as_deref(), Some("23505" | "42710"))
+            // unique_violation, duplicate_object, duplicate_table (also indexes).
+            matches!(db.code().as_deref(), Some("23505" | "42710" | "42P07"))
         }
         _ => {
             let msg = err.to_string();
@@ -1541,6 +1542,37 @@ mod tests {
             }
             _ => None,
         }
+    }
+
+    /// Two daemons booting together can both pass `IF NOT EXISTS`; the loser
+    /// gets `duplicate_table` (42P07), which also covers indexes.
+    #[tokio::test]
+    async fn duplicate_relation_is_a_benign_catalog_race() {
+        let Some(store) = test_store().await else {
+            return;
+        };
+        let name = format!("race_{}", uuid::Uuid::new_v4().simple());
+        let exec = |sql: String| {
+            let pool = store.pool.clone();
+            async move { sqlx::query(&sql).execute(&pool).await }
+        };
+        exec(format!("CREATE TABLE {name} (id INT)")).await.unwrap();
+        exec(format!("CREATE INDEX {name}_idx ON {name}(id)"))
+            .await
+            .unwrap();
+        let table = exec(format!("CREATE TABLE {name} (id INT)"))
+            .await
+            .unwrap_err();
+        let index = exec(format!("CREATE INDEX {name}_idx ON {name}(id)"))
+            .await
+            .unwrap_err();
+        let other = exec(format!("SELECT missing FROM {name}"))
+            .await
+            .unwrap_err();
+        exec(format!("DROP TABLE {name}")).await.unwrap();
+        assert!(is_benign_catalog_race(&table), "{table}");
+        assert!(is_benign_catalog_race(&index), "{index}");
+        assert!(!is_benign_catalog_race(&other), "{other}");
     }
 
     #[tokio::test]

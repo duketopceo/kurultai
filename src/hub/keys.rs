@@ -108,6 +108,8 @@ impl HubKeyStore {
         sqlx::query("CREATE INDEX IF NOT EXISTS idx_hub_api_keys_hash ON hub_api_keys(key_hash)")
             .execute(&self.pool)
             .await
+            .map(|_| ())
+            .or_else(tolerate_catalog_race)
             .map_err(|e| KurultaiError::Store(format!("hub_api_keys idx: {e}")))?;
 
         Ok(())
@@ -129,6 +131,10 @@ impl HubKeyStore {
         team_id: &str,
         role: HubRole,
     ) -> Result<(String, i64)> {
+        // A blank team reads as "no team scope" downstream, so it is never stored.
+        if team_id.trim().is_empty() {
+            return Err(KurultaiError::config("hub key team must not be blank"));
+        }
         let token = format!("krt_{}", Uuid::new_v4().simple());
         let hash = sha256_hex(&token);
         let prefix = token.chars().take(12).collect::<String>();
@@ -222,6 +228,8 @@ impl HubKeyStore {
             .collect()
     }
 
+    /// The principal for an active key. A stored blank team resolves to `None`:
+    /// such a key is invalid, never an unscoped caller.
     pub async fn resolve_token(&self, token: &str) -> Result<Option<HubPrincipal>> {
         let hash = sha256_hex(token);
         let row = sqlx::query(
@@ -233,13 +241,14 @@ impl HubKeyStore {
         .await
         .map_err(|e| KurultaiError::Store(format!("resolve hub key: {e}")))?;
 
-        Ok(row.map(|row| HubPrincipal {
+        let principal = row.map(|row| HubPrincipal {
             key_id: row.try_get("id").expect("id column"),
             key_prefix: row.try_get("key_prefix").expect("key_prefix column"),
             agent_id: row.try_get("agent_id").expect("agent_id column"),
             team_id: row.try_get("team_id").expect("team_id column"),
             role: HubRole::from_stored(&row.try_get::<String, _>("role").expect("role column")),
-        }))
+        });
+        Ok(principal.filter(|p| !p.team_id.trim().is_empty()))
     }
 }
 
@@ -305,5 +314,105 @@ mod tests {
         let principal = store.resolve_token(&token).await.unwrap().unwrap();
         assert_eq!(principal.role, HubRole::Viewer);
         store.revoke_by_id(id.0).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn issue_rejects_a_blank_team() {
+        let Some(store) = test_keys().await else {
+            return;
+        };
+        for team in ["", "   ", "\t\n"] {
+            let err = store
+                .issue("blank", team, HubRole::Viewer)
+                .await
+                .map(|(_, id)| id);
+            let err = match err {
+                Ok(id) => {
+                    store.revoke_by_id(id).await.unwrap();
+                    panic!("team {team:?} was accepted");
+                }
+                Err(e) => e.to_string(),
+            };
+            assert!(err.contains("team"), "{err}");
+        }
+    }
+
+    #[tokio::test]
+    async fn blank_team_row_resolves_to_no_principal() {
+        let Some(store) = test_keys().await else {
+            return;
+        };
+        for team in ["", "  "] {
+            let token = format!("krt_{}", Uuid::new_v4().simple());
+            let (id,): (i64,) = sqlx::query_as(
+                "INSERT INTO hub_api_keys (key_hash, key_prefix, agent_id, team_id, created_at)
+                 VALUES ($1, 'krt_blank', 'blank', $2, 'now') RETURNING id",
+            )
+            .bind(sha256_hex(&token))
+            .bind(team)
+            .fetch_one(store.pool())
+            .await
+            .unwrap();
+            let principal = store.resolve_token(&token).await.unwrap();
+            store.revoke_by_id(id).await.unwrap();
+            assert!(principal.is_none(), "team {team:?}: {principal:?}");
+        }
+    }
+
+    /// Keys that existed before the `role` column could do everything.
+    #[tokio::test]
+    async fn migration_keeps_pre_role_keys_admin_and_defaults_new_rows_to_viewer() {
+        let Ok(url) = std::env::var("KURULTAI_TEST_DATABASE_URL") else {
+            assert!(
+                std::env::var("CI").is_err(),
+                "KURULTAI_TEST_DATABASE_URL must be set in CI for hub key tests"
+            );
+            return;
+        };
+        // A private schema, so the table starts in its pre-role shape.
+        let schema = format!("pre_role_{}", Uuid::new_v4().simple());
+        let search_path = format!("SET search_path TO {schema}");
+        let pool = PgPoolOptions::new()
+            .max_connections(1)
+            .after_connect(move |conn, _| {
+                let search_path = search_path.clone();
+                Box::pin(async move {
+                    sqlx::query(&search_path).execute(conn).await?;
+                    Ok(())
+                })
+            })
+            .connect(&url)
+            .await
+            .unwrap();
+        let exec = |sql: String| {
+            let pool = pool.clone();
+            async move { sqlx::query(&sql).execute(&pool).await.unwrap() }
+        };
+        exec(format!("CREATE SCHEMA {schema}")).await;
+        exec(
+            "CREATE TABLE hub_api_keys (
+                id BIGSERIAL PRIMARY KEY, key_hash TEXT NOT NULL UNIQUE,
+                key_prefix TEXT NOT NULL, agent_id TEXT NOT NULL, team_id TEXT NOT NULL,
+                created_at TEXT NOT NULL, revoked_at TEXT)"
+                .into(),
+        )
+        .await;
+        let insert = |hash: &str| {
+            format!(
+                "INSERT INTO hub_api_keys (key_hash, key_prefix, agent_id, team_id, created_at)
+                 VALUES ('{hash}', 'krt_x', 'a', 'eng', 'now')"
+            )
+        };
+        exec(insert(&sha256_hex("before"))).await;
+
+        let store = HubKeyStore { pool: pool.clone() };
+        store.migrate().await.unwrap();
+        exec(insert(&sha256_hex("after"))).await;
+
+        let before = store.resolve_token("before").await.unwrap().unwrap();
+        let after = store.resolve_token("after").await.unwrap().unwrap();
+        exec(format!("DROP SCHEMA {schema} CASCADE")).await;
+        assert_eq!(before.role, HubRole::Admin, "pre-existing key");
+        assert_eq!(after.role, HubRole::Viewer, "row written without a role");
     }
 }
