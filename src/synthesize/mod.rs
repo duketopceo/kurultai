@@ -65,6 +65,7 @@ pub struct OpenRouterSynthesizer {
     client: reqwest::Client,
     /// Chat completions endpoint; a field so tests can point it at a fake.
     url: String,
+    overrides: crate::settings::Overrides,
 }
 
 impl OpenRouterSynthesizer {
@@ -80,6 +81,7 @@ impl OpenRouterSynthesizer {
             .build()
             .unwrap_or_else(|_| reqwest::Client::new());
         Self {
+            overrides: crate::settings::Overrides::global(),
             key,
             model,
             client,
@@ -148,7 +150,10 @@ If excerpts are insufficient, say so briefly. Keep the answer concise.";
         let user = format!("Question: {question}\n\nExcerpts:\n{context}");
 
         let body = serde_json::json!({
-            "model": self.model,
+            "model": self
+                .overrides
+                .get(crate::settings::SYNTHESIZER_MODEL)
+                .unwrap_or_else(|| self.model.clone()),
             "messages": [
                 {"role": "system", "content": system},
                 {"role": "user", "content": user}

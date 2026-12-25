@@ -76,11 +76,22 @@ pub const ALL: &[FeatureSpec] = &[
 pub fn enabled(id: &str) -> bool {
     let spec = ALL.iter().find(|f| f.id.eq_ignore_ascii_case(id));
     let default = spec.map(|s| s.default_on).unwrap_or(false);
-    let key = format!("KURULTAI_FEATURE_{}", id.to_ascii_uppercase());
-    match std::env::var(&key) {
-        Ok(raw) => parse_bool(&raw).unwrap_or(default),
-        Err(_) => default,
+    if crate::settings::EDITABLE_FEATURES.contains(&id) {
+        let key = format!("feature.{id}");
+        if let Some(on) = crate::settings::Overrides::global()
+            .get(&key)
+            .and_then(|v| parse_bool(&v))
+        {
+            return on;
+        }
     }
+    env_value(id).unwrap_or(default)
+}
+
+/// The environment's explicit choice for `id`, if any.
+pub fn env_value(id: &str) -> Option<bool> {
+    let key = format!("KURULTAI_FEATURE_{}", id.to_ascii_uppercase());
+    std::env::var(key).ok().and_then(|raw| parse_bool(&raw))
 }
 
 fn parse_bool(raw: &str) -> Option<bool> {

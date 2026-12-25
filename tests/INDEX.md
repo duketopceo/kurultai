@@ -25,7 +25,7 @@ version: 11
 | [`acceptance_http.rs`](acceptance_http.rs) | Acceptance tests — HTTP API surface (KHAN-251). | — | — | 2026-08-29 | 2 | 2026-08-29 unprefixed alias auth tests · 2026-08-16 indexed (v1 seed) |
 | [`acceptance_ingest.rs`](acceptance_ingest.rs) | Acceptance tests — ingest surface (KHAN-251). | — | — | 2026-08-14 | 1 | 2026-08-16 indexed (v1 seed) |
 | [`acceptance_mcp.rs`](acceptance_mcp.rs) | Acceptance tests — MCP tool surface (KHAN-251). | — | — | 2026-12-22 | 5 | 2026-09-11 `ontology_proposals` in read-only surface list (#118) · 2026-09-04 include hey_* tools in read-only surface list · 2026-08-14 indexed (v1 seed) · 2026-12-22 read-only list adds `collection_list`/`collection_query` |
-| [`acceptance_ontology.rs`](acceptance_ontology.rs) | Acceptance tests — ontology O1+O3 (KHAN-251, #118). | — | — | 2026-12-22 | 6 | 2026-12-22 expects schema v20 · 2026-09-11 sync schema version assertion to v15 · 2026-09-06 sync schema version assertion to v14 · 2026-12-22 schema version assertion sync to v20 |
+| [`acceptance_ontology.rs`](acceptance_ontology.rs) | Acceptance tests — ontology O1+O3 (KHAN-251, #118). | — | — | 2026-12-25 | 7 | 2026-12-25 schema 22 assertion · 2026-12-22 expects schema v20 · 2026-09-11 sync schema version assertion to v15 |
 | [`acceptance_search.rs`](acceptance_search.rs) | Acceptance tests — search surface (KHAN-251). | — | — | 2026-08-14 | 1 | 2026-08-16 indexed (v1 seed) |
 | [`acceptance_visibility.rs`](acceptance_visibility.rs) | Acceptance tests — visibility / tiered access (KHAN-251). | — | — | 2026-09-01 | 2 | 2026-09-01 HUB-5 default_visibility_scope source + pipeline tests · 2026-08-16 indexed (v1 seed) |
 | [`acceptance_provenance_scope.rs`](acceptance_provenance_scope.rs) | Legacy atom visibility under `atom_matches_scope` (prod scope rules) | `src/provenance.rs` | — | 2026-12-17 | 1 | 2026-12-17 legacy backfill stays visible for owner agent |
@@ -47,6 +47,7 @@ version: 11
 
 ## Recent
 
+- 2026-12-25 — `acceptance_ontology.rs`: schema 22 assertion
 - 2026-12-25 — `acceptance_hub_rbac.rs`: ontology promote scope, blank-team 401, Postgres `/mcp` 401
 - 2026-12-25 — `acceptance_hub_rbac.rs`: shared `rel_path` / `source_id` across teams, role lane limits
 - 2026-12-25 — `acceptance_write_policy.rs`: `/api/remember` in the write-route cases

@@ -26,6 +26,7 @@ mod proposals;
 #[cfg(test)]
 mod provenance_scope_tests;
 mod repos;
+mod settings;
 mod ui;
 #[cfg(test)]
 mod write_guard_tests;
@@ -228,6 +229,8 @@ pub async fn serve_with(
         state.hub_activity = hub_activity;
         state
     };
+    // Starts the uptime clock.
+    settings::uptime_secs();
     let mut app = router(state);
     // `/api/open` launches an OS opener on this host: solo, loopback-bound,
     // unauthenticated daemons only — never hub mode, never behind CF Access,
@@ -349,6 +352,7 @@ fn router(state: AppState) -> Router {
         .merge(onboarding::routes())
         .merge(ui::routes())
         .merge(openrouter::routes())
+        .merge(settings::routes())
         .merge(device_auth::routes(state.clone()))
         .merge(device::routes(state.clone()))
         .merge(agents::routes(state.clone()))
@@ -558,10 +562,13 @@ async fn api_status(
                     "auth": {
                         "mode": auth_mode,
                         "cf_access": cf_access,
+                        "oauth": state.oauth.is_some(),
                     },
                     "atoms": atoms,
                     "can_write": can_write,
                     "can_post": can_post,
+                    "uptime_secs": settings::uptime_secs(),
+                    "api_url": settings::agent_api_url(&state),
                     "synthesizer": state.brain.synthesizer_name(),
                     "request_id": &request_id,
                     "brain": {
@@ -727,16 +734,22 @@ async fn api_db_table(
     let page = async {
         let (rows, total) = store.db_page(&browse).await?;
         let sources = store.db_sources().await?;
-        Ok::<_, crate::KurultaiError>((rows, total, sources))
+        let stats = match store.source_stats().await {
+            Ok(stats) => Some(stats),
+            Err(crate::KurultaiError::Unsupported(_)) => None,
+            Err(e) => return Err(e),
+        };
+        Ok::<_, crate::KurultaiError>((rows, total, sources, stats))
     };
     match page.await {
-        Ok((rows, total, sources)) => Ok(Json(serde_json::json!({
+        Ok((rows, total, sources, source_stats)) => Ok(Json(serde_json::json!({
             "ok": true,
             "request_id": &request_id,
             "table": table,
             "count": rows.len(),
             "total": total,
             "sources": sources,
+            "source_stats": source_stats,
             "rows": rows,
         }))),
         Err(e) => {

@@ -229,6 +229,58 @@ pub(super) fn count_clients(conn: &Connection, kind: &str) -> Result<u64> {
     Ok(n.max(0) as u64)
 }
 
+pub(super) fn list_clients(conn: &Connection) -> Result<Vec<super::OAuthClientInfo>> {
+    let err = |e| store_err("oauth_list_clients", e);
+    let mut stmt = conn
+        .prepare(
+            "SELECT client_id, kind, client_name, redirect_uris_json, created_at, approved_at \
+             FROM oauth_clients ORDER BY created_at DESC",
+        )
+        .map_err(err)?;
+    let rows = stmt
+        .query_map([], |r| {
+            let uris: String = r.get(3)?;
+            Ok(super::OAuthClientInfo {
+                client_id: r.get(0)?,
+                kind: r.get(1)?,
+                client_name: r.get(2)?,
+                redirect_uris: serde_json::from_str(&uris).unwrap_or_default(),
+                created_at: r.get(4)?,
+                approved_at: r.get(5)?,
+            })
+        })
+        .map_err(err)?;
+    rows.collect::<rusqlite::Result<Vec<_>>>().map_err(err)
+}
+
+/// Revoke the client's tokens, drop its pending codes and forget it.
+pub(super) fn delete_client(
+    conn: &mut Connection,
+    client_id: &str,
+    now: DateTime<Utc>,
+) -> Result<bool> {
+    let err = |e| store_err("oauth_delete_client", e);
+    let tx = conn.transaction().map_err(err)?;
+    tx.execute(
+        "UPDATE oauth_tokens SET revoked_at = ?2 WHERE client_id = ?1 AND revoked_at IS NULL",
+        params![client_id, oauth_ts(now)],
+    )
+    .map_err(err)?;
+    tx.execute(
+        "DELETE FROM oauth_codes WHERE client_id = ?1",
+        params![client_id],
+    )
+    .map_err(err)?;
+    let n = tx
+        .execute(
+            "DELETE FROM oauth_clients WHERE client_id = ?1",
+            params![client_id],
+        )
+        .map_err(err)?;
+    tx.commit().map_err(err)?;
+    Ok(n > 0)
+}
+
 /// Delete the oldest dynamically registered client nobody has approved.
 /// False when every stored one is approved.
 pub(super) fn evict_oldest_unapproved_dcr(conn: &Connection) -> Result<bool> {
@@ -1258,6 +1310,7 @@ mod tests {
                 })
                 .unwrap();
             assert_eq!(version, crate::store::migrations::CURRENT_SCHEMA_VERSION);
+            assert_eq!(version, 24);
             conn.execute_batch(
                 "DROP TABLE oauth_clients; DROP TABLE oauth_codes; DROP TABLE oauth_tokens; \
                  DELETE FROM schema_migrations WHERE version >= 21;",
@@ -1273,7 +1326,7 @@ mod tests {
                 r.get(0)
             })
             .unwrap();
-        assert_eq!(version, crate::store::migrations::CURRENT_SCHEMA_VERSION);
+        assert_eq!(version, 24);
         for table in ["oauth_clients", "oauth_codes", "oauth_tokens"] {
             let n: i64 = conn
                 .query_row(

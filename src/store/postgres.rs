@@ -72,6 +72,18 @@ impl PostgresStore {
     async fn migrate_locked(&self, conn: &mut sqlx::postgres::PgConnection) -> Result<()> {
         exec_ddl(
             conn,
+            "CREATE TABLE IF NOT EXISTS settings_overrides (
+                key TEXT PRIMARY KEY,
+                value TEXT NOT NULL,
+                updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+                updated_by TEXT NOT NULL
+            )",
+            "create settings_overrides",
+        )
+        .await?;
+
+        exec_ddl(
+            conn,
             "CREATE EXTENSION IF NOT EXISTS vector",
             "create extension vector",
         )
@@ -661,6 +673,33 @@ pub(crate) fn is_benign_catalog_race(err: &sqlx::Error) -> bool {
 
 #[async_trait::async_trait]
 impl Store for PostgresStore {
+    async fn settings_list(&self) -> Result<Vec<(String, String)>> {
+        let rows = sqlx::query("SELECT key, value FROM settings_overrides ORDER BY key")
+            .fetch_all(&self.pool)
+            .await
+            .map_err(|e| KurultaiError::Store(format!("settings_list: {e}")))?;
+        Ok(rows.iter().map(|r| (r.get(0), r.get(1))).collect())
+    }
+
+    async fn settings_set(&self, key: &str, value: Option<&str>, by: &str) -> Result<()> {
+        let query = match value {
+            Some(value) => sqlx::query(
+                "INSERT INTO settings_overrides (key, value, updated_by) VALUES ($1, $2, $3) \
+                 ON CONFLICT (key) DO UPDATE SET value = excluded.value, \
+                     updated_at = now(), updated_by = excluded.updated_by",
+            )
+            .bind(key)
+            .bind(value)
+            .bind(by),
+            None => sqlx::query("DELETE FROM settings_overrides WHERE key = $1").bind(key),
+        };
+        query
+            .execute(&self.pool)
+            .await
+            .map_err(|e| KurultaiError::Store(format!("settings_set: {e}")))?;
+        Ok(())
+    }
+
     async fn upsert(&self, atom: &KnowledgeAtom) -> Result<()> {
         let mut tx = self
             .pool

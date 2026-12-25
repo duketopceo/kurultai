@@ -4,7 +4,7 @@ use crate::embed::{Embedder, OpenRouterEmbedder};
 use crate::environment::Environment;
 use crate::error::{KurultaiError, Result};
 use crate::pipeline::IndexPipeline;
-use crate::rerank::{NullReranker, OpenRouterReranker, Reranker};
+use crate::rerank::Reranker;
 use crate::security::api_key_from_env_optional;
 use crate::store::{migrations, SqliteVecStore, Store};
 use crate::synthesize::{synthesizer_with_holder, Synthesizer};
@@ -62,6 +62,12 @@ impl App {
             Arc::new(SqliteVecStore::open(storage_path, config.embed_dim)?)
         };
 
+        let overrides = crate::settings::Overrides::global();
+        match store.settings_list().await {
+            Ok(rows) => overrides.load(rows),
+            Err(e) => tracing::warn!(error = %e, "stored settings unavailable"),
+        }
+
         let key = crate::security::KeyHolder::global();
         let embedder = build_embedder_with(&config, environment, key.clone())?;
         let late_embedder = build_late_embedder(&config)?;
@@ -73,7 +79,11 @@ impl App {
                 Arc::clone(&store),
             )) as Arc<dyn Reranker>
         } else {
-            build_reranker(&config, key.clone())
+            Arc::new(crate::settings::LiveReranker::new(
+                key.clone(),
+                config.reranker_model.clone(),
+                overrides,
+            )) as Arc<dyn Reranker>
         };
         let synthesizer = synthesizer_with_holder(None, key);
         let connectors = ConnectorRegistry::from_config(&config).await?;
@@ -247,17 +257,6 @@ fn build_late_embedder(config: &Config) -> Result<Arc<dyn crate::embed::MultiVec
             "unknown embed.late.backend {other:?} (off|http|local)"
         ))),
     }
-}
-
-fn build_reranker(config: &Config, key: crate::security::KeyHolder) -> Arc<dyn Reranker> {
-    let Some(model) = config
-        .reranker_model
-        .as_ref()
-        .filter(|m| !m.trim().is_empty())
-    else {
-        return Arc::new(NullReranker::new());
-    };
-    Arc::new(OpenRouterReranker::with_holder(key, model.clone()))
 }
 
 #[cfg(test)]

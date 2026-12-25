@@ -924,7 +924,7 @@ async fn main() -> Result<()> {
             match command {
                 AgentCommands::Add { codename } => {
                     let (id, key) = store.register_agent(&codename).await?;
-                    println!("Agent '{}' registered (id={}).", codename, id);
+                    println!("Agent '{}' has a new key (id={}).", codename, id);
                     println!();
                     println!("  {key}");
                     println!();
@@ -1585,12 +1585,15 @@ fn brain_from_app(app: &App) -> BrainService {
         Arc::clone(&app.synthesizer),
     )
     .with_tier_policy(app.config.tier_policy.clone())
-    .with_web_searcher(if kurultai::features::enabled("web_search") {
-        kurultai::web::web_searcher_from_env()
-    } else {
-        std::sync::Arc::new(kurultai::web::NullWebSearcher)
-    })
-    .with_judge(kurultai::eval::judge::judge_from_config(&app.config))
+    .with_web_searcher(Arc::new(kurultai::settings::GatedWebSearcher(
+        kurultai::web::web_searcher_from_env(),
+    )))
+    .with_judge(Arc::new(kurultai::settings::LiveJudge::new(
+        app.config.judge_enabled,
+        app.config.judge_model.clone(),
+        kurultai::settings::Overrides::global(),
+    )))
+    .with_config(Arc::new(app.config.clone()))
 }
 
 async fn bootstrap_app(cli: &Cli) -> Result<App> {

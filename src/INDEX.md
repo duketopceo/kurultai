@@ -3,7 +3,7 @@ index: kurultai/v1
 folder: src
 parent: INDEX.md
 updated: 2026-12-25
-version: 20
+version: 21
 ---
 
 # `src`
@@ -49,13 +49,13 @@ version: 20
 | [`doctor.rs`](doctor.rs) | kurultai doctor PASS/FAIL/WARN diagnostics | `src/config` · `src/embed` · `src/environment` · `src/error` · `src/mcp` | — | 2026-08-13 | 1 | 2026-08-16 indexed (v1 seed) |
 | [`environment.rs`](environment.rs) | KURULTAI_ENV paths (dev/staging/prod store locations) | `src/error` | `src/app/context.rs` · `src/config/loader.rs` · `src/doctor.rs` · `src/logging.rs` · `src/types.rs` | 2026-08-01 | 1 | 2026-08-16 indexed (v1 seed) |
 | [`error.rs`](error.rs) | KurultaiError and Result | — | `src/app/context.rs` · `src/config/loader.rs` · `src/config/mod.rs` · `src/connectors/appflowy.rs` · `src/connectors/dayflow.rs` | 2026-07-18 | 1 | 2026-08-16 indexed (v1 seed) |
-| [`features.rs`](features.rs) | Versioned feature flags (fts, brain_ui, mcp_http, shared_write, remote_ingest, hub, web_search) | — | — | 2026-10-03 | 4 | 2026-10-03 `remote_ingest` flag (non-loopback /ingest) · 2026-09-17 `web_search` flag (ask --web) · 2026-08-29 hub summary names HUB-3 transport · 2026-08-16 indexed (v1 seed) |
+| [`features.rs`](features.rs) | Versioned feature flags (fts, brain_ui, mcp_http, shared_write, remote_ingest, hub, web_search) | — | — | 2026-12-25 | 5 | 2026-12-25 stored web_search override · 2026-10-03 `remote_ingest` flag (non-loopback /ingest) · 2026-09-17 `web_search` flag (ask --web) |
 | [`hashutil.rs`](hashutil.rs) | Content hashing for incremental index skip | — | `src/connectors/dayflow.rs` · `src/connectors/github.rs` · `src/connectors/pond.rs` · `src/http/auth.rs` · `src/http/ingest.rs` | 2026-12-22 | 3 | 2026-12-22 `hex_encode` shared with OAuth · 2026-08-16 indexed (v1 seed) |
-| [`lib.rs`](lib.rs) | Crate root: module graph and public error/env re-exports | — | — | 2026-12-22 | 7 | 2026-09-17 `eval` + `web` module exports · 2026-09-16 `connect` module export · 2026-09-15 `webui` module export (#329) · 2026-12-22 export `collections` module |
+| [`lib.rs`](lib.rs) | Crate root: module graph and public error/env re-exports | — | — | 2026-12-25 | 8 | 2026-12-25 add settings module · 2026-09-17 `eval` + `web` module exports · 2026-09-16 `connect` module export |
 | [`logging.rs`](logging.rs) | tracing-subscriber setup | `src/environment` · `src/error` | — | 2026-07-21 | 1 | 2026-08-16 indexed (v1 seed) |
 | [`connect.rs`](connect.rs) | `kurultai connect` device-authorization CLI — code → poll → omaseal/key-file → `wire_agent`; persistent seat-id + seat-scoped credential names | `src/error` · `src/mcp` · `src/security` · `src/webui` · `reqwest` | — | 2026-12-25 | 3 | 2026-12-25 clear error on a Cloudflare Access login redirect (#362) · 2026-09-19 seat file `<config>/seat-id` (`{hostname}-{rand}`) + `{lane}-{codename}-{seat}-agent-token` cred names · 2026-09-16 added |
 | [`login.rs`](login.rs) | `kurultai login` device-code flow for hosted agent tokens | `src/error` · `reqwest` · `dirs` | — | 2026-09-06 | 1 | 2026-09-06 added |
-| [`main.rs`](main.rs) |  CLI entry: init, index, search, ask [--web], eval, daemon [--demo], mcp [--broker], connect, login, export, broker, sweep  | — | — | 2026-12-25 | 20 | 2026-12-25 `hub key issue --role` help drops remember (#115) · 2026-12-25 `hub key issue --role` help matches what each role can do (#115) · 2026-12-22 OAuth-aware MCP enablement in daemon startup |
+| [`main.rs`](main.rs) |  CLI entry: init, index, search, ask [--web], eval, daemon [--demo], mcp [--broker], connect, login, export, broker, sweep  | — | — | 2026-12-25 | 21 | 2026-12-25 live judge and web search gate · 2026-12-25 `hub key issue --role` help drops remember (#115) · 2026-12-25 `hub key issue --role` help matches what each role can do (#115) |
 | [`metrics.rs`](metrics.rs) | Prometheus text for GET /api/metrics + client-perf sample store | — | `src/http/mod.rs` | 2026-09-20 | 2 | 2026-09-20 client family: per-metric bounds (fps vs ms), `observe_client` + `ClientReport` for POST /api/metrics/client (#102) · 2026-08-16 indexed (v1 seed) |
 | [`project.rs`](project.rs) | project_id namespacing for shared-store sessions (#184) | — | `src/mcp/server.rs` | 2026-08-14 | 1 | 2026-08-16 indexed (v1 seed) |
 | [`sweep.rs`](sweep.rs) | Consolidation sweep (U5): content-hash dedupe→supersede, stale ontology prune, tier/quarantine census, Hey report post | `src/memory` · `src/store` · `src/types` | `src/main.rs` · `src/daemon/mod.rs` | 2026-10-04 | 1 | 2026-10-04 added (U5) |
@@ -66,11 +66,13 @@ version: 20
 | [`provenance.rs`](provenance.rs) | Exact atom lineage + scope matching (`atom_matches_scope`, seat grants) | `src/types` · `src/write_policy` | `src/mcp/brain.rs` · `src/http/ingest.rs` · `src/http/mcp.rs` · `src/pipeline/mod.rs` · `src/store` · `src/provenance/audit.rs` | 2026-12-17 | 2 | 2026-12-17 `atom_matches_scope_with_flag` + scope-for-caller hardening · 2026-12-16 Foundry-inspired ship 1 |
 | [`write_policy.rs`](write_policy.rs) | Write provenance + SharedClosed quarantine containment | — | `src/mcp/server.rs` · `src/quality/promote.rs` · `src/provenance.rs` | 2026-12-25 | 3 | 2026-12-25 proposals are attributed to the seat label and codename; stdio keeps the `mcp:` prefix · 2026-12-16 WriteContext device/chat/message hint fields |
 | [`openrouter_connect.rs`](openrouter_connect.rs) | OpenRouter OAuth PKCE Connect: S256 verifier/challenge, auth URL, code exchange, pending-state store, 0600 key file, expiry-401 message helper, loopback CLI | `src/error` · `src/security` · `src/webui` · `reqwest` · `sha2` · `base64` | `src/main.rs` · `src/http/openrouter.rs` · `src/embed/mod.rs` · `src/synthesize/mod.rs` | 2026-11-07 | 1 | 2026-11-07 added — no expiry param in OpenRouter docs |
+| [`settings.rs`](settings.rs) | Owner settings: overrides, validation, live model and web search wrappers | `src/eval` · `src/rerank` · `src/web` | `src/http/settings.rs` · `src/app` | 2026-12-25 | 1 | 2026-12-25 added |
 
 ## Recent
 
 - 2026-12-25 — with `provenance_scope` on, by-id reads and writes, neighbor text, ontology listings, collection rows and activity follow the seat scope
 - 2026-12-25 — with `provenance_scope` off, seat writes keep the header device and stored codename
+- 2026-12-25 — `features.rs`: stored web_search override; `lib.rs`: add settings module; `main.rs`: live judge and web search gate; `settings.rs` added
 - 2026-12-25 — #115 review: hub keys refused on activity and note writes, blank teams rejected, `/mcp` 401 on a Postgres hub
 - 2026-12-25 — `http/`: hub keys are refused on collections routes (#115)
 - 2026-12-25 — #115 review: team condition in single-row lookups; hub key role default `viewer`; role docs corrected

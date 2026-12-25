@@ -37,6 +37,36 @@ pub struct AgentAccess {
     pub last_refresh: Option<String>,
 }
 
+/// One seat key under a codename. Never carries the key or its hash.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct AgentSeatInfo {
+    #[serde(skip)]
+    pub agent_id: String,
+    pub instance_id: String,
+    pub approved_by: String,
+    pub created_at: String,
+    pub revoked: bool,
+}
+
+/// A registered OAuth client, as the settings page lists it.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct OAuthClientInfo {
+    pub client_id: String,
+    pub kind: String,
+    pub client_name: String,
+    pub redirect_uris: Vec<String>,
+    pub created_at: String,
+    pub approved_at: Option<String>,
+}
+
+/// Per-source totals for the Store page.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct SourceStat {
+    pub source: String,
+    pub atoms: u64,
+    pub last_indexed: Option<String>,
+}
+
 /// Persistent agent / codename identity for the multi-agent message board.
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct Agent {
@@ -876,6 +906,43 @@ pub trait Store: Send + Sync {
     ) -> Result<OntologyProposal>;
 
     // ── Agent identity (multi-agent message board) ────────────────────────────
+
+    /// Stored setting overrides as `(key, value)`.
+    async fn settings_list(&self) -> Result<Vec<(String, String)>> {
+        Ok(Vec::new())
+    }
+
+    /// Persist (`Some`) or remove (`None`) one setting override.
+    async fn settings_set(&self, key: &str, value: Option<&str>, by: &str) -> Result<()> {
+        let _ = (key, value, by);
+        Err(KurultaiError::Unsupported(
+            "editable settings not supported on this store".into(),
+        ))
+    }
+
+    /// Atom count and newest index time per source.
+    async fn source_stats(&self) -> Result<Vec<SourceStat>> {
+        Err(KurultaiError::Unsupported(
+            "source stats not supported on this store".into(),
+        ))
+    }
+
+    /// Every seat key row, live and revoked.
+    async fn list_agent_seats(&self) -> Result<Vec<AgentSeatInfo>> {
+        Ok(Vec::new())
+    }
+
+    async fn oauth_list_clients(&self) -> Result<Vec<OAuthClientInfo>> {
+        Ok(Vec::new())
+    }
+
+    /// Forget a client and revoke every token it holds. False when unknown.
+    async fn oauth_delete_client(&self, client_id: &str) -> Result<bool> {
+        let _ = client_id;
+        Err(KurultaiError::Unsupported(
+            "OAuth not supported on this store".into(),
+        ))
+    }
 
     /// Register a new codename, generate and store a key hash, and return `(id, plaintext_key)`.
     /// The caller must persist `plaintext_key` exactly once; it cannot be recovered.
@@ -3551,6 +3618,37 @@ impl Store for SqliteVecStore {
         let plaintext = uuid::Uuid::new_v4().to_string();
         let key_hash = sha256_hex(&plaintext);
 
+        // A codename with no live key or seat is re-keyed in place (#426).
+        // Revoked seats and OAuth token families keep their `revoked_at`.
+        let existing: Option<(String, bool)> = conn
+            .query_row(
+                "SELECT a.id, \
+                    (a.key_hash NOT LIKE 'revoked:%' AND a.key_hash NOT LIKE 'unissued:%') \
+                    OR EXISTS (SELECT 1 FROM agent_seats s \
+                                WHERE s.agent_id = a.id AND s.revoked_at IS NULL) \
+                 FROM agents a WHERE a.codename = ?1 COLLATE NOCASE",
+                params![&codename],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()
+            .map_err(|e| KurultaiError::Store(format!("register_agent lookup: {e}")))?;
+        match existing {
+            Some((_, true)) => {
+                return Err(KurultaiError::Store(format!(
+                    "agent '{codename}' is already registered and active; revoke it first"
+                )));
+            }
+            Some((existing_id, false)) => {
+                conn.execute(
+                    "UPDATE agents SET key_hash = ?1 WHERE id = ?2",
+                    params![&key_hash, &existing_id],
+                )
+                .map_err(|e| KurultaiError::Store(format!("register_agent re-key: {e}")))?;
+                return Ok((existing_id, plaintext));
+            }
+            None => {}
+        }
+
         conn.execute(
             "INSERT INTO agents (id, codename, key_hash) VALUES (?1, ?2, ?3)",
             params![&id, &codename, &key_hash],
@@ -3558,6 +3656,91 @@ impl Store for SqliteVecStore {
         .map_err(|e| KurultaiError::Store(format!("register_agent insert: {e}")))?;
 
         Ok((id, plaintext))
+    }
+
+    async fn settings_list(&self) -> Result<Vec<(String, String)>> {
+        let conn = self.lock()?;
+        let err = |e: rusqlite::Error| KurultaiError::Store(format!("settings_list: {e}"));
+        let mut stmt = conn
+            .prepare("SELECT key, value FROM settings_overrides ORDER BY key")
+            .map_err(err)?;
+        let rows = stmt
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+            .map_err(err)?;
+        rows.collect::<rusqlite::Result<Vec<_>>>().map_err(err)
+    }
+
+    async fn settings_set(&self, key: &str, value: Option<&str>, by: &str) -> Result<()> {
+        let conn = self.lock()?;
+        match value {
+            Some(value) => conn.execute(
+                "INSERT INTO settings_overrides (key, value, updated_at, updated_by) \
+                 VALUES (?1, ?2, ?3, ?4) \
+                 ON CONFLICT(key) DO UPDATE SET value = excluded.value, \
+                     updated_at = excluded.updated_at, updated_by = excluded.updated_by",
+                params![key, value, Utc::now().to_rfc3339(), by],
+            ),
+            None => conn.execute(
+                "DELETE FROM settings_overrides WHERE key = ?1",
+                params![key],
+            ),
+        }
+        .map_err(|e| KurultaiError::Store(format!("settings_set: {e}")))?;
+        Ok(())
+    }
+
+    async fn source_stats(&self) -> Result<Vec<SourceStat>> {
+        let conn = self.lock()?;
+        let err = |e: rusqlite::Error| KurultaiError::Store(format!("source_stats: {e}"));
+        let mut stmt = conn
+            .prepare(
+                "SELECT source, COUNT(*), MAX(indexed_at) FROM knowledge_atoms \
+                 GROUP BY source ORDER BY source",
+            )
+            .map_err(err)?;
+        let rows = stmt
+            .query_map([], |r| {
+                Ok(SourceStat {
+                    source: r.get(0)?,
+                    atoms: r.get::<_, i64>(1)?.max(0) as u64,
+                    last_indexed: r.get(2)?,
+                })
+            })
+            .map_err(err)?;
+        rows.collect::<rusqlite::Result<Vec<_>>>().map_err(err)
+    }
+
+    async fn list_agent_seats(&self) -> Result<Vec<AgentSeatInfo>> {
+        let conn = self.lock()?;
+        let err = |e: rusqlite::Error| KurultaiError::Store(format!("list_agent_seats: {e}"));
+        let mut stmt = conn
+            .prepare(
+                "SELECT agent_id, instance_id, approved_by, created_at, revoked_at IS NOT NULL \
+                 FROM agent_seats ORDER BY instance_id",
+            )
+            .map_err(err)?;
+        let rows = stmt
+            .query_map([], |r| {
+                Ok(AgentSeatInfo {
+                    agent_id: r.get(0)?,
+                    instance_id: r.get(1)?,
+                    approved_by: r.get(2)?,
+                    created_at: r.get(3)?,
+                    revoked: r.get(4)?,
+                })
+            })
+            .map_err(err)?;
+        rows.collect::<rusqlite::Result<Vec<_>>>().map_err(err)
+    }
+
+    async fn oauth_list_clients(&self) -> Result<Vec<OAuthClientInfo>> {
+        let conn = self.lock()?;
+        oauth::list_clients(&conn)
+    }
+
+    async fn oauth_delete_client(&self, client_id: &str) -> Result<bool> {
+        let mut conn = self.lock()?;
+        oauth::delete_client(&mut conn, client_id, Utc::now())
     }
 
     async fn resolve_agent_credential_by_key_hash(

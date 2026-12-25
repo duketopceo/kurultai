@@ -251,6 +251,10 @@ pub fn path_requires_hub_auth(path: &str) -> bool {
     if path.starts_with("/.well-known/oauth-") || path.starts_with("/oauth/") {
         return false;
     }
+    // Settings gate themselves: admin token or admin sign-in, never a hub key.
+    if path == "/api/settings" || path.starts_with("/api/settings/") {
+        return false;
+    }
     // OpenRouter redirect target: browser has no bearer; gated by single-use `state`.
     if path == "/api/openrouter/callback" {
         return false;
@@ -411,6 +415,9 @@ const WRITE_ROUTES: &[&str] = &[
     // Mints/stores an OpenRouter key; the callback is state-gated, not listed.
     "/api/openrouter/connect",
     "/api/openrouter/key",
+    "/api/settings",
+    "/api/settings/oauth-clients",
+    "/api/settings/openrouter-key",
 ];
 
 /// `/api/ontology/entity[/{id}]` and `/api/ontology/link[/{id}]` are the
@@ -619,7 +626,11 @@ fn normalized_authority(authority: &str, scheme: &str) -> String {
 /// Positive evidence that the browser sent this request from our own pages:
 /// `Sec-Fetch-Site: same-origin`, or an `Origin` whose authority matches the
 /// request host or `KURULTAI_PUBLIC_URL`. No evidence means `false`.
-fn is_same_origin(headers: &HeaderMap, uri: &axum::http::Uri, public_url: Option<&str>) -> bool {
+pub(crate) fn is_same_origin(
+    headers: &HeaderMap,
+    uri: &axum::http::Uri,
+    public_url: Option<&str>,
+) -> bool {
     let header_str = |name: &str| headers.get(name).and_then(|v| v.to_str().ok());
     if header_str("sec-fetch-site") == Some("same-origin") {
         return true;
@@ -640,6 +651,20 @@ fn is_same_origin(headers: &HeaderMap, uri: &axum::http::Uri, public_url: Option
         .into_iter()
         .flatten()
         .any(|candidate| normalized_authority(candidate, &scheme) == origin)
+}
+
+/// The browser says this request came from somewhere else. Absent evidence
+/// (a CLI) is not cross-origin.
+pub(crate) fn is_cross_origin(
+    headers: &HeaderMap,
+    uri: &axum::http::Uri,
+    public_url: Option<&str>,
+) -> bool {
+    match headers.get("sec-fetch-site").and_then(|v| v.to_str().ok()) {
+        Some("same-origin" | "none") => false,
+        Some(_) => true,
+        None => headers.contains_key(header::ORIGIN) && !is_same_origin(headers, uri, public_url),
+    }
 }
 
 /// The zero-friction solo path: no auth surface at all (no hub keys, no
