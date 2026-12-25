@@ -3,7 +3,7 @@ index: kurultai/v1
 folder: docs/plans
 parent: docs/INDEX.md
 updated: 2026-12-24
-version: 14
+version: 15
 ---
 
 # `docs/plans`
@@ -20,6 +20,7 @@ _None._
 | File | Does | Needs | Touches | Stamp | Ver | Changelog |
 |------|------|-------|---------|-------|-----|-----------|
 | [`2026-12-24-001-chore-deps-consolidate-plan.md`](2026-12-24-001-chore-deps-consolidate-plan.md) | Clear audit failures, consolidate dependency bumps, group weekly Dependabot PRs | — | Cargo · website · web · launch · .github | 2026-12-24 | 1 | 2026-12-24 add |
+| [`2026-12-22-001-feat-notion-appflowy-into-kurultai-plan.md`](2026-12-22-001-feat-notion-appflowy-into-kurultai-plan.md) | Notion/AppFlowy features into typed kurultai collections, then deprecate both silos (U1 typed collections core shipped in #576) | Notion + AppFlowy exports (U2) | src/store · src/http · src/mcp · website/src | 2026-12-22 | 1 | 2026-12-22 add |
 | [`2026-12-22-002-feat-mcp-oauth-plan.md`](2026-12-22-002-feat-mcp-oauth-plan.md) | OAuth 2.1 sign-in for MCP agents: no manual token minting (U1-U6 first PR) | MCP authorization spec | src/http/oauth · src/store · src/http/mcp.rs | 2026-12-22 | 1 | 2026-12-22 indexed |
 | [`2026-12-23-001-chore-scrub-personal-data-plan.md`](2026-12-23-001-chore-scrub-personal-data-plan.md) | Scrub personal and infra identifiers from the public tree; deploy IDs move to host `.env` | — | `deploy/server-001` · docs · tests | 2026-12-23 | 1 | 2026-12-23 add |
 | [`2026-12-24-2358-fix-ui-pages-work-plan.md`](2026-12-24-2358-fix-ui-pages-work-plan.md) | PR1 of 4: make every non-brain UI page work on real data; CF admin writes; repo allowlist | — | `src/http` · `src/store` · `website/src` · `ui/` | 2026-12-24 | 1 | 2026-12-24 add |
@@ -117,6 +118,7 @@ _None._
 
 ## Recent
 
+- 2026-12-22 — `2026-12-22-001`: Notion/AppFlowy into kurultai typed collections plan indexed (U1 shipped in #576)
 - 2026-12-22 — MCP OAuth server (`feat/mcp-oauth`): per-approver seats, stable grace refresh, DCR cap eviction, Cursor callback
 - 2026-11-07 — every plan now carries `status:` front matter (`completed` with `merged_prs`, `superseded`, `reference`, or `unverified` where no merged PR was found)
 - 2026-10-05 — `2026-10-05-001`: program roadmap plan (U1-U21) classifying every dated plan; `ROADMAP.md` links it first
