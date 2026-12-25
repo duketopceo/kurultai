@@ -8,7 +8,7 @@ export function resolveApiOrigin(apiUrl: string | null | undefined, origin: stri
 export function urlSnippets(name: string, mcpUrl: string) {
   return {
     claude: `claude mcp add --transport http ${name} ${mcpUrl}`,
-    json: JSON.stringify({ url: mcpUrl }, null, 2),
+    json: JSON.stringify({ mcpServers: { [name]: { type: 'http', url: mcpUrl } } }, null, 2),
   };
 }
 

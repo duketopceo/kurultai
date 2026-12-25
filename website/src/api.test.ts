@@ -236,6 +236,12 @@ describe('a stored key that Settings refuses', () => {
     assert.equal(storage.get(TOKEN_KEY), 'stored-token');
   });
 
+  it('is left off on a second try after a 403 as well', async () => {
+    gate(403);
+    await api.fetchSettings();
+    assert.deepEqual(auth(), ['Bearer stored-token', null]);
+  });
+
   it('does not retry a typed admin token', async () => {
     gate();
     await assert.rejects(api.fetchSettings('typed'));

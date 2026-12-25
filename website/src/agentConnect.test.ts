@@ -41,3 +41,10 @@ test('a setting says which of the environment and the stored value is in effect'
   assert.equal(envNote({ key, env: true, stored: null, source: 'env' }), null);
   assert.equal(envNote({ key: 'judge.model', env: null, stored: null, source: 'config' }), null);
 });
+
+test('the JSON snippet is a whole client config naming the server', () => {
+  const s = urlSnippets('kurultai-work', 'https://api.example.test/mcp');
+  assert.deepEqual(JSON.parse(s.json), {
+    mcpServers: { 'kurultai-work': { type: 'http', url: 'https://api.example.test/mcp' } },
+  });
+});

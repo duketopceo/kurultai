@@ -637,7 +637,7 @@ async function settingsCall<T>(method: string, path: string, adminToken?: string
   } catch (e) {
     // A stored hub key outranks the Cloudflare Access cookie and is refused
     // here, so try once more as the signed-in browser alone.
-    if (adminToken || !hadStored || !(e instanceof ApiError) || e.status !== 401) throw e;
+    if (adminToken || !hadStored || !(e instanceof ApiError) || (e.status !== 401 && e.status !== 403)) throw e;
     r = await request(path, init, false);
   }
   return (await r.json()) as T;

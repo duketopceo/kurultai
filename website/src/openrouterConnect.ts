@@ -73,7 +73,8 @@ export async function finishConnectIfReturning(): Promise<ConnectResult> {
     const res = await or.oAuth.exchangeAuthCodeForAPIKey({
       requestBody: { code, codeVerifier: verifier, codeChallengeMethod: 'S256' },
     });
-    const r = await postKey(res.key ?? '');
+    if (!res.key) return { kind: 'error', message: 'OpenRouter returned no key. Nothing was changed.' };
+    const r = await postKey(res.key);
     if (!r.ok) {
       const refusal = (await r.json().catch(() => ({}))) as { message?: string };
       return { kind: 'error', message: refusal.message || `Daemon refused the key (${r.status}).` };
