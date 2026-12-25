@@ -1,21 +1,24 @@
 //! `GET /api/open?file=…` — "reveal this source in the OS" for the Brain UI.
 //!
 //! This route launches a desktop opener on the daemon's host, so it is only
-//! mounted for the solo, loopback, unauthenticated daemon and every request is
+//! mounted for the solo, loopback daemon with no auth surface configured (no hub
+//! keys, Cloudflare Access, OAuth or admin token), and every request is
 //! re-checked:
 //!
 //! * peer is loopback, `Host` is a loopback name, and no proxy-forwarding
 //!   headers are present (a tunnel on the same box would otherwise look local);
-//! * browser cross-site requests are refused (`Sec-Fetch-Site`, `Origin`) — a
-//!   plain `GET` must not be fireable from another web page;
+//! * browser cross-site requests are refused (`Sec-Fetch-Site`, `Origin`), and
+//!   the caller must send `X-Kurultai-Open: 1` — a plain `GET` from a link,
+//!   `<img>` or navigation must not be enough; `HEAD` is refused;
 //! * the target canonicalizes inside a configured, indexed source root (so `..`
 //!   and symlink escapes are out) and is a document-like file or a plain folder
 //!   — never an app bundle or script the OS would execute;
 //! * the opener is spawned with the path as a single argv entry (no shell).
 
+use super::auth::{is_zero_auth_loopback, HubGate, WriteAuthConfig};
 use crate::security::resolve_allowed_path;
 use axum::extract::{ConnectInfo, Query};
-use axum::http::{header, request::Parts, HeaderMap, StatusCode};
+use axum::http::{header, request::Parts, HeaderMap, Method, StatusCode};
 use axum::response::IntoResponse;
 use axum::routing::get;
 use axum::{Json, Router};
@@ -33,6 +36,10 @@ const OPENABLE_EXTENSIONS: &[&str] = &[
     "md", "markdown", "txt", "rst", "log", "json", "jsonl", "csv", "tsv", "toml", "yaml", "yml",
     "pdf", "png", "jpg", "jpeg", "gif", "webp", "rs", "ts", "tsx", "jsx", "go",
 ];
+
+/// Custom header the UI sends. A link, `<img>` or navigation cannot set it, and
+/// a cross-origin `fetch` would need a CORS preflight that this daemon fails.
+const OPEN_HEADER: &str = "x-kurultai-open";
 
 type Launcher = dyn Fn(&Path) -> std::io::Result<()> + Send + Sync;
 
@@ -58,6 +65,18 @@ impl OpenState {
             launch,
         }
     }
+}
+
+/// Whether `/api/open` may be mounted at all for this daemon.
+pub(crate) fn may_mount(
+    gate: &HubGate,
+    config: &WriteAuthConfig,
+    addr: SocketAddr,
+    oauth_configured: bool,
+    hub_feature: bool,
+) -> bool {
+    // Passing the bind address as the "peer" asks for a loopback bind.
+    is_zero_auth_loopback(gate, config, Some(addr)) && !oauth_configured && !hub_feature
 }
 
 pub(crate) fn routes(state: OpenState) -> Router {
@@ -108,6 +127,10 @@ async fn api_open(
     parts: Parts,
     Query(params): Query<HashMap<String, String>>,
 ) -> axum::response::Response {
+    // `get` routes also receive HEAD, which must not launch anything.
+    if parts.method != Method::GET {
+        return refuse(StatusCode::METHOD_NOT_ALLOWED, "only GET is allowed");
+    }
     let peer = parts
         .extensions
         .get::<ConnectInfo<SocketAddr>>()
@@ -186,6 +209,9 @@ fn check_caller(peer: Option<IpAddr>, headers: &HeaderMap) -> Result<(), &'stati
             return Err("cross-site requests are refused");
         }
     }
+    if headers.get(OPEN_HEADER).is_none_or(|v| v != "1") {
+        return Err("missing the X-Kurultai-Open header");
+    }
     Ok(())
 }
 
@@ -221,6 +247,7 @@ fn resolve_target(roots: &[PathBuf], file: &str) -> Result<PathBuf, &'static str
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::http::auth::HubAuth;
     use axum::body::Body;
     use axum::http::{Request, StatusCode};
     use std::sync::Mutex;
@@ -271,7 +298,10 @@ mod tests {
         headers: &[(&str, &str)],
     ) -> StatusCode {
         let uri = format!("/api/open?file={}", urlencode(file));
-        let mut req = Request::builder().uri(uri).header("host", "127.0.0.1:7777");
+        let mut req = Request::builder()
+            .uri(uri)
+            .header("host", "127.0.0.1:7777")
+            .header(OPEN_HEADER, "1");
         for (k, v) in headers {
             req = req.header(*k, *v);
         }
@@ -382,6 +412,7 @@ mod tests {
         let mut req = Request::builder()
             .uri(uri)
             .header("host", "rebind.evil.example:7777")
+            .header(OPEN_HEADER, "1")
             .body(Body::empty())
             .unwrap();
         req.extensions_mut().insert(ConnectInfo(
@@ -429,6 +460,96 @@ mod tests {
             );
         }
         assert!(f.launched.lock().unwrap().is_empty());
+    }
+
+    async fn send(f: &Fixture, method: &str, header: Option<&str>) -> StatusCode {
+        let uri = format!("/api/open?file={}", urlencode(&p(f, "a.md")));
+        let mut req = Request::builder()
+            .method(method)
+            .uri(uri)
+            .header("host", "127.0.0.1:7777");
+        if let Some(v) = header {
+            req = req.header(OPEN_HEADER, v);
+        }
+        let mut req = req.body(Body::empty()).unwrap();
+        req.extensions_mut().insert(ConnectInfo(
+            "127.0.0.1:50000".parse::<SocketAddr>().unwrap(),
+        ));
+        f.app.clone().oneshot(req).await.unwrap().status()
+    }
+
+    /// A link click, `<img>` or navigation from a browser that sends neither
+    /// `Origin` nor `Sec-Fetch-Site` cannot add a custom header.
+    #[tokio::test]
+    async fn refuses_requests_without_the_open_header() {
+        let f = fixture();
+        for header in [None, Some(""), Some("0"), Some("true")] {
+            assert_eq!(
+                send(&f, "GET", header).await,
+                StatusCode::FORBIDDEN,
+                "{header:?}"
+            );
+        }
+        assert!(f.launched.lock().unwrap().is_empty());
+        assert_eq!(send(&f, "GET", Some("1")).await, StatusCode::OK);
+        assert_eq!(f.launched.lock().unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn refuses_head() {
+        let f = fixture();
+        assert_eq!(
+            send(&f, "HEAD", Some("1")).await,
+            StatusCode::METHOD_NOT_ALLOWED
+        );
+        assert!(f.launched.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn mounts_only_for_a_zero_auth_solo_loopback_daemon() {
+        let local: SocketAddr = "127.0.0.1:7777".parse().unwrap();
+        let gate = HubGate::default();
+        let config = WriteAuthConfig {
+            mode: crate::write_policy::WriteMode::Solo,
+            admin_token: None,
+            admin_emails: Vec::new(),
+            public_url: None,
+        };
+        assert!(may_mount(&gate, &config, local, false, false));
+        assert!(may_mount(
+            &gate,
+            &config,
+            "[::1]:7777".parse().unwrap(),
+            false,
+            false
+        ));
+        for remote in ["0.0.0.0:7777", "100.64.0.1:7777"] {
+            let remote = remote.parse().unwrap();
+            assert!(!may_mount(&gate, &config, remote, false, false), "{remote}");
+        }
+        assert!(!may_mount(&gate, &config, local, true, false), "oauth");
+        assert!(!may_mount(&gate, &config, local, false, true), "hub");
+        let admin = WriteAuthConfig {
+            admin_token: Some("t".into()),
+            ..config.clone()
+        };
+        assert!(
+            !may_mount(&gate, &admin, local, false, false),
+            "admin token"
+        );
+        let keyed = HubGate {
+            auth: HubAuth::ApiKey,
+            ..HubGate::default()
+        };
+        assert!(!may_mount(&keyed, &config, local, false, false), "api key");
+        let keys = HubGate {
+            api_keys: vec!["k".into()],
+            ..HubGate::default()
+        };
+        assert!(
+            !may_mount(&keys, &config, local, false, false),
+            "issued keys"
+        );
     }
 
     #[cfg(unix)]

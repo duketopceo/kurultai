@@ -229,16 +229,19 @@ pub async fn serve_with(
     };
     let mut app = router(state);
     // `/api/open` launches an OS opener on this host: solo, loopback-bound,
-    // unauthenticated daemons only — never hub mode, never behind CF Access.
-    if addr.ip().is_loopback()
-        && hub.auth == HubAuth::None
-        && hub.cf_access.is_none()
-        && !crate::features::enabled("hub")
-    {
+    // unauthenticated daemons only — never hub mode, never behind CF Access,
+    // OAuth or an admin token.
+    if open::may_mount(
+        &hub,
+        &auth::WriteAuthConfig::resolve(&axum::http::Extensions::new()),
+        addr,
+        oauth.is_some(),
+        crate::features::enabled("hub"),
+    ) {
         let open_routes = open::routes(open::OpenState::new(opts.open_roots));
         app = app.merge(open_routes.layer(middleware::from_fn(no_store_api)));
     } else {
-        tracing::info!("/api/open disabled (hub mode or non-loopback bind)");
+        tracing::info!("/api/open disabled (hub mode, configured auth, or non-loopback bind)");
     }
     let mcp_secret = mcp::resolve_mcp_http_secret(opts.mcp_http_secret.as_deref());
     if mcp_secret.is_some() || oauth.is_some() {
