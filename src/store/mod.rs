@@ -503,17 +503,11 @@ pub trait Store: Send + Sync {
     /// Return up to `limit` atoms ordered newest-first.
     async fn list_atoms(&self, limit: usize, filter: SearchFilter) -> Result<Vec<KnowledgeAtom>>;
 
-    /// Read-only browse rows for the `/ui/db` table view (atoms / derived
-    /// shared-tag links). Default: unsupported — only the SQLite store
+    /// Read-only browse page for the `/ui/db` table view (atoms / derived
+    /// shared-tag links): the rows, plus how many match `browse` before
+    /// `limit` / `offset`. Default: unsupported — only the SQLite store
     /// implements it today.
-    async fn db_rows(&self, _browse: &DbBrowse) -> Result<Vec<serde_json::Value>> {
-        Err(KurultaiError::Unsupported(
-            "db browse not supported on this store".into(),
-        ))
-    }
-
-    /// Rows matching `browse` before `limit` / `offset` are applied.
-    async fn db_count(&self, _browse: &DbBrowse) -> Result<u64> {
+    async fn db_page(&self, _browse: &DbBrowse) -> Result<(Vec<serde_json::Value>, u64)> {
         Err(KurultaiError::Unsupported(
             "db browse not supported on this store".into(),
         ))
@@ -526,8 +520,13 @@ pub trait Store: Send + Sync {
         ))
     }
 
-    /// Every live chunk of `source`, both trust lanes, without content.
-    async fn source_chunks(&self, _source: &str) -> Result<Vec<SourceChunk>> {
+    /// Live chunks of `source`, both trust lanes, without content. `id_range`
+    /// keeps only `start <= source_id < end`; `None` returns all of them.
+    async fn source_chunks(
+        &self,
+        _source: &str,
+        _id_range: Option<(&str, &str)>,
+    ) -> Result<Vec<SourceChunk>> {
         Err(KurultaiError::Unsupported(
             "repo index not supported on this store".into(),
         ))
@@ -1302,10 +1301,11 @@ impl SqliteVecStore {
         load_atom_by_id(&conn, id)
     }
 
-    /// Read-only browse rows for the `/ui/db` table view. `table` selects a
-    /// fixed whitelist — SELECT only, sortable columns whitelisted, `q` always
+    /// Read-only browse page for the `/ui/db` table view: rows plus the total
+    /// matching `browse`, ignoring `limit` / `offset`. `table` selects a fixed
+    /// whitelist — SELECT only, sortable columns whitelisted, `q` always
     /// parameterized, `limit` capped at 500. Unknown tables error.
-    pub fn db_rows_sync(&self, browse: &DbBrowse) -> Result<Vec<serde_json::Value>> {
+    pub fn db_page_sync(&self, browse: &DbBrowse) -> Result<(Vec<serde_json::Value>, u64)> {
         let conn = self.lock()?;
         let limit = browse.limit.clamp(1, 500);
         match browse.table.as_str() {
@@ -1325,15 +1325,16 @@ impl SqliteVecStore {
                     "indexed_at"
                 };
                 let dir = if browse.desc { "DESC" } else { "ASC" };
-                let (where_sql, mut binds) = db_atom_where(browse);
+                let (where_sql, binds) = db_atom_where(browse);
                 let tier = db_memory_tier(browse);
                 // A memory-tier filter is applied after classification, so it
-                // pages in Rust rather than in SQL.
+                // pages and counts in Rust rather than in SQL.
+                let mut page_binds = binds.clone();
                 let page_sql = if tier.is_some() {
                     ""
                 } else {
-                    binds.push((limit as i64).into());
-                    binds.push((browse.offset as i64).into());
+                    page_binds.push((limit as i64).into());
+                    page_binds.push((browse.offset as i64).into());
                     "LIMIT ? OFFSET ?"
                 };
                 let sql = format!(
@@ -1345,108 +1346,56 @@ impl SqliteVecStore {
                 let now = Utc::now();
                 let mut stmt = conn.prepare(&sql).map_err(err)?;
                 let mut rows = stmt
-                    .query(rusqlite::params_from_iter(binds.iter()))
+                    .query(rusqlite::params_from_iter(page_binds.iter()))
                     .map_err(err)?;
                 let mut out = Vec::new();
-                let mut skip = if tier.is_some() { browse.offset } else { 0 };
-                while out.len() < limit {
-                    let Some(row) = rows.next().map_err(err)? else {
-                        break;
-                    };
-                    let source: String = row.get(1).map_err(err)?;
-                    let tags_json: String = row.get(3).map_err(err)?;
-                    let trust_lane: String = row.get(4).map_err(err)?;
-                    let indexed_at: String = row.get(6).map_err(err)?;
-                    let last_accessed_at: Option<String> = row.get(7).map_err(err)?;
-                    let memory_tier = classify_columns(
-                        &source,
-                        &tags_json,
-                        &trust_lane,
-                        &indexed_at,
-                        last_accessed_at.as_deref(),
-                        now,
-                        &browse.policy,
-                    );
-                    if tier.is_some_and(|t| t != memory_tier) {
-                        continue;
-                    }
-                    if skip > 0 {
-                        skip -= 1;
-                        continue;
+                let mut matched = 0u64;
+                while let Some(row) = rows.next().map_err(err)? {
+                    let memory_tier = row_memory_tier(row, now, &browse.policy).map_err(err)?;
+                    if let Some(wanted) = tier {
+                        if wanted != memory_tier {
+                            continue;
+                        }
+                        matched += 1;
+                        if matched <= browse.offset as u64 || out.len() >= limit {
+                            continue;
+                        }
                     }
                     out.push(serde_json::json!({
-                        "id": row.get::<_, String>(0).map_err(err)?,
-                        "source": source,
-                        "title": row.get::<_, String>(2).map_err(err)?,
-                        "tags_json": tags_json,
-                        "trust_lane": trust_lane,
-                        "corpus_tier": row.get::<_, Option<String>>(5).map_err(err)?,
+                        "id": row.get::<_, String>("id").map_err(err)?,
+                        "source": row.get::<_, String>("source").map_err(err)?,
+                        "title": row.get::<_, String>("title").map_err(err)?,
+                        "tags_json": row.get::<_, String>("tags_json").map_err(err)?,
+                        "trust_lane": row.get::<_, String>("trust_lane").map_err(err)?,
+                        "corpus_tier": row.get::<_, Option<String>>("corpus_tier").map_err(err)?,
                         "memory_tier": memory_tier.as_str(),
-                        "indexed_at": indexed_at,
-                        "last_accessed_at": last_accessed_at,
-                        "quarantine_reason": row.get::<_, Option<String>>(8).map_err(err)?,
+                        "indexed_at": row.get::<_, String>("indexed_at").map_err(err)?,
+                        "last_accessed_at": row
+                            .get::<_, Option<String>>("last_accessed_at")
+                            .map_err(err)?,
+                        "quarantine_reason": row
+                            .get::<_, Option<String>>("quarantine_reason")
+                            .map_err(err)?,
                     }));
                 }
-                Ok(out)
-            }
-            "links" => Ok(db_link_rows(&conn, browse)?
-                .into_iter()
-                .skip(browse.offset)
-                .take(limit)
-                .collect()),
-            table => Err(unknown_db_table(table)),
-        }
-    }
-
-    /// Total rows matching `browse`, ignoring `limit` / `offset`.
-    pub fn db_count_sync(&self, browse: &DbBrowse) -> Result<u64> {
-        let conn = self.lock()?;
-        match browse.table.as_str() {
-            "atoms" => {
-                let (where_sql, binds) = db_atom_where(browse);
-                let err = |e: rusqlite::Error| KurultaiError::Store(format!("db_count atoms: {e}"));
-                let Some(tier) = db_memory_tier(browse) else {
+                if tier.is_none() {
                     let n: i64 = conn
                         .query_row(
                             &format!("SELECT COUNT(*) FROM knowledge_atoms {where_sql}"),
                             rusqlite::params_from_iter(binds.iter()),
                             |r| r.get(0),
                         )
-                        .map_err(err)?;
-                    return Ok(n.max(0) as u64);
-                };
-                let sql = format!(
-                    "SELECT source, tags_json, trust_lane, indexed_at, last_accessed_at \
-                     FROM knowledge_atoms {where_sql}"
-                );
-                let now = Utc::now();
-                let mut stmt = conn.prepare(&sql).map_err(err)?;
-                let mut rows = stmt
-                    .query(rusqlite::params_from_iter(binds.iter()))
-                    .map_err(err)?;
-                let mut total = 0u64;
-                while let Some(row) = rows.next().map_err(err)? {
-                    let source: String = row.get(0).map_err(err)?;
-                    let tags_json: String = row.get(1).map_err(err)?;
-                    let trust_lane: String = row.get(2).map_err(err)?;
-                    let indexed_at: String = row.get(3).map_err(err)?;
-                    let last_accessed_at: Option<String> = row.get(4).map_err(err)?;
-                    let memory_tier = classify_columns(
-                        &source,
-                        &tags_json,
-                        &trust_lane,
-                        &indexed_at,
-                        last_accessed_at.as_deref(),
-                        now,
-                        &browse.policy,
-                    );
-                    if memory_tier == tier {
-                        total += 1;
-                    }
+                        .map_err(|e| KurultaiError::Store(format!("db_count atoms: {e}")))?;
+                    matched = n.max(0) as u64;
                 }
-                Ok(total)
+                Ok((out, matched))
             }
-            "links" => Ok(db_link_rows(&conn, browse)?.len() as u64),
+            "links" => {
+                let links = db_link_rows(&conn, browse)?;
+                let total = links.len() as u64;
+                let page = links.into_iter().skip(browse.offset).take(limit).collect();
+                Ok((page, total))
+            }
             table => Err(unknown_db_table(table)),
         }
     }
@@ -2121,30 +2070,39 @@ impl Store for SqliteVecStore {
         Ok(found.is_some())
     }
 
-    async fn db_rows(&self, browse: &DbBrowse) -> Result<Vec<serde_json::Value>> {
-        self.db_rows_sync(browse)
-    }
-
-    async fn db_count(&self, browse: &DbBrowse) -> Result<u64> {
-        self.db_count_sync(browse)
+    async fn db_page(&self, browse: &DbBrowse) -> Result<(Vec<serde_json::Value>, u64)> {
+        self.db_page_sync(browse)
     }
 
     async fn db_sources(&self) -> Result<Vec<String>> {
         self.db_sources_sync()
     }
 
-    async fn source_chunks(&self, source: &str) -> Result<Vec<SourceChunk>> {
+    async fn source_chunks(
+        &self,
+        source: &str,
+        id_range: Option<(&str, &str)>,
+    ) -> Result<Vec<SourceChunk>> {
         let conn = self.lock()?;
         let err = |e: rusqlite::Error| KurultaiError::Store(format!("source_chunks: {e}"));
-        let mut stmt = conn
-            .prepare(
-                "SELECT id, source_id, title, length(CAST(content AS BLOB)), trust_lane, \
-                 indexed_at FROM knowledge_atoms \
-                 WHERE source = ?1 AND superseded_at IS NULL",
-            )
-            .map_err(err)?;
+        // A separate clause, not `?2 IS NULL OR ...`, so idx_atoms_source_id
+        // can seek to the range.
+        let mut binds = vec![source];
+        let range_sql = match id_range {
+            Some((start, end)) => {
+                binds.extend([start, end]);
+                "AND source_id >= ?2 AND source_id < ?3"
+            }
+            None => "",
+        };
+        let sql = format!(
+            "SELECT id, source_id, title, length(CAST(content AS BLOB)), trust_lane, \
+             indexed_at FROM knowledge_atoms \
+             WHERE source = ?1 {range_sql} AND superseded_at IS NULL"
+        );
+        let mut stmt = conn.prepare(&sql).map_err(err)?;
         let rows = stmt
-            .query_map(params![source], |r| {
+            .query_map(rusqlite::params_from_iter(binds), |r| {
                 Ok(SourceChunk {
                     id: r.get(0)?,
                     source_id: r.get(1)?,
@@ -4359,9 +4317,7 @@ fn classify_columns(
     policy: &TierPolicy,
 ) -> MemoryTier {
     let indexed_at = parse_dt(indexed_at);
-    let last_accessed_at = last_accessed_at
-        .filter(|raw| !raw.is_empty())
-        .map_or(indexed_at, parse_dt);
+    let last_accessed_at = parse_last_accessed(last_accessed_at.unwrap_or(""), indexed_at);
     let atom = KnowledgeAtom {
         source: source.to_string(),
         tags: serde_json::from_str(tags_json).unwrap_or_default(),
@@ -4371,6 +4327,37 @@ fn classify_columns(
         ..Default::default()
     };
     classify_atom(&atom, now, policy)
+}
+
+/// [`classify_columns`] over a row selected with those column names.
+fn row_memory_tier(
+    row: &rusqlite::Row<'_>,
+    now: DateTime<Utc>,
+    policy: &TierPolicy,
+) -> rusqlite::Result<MemoryTier> {
+    let source: String = row.get("source")?;
+    let tags_json: String = row.get("tags_json")?;
+    let trust_lane: String = row.get("trust_lane")?;
+    let indexed_at: String = row.get("indexed_at")?;
+    let last_accessed_at: Option<String> = row.get("last_accessed_at")?;
+    Ok(classify_columns(
+        &source,
+        &tags_json,
+        &trust_lane,
+        &indexed_at,
+        last_accessed_at.as_deref(),
+        now,
+        policy,
+    ))
+}
+
+/// A row never touched since indexing has an empty `last_accessed_at`.
+fn parse_last_accessed(raw: &str, indexed: DateTime<Utc>) -> DateTime<Utc> {
+    if raw.is_empty() {
+        indexed
+    } else {
+        parse_dt(raw)
+    }
 }
 
 /// Every derived shared-tag link matching `browse`, sorted, unpaged.
@@ -4480,11 +4467,7 @@ fn row_to_atom(row: &rusqlite::Row<'_>) -> rusqlite::Result<KnowledgeAtom> {
     let metadata: HashMap<String, String> =
         serde_json::from_str(&metadata_json).unwrap_or_default();
     let indexed = parse_dt(&indexed_at);
-    let last_accessed_at = if last_accessed_raw.is_empty() {
-        indexed
-    } else {
-        parse_dt(&last_accessed_raw)
-    };
+    let last_accessed_at = parse_last_accessed(&last_accessed_raw, indexed);
 
     Ok(KnowledgeAtom {
         id: row.get(0)?,

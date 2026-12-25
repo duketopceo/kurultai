@@ -1,4 +1,4 @@
-//! Read-only repo index over atoms with `source = "repos"` (plan U4).
+//! Read-only repo index over atoms with `source = "repos"`.
 //!
 //! `source_id` is `<owner>/<repo>/<path>`, with a `#cN` suffix on multi-chunk
 //! files. Aggregation happens here over one light row per chunk, so path
@@ -92,15 +92,31 @@ impl Totals {
     }
 }
 
+/// Bounds for every `source_id` under `<repo>/`; `0` is the byte after `/`.
+fn tree_range(repo: &str) -> (String, String) {
+    (format!("{repo}/"), format!("{repo}0"))
+}
+
+/// Bounds covering `path` and `path#cN`; `$` is the byte after `#`.
+fn file_range(path: &str) -> (String, String) {
+    (path.to_string(), format!("{path}$"))
+}
+
 async fn repo_chunks(
     state: &AppState,
+    id_range: Option<(String, String)>,
     request_id: &str,
 ) -> Result<Vec<SourceChunk>, (StatusCode, Json<serde_json::Value>)> {
     state.status.touch_client_activity();
     state
         .brain
         .store()
-        .source_chunks(REPO_SOURCE)
+        .source_chunks(
+            REPO_SOURCE,
+            id_range
+                .as_ref()
+                .map(|(start, end)| (start.as_str(), end.as_str())),
+        )
         .await
         .map_err(|e| match e {
             KurultaiError::Unsupported(msg) => {
@@ -119,7 +135,7 @@ async fn repo_chunks(
 
 async fn list(State(state): State<AppState>) -> ApiResult {
     let request_id = Uuid::new_v4().to_string();
-    let chunks = repo_chunks(&state, &request_id).await?;
+    let chunks = repo_chunks(&state, None, &request_id).await?;
 
     #[derive(Default)]
     struct Repo<'a> {
@@ -174,7 +190,7 @@ async fn tree(State(state): State<AppState>, Query(q): Query<TreeQuery>) -> ApiR
             &request_id,
         ));
     }
-    let chunks = repo_chunks(&state, &request_id).await?;
+    let chunks = repo_chunks(&state, Some(tree_range(&q.repo)), &request_id).await?;
     let mut files: BTreeMap<&str, Totals> = BTreeMap::new();
     for chunk in &chunks {
         if let Some(at) = ChunkPath::parse(&chunk.source_id).filter(|at| at.is_in(&q.repo)) {
@@ -235,15 +251,21 @@ async fn file(State(state): State<AppState>, Query(q): Query<FileQuery>) -> ApiR
             &request_id,
         ));
     }
-    let chunks = repo_chunks(&state, &request_id).await?;
+    let chunks = repo_chunks(&state, Some(file_range(&q.path)), &request_id).await?;
+    let mut parts = q.path.splitn(3, '/');
+    let wanted = (parts.next(), parts.next(), parts.next());
+    let (Some(owner), Some(name), Some(path)) = wanted else {
+        return Err(json_error(
+            StatusCode::NOT_FOUND,
+            "file not indexed",
+            &request_id,
+        ));
+    };
     let mut found: Vec<(u32, &SourceChunk)> = chunks
         .iter()
         .filter_map(|chunk| {
             let at = ChunkPath::parse(&chunk.source_id)?;
-            let mut wanted = q.path.splitn(3, '/');
-            let matches = wanted.next() == Some(at.owner)
-                && wanted.next() == Some(at.name)
-                && wanted.next() == Some(at.path);
+            let matches = (at.owner, at.name, at.path) == (owner, name, path);
             matches.then_some((at.chunk, chunk))
         })
         .collect();
@@ -255,7 +277,6 @@ async fn file(State(state): State<AppState>, Query(q): Query<FileQuery>) -> ApiR
         ));
     }
     found.sort_by(|a, b| (a.0, &a.1.id).cmp(&(b.0, &b.1.id)));
-    let repo: Vec<&str> = q.path.splitn(3, '/').take(2).collect();
     let chunks: Vec<_> = found
         .iter()
         .map(|(number, chunk)| {
@@ -273,7 +294,7 @@ async fn file(State(state): State<AppState>, Query(q): Query<FileQuery>) -> ApiR
     Ok(Json(serde_json::json!({
         "ok": true,
         "request_id": request_id,
-        "repo": repo.join("/"),
+        "repo": format!("{owner}/{name}"),
         "path": q.path,
         "chunks": chunks,
     })))
@@ -458,6 +479,57 @@ mod tests {
         assert_eq!(field(&body, "chunks", "id"), ["repos:o/r/100%.md"]);
         let (_, body) = get_json(&app, "/api/repos/file?path=o/r/c%23.md").await;
         assert_eq!(field(&body, "chunks", "id"), ["repos:o/r/c#.md"]);
+    }
+
+    #[tokio::test]
+    async fn source_id_range_drops_siblings_and_keeps_chunk_suffixes() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = SqliteVecStore::open(dir.path().join("store.db"), 4).unwrap();
+        store
+            .upsert_batch(&[
+                chunk("repos", "o/r/a.rs", 1),
+                chunk("repos", "o/r/a.rs#c0", 1),
+                chunk("repos", "o/r/a.rs#c11", 1),
+                chunk("repos", "o/r/a.rs.bak", 1),
+                chunk("repos", "o/r/a.rs/nested.rs", 1),
+                chunk("repos", "o/r/a.rt", 1),
+                chunk("repos", "o/r2/a.rs", 1),
+                chunk("repos", "o/r.x/a.rs", 1),
+                chunk("notes", "o/r/a.rs", 1),
+            ])
+            .await
+            .unwrap();
+        fn as_strs(range: &(String, String)) -> (&str, &str) {
+            (&range.0, &range.1)
+        }
+        async fn ids(store: &SqliteVecStore, range: Option<(&str, &str)>) -> Vec<String> {
+            let mut ids: Vec<_> = store
+                .source_chunks("repos", range)
+                .await
+                .unwrap()
+                .into_iter()
+                .map(|c| c.source_id)
+                .collect();
+            ids.sort();
+            ids
+        }
+
+        assert_eq!(
+            ids(&store, Some(as_strs(&tree_range("o/r")))).await,
+            [
+                "o/r/a.rs",
+                "o/r/a.rs#c0",
+                "o/r/a.rs#c11",
+                "o/r/a.rs.bak",
+                "o/r/a.rs/nested.rs",
+                "o/r/a.rt",
+            ]
+        );
+        assert_eq!(
+            ids(&store, Some(as_strs(&file_range("o/r/a.rs")))).await,
+            ["o/r/a.rs", "o/r/a.rs#c0", "o/r/a.rs#c11"]
+        );
+        assert_eq!(ids(&store, None).await.len(), 8);
     }
 
     #[tokio::test]

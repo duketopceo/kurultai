@@ -27,6 +27,10 @@ pub trait Synthesizer: Send + Sync {
 /// Extractive synthesis — no network.
 pub struct ExtractiveSynthesizer;
 
+/// Values of [`Synthesizer::name`] and `Answer::synthesizer`.
+const EXTRACTIVE: &str = "extractive";
+const OPENROUTER: &str = "openrouter";
+
 impl ExtractiveSynthesizer {
     pub fn new() -> Self {
         Self
@@ -42,7 +46,7 @@ impl Default for ExtractiveSynthesizer {
 #[async_trait::async_trait]
 impl Synthesizer for ExtractiveSynthesizer {
     fn name(&self) -> &str {
-        "extractive"
+        EXTRACTIVE
     }
 
     fn is_live(&self) -> bool {
@@ -103,9 +107,9 @@ struct ChatMessage {
 impl Synthesizer for OpenRouterSynthesizer {
     fn name(&self) -> &str {
         if self.key.is_set() {
-            "openrouter"
+            OPENROUTER
         } else {
-            "extractive"
+            EXTRACTIVE
         }
     }
 
@@ -202,7 +206,7 @@ If excerpts are insufficient, say so briefly. Keep the answer concise.";
             confidence: confidence_from_hits(hits),
             graph_chain: graph_chain_from_hits(hits),
             gaps: vec![],
-            synthesizer: "openrouter".into(),
+            synthesizer: OPENROUTER.into(),
         })
     }
 }
@@ -233,7 +237,7 @@ pub fn empty_answer(question: &str) -> Answer {
         confidence: 0.0,
         graph_chain: vec![],
         gaps: vec![],
-        synthesizer: "extractive".into(),
+        synthesizer: EXTRACTIVE.into(),
     }
 }
 
@@ -261,7 +265,7 @@ pub fn extractive_answer(question: &str, hits: &[SearchResult]) -> Answer {
         confidence: confidence_from_hits(hits),
         graph_chain: graph_chain_from_hits(hits),
         gaps: vec![],
-        synthesizer: "extractive".into(),
+        synthesizer: EXTRACTIVE.into(),
     }
 }
 

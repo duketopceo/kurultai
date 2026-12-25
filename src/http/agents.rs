@@ -65,10 +65,7 @@ pub(crate) fn validate_codename(raw: &str) -> Result<String, &'static str> {
     if !valid_start || !valid_chars {
         return Err("codename may only use lowercase letters, digits, '-' and '_'");
     }
-    if super::device::RESERVED_CODENAMES
-        .iter()
-        .any(|r| codename.eq_ignore_ascii_case(r))
-    {
+    if super::device::is_reserved_codename(&codename) {
         return Err("codename is reserved for a human admin identity");
     }
     Ok(codename)
@@ -137,9 +134,7 @@ struct AgentSummary {
 
 impl AgentSummary {
     fn new(agent: Agent, access: Option<&AgentAccess>) -> Self {
-        let reserved = super::device::RESERVED_CODENAMES
-            .iter()
-            .any(|r| agent.codename.eq_ignore_ascii_case(r));
+        let reserved = super::device::is_reserved_codename(&agent.codename);
         Self {
             reserved,
             // A row with no summary was registered between the two reads.

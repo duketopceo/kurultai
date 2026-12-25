@@ -1,4 +1,4 @@
-//! `deploy/server-001/sync-and-reindex-repos.sh` repo allowlist (R17), run
+//! `deploy/server-001/sync-and-reindex-repos.sh` repo allowlist, run
 //! against stub `git`, `docker` and `chown` binaries.
 
 #![cfg(unix)]

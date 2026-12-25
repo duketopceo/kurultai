@@ -1,4 +1,4 @@
-//! Admin-write guard scenarios (R1, R2): Cloudflare admin sign-in, same-origin
+//! Admin-write guard scenarios: Cloudflare admin sign-in, same-origin
 //! evidence, refusal codes and the `/api/status` `can_write` flag.
 //!
 //! In-crate because `test_gate` / `sign_as` are `#[cfg(test)] pub(crate)`.

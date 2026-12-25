@@ -1,14 +1,15 @@
 //! Multi-agent message board REST (`/api/hey/...`).
 
 use super::auth::{
-    is_zero_auth_loopback, read_only_response, verified_admin_email, WriteAuthConfig,
+    extract_bearer, is_zero_auth_loopback, read_only_response, verified_admin_email,
+    WriteAuthConfig,
 };
 use super::AppState;
 use crate::error::KurultaiError;
 use crate::hashutil::sha256_hex;
 use crate::store::{AddReactionInput, Agent, Message, PostMessageInput, Thread};
 use axum::extract::{ConnectInfo, Path, Query, State};
-use axum::http::{header, Extensions, HeaderMap, StatusCode};
+use axum::http::{Extensions, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use std::net::SocketAddr;
 
@@ -154,19 +155,6 @@ struct UnreadQuery {
     since: Option<String>,
 }
 
-fn extract_bearer(headers: &HeaderMap) -> Option<String> {
-    let value = headers.get(header::AUTHORIZATION)?.to_str().ok()?;
-    if !value.to_ascii_lowercase().starts_with("bearer ") {
-        return None;
-    }
-    let token = value["bearer ".len()..].trim();
-    if token.is_empty() {
-        None
-    } else {
-        Some(token.to_string())
-    }
-}
-
 pub(crate) async fn require_agent(
     state: &AppState,
     headers: &HeaderMap,
@@ -268,9 +256,23 @@ fn writer_refusal(status: StatusCode) -> HeyError {
     }
 }
 
+/// [`authenticate_writer`] under this request's write config, with failures
+/// turned into board refusals.
+async fn require_writer(
+    state: &AppState,
+    headers: &HeaderMap,
+    extensions: &Extensions,
+    peer: SocketAddr,
+) -> Result<HeyPrincipal, HeyError> {
+    let config = WriteAuthConfig::resolve(extensions);
+    authenticate_writer(state, headers, peer, &config)
+        .await
+        .map_err(writer_refusal)
+}
+
 /// Agent bearer first; then the human admin lane (CF Access email or the
 /// operator admin token). Returns 401 when neither authenticates.
-async fn require_writer(
+async fn authenticate_writer(
     state: &AppState,
     headers: &HeaderMap,
     peer: SocketAddr,
@@ -349,14 +351,7 @@ async fn create_thread(
     extensions: Extensions,
     Json(body): Json<CreateThreadBody>,
 ) -> Result<Json<ThreadDto>, HeyError> {
-    let _writer = require_writer(
-        &state,
-        &headers,
-        peer,
-        &WriteAuthConfig::resolve(&extensions),
-    )
-    .await
-    .map_err(writer_refusal)?;
+    let _writer = require_writer(&state, &headers, &extensions, peer).await?;
     let name = body.name.trim();
     if name.is_empty() {
         return Err((StatusCode::BAD_REQUEST, "name required".into()).into());
@@ -447,14 +442,7 @@ async fn post_message(
     Path(id): Path<String>,
     Json(body): Json<PostBody>,
 ) -> Result<Json<MessageDto>, HeyError> {
-    let writer = require_writer(
-        &state,
-        &headers,
-        peer,
-        &WriteAuthConfig::resolve(&extensions),
-    )
-    .await
-    .map_err(writer_refusal)?;
+    let writer = require_writer(&state, &headers, &extensions, peer).await?;
     let agent = writer.agent;
     let content = body.content.trim();
     if content.is_empty() {
@@ -557,14 +545,7 @@ async fn react(
     Path(id): Path<String>,
     Json(body): Json<ReactBody>,
 ) -> Result<Json<MessageDto>, HeyError> {
-    let writer = require_writer(
-        &state,
-        &headers,
-        peer,
-        &WriteAuthConfig::resolve(&extensions),
-    )
-    .await
-    .map_err(writer_refusal)?;
+    let writer = require_writer(&state, &headers, &extensions, peer).await?;
     let emoji = body.emoji.trim();
     if emoji.is_empty() {
         return Err((StatusCode::BAD_REQUEST, "emoji required".into()).into());
@@ -598,14 +579,7 @@ async fn update_message(
     Path(id): Path<String>,
     Json(body): Json<UpdateBody>,
 ) -> Result<Json<MessageDto>, HeyError> {
-    let writer = require_writer(
-        &state,
-        &headers,
-        peer,
-        &WriteAuthConfig::resolve(&extensions),
-    )
-    .await
-    .map_err(writer_refusal)?;
+    let writer = require_writer(&state, &headers, &extensions, peer).await?;
     let content = body.content.trim();
     if content.is_empty() {
         return Err((StatusCode::BAD_REQUEST, "content required".into()).into());
@@ -638,14 +612,7 @@ async fn delete_message(
     extensions: Extensions,
     Path(id): Path<String>,
 ) -> Result<StatusCode, HeyError> {
-    let writer = require_writer(
-        &state,
-        &headers,
-        peer,
-        &WriteAuthConfig::resolve(&extensions),
-    )
-    .await
-    .map_err(writer_refusal)?;
+    let writer = require_writer(&state, &headers, &extensions, peer).await?;
     let existing = state
         .brain
         .store()

@@ -37,6 +37,13 @@ const DEFAULT_INTERVAL: u64 = 5;
 /// mint a seat key that Hey PATCH/DELETE would treat as the admin identity.
 pub(crate) const RESERVED_CODENAMES: &[&str] = &["luke"];
 
+/// Case-insensitive membership in [`RESERVED_CODENAMES`].
+pub(crate) fn is_reserved_codename(codename: &str) -> bool {
+    RESERVED_CODENAMES
+        .iter()
+        .any(|r| codename.eq_ignore_ascii_case(r))
+}
+
 #[derive(Debug, Deserialize)]
 struct DeviceCodeRequest {
     #[serde(default)]
@@ -169,10 +176,7 @@ async fn device_code_post(
     } else {
         body.codename.trim().to_string()
     };
-    if RESERVED_CODENAMES
-        .iter()
-        .any(|r| codename.eq_ignore_ascii_case(r))
-    {
+    if is_reserved_codename(&codename) {
         return json_error(
             StatusCode::BAD_REQUEST,
             "codename is reserved for a human admin identity",

@@ -194,10 +194,7 @@ async fn device_code_post(
     } else {
         body.codename
     };
-    if super::device::RESERVED_CODENAMES
-        .iter()
-        .any(|r| codename.eq_ignore_ascii_case(r))
-    {
+    if super::device::is_reserved_codename(&codename) {
         return json_error(
             StatusCode::BAD_REQUEST,
             "codename is reserved for a human admin identity",

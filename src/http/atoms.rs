@@ -1,4 +1,4 @@
-//! `GET /api/atoms/{id}` — one full atom for the UI (R3).
+//! `GET /api/atoms/{id}` — one full atom for the UI.
 
 use super::auth::MaybeHubPrincipal;
 use super::{json_error, AppState};

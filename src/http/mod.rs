@@ -601,10 +601,18 @@ fn parse_graph_limit(raw: Option<&str>) -> usize {
     }
 }
 
+/// One `/api/atoms` row: the search-result shape plus the atom's memory tier.
+#[derive(serde::Serialize)]
+struct AtomRow {
+    #[serde(flatten)]
+    result: crate::types::SearchResult,
+    memory_tier: crate::memory::MemoryTier,
+}
+
 async fn api_atoms(
     State(state): State<AppState>,
     Query(params): Query<std::collections::HashMap<String, String>>,
-) -> Result<Json<Vec<crate::types::SearchResult>>, (StatusCode, Json<serde_json::Value>)> {
+) -> Result<Json<Vec<AtomRow>>, (StatusCode, Json<serde_json::Value>)> {
     let request_id = Uuid::new_v4().to_string();
     let _span = tracing::info_span!("api_atoms", request_id=%request_id);
     state.status.touch_client_activity();
@@ -622,11 +630,14 @@ async fn api_atoms(
                 atoms
                     .into_iter()
                     .enumerate()
-                    .map(|(i, atom)| crate::types::SearchResult {
-                        atom,
-                        score: 1.0,
-                        rank: i,
-                        matched_by: vec!["list".to_string()],
+                    .map(|(i, atom)| AtomRow {
+                        memory_tier: state.brain.memory_tier(&atom),
+                        result: crate::types::SearchResult {
+                            atom,
+                            score: 1.0,
+                            rank: i,
+                            matched_by: vec!["list".to_string()],
+                        },
                     })
                     .collect(),
             )
@@ -641,7 +652,7 @@ async fn api_atoms(
 }
 
 /// Read-only browse for the `/ui/db` table view — SELECT-only whitelist in
-/// `store.db_rows_sync`; there is no write path behind this endpoint.
+/// `store.db_page_sync`; there is no write path behind this endpoint.
 async fn api_db_table(
     State(state): State<AppState>,
     Path(table): Path<String>,
@@ -672,8 +683,7 @@ async fn api_db_table(
     };
     let store = state.brain.store();
     let page = async {
-        let rows = store.db_rows(&browse).await?;
-        let total = store.db_count(&browse).await?;
+        let (rows, total) = store.db_page(&browse).await?;
         let sources = store.db_sources().await?;
         Ok::<_, crate::KurultaiError>((rows, total, sources))
     };
@@ -2369,6 +2379,23 @@ mod tests {
 
         let body = browse_json(&app, "/api/db/atoms?tier=hot&source=pond").await;
         assert_eq!(body["total"], 0);
+    }
+
+    #[tokio::test]
+    async fn api_atoms_rows_carry_memory_tier() {
+        let atoms = [
+            browse_atom("hot", "notes", 1, 1),
+            browse_atom("cold", "notes", 400, 400),
+        ];
+        let (app, _, _dir) = browse_app(&atoms, Default::default()).await;
+
+        let body = browse_json(&app, "/api/atoms?limit=10").await;
+        let rows = body.as_array().unwrap();
+        assert_eq!(rows.len(), 2);
+        for row in rows {
+            assert_eq!(row["memory_tier"], row["atom"]["id"], "{row}");
+            assert_eq!(row["matched_by"], serde_json::json!(["list"]));
+        }
     }
 
     #[tokio::test]
