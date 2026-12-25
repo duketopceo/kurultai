@@ -280,7 +280,7 @@ pub async fn hub_api_auth(
     mut req: Request,
     next: Next,
 ) -> Result<Response, StatusCode> {
-    if gate.auth != HubAuth::ApiKey {
+    if gate.auth != HubAuth::ApiKey || req.extensions().get::<ModelKeyAdmin>().is_some() {
         return Ok(next.run(req).await);
     }
     let path = req.uri().path();
@@ -783,11 +783,20 @@ pub async fn write_route_guard(State(gate): State<HubGate>, req: Request, next: 
     )
 }
 
+/// Set on a model-key request that [`model_key_guard`] admitted, so
+/// [`hub_api_auth`] does not then reject the admin token. Clients cannot set
+/// request extensions.
+#[derive(Clone, Copy)]
+struct ModelKeyAdmin;
+
 /// The older Connect routes also set the model key, and the write guard is a
-/// no-op for them without `shared_write`. Refuse the callers who must never
-/// choose where prompts are billed: agent keys, non-admin Access sign-ins,
-/// other origins, and a rebound hostname on the zero-auth loopback daemon.
-pub async fn model_key_guard(State(gate): State<HubGate>, req: Request, next: Next) -> Response {
+/// no-op for them without `shared_write`. They admit exactly who Settings does:
+/// the admin token, a verified Access admin, or zero-auth direct loopback.
+pub async fn model_key_guard(
+    State(gate): State<HubGate>,
+    mut req: Request,
+    next: Next,
+) -> Response {
     if req.method() != axum::http::Method::POST
         || !matches!(
             req.uri().path(),
@@ -796,40 +805,16 @@ pub async fn model_key_guard(State(gate): State<HubGate>, req: Request, next: Ne
     {
         return next.run(req).await;
     }
-    let config = WriteAuthConfig::resolve(req.extensions());
-    let headers = req.headers();
-    let refuse = || {
-        read_only_response(
+    let admitted =
+        super::settings::require_admin(&gate, req.headers(), req.uri(), req.extensions(), true)
+            .await;
+    if admitted.is_err() {
+        return read_only_response(
             StatusCode::FORBIDDEN,
             "only an admin may connect or change the model key",
-        )
-    };
-    if is_cross_origin(headers, req.uri(), config.public_url.as_deref()) {
-        return refuse();
+        );
     }
-    if let Some(token) = extract_bearer(headers) {
-        match is_agent_key(&gate, &token).await {
-            Ok(false) => {}
-            Ok(true) => return refuse(),
-            Err(status) => return status.into_response(),
-        }
-    } else if let Some(cf) = &gate.cf_access {
-        if let Some(identity) = cf.verify_headers(headers).await {
-            let who = identity.email.unwrap_or_default();
-            if !super::approver::admin_permits(&who, &config.admin_emails) {
-                return refuse();
-            }
-        }
-    }
-    let peer = req
-        .extensions()
-        .get::<axum::extract::ConnectInfo<SocketAddr>>()
-        .map(|info| info.0);
-    if is_zero_auth_loopback(&gate, &config, peer)
-        && !super::settings::loopback_host(headers, req.uri())
-    {
-        return refuse();
-    }
+    req.extensions_mut().insert(ModelKeyAdmin);
     next.run(req).await
 }
 

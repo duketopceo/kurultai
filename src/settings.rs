@@ -1,6 +1,7 @@
 //! Owner-editable settings persisted in the store and applied without restart.
 //!
-//! Precedence: store override > environment > config file > built-in default.
+//! Precedence: store override > environment > config file > built-in default,
+//! except that a feature switched off in the environment stays off.
 //! Removing an override falls back to the next layer. Secrets never live here:
 //! API keys stay in the environment or the 0600 key file.
 
@@ -23,7 +24,10 @@ pub const REPOS_PREFIX: &str = "repos.";
 pub const EDITABLE_FEATURES: &[&str] = &["web_search"];
 
 const MAX_MODEL_LEN: usize = 128;
-const MAX_REPOS: usize = 500;
+const MAX_REPOS: usize = 200;
+/// GitHub's own limits.
+const MAX_OWNER_LEN: usize = 39;
+const MAX_REPO_LEN: usize = 100;
 
 /// Store overrides shared by every consumer in this process.
 #[derive(Clone, Default)]
@@ -50,6 +54,17 @@ impl Overrides {
             Some(v) => map.insert(key.to_string(), v.to_string()),
             None => map.remove(key),
         };
+    }
+
+    /// Apply a committed batch so readers never see half of it.
+    pub fn apply(&self, changes: &[(String, Option<String>)]) {
+        let mut map = self.0.write().unwrap_or_else(|e| e.into_inner());
+        for (key, value) in changes {
+            match value {
+                Some(v) => map.insert(key.clone(), v.clone()),
+                None => map.remove(key),
+            };
+        }
     }
 
     /// Replace everything with what the store holds, dropping rows that no
@@ -87,8 +102,9 @@ fn model_shape(value: &str) -> Result<String> {
         .ok_or_else(|| invalid("model ids use letters, digits and . _ : / @ - (max 128)"))
 }
 
-fn repo_part(part: &str) -> bool {
+fn repo_part(part: &str, max: usize) -> bool {
     !part.is_empty()
+        && part.len() <= max
         && part != "."
         && part != ".."
         && part
@@ -114,9 +130,9 @@ pub fn normalize(key: &str, value: &str) -> Result<String> {
                 if entry.is_empty() {
                     continue;
                 }
-                let ok = entry
-                    .split_once('/')
-                    .is_some_and(|(o, r)| repo_part(o) && repo_part(r));
+                let ok = entry.split_once('/').is_some_and(|(o, r)| {
+                    repo_part(o, MAX_OWNER_LEN) && repo_part(r, MAX_REPO_LEN)
+                });
                 if !ok {
                     return Err(invalid("every repository must be owner/repo"));
                 }
@@ -127,7 +143,7 @@ pub fn normalize(key: &str, value: &str) -> Result<String> {
             // An empty list would read as "sync everything"; reset instead.
             if repos.is_empty() || repos.len() > MAX_REPOS {
                 return Err(invalid(
-                    "list 1 to 500 repositories, or reset to the file value",
+                    "list 1 to 200 repositories, or reset to the file value",
                 ));
             }
             Ok(repos.join(","))
@@ -283,6 +299,22 @@ mod tests {
         ] {
             assert!(normalize(key, value).is_err(), "{key}={value}");
         }
+    }
+
+    #[test]
+    fn repo_lists_are_bounded() {
+        let ok = |v: &str| normalize("repos.code", v).is_ok();
+        assert!(ok(&format!("{}/{}", "o".repeat(39), "r".repeat(100))));
+        assert!(!ok(&format!("{}/r", "o".repeat(40))));
+        assert!(!ok(&format!("o/{}", "r".repeat(101))));
+        let list = |n: usize| {
+            (0..n)
+                .map(|i| format!("o/r{i}"))
+                .collect::<Vec<_>>()
+                .join(",")
+        };
+        assert!(ok(&list(200)));
+        assert!(!ok(&list(201)));
     }
 
     #[test]

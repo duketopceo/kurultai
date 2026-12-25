@@ -28,6 +28,7 @@ Out of scope: ontology auto-classification (PR3), fonts/design system (PR4), bra
 ## Key technical decisions
 
 - KTD1. Precedence: **store override > environment > config file > built-in default**. Setting a key to `null` removes the override.
+  Exception: a feature switched off with `KURULTAI_FEATURE_<ID>=false` stays off (kill switch).
 - KTD2. Editable: `synthesizer.model`, `reranker.model`, `judge.model`, `judge.enabled`, `feature.web_search`, `repos.<source>`.
   All apply without restart. Containment flags (`shared_write`, `remote_ingest`, `provenance_scope`, `hub`),
   embedder model/dimension (fixes the vector space), storage, auth and secrets stay env/file only.
@@ -37,8 +38,9 @@ Out of scope: ontology auto-classification (PR3), fonts/design system (PR4), bra
 - KTD4. The settings gate is self-contained and stricter than the write guard: admin token, or verified admin email,
   or a zero-auth direct-loopback caller with a loopback `Host` (the solo install). Any other bearer is refused.
   `/api/settings*` is exempt from hub-key auth so the admin token reaches the gate; `PATCH` is also a write route.
+  `POST /api/openrouter/key` and `/connect` use the same gate, so hub-key users lose the browser Connect button.
 - KTD5. Model values are shape-checked and `sk-` prefixes refused, so a pasted key cannot be stored or echoed.
-- KTD6. Migration v22 adds `settings_overrides` (SQLite; Postgres creates the table on connect).
+- KTD6. Migration v24 adds `settings_overrides` (SQLite; Postgres creates the table on connect).
 - KTD7. Re-grant: `agent add` re-keys a codename with no live primary key or seat. A live codename still errors.
   In the UI re-grant mints a seat, which already clears that seat's `revoked_at`.
 - KTD8. Agent-facing URL comes from the server (`KURULTAI_API_URL`, else OAuth issuer, else `KURULTAI_PUBLIC_URL`,
@@ -46,7 +48,7 @@ Out of scope: ontology auto-classification (PR3), fonts/design system (PR4), bra
 
 ## Implementation units
 
-- U1. Store: migration v22, settings get/set, per-source stats, seat list, OAuth client list/delete, re-key in `register_agent`.
+- U1. Store: migration v24, settings get/set, per-source stats, seat list, OAuth client list/delete, re-key in `register_agent`.
 - U2. `src/settings.rs`: overrides, key validation, live model/web/repo consumers.
 - U3. `src/http/settings.rs`: gate, GET, PATCH, OAuth client delete; `DELETE /api/openrouter/key`; status `uptime_secs`/`api_url`; seats in `/api/agents`.
 - U4. UI: `SettingsScreen.tsx`, menu entry, agent modal (connect by URL, seats, revoke, re-grant, safe snippets), Store per-source strip.

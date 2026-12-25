@@ -2,6 +2,8 @@
 //!
 //! Defaults are the shipped-on version. Override with `KURULTAI_FEATURE_<ID>=0|1`
 //! (`true`/`false`/`on`/`off` also work). Unknown ids are ignored (stay default).
+//! For switches editable in Settings, a stored value beats an env `true`; an
+//! env `false` beats everything.
 //! These flags document the v# roadmap; they do not turn off kernel FTS/search.
 
 /// One named flag and the release that introduced it.
@@ -76,7 +78,9 @@ pub const ALL: &[FeatureSpec] = &[
 pub fn enabled(id: &str) -> bool {
     let spec = ALL.iter().find(|f| f.id.eq_ignore_ascii_case(id));
     let default = spec.map(|s| s.default_on).unwrap_or(false);
-    if crate::settings::EDITABLE_FEATURES.contains(&id) {
+    let env = env_value(id);
+    // An env `false` is a kill switch: no stored override turns it back on.
+    if env != Some(false) && crate::settings::EDITABLE_FEATURES.contains(&id) {
         let key = format!("feature.{id}");
         if let Some(on) = crate::settings::Overrides::global()
             .get(&key)
@@ -85,7 +89,7 @@ pub fn enabled(id: &str) -> bool {
             return on;
         }
     }
-    env_value(id).unwrap_or(default)
+    env.unwrap_or(default)
 }
 
 /// The environment's explicit choice for `id`, if any.
@@ -139,6 +143,16 @@ mod tests {
         assert_eq!(parse_bool("1"), Some(true));
         assert_eq!(parse_bool("off"), Some(false));
         assert_eq!(parse_bool("maybe"), None);
+    }
+
+    #[test]
+    fn env_false_is_a_kill_switch_over_a_stored_on() {
+        let _off = crate::testutil::EnvGuard::set("KURULTAI_FEATURE_WEB_SEARCH", "false");
+        let global = crate::settings::Overrides::global();
+        global.set("feature.web_search", Some("true"));
+        let on = enabled("web_search");
+        global.set("feature.web_search", None);
+        assert!(!on);
     }
 
     #[test]

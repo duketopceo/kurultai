@@ -810,6 +810,31 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_code_issued_before_revoke_is_dead_after_a_regrant() {
+        for instance in [Some("a"), None] {
+            let store = temp_store();
+            let s = seat(&store, "devin", "a").await;
+            store
+                .oauth_create_code(&code(&h("code"), &s), t0())
+                .await
+                .unwrap();
+            store.revoke_agent("devin", instance).await.unwrap();
+            store
+                .issue_agent_seat_token("devin", "a", "luke@x")
+                .await
+                .unwrap();
+            assert!(
+                store
+                    .oauth_take_code(&h("code"), t0())
+                    .await
+                    .unwrap()
+                    .is_none(),
+                "{instance:?}"
+            );
+        }
+    }
+
+    #[tokio::test]
     async fn reapproving_seat_does_not_revive_revoked_tokens() {
         let store = temp_store();
         let s = seat(&store, "devin", "a").await;

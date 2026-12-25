@@ -912,9 +912,9 @@ pub trait Store: Send + Sync {
         Ok(Vec::new())
     }
 
-    /// Persist (`Some`) or remove (`None`) one setting override.
-    async fn settings_set(&self, key: &str, value: Option<&str>, by: &str) -> Result<()> {
-        let _ = (key, value, by);
+    /// Persist (`Some`) or remove (`None`) setting overrides, all or nothing.
+    async fn settings_apply(&self, changes: &[(String, Option<String>)], by: &str) -> Result<()> {
+        let _ = (changes, by);
         Err(KurultaiError::Unsupported(
             "editable settings not supported on this store".into(),
         ))
@@ -3670,23 +3670,28 @@ impl Store for SqliteVecStore {
         rows.collect::<rusqlite::Result<Vec<_>>>().map_err(err)
     }
 
-    async fn settings_set(&self, key: &str, value: Option<&str>, by: &str) -> Result<()> {
-        let conn = self.lock()?;
-        match value {
-            Some(value) => conn.execute(
-                "INSERT INTO settings_overrides (key, value, updated_at, updated_by) \
-                 VALUES (?1, ?2, ?3, ?4) \
-                 ON CONFLICT(key) DO UPDATE SET value = excluded.value, \
-                     updated_at = excluded.updated_at, updated_by = excluded.updated_by",
-                params![key, value, Utc::now().to_rfc3339(), by],
-            ),
-            None => conn.execute(
-                "DELETE FROM settings_overrides WHERE key = ?1",
-                params![key],
-            ),
+    async fn settings_apply(&self, changes: &[(String, Option<String>)], by: &str) -> Result<()> {
+        let err = |e: rusqlite::Error| KurultaiError::Store(format!("settings_apply: {e}"));
+        let mut conn = self.lock()?;
+        let tx = conn.transaction().map_err(err)?;
+        let now = Utc::now().to_rfc3339();
+        for (key, value) in changes {
+            match value {
+                Some(value) => tx.execute(
+                    "INSERT INTO settings_overrides (key, value, updated_at, updated_by) \
+                     VALUES (?1, ?2, ?3, ?4) \
+                     ON CONFLICT(key) DO UPDATE SET value = excluded.value, \
+                         updated_at = excluded.updated_at, updated_by = excluded.updated_by",
+                    params![key, value, &now, by],
+                ),
+                None => tx.execute(
+                    "DELETE FROM settings_overrides WHERE key = ?1",
+                    params![key],
+                ),
+            }
+            .map_err(err)?;
         }
-        .map_err(|e| KurultaiError::Store(format!("settings_set: {e}")))?;
-        Ok(())
+        tx.commit().map_err(err)
     }
 
     async fn source_stats(&self) -> Result<Vec<SourceStat>> {
@@ -4043,6 +4048,11 @@ impl Store for SqliteVecStore {
                     params![&now_oauth, &agent_id, seat],
                 )
                 .map_err(|e| KurultaiError::Store(format!("revoke_agent oauth update: {e}")))?;
+                tx.execute(
+                    "DELETE FROM oauth_codes WHERE agent_id = ?1 AND instance_id = ?2",
+                    params![&agent_id, seat],
+                )
+                .map_err(|e| KurultaiError::Store(format!("revoke_agent code delete: {e}")))?;
                 n as u64
             }
             None => {
@@ -4059,6 +4069,11 @@ impl Store for SqliteVecStore {
                     params![&now_oauth, &agent_id],
                 )
                 .map_err(|e| KurultaiError::Store(format!("revoke_agent oauth update: {e}")))?;
+                tx.execute(
+                    "DELETE FROM oauth_codes WHERE agent_id = ?1",
+                    params![&agent_id],
+                )
+                .map_err(|e| KurultaiError::Store(format!("revoke_agent code delete: {e}")))?;
                 // Scramble the codename's primary key so it stops resolving.
                 tx.execute(
                     "UPDATE agents SET key_hash = 'revoked:' || id WHERE id = ?1",

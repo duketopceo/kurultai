@@ -1,6 +1,7 @@
 //! `/api/settings`: the owner's view of the instance and the few safe edits.
 //!
-//! The gate here is self-contained and stricter than the write guard. It admits
+//! The gate here (`require_admin`, also used for the model-key routes) is
+//! self-contained and stricter than the write guard. It admits
 //! the admin token, a verified Cloudflare Access admin, or the zero-auth solo
 //! operator on a direct loopback connection. Every other bearer (agent, seat,
 //! OAuth, hub key) is refused. Responses are built field by field: no secret,
@@ -9,7 +10,7 @@
 use super::approver::is_direct_loopback;
 use super::auth::{
     admin_token_matches, extract_bearer, is_cross_origin, is_same_origin, is_zero_auth_loopback,
-    read_only_response, verified_admin_email, WriteAuthConfig,
+    read_only_response, verified_admin_email, HubGate, WriteAuthConfig,
 };
 use super::AppState;
 use crate::openrouter_connect::{FileKeyStore, KeyStore};
@@ -78,19 +79,43 @@ pub(crate) fn agent_api_url(state: &AppState) -> Option<String> {
     env(ENV_API_URL)
         .or_else(|| state.oauth.as_ref().map(|o| o.issuer.clone()))
         .or_else(|| env(super::oauth::ENV_PUBLIC_URL))
-        .map(|url| strip_userinfo(&url))
+        .and_then(|url| shown_url(&url))
 }
 
-/// Drop `user:password@`, the query and the fragment before a URL is shown.
-fn strip_userinfo(url: &str) -> String {
-    let url = url.split(['?', '#']).next().unwrap_or("");
-    let Some((scheme, rest)) = url.split_once("://") else {
-        return url.rsplit('@').next().unwrap_or(url).to_string();
+/// `url` without userinfo, query or fragment, or `None` when it cannot be read
+/// safely: an unencoded `?`, `#` or `/` in a password pushes the `@` past the
+/// authority, so any later `@` means part of it could still be on show.
+fn shown_url(url: &str) -> Option<String> {
+    let bare = !url.contains("://");
+    let full = if bare {
+        format!("http://{url}")
+    } else {
+        url.to_string()
     };
-    let end = rest.find('/').unwrap_or(rest.len());
-    let (authority, tail) = rest.split_at(end);
-    let host = authority.rsplit('@').next().unwrap_or(authority);
-    format!("{scheme}://{host}{tail}")
+    let mut parsed = reqwest::Url::parse(&full).ok()?;
+    let later_at = [Some(parsed.path()), parsed.query(), parsed.fragment()]
+        .into_iter()
+        .flatten()
+        .any(|part| part.contains('@'));
+    if later_at || parsed.host_str().is_none() {
+        return None;
+    }
+    parsed.set_username("").ok()?;
+    parsed.set_password(None).ok()?;
+    parsed.set_query(None);
+    parsed.set_fragment(None);
+    let shown = parsed.as_str().trim_end_matches('/');
+    let shown = if bare {
+        shown.strip_prefix("http://").unwrap_or(shown)
+    } else {
+        shown
+    };
+    Some(shown.to_string())
+}
+
+/// [`shown_url`] for a row that must show something.
+fn strip_userinfo(url: &str) -> String {
+    shown_url(url).unwrap_or_else(|| "(hidden: unreadable URL)".into())
 }
 
 pub(crate) fn loopback_host(headers: &HeaderMap, uri: &Uri) -> bool {
@@ -112,8 +137,8 @@ pub(crate) fn loopback_host(headers: &HeaderMap, uri: &Uri) -> bool {
 
 /// Who is calling, or the refusal to send back. `write` demands positive
 /// same-origin evidence from browser sessions.
-async fn require_admin(
-    state: &AppState,
+pub(super) async fn require_admin(
+    hub: &HubGate,
     headers: &HeaderMap,
     uri: &Uri,
     extensions: &Extensions,
@@ -149,12 +174,12 @@ async fn require_admin(
             _ => Err(refused()),
         };
     }
-    if let Some(email) = verified_admin_email(&state.hub, &config, headers).await {
+    if let Some(email) = verified_admin_email(hub, &config, headers).await {
         let ok = !is_cross_origin(headers, uri, public)
             && (!write || is_same_origin(headers, uri, public));
         return if ok { Ok(email) } else { Err(cross()) };
     }
-    if is_zero_auth_loopback(&state.hub, &config, peer)
+    if is_zero_auth_loopback(hub, &config, peer)
         && is_direct_loopback(headers, peer)
         && loopback_host(headers, uri)
     {
@@ -190,6 +215,9 @@ struct Row {
     source: &'static str,
     editable: bool,
     hint: String,
+    /// The environment's value and the stored one, for feature switches.
+    env: Option<bool>,
+    stored: Option<String>,
 }
 
 impl Row {
@@ -202,11 +230,14 @@ impl Row {
             source: "config",
             editable: false,
             hint: hint.into(),
+            env: None,
+            stored: None,
         }
     }
 
     fn json(self) -> Value {
         json!({
+            "env": self.env, "stored": self.stored,
             "key": self.key, "group": self.group, "label": self.label, "value": self.value,
             "source": self.source, "editable": self.editable, "hint": self.hint,
         })
@@ -234,6 +265,8 @@ fn editable(
         source,
         editable: true,
         hint: hint.into(),
+        env: None,
+        stored: None,
     }
 }
 
@@ -377,7 +410,15 @@ fn feature_rows(o: &Overrides) -> Vec<Row> {
             );
             let key = format!("feature.{}", spec.id);
             let mut row = if settings::EDITABLE_FEATURES.contains(&spec.id) {
-                editable(o, "features", &key, base, spec.summary)
+                let mut row = editable(o, "features", &key, base, spec.summary);
+                row.env = env;
+                row.stored = o.get(&key);
+                // An env `false` is the operator's kill switch.
+                if env == Some(false) {
+                    row.value = Value::Bool(false);
+                    row.source = "env";
+                }
+                row
             } else {
                 let mut row = Row::fixed("features", &key, base.0, "");
                 row.source = base.1;
@@ -541,7 +582,7 @@ async fn read(
     headers: HeaderMap,
     extensions: Extensions,
 ) -> Response {
-    if let Err(refusal) = require_admin(&state, &headers, &uri, &extensions, false).await {
+    if let Err(refusal) = require_admin(&state.hub, &headers, &uri, &extensions, false).await {
         return *refusal;
     }
     let deps = SettingsDeps::resolve(&extensions);
@@ -632,7 +673,7 @@ async fn update(
     extensions: Extensions,
     body: Result<Json<UpdateRequest>, axum::extract::rejection::JsonRejection>,
 ) -> Response {
-    let actor = match require_admin(&state, &headers, &uri, &extensions, true).await {
+    let actor = match require_admin(&state.hub, &headers, &uri, &extensions, true).await {
         Ok(actor) => actor,
         Err(refusal) => return *refusal,
     };
@@ -655,16 +696,16 @@ async fn update(
         }
     }
     let deps = SettingsDeps::resolve(&extensions);
-    for (key, value) in accepted {
-        if let Err(e) = state
-            .brain
-            .store()
-            .settings_set(&key, value.as_deref(), &actor)
-            .await
-        {
-            return store_error("settings_set", e);
+    {
+        // One writer at a time, so memory is updated in commit order.
+        static WRITING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+        let _writing = WRITING.lock().await;
+        if let Err(e) = state.brain.store().settings_apply(&accepted, &actor).await {
+            return store_error("settings_apply", e);
         }
-        deps.overrides.set(&key, value.as_deref());
+        deps.overrides.apply(&accepted);
+    }
+    for (key, value) in &accepted {
         tracing::info!(%actor, %key, reset = value.is_none(), "setting changed");
     }
     match snapshot(&state, &extensions, &deps).await {
@@ -685,7 +726,7 @@ async fn delete_client(
     extensions: Extensions,
     body: Result<Json<DeleteClientRequest>, axum::extract::rejection::JsonRejection>,
 ) -> Response {
-    let actor = match require_admin(&state, &headers, &uri, &extensions, true).await {
+    let actor = match require_admin(&state.hub, &headers, &uri, &extensions, true).await {
         Ok(actor) => actor,
         Err(refusal) => return *refusal,
     };
@@ -723,7 +764,7 @@ async fn replace_openrouter_key(
     extensions: Extensions,
     body: Result<Json<KeyRequest>, axum::extract::rejection::JsonRejection>,
 ) -> Response {
-    let actor = match require_admin(&state, &headers, &uri, &extensions, true).await {
+    let actor = match require_admin(&state.hub, &headers, &uri, &extensions, true).await {
         Ok(actor) => actor,
         Err(refusal) => return *refusal,
     };
@@ -753,7 +794,7 @@ async fn clear_openrouter_key(
     headers: HeaderMap,
     extensions: Extensions,
 ) -> Response {
-    let actor = match require_admin(&state, &headers, &uri, &extensions, true).await {
+    let actor = match require_admin(&state.hub, &headers, &uri, &extensions, true).await {
         Ok(actor) => actor,
         Err(refusal) => return *refusal,
     };

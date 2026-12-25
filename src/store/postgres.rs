@@ -681,23 +681,24 @@ impl Store for PostgresStore {
         Ok(rows.iter().map(|r| (r.get(0), r.get(1))).collect())
     }
 
-    async fn settings_set(&self, key: &str, value: Option<&str>, by: &str) -> Result<()> {
-        let query = match value {
-            Some(value) => sqlx::query(
-                "INSERT INTO settings_overrides (key, value, updated_by) VALUES ($1, $2, $3) \
-                 ON CONFLICT (key) DO UPDATE SET value = excluded.value, \
-                     updated_at = now(), updated_by = excluded.updated_by",
-            )
-            .bind(key)
-            .bind(value)
-            .bind(by),
-            None => sqlx::query("DELETE FROM settings_overrides WHERE key = $1").bind(key),
-        };
-        query
-            .execute(&self.pool)
-            .await
-            .map_err(|e| KurultaiError::Store(format!("settings_set: {e}")))?;
-        Ok(())
+    async fn settings_apply(&self, changes: &[(String, Option<String>)], by: &str) -> Result<()> {
+        let err = |e: sqlx::Error| KurultaiError::Store(format!("settings_apply: {e}"));
+        let mut tx = self.pool.begin().await.map_err(err)?;
+        for (key, value) in changes {
+            let query = match value {
+                Some(value) => sqlx::query(
+                    "INSERT INTO settings_overrides (key, value, updated_by) VALUES ($1, $2, $3) \
+                     ON CONFLICT (key) DO UPDATE SET value = excluded.value, \
+                         updated_at = now(), updated_by = excluded.updated_by",
+                )
+                .bind(key)
+                .bind(value)
+                .bind(by),
+                None => sqlx::query("DELETE FROM settings_overrides WHERE key = $1").bind(key),
+            };
+            query.execute(&mut *tx).await.map_err(err)?;
+        }
+        tx.commit().await.map_err(err)
     }
 
     async fn upsert(&self, atom: &KnowledgeAtom) -> Result<()> {

@@ -597,7 +597,10 @@ async fn legacy_connect_routes_refuse_agents_viewers_and_rebinding() {
         .send(request(
             "POST",
             "/api/openrouter/key",
-            &[("cf-access-jwt-assertion", &admin)],
+            &[
+                ("cf-access-jwt-assertion", &admin),
+                ("sec-fetch-site", "same-origin"),
+            ],
             body,
         ))
         .await;
@@ -655,4 +658,205 @@ async fn replacing_the_openrouter_key_writes_the_file_without_echo() {
     assert!(!text.contains(new_key));
     let stored = std::fs::read_to_string(f.dir.path().join("openrouter.key")).unwrap();
     assert_eq!(stored.trim(), new_key);
+}
+
+/// `POST` to both model-key routes; `peer` sets the socket address.
+async fn model_key_statuses(
+    f: &Fixture,
+    headers: &[(&str, &str)],
+    peer: Option<&str>,
+) -> Vec<(&'static str, StatusCode)> {
+    let mut out = Vec::new();
+    for uri in ["/api/openrouter/key", "/api/openrouter/connect"] {
+        let mut req = request("POST", uri, headers, r#"{"key":"nope"}"#);
+        if let Some(peer) = peer {
+            let addr: SocketAddr = peer.parse().unwrap();
+            req.extensions_mut().insert(ConnectInfo(addr));
+        }
+        out.push((uri, f.send(req).await.0));
+    }
+    out
+}
+
+fn refused(status: StatusCode) -> bool {
+    matches!(status, StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN)
+}
+
+#[tokio::test]
+async fn model_key_routes_admit_only_admins() {
+    // Both hub auth modes: `hub_api_auth` must not be what saves us.
+    let cf_only = fixture_with(HubGate::default(), true, write_config(Some(TOKEN))).await;
+    for (mode, f) in [("api_key", hosted().await), ("cf only", cf_only)] {
+        let store = f.store.as_ref();
+        client_and_grant(store).await;
+        let (_, revoked) = store
+            .issue_agent_seat_token("codex", "gone", "test")
+            .await
+            .unwrap();
+        store.revoke_agent("codex", Some("gone")).await.unwrap();
+        let viewer = f.jwt(VIEWER);
+        let admin = f.jwt(ADMIN);
+        let revoked = bearer(&revoked);
+        let oauth = bearer("access-1");
+        let hub_key = bearer(HUB_KEY);
+        let junk = bearer("junk");
+        let token = bearer(TOKEN);
+        let same = ("sec-fetch-site", "same-origin");
+        let cases: Vec<(&str, Vec<(&str, &str)>)> = vec![
+            ("anonymous", vec![]),
+            (
+                "cloudflare viewer with a junk bearer",
+                vec![("cf-access-jwt-assertion", &viewer), (BEARER, &junk), same],
+            ),
+            ("revoked seat key", vec![(BEARER, &revoked)]),
+            ("oauth access token", vec![(BEARER, &oauth)]),
+            ("hub key", vec![(BEARER, &hub_key)]),
+            (
+                "admin session without same-origin evidence",
+                vec![("cf-access-jwt-assertion", &admin)],
+            ),
+            (
+                "admin session cross-origin",
+                vec![
+                    ("cf-access-jwt-assertion", &admin),
+                    ("origin", "https://evil.example.test"),
+                ],
+            ),
+            (
+                "admin token cross-origin",
+                vec![(BEARER, &token), ("origin", "https://evil.example.test")],
+            ),
+        ];
+        for (name, headers) in &cases {
+            for (uri, status) in model_key_statuses(&f, headers, Some("203.0.113.9:4000")).await {
+                assert!(refused(status), "{mode}: {name} {uri}: {status}");
+            }
+        }
+        for (name, headers) in [
+            ("admin token", vec![(BEARER, token.as_str())]),
+            (
+                "cloudflare admin",
+                vec![("cf-access-jwt-assertion", admin.as_str()), same],
+            ),
+        ] {
+            for (uri, status) in model_key_statuses(&f, &headers, Some("203.0.113.9:4000")).await {
+                assert!(!refused(status), "{mode}: {name} {uri}: {status}");
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn model_key_routes_on_zero_auth_need_a_direct_loopback_peer() {
+    let f = solo().await;
+    for (uri, status) in model_key_statuses(&f, &[], Some("100.64.0.9:4000")).await {
+        assert!(refused(status), "tailnet peer {uri}: {status}");
+    }
+    let local = loopback(
+        "POST",
+        "/api/openrouter/key",
+        "localhost:8421",
+        r#"{"key":"nope"}"#,
+    );
+    assert_eq!(f.send(local).await.0, StatusCode::BAD_REQUEST);
+    for (name, value) in [
+        ("x-forwarded-for", "203.0.113.9"),
+        ("origin", "http://evil.example.test"),
+    ] {
+        let mut req = loopback(
+            "POST",
+            "/api/openrouter/key",
+            "localhost:8421",
+            r#"{"key":"nope"}"#,
+        );
+        req.headers_mut().insert(name, value.parse().unwrap());
+        let status = f.send(req).await.0;
+        assert!(refused(status), "{name}: {status}");
+    }
+}
+
+#[tokio::test]
+async fn the_admin_token_does_not_excuse_a_cross_origin_browser() {
+    let f = hosted().await;
+    let token = bearer(TOKEN);
+    let (status, text) = f
+        .send(request(
+            "PATCH",
+            "/api/settings",
+            &[(BEARER, &token), ("origin", "https://evil.example.test")],
+            PATCH_BODY,
+        ))
+        .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{text}");
+    assert!(f.store.settings_list().await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_failed_write_leaves_no_change_behind() {
+    let f = solo().await;
+    rusqlite::Connection::open(f.dir.path().join("store.db"))
+        .unwrap()
+        .execute_batch(
+            "CREATE TRIGGER refuse BEFORE INSERT ON settings_overrides \
+             WHEN NEW.key = 'synthesizer.model' BEGIN SELECT RAISE(ABORT, 'boom'); END;",
+        )
+        .unwrap();
+    let (status, _) = f
+        .send(loopback(
+            "PATCH",
+            "/api/settings",
+            "localhost:8421",
+            r#"{"changes":{"judge.enabled":false,"synthesizer.model":"a/b"}}"#,
+        ))
+        .await;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+    assert!(f.store.settings_list().await.unwrap().is_empty());
+    assert_eq!(f.deps.overrides.get("judge.enabled"), None);
+}
+
+#[tokio::test]
+async fn an_env_off_switch_beats_a_stored_on_and_is_reported() {
+    let _off = crate::testutil::EnvGuard::set("KURULTAI_FEATURE_WEB_SEARCH", "false");
+    let f = solo().await;
+    f.deps.overrides.set("feature.web_search", Some("true"));
+    let (_, text) = f
+        .send(loopback("GET", "/api/settings", "localhost:8421", ""))
+        .await;
+    let body: Value = serde_json::from_str(&text).unwrap();
+    let row = body["settings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["key"] == "feature.web_search")
+        .unwrap();
+    assert_eq!(row["value"], false);
+    assert_eq!(row["source"], "env");
+    assert_eq!(row["env"], false);
+    assert_eq!(row["stored"], "true");
+}
+
+#[test]
+fn shown_urls_never_show_a_password_with_delimiters() {
+    for raw in [
+        "https://user:se?cret@host.test/x",
+        "https://user:se#cret@host.test/x",
+        "https://user:se/cret@host.test/x",
+        "https://user:1234?secret@host.test/x",
+        "https://user:1234#secret@host.test/x",
+        "https://user:1234/secret@host.test/x",
+        "user:se/cret@host.test",
+    ] {
+        let shown = super::strip_userinfo(raw);
+        for part in ["se?", "se#", "se/", "cret", "1234", "user"] {
+            assert!(!shown.contains(part), "{raw} -> {shown}");
+        }
+    }
+    assert_eq!(
+        super::strip_userinfo("https://user:p%3F%23%2F@host.test:8443/x?k=1"),
+        "https://host.test:8443/x"
+    );
+    assert_eq!(
+        super::strip_userinfo("https://host.test"),
+        "https://host.test"
+    );
 }
