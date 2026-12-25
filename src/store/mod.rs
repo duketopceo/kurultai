@@ -1343,7 +1343,10 @@ impl SqliteVecStore {
 
         migrations::migrate(&conn)?;
         migrations::ensure_vec_table(&conn, embed_dim)?;
-        migrations::ensure_chunk_index(&conn)?;
+        // Speed only: a row the index cannot parse must not stop the store opening.
+        if let Err(err) = migrations::ensure_chunk_index(&conn) {
+            tracing::warn!(error = %err, "chunk index not created; search will be slow");
+        }
         let readers = open_readers(&conn, &path)?;
 
         tracing::debug!(
@@ -4997,6 +5000,25 @@ mod tests {
             plan.contains("idx_atoms_chunk (source=? AND <expr>=? AND <expr>=?)"),
             "neighbor lookup scans the whole source: {plan}"
         );
+    }
+
+    #[test]
+    fn open_survives_metadata_the_chunk_index_cannot_parse() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("store.db");
+        let store = SqliteVecStore::open(path.clone(), 4).unwrap();
+        store
+            .lock()
+            .unwrap()
+            .execute_batch(
+                "DROP INDEX idx_atoms_chunk;
+                 INSERT INTO knowledge_atoms
+                     (id, source, source_id, title, summary, content, source_updated_at, indexed_at, metadata_json)
+                 VALUES ('bad', 's', 'i', 't', '', 'c', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z', '');",
+            )
+            .unwrap();
+        drop(store);
+        SqliteVecStore::open(path, 4).unwrap();
     }
 
     #[test]
