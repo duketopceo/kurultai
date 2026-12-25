@@ -1,7 +1,7 @@
 /** Full-canvas Settings: everything the instance runs with, and the safe edits. */
 import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import * as api from '../api';
-import { parseRepoList, revokes } from '../agentConnect';
+import { envNote, parseRepoList, revokes } from '../agentConnect';
 import type { SettingRow, SettingsResponse, SettingsSource } from '../types';
 import { AgentRoster } from './AgentRoster';
 
@@ -28,19 +28,21 @@ function SettingLine({ row, save, busy }: { row: SettingRow; save: Save; busy: b
   const [draft, setDraft] = useState(current);
   useEffect(() => setDraft(current), [current]);
   const toggle = typeof row.value === 'boolean';
+  const note = envNote(row);
   return (
     <div className="v2-setting">
       <div>
         <strong>{row.label}</strong>
         <span className="v2-meta"> · {SOURCE_LABEL[row.source]}{row.editable ? '' : ' · read-only'}</span>
         <p className="v2-meta">{row.hint}</p>
+        {note && <p className="v2-meta v2-warn-text">{note}</p>}
       </div>
       <div className="v2-setting-control">
         {!row.editable ? (
           <code className="v2-wrap">{current === '' ? '—' : current}</code>
         ) : toggle ? (
           <label className="v2-switch">
-            <input type="checkbox" checked={row.value === true} disabled={busy} onChange={(e) => void save({ [row.key]: e.target.checked })} />
+            <input type="checkbox" checked={row.value === true} disabled={busy || row.env === false} onChange={(e) => void save({ [row.key]: e.target.checked })} />
             <span>{row.value ? 'on' : 'off'}</span>
           </label>
         ) : (
@@ -49,7 +51,7 @@ function SettingLine({ row, save, busy }: { row: SettingRow; save: Save; busy: b
             <button type="submit" disabled={busy || draft.trim() === current || !draft.trim()}>save</button>
           </form>
         )}
-        {row.editable && row.source === 'db' && (
+        {row.editable && (row.source === 'db' || row.stored != null) && (
           <button type="button" disabled={busy} onClick={() => void save({ [row.key]: null })}>reset</button>
         )}
       </div>
@@ -205,7 +207,7 @@ export function SettingsScreen() {
   return (
     <div className="v2-settings">
       <h1>Settings</h1>
-      <p className="v2-meta">Saved values override the environment, which overrides config.toml.</p>
+      <p className="v2-meta">Saved values override the environment, which overrides config.toml. A feature switched off in the environment stays off.</p>
       {saveError && <p className="v2-err" role="alert">{saveError}</p>}
       {loadError && <p className="v2-err" role="alert">Could not refresh: {loadError}</p>}
       {!instance.config_loaded && <p className="v2-meta">This daemon did not share its config, so only live state is shown.</p>}

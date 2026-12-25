@@ -14,7 +14,7 @@ import type {
   RepoTree,
   SettingsResponse,
 } from './types';
-import { authHeaders, emitTokenInvalid } from './auth.ts';
+import { authHeaders, emitTokenInvalid, readToken } from './auth.ts';
 import { describeProposal, type OntologyProposal } from './proposals.ts';
 
 export { describeProposal };
@@ -114,17 +114,18 @@ async function toApiError(path: string, r: Response): Promise<ApiError> {
  * Every call in this module goes through here. Only a bad token clears the stored
  * one: a `read_only` refusal means this sign-in may not write.
  */
-async function request(path: string, init: RequestInit = {}): Promise<Response> {
+async function request(path: string, init: RequestInit = {}, stored = true): Promise<Response> {
   dbg(init.method ?? 'GET', path);
   const headers = new Headers(init.headers);
   if (init.body) headers.set('Content-Type', 'application/json');
-  const r = await fetch(path, { ...init, headers: authHeaders(headers) });
+  if (!stored) headers.set('Accept', 'application/json');
+  const r = await fetch(path, { ...init, headers: stored ? authHeaders(headers) : headers });
   if (!r.ok) {
     const error = await toApiError(path, r);
     dbg('failed', path, r.status, error.code);
     // A refused caller-supplied token says nothing about the stored one.
     const ownToken = new Headers(init.headers).has('Authorization');
-    if (!ownToken && r.status === 401 && (error.code === undefined || error.code === 'unauthorized')) {
+    if (stored && !ownToken && r.status === 401 && (error.code === undefined || error.code === 'unauthorized')) {
       emitTokenInvalid('unauthorized');
     }
     throw error;
@@ -622,13 +623,23 @@ const adminHeaders = (token?: string): HeadersInit | undefined =>
   token ? { Authorization: `Bearer ${token}` } : undefined;
 
 async function settingsCall<T>(method: string, path: string, adminToken?: string, body?: unknown, signal?: AbortSignal): Promise<T> {
-  const r = await request(path, {
+  const init: RequestInit = {
     method,
     cache: 'no-store',
     headers: adminHeaders(adminToken),
     body: body === undefined ? undefined : JSON.stringify(body),
     signal,
-  });
+  };
+  const hadStored = readToken() !== '';
+  let r: Response;
+  try {
+    r = await request(path, init);
+  } catch (e) {
+    // A stored hub key outranks the Cloudflare Access cookie and is refused
+    // here, so try once more as the signed-in browser alone.
+    if (adminToken || !hadStored || !(e instanceof ApiError) || e.status !== 401) throw e;
+    r = await request(path, init, false);
+  }
   return (await r.json()) as T;
 }
 

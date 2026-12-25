@@ -4,7 +4,7 @@
  * to the daemon and is never logged or rendered.
  */
 import { fetchOnboarding } from './api.ts';
-import { authHeaders } from './auth.ts';
+import { authHeaders, readToken } from './auth.ts';
 
 const VERIFIER_KEY = 'kurultai:or-verifier';
 export const CONNECT_PARAM = 'or_connect';
@@ -47,6 +47,18 @@ export function connectStartRequested(): boolean {
   return new URLSearchParams(window.location.search).get(CONNECT_PARAM) === 'start';
 }
 
+/**
+ * Hand the key to the daemon. A stored hub key is not an admin credential, so a
+ * refusal is retried once without it, leaving the Cloudflare Access cookie.
+ */
+export async function postKey(key: string): Promise<Response> {
+  const init = { method: 'POST', body: JSON.stringify({ key }) };
+  const json = { 'Content-Type': 'application/json' };
+  const r = await fetch('/api/openrouter/key', { ...init, headers: authHeaders(json) });
+  if ((r.status !== 401 && r.status !== 403) || !readToken()) return r;
+  return fetch('/api/openrouter/key', { ...init, headers: { Accept: 'application/json', ...json } });
+}
+
 export async function finishConnectIfReturning(): Promise<ConnectResult> {
   const q = new URLSearchParams(window.location.search);
   if (q.get(CONNECT_PARAM) !== '1') return { kind: 'none' };
@@ -61,11 +73,7 @@ export async function finishConnectIfReturning(): Promise<ConnectResult> {
     const res = await or.oAuth.exchangeAuthCodeForAPIKey({
       requestBody: { code, codeVerifier: verifier, codeChallengeMethod: 'S256' },
     });
-    const r = await fetch('/api/openrouter/key', {
-      method: 'POST',
-      headers: authHeaders({ 'Content-Type': 'application/json' }),
-      body: JSON.stringify({ key: res.key }),
-    });
+    const r = await postKey(res.key ?? '');
     if (!r.ok) {
       const refusal = (await r.json().catch(() => ({}))) as { message?: string };
       return { kind: 'error', message: refusal.message || `Daemon refused the key (${r.status}).` };

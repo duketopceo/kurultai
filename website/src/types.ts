@@ -240,6 +240,9 @@ export interface SettingRow {
   source: 'db' | 'env' | 'config' | 'default';
   editable: boolean;
   hint: string;
+  /** Feature switches only: the environment's value and the stored one. */
+  env?: boolean | null;
+  stored?: string | null;
 }
 
 export interface SettingsSource {
