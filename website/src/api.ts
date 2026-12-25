@@ -115,10 +115,9 @@ async function toApiError(path: string, r: Response): Promise<ApiError> {
  */
 async function request(path: string, init: RequestInit = {}): Promise<Response> {
   dbg(init.method ?? 'GET', path);
-  const r = await fetch(path, {
-    ...init,
-    headers: authHeaders(init.body ? { 'Content-Type': 'application/json' } : undefined),
-  });
+  const headers = new Headers(init.headers);
+  if (init.body) headers.set('Content-Type', 'application/json');
+  const r = await fetch(path, { ...init, headers: authHeaders(headers) });
   if (!r.ok) {
     const error = await toApiError(path, r);
     dbg('failed', path, r.status, error.code);
@@ -338,7 +337,8 @@ export async function touchAtom(atomId: string): Promise<Atom> {
 }
 
 export async function openFile(file: string): Promise<void> {
-  await request(`/api/open?file=${encodeURIComponent(file)}`);
+  // The daemon launches nothing without this header; links and <img> cannot send it.
+  await request(`/api/open?file=${encodeURIComponent(file)}`, { headers: { 'X-Kurultai-Open': '1' } });
 }
 
 export type HeyThread = {

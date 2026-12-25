@@ -270,7 +270,10 @@ export function InspectorPanel({ atom, allAtoms, onOntologyChanged }: Props) {
               <button
                 className="open-button chrome-btn"
                 type="button"
-                onClick={() => openFile(display.file)}
+                onClick={() => {
+                  setPromoErr(null);
+                  openFile(display.file).catch((e) => setPromoErr(e instanceof Error ? e.message : String(e)));
+                }}
               >
                 Open source file ↗
               </button>

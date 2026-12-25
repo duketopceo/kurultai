@@ -3,7 +3,7 @@ index: kurultai/v1
 folder: website/src
 parent: website/INDEX.md
 updated: 2026-12-25
-version: 14
+version: 15
 ---
 
 # `website/src`
@@ -24,7 +24,7 @@ version: 14
 | File | Does | Needs | Touches | Stamp | Ver | Changelog |
 |------|------|-------|---------|-------|-----|-----------|
 | [`App.tsx`](App.tsx) | Brain dashboard shell: top pill, brain, floating inspector, right Command rail, bottom Mission Control | `website/src/state` · `website/src/api` · `website/src/perf` · `website/src/components/TopBar` · `website/src/components/BrainStage` · `website/src/components/CommandStrip` · `website/src/components/CommandRail` · `website/src/components/MissionControl` | — | 2026-09-20 | 6 | 2026-09-20 perf wiring: `initPerf`, `setPerfTier`, `tier_load_ms` sample per fetch (#102) · 2026-09-14 pass `onOntologyChanged` to BrainStage board (#316) · 2026-09-13 v2 chrome layout 2026-09-13 v2 chrome layout · 2026-09-11 mount ProposalsPanel (#118) · 2026-09-05 fetchGraph limit by load tier · 2026-09-04 token prompt + logout wiring · 2026-08-16 indexed (v1 seed) |
-| [`api.ts`](api.ts) | Fetch wrappers for daemon /api/* | `website/src/types` · `website/src/auth` · `website/src/proposals` | — | 2026-12-17 | 8 | 2026-12-17 ontology `class_counts` + class instances endpoint (#564) · 2026-09-14 `createOntologyEntity`/`createOntologyLink` human-lane fns (#316) · 2026-09-11 O3 proposal fns (#118) · 2026-09-05 tiered graph helpers · 2026-08-16 indexed (v1 seed) |
+| [`api.ts`](api.ts) | Fetch wrappers for daemon /api/* | `website/src/types` · `website/src/auth` · `website/src/proposals` | — | 2026-12-25 | 9 | 2026-12-25 `request` keeps caller headers; `openFile` sends `X-Kurultai-Open` · 2026-12-17 ontology `class_counts` + class instances endpoint (#564) · 2026-09-14 `createOntologyEntity`/`createOntologyLink` human-lane fns (#316) |
 | [`auth.ts`](auth.ts) | Human token storage, probe open/locked, auth events | — | `website/src/main.tsx` · `website/src/api.ts` | 2026-09-04 | 1 | 2026-09-04 human access probe + settings events |
 | [`openrouterConnect.ts`](openrouterConnect.ts) | Connect OpenRouter: SDK PKCE (dynamic import), posts key to daemon | `website/src/auth` | `website/src/next/App.tsx` | 2026-12-25 | 3 | 2026-12-25 one `fetchConnectInfo` onboarding read · 2026-11-09 `fetchMcpInfo`; no restart copy · 2026-11-07 added |
 | [`assets.d.ts`](assets.d.ts) | Asset module declarations | — | — | 2026-08-12 | 1 | 2026-08-16 indexed (v1 seed) |
@@ -44,7 +44,7 @@ version: 14
 | [`activity.test.ts`](activity.test.ts) | Activity cursor and Pulse count tests | `website/src/activity` | — | 2026-12-25 | 1 | 2026-12-25 added |
 | [`hey.ts`](hey.ts) | Hey ordering, reaction grouping, presence age (pure) | — | `website/src/next/App.tsx` · `website/src/next/gen/worksurface/worksurface.tsx` | 2026-12-25 | 1 | 2026-12-25 added |
 | [`hey.test.ts`](hey.test.ts) | Hey helper tests | `website/src/hey` | — | 2026-12-25 | 1 | 2026-12-25 added |
-| [`api.test.ts`](api.test.ts) | Client response shapes, rejections and read-only refusals | `website/src/api` · `website/src/auth` | — | 2026-12-25 | 1 | 2026-12-25 added |
+| [`api.test.ts`](api.test.ts) | Client response shapes, rejections and read-only refusals | `website/src/api` · `website/src/auth` | — | 2026-12-25 | 2 | 2026-12-25 request header merging · 2026-12-25 added |
 | [`answer.ts`](answer.ts) | Citation link target and confidence label (pure) | `website/src/types` | `website/src/next/AnswerView.tsx` | 2026-12-25 | 1 | 2026-12-25 added |
 | [`memoryTier.ts`](memoryTier.ts) | Memory tier label (pure) | — | — | 2026-12-25 | 1 | 2026-12-25 added |
 | [`repoTree.ts`](repoTree.ts) | Folder listing, breadcrumbs and default repo over the flat repo lists (pure) | `website/src/types` | — | 2026-12-25 | 1 | 2026-12-25 added |
@@ -57,6 +57,7 @@ version: 14
 
 ## Recent
 
+- 2026-12-25 — `/api/open`: custom header required, HEAD refused, not mounted with OAuth or admin token
 - 2026-12-25 — review fixes: `writeAccess` (`can_post` for Hey), `requestGate` for Hey polling, poll timeouts, `applyToken` restores the previous token, memory tier column no longer sorts
 - 2026-12-25 — `fetchConnectInfo()` replaces `fetchMcpInfo`/`fetchKeyPresent`; `api.ts` exports `errorText`; recent-atoms tiers come from `/api/atoms`
 - 2026-12-25 — `api.ts` matches the daemon's response shapes and rejects on failure; `read_only` refusals keep the token; new pure helpers for activity, Hey, answers and repo trees
