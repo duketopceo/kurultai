@@ -61,15 +61,6 @@ export function SettingsPanel({ theme, onTheme, loadTier, onLoadTier, layout, on
         </div>
       </div>
       <div className="settings-group">
-        <h4>Agent sources</h4>
-        <ul className="settings-list">
-          <li>cursor <span className="status-ok">connected</span></li>
-          <li>claude <span className="status-ok">connected</span></li>
-          <li>codex <span className="status-ok">connected</span></li>
-          <li>antigravity <span className="status-ok">connected</span></li>
-        </ul>
-      </div>
-      <div className="settings-group">
         <h4>Logs viewer</h4>
         <label className="settings-check">
           <input type="checkbox" checked={logsOpen} onChange={(e) => setLogsOpen(e.target.checked)} />

@@ -1,97 +1,39 @@
-@import url('https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Orbitron:wght@500;600;700&display=swap');
+@import './next/fonts.css';
+@import './next/tokens.css';
 
-/* ── Design tokens: dark (default) ─────────────────────────── */
+/* Legacy names, all derived from next/tokens.css (dark and light come from there). */
 :root {
-  --font-display: Orbitron, "Arial Narrow", sans-serif;
-  --font-mono:    "JetBrains Mono", "SFMono-Regular", Consolas, monospace;
-
-  /* backgrounds */
-  --bg:           #0c0d11;
-  --bg-grid:      #0c0c14;
-  --surface:      rgba(22, 23, 25, .70);
-  --surface-solid: #0c0d11;
-  --surface-strong: rgba(16, 17, 19, .92);
-
-  /* text */
-  --text:         #f4efe4;
-  --text-muted:   #9a968c;
-
-  /* borders */
-  --line:         rgba(232, 163, 61, .14);
-  --line-strong:  rgba(196, 132, 252, .40);
-
-  /* accent: electric purple */
-  --electric:        #e8a33d;
-  --electric-strong: #f2b95f;
-  --electric-dim:    #b87a1f;
-  --glow:            rgba(232, 163, 61, .28);
-  --glow-strong:     rgba(196, 132, 252, .42);
-
-  /* node/graph colors */
-  --node-hot:   #ffffff;
-  --node-base:  #e8a33d;
-  --node-edge:  rgba(232, 163, 61, .22);
-
-  /* misc */
-  --danger:  #ff6b8a;
-  --shadow:  0 24px 72px rgba(0, 0, 0, .50);
-
-  /* Secondary chrome (below BrainStage) — distinct from cortex purple doctrine */
-  --chrome-surface: rgba(13, 14, 16, .82);
-  --chrome-surface-strong: rgba(17, 18, 20, .94);
-  --chrome-line: rgba(94, 184, 168, .22);
-  --chrome-line-strong: rgba(94, 184, 168, .45);
-  --chrome-accent: #5eb8a8;
-  --chrome-accent-strong: #7fd4c4;
-  --chrome-glow: rgba(94, 184, 168, .18);
-  --chrome-text: #e8f2ef;
-  --chrome-muted: #8aa39c;
-  --chrome-danger: #ff7a8a;
-  --chrome-ok: #7fd4a8;
-  --chrome-radius: 6px;
-  --chrome-ease: cubic-bezier(.22, 1, .36, 1);
-  color-scheme: dark;
-}
-
-/* ── Design tokens: light ───────────────────────────────────── */
-:root[data-theme="light"] {
-  --bg:           #fdf9f2;
-  --bg-grid:      #fcf2e2;
-  --surface:      rgba(255, 255, 255, .68);
-  --surface-solid: #faf7ff;
-  --surface-strong: rgba(255, 255, 255, .94);
-
-  --text:        #30220a;
-  --text-muted:  #7a756a;
-
-  --line:        rgba(109, 40, 217, .14);
-  --line-strong: rgba(109, 40, 217, .38);
-
-  --electric:        #b87a1f;
-  --electric-strong: #9a5b00;
-  --electric-dim:    #e9a634;
-  --glow:            rgba(184, 122, 31, .18);
-  --glow-strong:     rgba(109, 40, 217, .30);
-
-  --node-hot:  #7a4600;
-  --node-base: #b87a1f;
-  --node-edge: rgba(109, 40, 217, .22);
-
-  --danger:  #dc2626;
-  --shadow:  0 22px 64px rgba(184, 122, 31, .13);
-
-  --chrome-surface: rgba(255, 255, 255, .78);
-  --chrome-surface-strong: rgba(248, 252, 250, .96);
-  --chrome-line: rgba(14, 116, 98, .16);
-  --chrome-line-strong: rgba(14, 116, 98, .36);
-  --chrome-accent: #0e7462;
-  --chrome-accent-strong: #0a5c4e;
-  --chrome-glow: rgba(14, 116, 98, .12);
-  --chrome-text: #0f1f1c;
-  --chrome-muted: #5a726c;
-  --chrome-danger: #b91c1c;
-  --chrome-ok: #047857;
-  color-scheme: light;
+  --bg:             var(--canvas-0);
+  --bg-grid:        var(--canvas-1);
+  --surface:        var(--surface-glass-2);
+  --surface-solid:  var(--canvas-2);
+  --surface-strong: var(--surface-glass-4);
+  --text:           var(--text-1);
+  --text-muted:     var(--text-3);
+  --line:           var(--line-accent);
+  --line-strong:    var(--line-accent-strong);
+  --electric:        var(--accent);
+  --electric-strong: var(--accent-strong);
+  --electric-dim:    var(--accent-dim);
+  --glow:            var(--glow-2);
+  --glow-strong:     var(--glow-4);
+  --node-hot:  var(--text-1);
+  --node-base: var(--accent);
+  --node-edge: var(--glow-2);
+  --shadow:    var(--shadow-3);
+  --chrome-surface:        var(--surface-glass-3);
+  --chrome-surface-strong: var(--surface-glass-4);
+  --chrome-line:           var(--line-accent);
+  --chrome-line-strong:    var(--line-accent-strong);
+  --chrome-accent:         var(--accent);
+  --chrome-accent-strong:  var(--accent-strong);
+  --chrome-glow:           var(--glow-1);
+  --chrome-text:           var(--text-1);
+  --chrome-muted:          var(--text-3);
+  --chrome-danger:         var(--danger);
+  --chrome-ok:             var(--ok);
+  --chrome-radius:         var(--radius-panel);
+  --chrome-ease:           var(--ease-out);
 }
 
 /* ── Secondary chrome (CommandStrip + panels — not BrainStage) ── */
@@ -397,7 +339,7 @@ button, input, textarea { font: inherit; }
   box-shadow: var(--shadow), inset 0 0 70px rgba(0, 0, 0, .5);
   outline: none;
 }
-.brain-stage:focus-visible { outline: 2px solid var(--electric); outline-offset: 4px; }
+.brain-stage:focus-visible { outline: 2px solid var(--focus-ring-color); outline-offset: 4px; }
 .brain-stage canvas { position: absolute; inset: 0; width: 100%; height: 100%; z-index: 2; }
 
 /* ── SVG/Canvas fallback ─────────────────────────────────────── */
@@ -508,7 +450,7 @@ button, input, textarea { font: inherit; }
 }
 .search-control:focus-within {
   border-color: var(--electric);
-  outline: 2px solid var(--electric-dim);
+  outline: 2px solid var(--focus-ring-color);
   outline-offset: 2px;
 }
 .search-control input {
@@ -1241,7 +1183,7 @@ header.topbar {
 }
 .token-card h1 {
   margin: 0 0 .5rem;
-  font-family: var(--font-display, Orbitron, sans-serif);
+  font-family: var(--font-display);
   color: var(--text, #f4efe4);
 }
 .token-card p {
@@ -1256,11 +1198,11 @@ header.topbar {
   border-radius: 8px;
   background: var(--bg, #0c0d11);
   color: var(--text, #f4efe4);
-  font-family: var(--font-mono, 'JetBrains Mono', monospace);
+  font-family: var(--font-mono);
   font-size: .9rem;
 }
 .token-card input:focus {
-  outline: none;
+  outline: var(--focus-ring-width) solid var(--focus-ring-color);
   border-color: var(--electric, #e8a33d);
   box-shadow: 0 0 0 2px var(--glow, rgba(232, 163, 61, .28));
 }
@@ -1380,7 +1322,7 @@ header.topbar {
   border-radius: 8px;
   background: var(--bg, #0c0d11);
   color: var(--text, #f4efe4);
-  font-family: var(--font-mono, 'JetBrains Mono', monospace);
+  font-family: var(--font-mono);
   font-size: 0.85rem;
 }
 .access-mode {
@@ -1603,7 +1545,7 @@ header.topbar {
   border: 1px solid var(--chrome-line, var(--line)); border-radius: var(--chrome-radius, 6px);
   padding: .45rem .6rem;
 }
-.kb-composer-input:focus { outline: none; border-color: var(--chrome-accent, var(--electric)); }
+.kb-composer-input:focus { outline: var(--focus-ring-width) solid var(--focus-ring-color); border-color: var(--focus-ring-color); }
 .kb-composer-actions { display: flex; align-items: center; justify-content: space-between; gap: .5rem; }
 .kb-composer-hint { font-size: .68rem; }
 .kb-send {
@@ -1613,7 +1555,7 @@ header.topbar {
 }
 .kb-send:disabled { opacity: .4; cursor: default; }
 .kb-empty { font-size: .78rem; padding: .5rem 0; }
-.kb-focus-ring:focus-visible { outline: 2px solid var(--chrome-accent, var(--electric)); outline-offset: 1px; }
+.kb-focus-ring:focus-visible { outline: 2px solid var(--focus-ring-color); outline-offset: 1px; }
 /* Expanded board: whole thread readable in an overlay, dimming the rest of the
  * dashboard. Reverts the rail-specific overrides (stacked panes, chip threads,
  * capped stream) back to the two-pane conversation layout. */
@@ -2109,7 +2051,7 @@ header.topbar {
   border: 1px dashed var(--chrome-line, var(--line)); border-radius: var(--chrome-radius, 6px);
   padding: .3rem .5rem;
 }
-.hey-kanban-add input:focus { outline: none; border-style: solid; border-color: var(--chrome-accent, var(--electric)); }
+.hey-kanban-add input:focus { outline: var(--focus-ring-width) solid var(--focus-ring-color); border-style: solid; border-color: var(--focus-ring-color); }
 .hey-kanban-edit { display: flex; flex-direction: column; gap: .3rem; }
 .hey-kanban-edit textarea {
   width: 100%; resize: vertical; font: inherit; font-size: .75rem;

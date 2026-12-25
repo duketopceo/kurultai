@@ -1,34 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
 import { BrainView } from '../brain/BrainView';
-import { fetchGraph, fetchHeyPresence, type HeyPresence } from '../api';
+import { fetchGraph, errorText, fetchHeyPresence, fetchRepos, type HeyPresence } from '../api';
+import { claimsForRepo, formatClaim } from '../claims';
 import { codeLatticeOf } from '../repoLattice';
 import type { Atom } from '../types';
 
 const dbg = (...args: unknown[]) => console.debug('[kurultai:repo-brain]', ...args);
-
-export function countCodeRepos(atoms: Atom[]): { name: string; count: number }[] {
-  const counts = new Map<string, number>();
-  atoms.forEach((a) => {
-    const r = codeLatticeOf(a);
-    if (r) counts.set(r, (counts.get(r) ?? 0) + 1);
-  });
-  return Array.from(counts.entries())
-    .map(([name, count]) => ({ name, count }))
-    .sort((a, b) => b.count - a.count);
-}
-
-function claimsForRepo(repo: string, presence: HeyPresence[]): HeyPresence[] {
-  const needle = repo.toLowerCase();
-  return presence.filter((p) => {
-    const r = p.repo.toLowerCase();
-    return r === needle || r.endsWith(`/${needle}`) || needle.endsWith(`/${r}`);
-  });
-}
-
-function formatClaim(p: HeyPresence): string {
-  const name = p.agent_codename || p.agent_id.slice(0, 8);
-  return p.instance_id ? `${name}@${p.instance_id}` : name;
-}
 
 export function RepoStrip({ repos }: { repos: { name: string; count: number }[] }) {
   const [presence, setPresence] = useState<HeyPresence[]>([]);
@@ -94,12 +71,16 @@ export function RepoBrainPage() {
 function RepoListPage() {
   const [repos, setRepos] = useState<{ name: string; count: number }[]>([]);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    fetchGraph({ limit: 5000 }).then((atoms) => {
-      setRepos(countCodeRepos(atoms));
+    fetchRepos().then((list) => {
+      setRepos(list.repos.map((r) => ({ name: r.repo, count: r.chunks })));
       setLoading(false);
-    }).catch(() => setLoading(false));
+    }).catch((e) => {
+      setError(errorText(e));
+      setLoading(false);
+    });
   }, []);
 
   return (
@@ -110,7 +91,8 @@ function RepoListPage() {
         <p className="repo-list-sub">Git repositories only. Notes, pond, and dayflow stay on the main brain.</p>
       </div>
       {loading && <p className="repo-list-loading">Loading repositories…</p>}
-      {!loading && repos.length === 0 && (
+      {error && <p className="repo-strip-empty" role="alert">Could not load repositories: {error}</p>}
+      {!loading && !error && repos.length === 0 && (
         <p className="repo-strip-empty">No code repositories indexed. Enable a github/code source to map each repo as its own lattice.</p>
       )}
       <div className="repo-grid">

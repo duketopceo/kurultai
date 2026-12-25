@@ -1,6 +1,8 @@
 import { useReducer, useEffect, useCallback, useRef, useState } from 'react';
 import { reducer, initialState, AppContext } from './state';
-import { fetchStatus, fetchGraph, fetchOntology } from './api';
+import { fetchStatus, fetchGraph, fetchOntology, fetchRepos } from './api';
+import { safeGet, safeSet, savedLoadTier } from './storage';
+import { filterSince } from './since';
 import { TopBar } from './components/TopBar';
 import { BrainStage, BrainStageHandle } from './components/BrainStage';
 import { CommandStrip } from './components/CommandStrip';
@@ -10,7 +12,7 @@ import { AskPanel } from './components/AskPanel';
 import { StatsPanel } from './components/StatsPanel';
 import { HeyPanel } from './components/HeyPanel';
 import { ProposalsPanel } from './components/ProposalsPanel';
-import { RepoStrip, countCodeRepos } from './components/RepoBrain';
+import { RepoStrip } from './components/RepoBrain';
 import { CommandRail, type RailTab } from './components/CommandRail';
 import { MissionControl, type MissionTab } from './components/MissionControl';
 import { SettingsPanel } from './components/SettingsPanel';
@@ -21,14 +23,9 @@ import { initPerf, perfTierOf, reportPerf, setPerfTier } from './perf';
 
 const dbg = (...args: unknown[]) => console.debug('[kurultai:app]', ...args);
 
-function dateValue(atom: Atom): number {
-  const d = Date.parse(atom.indexed_at || atom.last_accessed_at || '');
-  return Number.isFinite(d) ? d : 0;
-}
-
 function initialTheme(): string {
   if (typeof window === 'undefined') return 'dark';
-  const saved = localStorage.getItem('kurultai-theme');
+  const saved = safeGet('kurultai-theme');
   if (saved === 'light' || saved === 'dark') return saved;
   return window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
 }
@@ -39,8 +36,8 @@ export function App() {
   const [live, setLive] = useState(true);
   const [loadMsg, setLoadMsg] = useState('Loading memories…');
   const [codeRepos, setCodeRepos] = useState<{ name: string; count: number }[]>([]);
-  const [loadTier, setLoadTier] = useState<LoadTier>('low');
-  const [layout, setLayout] = useState<LayoutMode>('brain');
+  const [loadTier, setLoadTier] = useState<LoadTier>(savedLoadTier);
+  const [layout, setLayout] = useState<LayoutMode>(initialState.layout);
   const [theme, setTheme] = useState(initialTheme);
   const [rightTab, setRightTab] = useState<RailTab>('hey');
   const [missionTab, setMissionTab] = useState<MissionTab>('pulse');
@@ -51,17 +48,13 @@ export function App() {
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
-    localStorage.setItem('kurultai-theme', theme);
+    safeSet('kurultai-theme', theme);
   }, [theme]);
 
-  const filteredAtoms = useCallback(() => {
-    if (state.since <= 0 || !state.atoms.length) return state.atoms;
-    const horizon = state.since;
-    const dates = state.atoms.map(dateValue).filter(Boolean);
-    const min = Math.min(...dates, Date.now());
-    const cutoff = min + (Date.now() - min) * (1 - horizon);
-    return state.atoms.filter((a) => !dateValue(a) || dateValue(a) >= cutoff);
-  }, [state.atoms, state.since]);
+  const filteredAtoms = useCallback(
+    () => filterSince(state.atoms, state.since),
+    [state.atoms, state.since],
+  );
 
   const loadAtoms = useCallback(async (tier: LoadTier = loadTier) => {
     graphAbortRef.current?.abort();
@@ -72,16 +65,16 @@ export function App() {
       setLoadMsg(`Loading ${tier}…`);
       const t0 = performance.now();
       const cap = LOAD_TIER_CAPS[tier];
-      const [brainAtoms, repoAtoms, onto] = await Promise.all([
+      const [brainAtoms, repoList, onto] = await Promise.all([
         fetchGraph({ limit: cap, excludeSource: 'repos' }, ac.signal),
-        fetchGraph({ limit: 8000, source: 'repos' }, ac.signal).catch(() => [] as Atom[]),
+        fetchRepos(ac.signal).catch(() => null),
         fetchOntology(ac.signal).catch(() => ({ ok: true, entities: [], links: [] })),
       ]);
       if (!ac.signal.aborted) setOntology(onto);
-      setCodeRepos(countCodeRepos(repoAtoms));
+      if (repoList) setCodeRepos(repoList.repos.map((r) => ({ name: r.repo, count: r.chunks })));
       const atoms = brainAtoms.slice(0, cap);
       const elapsed = performance.now() - t0;
-      dbg(`fetchGraph done: ${atoms.length} cortex + ${repoAtoms.length} repos in ${elapsed.toFixed(0)}ms (tier: ${tier})`);
+      dbg(`fetchGraph done: ${atoms.length} cortex + ${repoList?.repos.length ?? 0} repos in ${elapsed.toFixed(0)}ms (tier: ${tier})`);
       reportPerf('tier_load_ms', elapsed, perfTierOf(tier));
       setLoadMsg(`${atoms.length} memories · ${tier}`);
       dispatch({ type: 'SET_ATOMS', atoms, total: brainAtoms.length });
@@ -121,12 +114,12 @@ export function App() {
   const handleLayoutChange = (mode: LayoutMode) => {
     setLayout(mode);
     dispatch({ type: 'SET_LAYOUT', layout: mode });
-    try { localStorage.setItem('kurultai-layout', mode); } catch { /* ignore */ }
+    safeSet('kurultai-layout', mode);
   };
 
   const handleLoadTier = (tier: LoadTier) => {
     setLoadTier(tier);
-    localStorage.setItem('kurultai-load-tier', tier);
+    safeSet('kurultai-load-tier', tier);
   };
 
   const handleSince = (since: number) => {
