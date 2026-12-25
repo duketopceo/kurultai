@@ -25,6 +25,7 @@ rm -f \
   "$root/ui/assets/"*.js \
   "$root/ui/assets/"*.css \
   "$root/ui/assets/"*.glb \
+  "$root/ui/assets/"*.woff2 \
   "$root/ui/index.html" \
   "$root/ui/index.css" \
   "$root/ui/index.js" \

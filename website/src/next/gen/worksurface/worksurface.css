@@ -858,7 +858,7 @@
 .ws-relations {
   margin: 8px 0;
   padding: 8px 0;
-  border-block: 1px solid var(--ws-muted);
+  border-block: 1px solid var(--line-accent);
 }
 
 .ws-relations ul {
