@@ -84,12 +84,14 @@ export async function finishConnectIfReturning(): Promise<ConnectResult> {
 
 export type McpInfo = { enabled: boolean; path: string };
 
-/** Hosted MCP availability from `/api/onboarding` (a flag only; the secret is never returned). */
-export async function fetchMcpInfo(): Promise<McpInfo> {
+/**
+ * Hosted MCP availability and whether an OpenRouter key is stored, from one
+ * `/api/onboarding` read (flags only; the secret is never returned).
+ */
+export async function fetchConnectInfo(): Promise<{ mcp: McpInfo; keyPresent: boolean }> {
   const b = await fetchOnboarding();
-  return { enabled: b.mcp_http_enabled === true, path: b.mcp_path || '/mcp' };
-}
-
-export async function fetchKeyPresent(): Promise<boolean> {
-  return Boolean((await fetchOnboarding()).openrouter_key_present);
+  return {
+    mcp: { enabled: b.mcp_http_enabled === true, path: b.mcp_path || '/mcp' },
+    keyPresent: Boolean(b.openrouter_key_present),
+  };
 }

@@ -44,6 +44,7 @@ export function normalizeAtom(result: ApiAtomResult): Atom {
     last_accessed_at: (atom as { last_accessed_at?: string }).last_accessed_at || (meta as { last_accessed_at?: string }).last_accessed_at || '',
     score: Number(result.score) || 0,
     tier: ((atom as { tier?: string }).tier || (meta as { tier?: string }).tier || 'warm') as Atom['tier'],
+    memory_tier: result.memory_tier,
     lean: false,
   };
 }
@@ -84,10 +85,13 @@ export class ApiError extends Error {
   }
 }
 
+/** The message of anything a `catch` received. */
+export const errorText = (e: unknown): string => (e instanceof Error ? e.message : String(e));
+
 /** The line a page shows when a load fails; 501 means this hub lacks the read. */
 export function loadErrorText(e: unknown, what: string): string {
   if (e instanceof ApiError && e.status === 501) return `${what} is not supported on this hub.`;
-  return e instanceof Error ? e.message : String(e);
+  return errorText(e);
 }
 
 async function toApiError(path: string, r: Response): Promise<ApiError> {
@@ -106,7 +110,7 @@ async function toApiError(path: string, r: Response): Promise<ApiError> {
 }
 
 /**
- * Every call to the daemon goes through here. Only a bad token clears the stored
+ * Every call in this module goes through here. Only a bad token clears the stored
  * one: a `read_only` refusal means this sign-in may not write.
  */
 async function request(path: string, init: RequestInit = {}): Promise<Response> {

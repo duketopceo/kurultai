@@ -2,7 +2,7 @@ import { beforeEach, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { AUTH_CHANGED_EVENT, TOKEN_KEY, applyToken } from './auth.ts';
 import { agentSummary, visibleAgents } from './agents.ts';
-import { fetchKeyPresent, fetchMcpInfo } from './openrouterConnect.ts';
+import { fetchConnectInfo } from './openrouterConnect.ts';
 import type { RegisteredAgent } from './api.ts';
 
 const storage = new Map<string, string>();
@@ -63,16 +63,19 @@ test('an agent row states seats, grants and last refresh', () => {
   assert.match(agentSummary(agent('a', { last_refresh: '2026-12-20T10:00:00Z' })), /^1 seat · 0 OAuth grants · refreshed 2026-12-20$/);
 });
 
-test('onboarding reads report MCP and key state', async () => {
-  globalThis.fetch = (async () => new Response(JSON.stringify({
-    mcp_http_enabled: true, mcp_path: '/mcp', openrouter_key_present: true,
-  }))) as typeof fetch;
-  assert.deepEqual(await fetchMcpInfo(), { enabled: true, path: '/mcp' });
-  assert.equal(await fetchKeyPresent(), true);
+test('one onboarding read reports MCP and key state', async () => {
+  let requests = 0;
+  globalThis.fetch = (async () => {
+    requests += 1;
+    return new Response(JSON.stringify({
+      mcp_http_enabled: true, mcp_path: '/mcp', openrouter_key_present: true,
+    }));
+  }) as typeof fetch;
+  assert.deepEqual(await fetchConnectInfo(), { mcp: { enabled: true, path: '/mcp' }, keyPresent: true });
+  assert.equal(requests, 1);
 });
 
 test('a failed onboarding read is an error, not "off" or "no key"', async () => {
   globalThis.fetch = (async () => new Response('down', { status: 500 })) as typeof fetch;
-  await assert.rejects(fetchMcpInfo(), /down/);
-  await assert.rejects(fetchKeyPresent(), /down/);
+  await assert.rejects(fetchConnectInfo(), /down/);
 });

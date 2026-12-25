@@ -23,7 +23,7 @@ import { describeChain, type ChainStep } from '../brain/v2/why';
 import { V2Shell, type AtomDetail, type Toast } from './V2Shell';
 import { EMPTY_FEED, applyActivityPage, pulseStats, type ActivityFeed } from '../activity';
 import { HUMAN_CODENAME, buildTranscript } from '../hey';
-import { connectStartRequested, fetchKeyPresent, fetchMcpInfo, type McpInfo, finishConnectIfReturning, startConnect } from '../openrouterConnect';
+import { connectStartRequested, fetchConnectInfo, type McpInfo, finishConnectIfReturning, startConnect } from '../openrouterConnect';
 import { computeWhatsNew, readLastVisit, safeLocalStorage, writeLastVisit } from '../brain/v2/whatsNew';
 import { RepoBrowser } from '../repos/RepoBrowser';
 import { memoryTierLabel, type MemoryTierLabel } from '../memoryTier';
@@ -54,10 +54,7 @@ import './gen/settings-access/settings-access.css';
 type L<T> = Loadable<T>;
 const loading: L<never> = { status: 'loading' };
 const ready = <T,>(data: T): L<T> => ({ status: 'ready', data });
-const failed = (e: unknown): L<never> => ({
-  status: 'error',
-  error: e instanceof Error ? e.message : String(e),
-});
+const failed = (e: unknown): L<never> => ({ status: 'error', error: api.errorText(e) });
 
 const LANE_TO_STATUS: Record<string, TaskStatus> = {
   inbox: 'queued',
@@ -66,12 +63,10 @@ const LANE_TO_STATUS: Record<string, TaskStatus> = {
   doing: 'doing',
   done: 'done',
 };
-/** Rows on the panel's recent-atoms tab; each one reads its real memory tier. */
+/** Rows on the panel's recent-atoms tab. */
 const RECENT_ATOMS = 20;
 /** How often the Pulse view polls status and activity. */
 const PULSE_POLL_MS = 5_000;
-
-const errorText = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 
 /** A selection for an atom the loaded graph does not hold; Inspect fetches the rest. */
 const stubAtom = (id: string, title: string): Atom => api.normalizeGraphNode({ id, title });
@@ -172,7 +167,7 @@ export function NextApp() {
     setDetail({ id: selectedId, status: 'loading' });
     api.fetchAtom(selectedId, ac.signal).then(
       (atom) => { if (!ac.signal.aborted) setDetail({ id: selectedId, status: 'ready', atom }); },
-      (e) => { if (!ac.signal.aborted) setDetail({ id: selectedId, status: 'error', error: errorText(e) }); },
+      (e) => { if (!ac.signal.aborted) setDetail({ id: selectedId, status: 'error', error: api.errorText(e) }); },
     );
     return () => ac.abort();
   }, [selectedId, detailAttempt]);
@@ -220,13 +215,17 @@ export function NextApp() {
   const [mcpInfo, setMcpInfo] = useState<McpInfo | null>(null);
   const [mcpError, setMcpError] = useState<string | null>(null);
   const loadOnboarding = useCallback(() => {
-    fetchMcpInfo().then(
-      (info) => { setMcpInfo(info); setMcpError(null); },
-      (e) => setMcpError(errorText(e)),
-    );
-    fetchKeyPresent().then(
-      (present) => { setOrConnected((was) => was === true || present); setOrError(null); },
-      (e) => setOrError(errorText(e)),
+    fetchConnectInfo().then(
+      ({ mcp, keyPresent }) => {
+        setMcpInfo(mcp);
+        setMcpError(null);
+        setOrConnected((was) => was === true || keyPresent);
+        setOrError(null);
+      },
+      (e) => {
+        setMcpError(api.errorText(e));
+        setOrError(api.errorText(e));
+      },
     );
   }, []);
   useEffect(() => { loadOnboarding(); }, [loadOnboarding]);
@@ -316,7 +315,7 @@ export function NextApp() {
       noteHey('threads', undefined);
     } catch (e) {
       setThreads((cur) => (cur.status === 'ready' ? cur : failed(e)));
-      noteHey('threads', errorText(e));
+      noteHey('threads', api.errorText(e));
     }
   }, [noteHey]);
 
@@ -346,7 +345,7 @@ export function NextApp() {
     } catch (e) {
       if (messageRequest.current[threadId] !== request) return;
       setConversations((c) => (c[threadId]?.status === 'ready' ? c : { ...c, [threadId]: failed(e) }));
-      noteHey('messages', errorText(e));
+      noteHey('messages', api.errorText(e));
     }
   }, [noteHey]);
 
@@ -389,8 +388,11 @@ export function NextApp() {
       if (busy) return;
       busy = true;
       try {
-        const status = await api.fetchStatus();
-        let next = applyActivityPage(pulseFeed.current, await api.fetchActivity(pulseFeed.current.cursor));
+        const [status, page] = await Promise.all([
+          api.fetchStatus(),
+          api.fetchActivity(pulseFeed.current.cursor),
+        ]);
+        let next = applyActivityPage(pulseFeed.current, page);
         if (next.restarted) next = applyActivityPage(next.feed, await api.fetchActivity(next.feed.cursor));
         if (stopped) return;
         pulseFeed.current = next.feed;
@@ -472,14 +474,12 @@ export function NextApp() {
   const loadStore = useCallback(async () => {
     try {
       const list = await api.fetchAtoms(RECENT_ATOMS);
-      const rows = await Promise.all(list.map(async (a) => ({
+      setStoreAtoms(ready(list.map((a) => ({
         id: a.id,
         title: a.title,
         indexedAt: a.indexed_at,
-        // One unreadable atom shows an unknown tier rather than failing the list.
-        tier: await api.fetchAtom(a.id).then((full) => memoryTierLabel(full.memory_tier), () => memoryTierLabel(null)),
-      })));
-      setStoreAtoms(ready(rows));
+        tier: memoryTierLabel(a.memory_tier),
+      }))));
     } catch (e) { setStoreAtoms(failed(api.loadErrorText(e, 'Store'))); }
   }, []);
 
@@ -524,7 +524,7 @@ export function NextApp() {
         if (ac.signal.aborted) return;
         setResults(null);
         setSearchState('error');
-        setSearchError(errorText(e));
+        setSearchError(api.errorText(e));
       }
     }, 250);
     return () => clearTimeout(id);
@@ -663,6 +663,22 @@ export function NextApp() {
     />
   );
 
+  const settingsDialog = settingsOpen && (
+    <SettingsDialog onClose={() => setSettingsOpen(false)}>
+      <SettingsPanel
+        daemon={{
+          online: daemon.status === 'online',
+          version: daemon.apiVersion ?? null,
+          instance: daemon.instance ?? null,
+        }}
+        presence={presenceSeats}
+        mode={(daemon.authMode ?? (authMode === 'locked' ? 'token' : 'open')) as AccessMode}
+        cfAccess={Boolean(daemon.cfAccess)}
+        onLogin={signIn}
+      />
+    </SettingsDialog>
+  );
+
   if (brainVersion() === 'v2') {
     return (
       <>
@@ -760,21 +776,7 @@ export function NextApp() {
           onPanelInset={setPanelInset}
           renderSurface={workSurface}
         />
-        {settingsOpen && (
-          <SettingsDialog onClose={() => setSettingsOpen(false)}>
-            <SettingsPanel
-              daemon={{
-                online: daemon.status === 'online',
-                version: daemon.apiVersion ?? null,
-                instance: daemon.instance ?? null,
-              }}
-              presence={presenceSeats}
-              mode={(daemon.authMode ?? (authMode === 'locked' ? 'token' : 'open')) as AccessMode}
-              cfAccess={Boolean(daemon.cfAccess)}
-              onLogin={signIn}
-            />
-          </SettingsDialog>
-        )}
+        {settingsDialog}
       </>
     );
   }
@@ -853,21 +855,7 @@ export function NextApp() {
           onClose={() => setSelected(null)}
         />
       </div>
-      {settingsOpen && (
-        <SettingsDialog onClose={() => setSettingsOpen(false)}>
-          <SettingsPanel
-            daemon={{
-              online: daemon.status === 'online',
-              version: daemon.apiVersion ?? null,
-              instance: daemon.instance ?? null,
-            }}
-            presence={presenceSeats}
-            mode={(daemon.authMode ?? (authMode === 'locked' ? 'token' : 'open')) as AccessMode}
-            cfAccess={Boolean(daemon.cfAccess)}
-            onLogin={signIn}
-          />
-        </SettingsDialog>
-      )}
+      {settingsDialog}
     </div>
   );
 }

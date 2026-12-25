@@ -1,5 +1,5 @@
 import { useEffect, useState, useRef } from 'react';
-import { fetchActivity } from '../api';
+import { errorText, fetchActivity } from '../api';
 import type { ActivityEvent } from '../types';
 
 interface Props {
@@ -27,7 +27,7 @@ export function ActivityPanel({ live, onLiveToggle }: Props) {
             setError(null);
           }
         } catch (e) {
-          if (alive) setError(e instanceof Error ? e.message : String(e));
+          if (alive) setError(errorText(e));
         }
         await new Promise((r) => setTimeout(r, 4000));
       }

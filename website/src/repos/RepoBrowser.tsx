@@ -1,17 +1,13 @@
 /** Repos view: pick a repo, walk its folders, open a file's chunks in Inspect. */
 import { useCallback, useEffect, useState, type DependencyList, type ReactNode } from 'react';
 import { fetchRepoFile, fetchRepoTree, fetchRepos, loadErrorText } from '../api';
+import type { Loadable } from '../next/gen/worksurface/worksurface';
 import { breadcrumbs, defaultRepo, listFolder } from '../repoTree';
-
-type Load<T> =
-  | { status: 'loading' }
-  | { status: 'error'; error: string }
-  | { status: 'ready'; data: T };
 
 /** `null` load means nothing is selected yet. */
 function useLoad<T>(load: ((signal: AbortSignal) => Promise<T>) | null, deps: DependencyList) {
   const [attempt, setAttempt] = useState(0);
-  const [state, setState] = useState<Load<T>>({ status: 'loading' });
+  const [state, setState] = useState<Loadable<T>>({ status: 'loading' });
   useEffect(() => {
     if (!load) return;
     const ac = new AbortController();
@@ -28,7 +24,7 @@ function useLoad<T>(load: ((signal: AbortSignal) => Promise<T>) | null, deps: De
 }
 
 function Loaded<T>({ load, retry, what, children }: {
-  load: Load<T>;
+  load: Loadable<T>;
   retry: () => void;
   what: string;
   children: (data: T) => ReactNode;

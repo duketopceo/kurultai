@@ -14,6 +14,7 @@ import { AgentConnectModal } from './AgentConnectModal';
 import { AnswerView } from './AnswerView';
 import { isTextEntry } from '../textEntry';
 import type { Answer, FullAtom } from '../types';
+import { errorText } from '../api';
 import './v2shell.css';
 
 export type PanelTab = 'inspect' | Exclude<SurfaceKey, 'ontology'>;
@@ -166,7 +167,7 @@ export function V2Shell(p: V2ShellProps) {
     try {
       setAnswer({ id: atom.id, answer: await p.onAsk(atom, ac.signal) });
     } catch (e) {
-      setAnswer({ id: atom.id, error: e instanceof Error ? e.message : String(e) });
+      setAnswer({ id: atom.id, error: errorText(e) });
     } finally {
       setAsking(false);
     }

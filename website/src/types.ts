@@ -10,6 +10,8 @@ export interface Atom {
   last_accessed_at: string;
   score: number;
   tier: 'hot' | 'warm' | 'cold';
+  /** The server's classification; set on `/api/atoms` rows. */
+  memory_tier?: string;
   lean: boolean;
 }
 
@@ -26,6 +28,7 @@ export interface ApiAtomResult {
   indexed_at?: string;
   last_accessed_at?: string;
   tier?: string;
+  memory_tier?: string;
   metadata?: Record<string, unknown>;
 }
 

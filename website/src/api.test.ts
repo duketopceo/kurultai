@@ -62,6 +62,12 @@ describe('response shapes', () => {
     assert.deepEqual(calls.map((c) => c.url), ['/api/repos', '/api/repos/tree?repo=o%2Fn', '/api/repos/file?path=o%2Fn%2Fa+b']);
   });
 
+  it('keeps each listed atom memory tier, and leaves it unset when absent', async () => {
+    reply(200, [{ atom: { id: 'a' }, memory_tier: 'cold' }, { atom: { id: 'b' } }]);
+    const atoms = await api.fetchAtoms(2);
+    assert.deepEqual(atoms.map((a) => a.memory_tier), ['cold', undefined]);
+  });
+
   it('passes the source filter to the store browse', async () => {
     reply(200, { ok: true, table: 'atoms', count: 0, total: 9, sources: ['repos'], rows: [] });
     const page = await api.fetchDbTable('atoms', { source: 'repos', tier: 'hot' });
