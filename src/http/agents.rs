@@ -105,16 +105,16 @@ async fn require_human_approver(
     let approver = super::device::approver_identity(state, headers, peer).await?;
     // When CF Access and KURULTAI_ADMIN_EMAILS are both configured, restrict
     // token mint/list/revoke to emails on the admin allowlist (matches Hey admin lane).
-    if state.hub.cf_access.is_some() {
-        if !super::approver::admin_permits(&approver, &config.admin_emails) {
-            return Err((
-                StatusCode::FORBIDDEN,
-                Json(serde_json::json!({
-                    "ok": false,
-                    "error": "verified Cloudflare Access identity is not in KURULTAI_ADMIN_EMAILS"
-                })),
-            ));
-        }
+    if state.hub.cf_access.is_some()
+        && !super::approver::admin_permits(&approver, &config.admin_emails)
+    {
+        return Err((
+            StatusCode::FORBIDDEN,
+            Json(serde_json::json!({
+                "ok": false,
+                "error": "verified Cloudflare Access identity is not in KURULTAI_ADMIN_EMAILS"
+            })),
+        ));
     }
     Ok(approver)
 }
