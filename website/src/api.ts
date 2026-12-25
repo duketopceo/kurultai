@@ -315,12 +315,15 @@ export async function fetchOntologyClassInstances(
 export async function fetchOntologyRelations(
   id: string,
   signal?: AbortSignal,
-): Promise<OntologyRelation[]> {
-  const data = await getJson<{ relations?: OntologyRelation[] }>(
+): Promise<{ relations: OntologyRelation[]; truncated: boolean }> {
+  const data = await getJson<{ relations?: OntologyRelation[]; truncated?: boolean }>(
     `/api/ontology/relations?${new URLSearchParams({ id })}`,
     signal,
   );
-  return expectArray<OntologyRelation>(data.relations, '/api/ontology/relations');
+  return {
+    relations: expectArray<OntologyRelation>(data.relations, '/api/ontology/relations'),
+    truncated: data.truncated === true,
+  };
 }
 
 export type OntologyPromoteResult = {

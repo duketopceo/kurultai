@@ -41,7 +41,8 @@ export function describeProposal(p: OntologyProposal): string {
       return `${pl.atom_id ?? '?'} → ${pl.class_id ?? '?'}`;
     case 'new_link': {
       // Document ids are hashes; the classifier quotes the title in `reason`.
-      const title = String(pl.from_id ?? '').startsWith('ent:doc-')
+      // Only the classifier's own reason is trusted for this.
+      const title = p.proposed_by === 'auto-classify' && String(pl.from_id ?? '').startsWith('ent:doc-')
         ? /“(.*)”/.exec(p.reason ?? '')?.[1]
         : undefined;
       if (title) return `“${title}” —${pl.rel ?? '?'}→ ${pl.to_id ?? '?'}`;

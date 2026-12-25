@@ -144,6 +144,12 @@ export interface InstanceRelation {
   target: ClassInstance;
 }
 
+export interface InstanceRelations {
+  rows: readonly InstanceRelation[];
+  /** True when the server cut the list short. */
+  truncated: boolean;
+}
+
 export interface OntologyClass {
   id: string;
   name: string;
@@ -174,7 +180,7 @@ export interface OntologyProps {
   onOpen: () => void;
   onOpenAtom: (atomId: string, title: string) => void;
   onExpandClass: (classId: string) => void;
-  onLoadRelations: (entityId: string) => Promise<readonly InstanceRelation[]>;
+  onLoadRelations: (entityId: string) => Promise<InstanceRelations>;
   onRetryClass: (classId: string) => void;
   onRetry: (section: "classes" | "proposals") => void;
   onDecide: (
@@ -1090,10 +1096,14 @@ function Ontology(props: OntologyProps & { visible: boolean }) {
   const { visible } = props;
   const reload = useRef(props.onOpen);
   reload.current = props.onOpen;
-  useEffect(() => {
-    if (visible) reload.current();
-  }, [visible]);
   const [focused, setFocused] = useState<ClassInstance | null>(null);
+  // Bumped when links may have changed, so an open panel reloads.
+  const [revision, setRevision] = useState(0);
+  useEffect(() => {
+    if (!visible) return;
+    reload.current();
+    setRevision((n) => n + 1);
+  }, [visible]);
 
   return (
     <div className="ws-ontology">
@@ -1101,7 +1111,9 @@ function Ontology(props: OntologyProps & { visible: boolean }) {
         <div className="ws-section-heading"><h2>Class tree</h2></div>
         <Hint>Instances come from approved proposals, board edits and names extracted from indexed text.</Hint>
         {focused && (
-          <InstanceRelations
+          <RelationsPanel
+            key={focused.id}
+            revision={revision}
             instance={focused}
             onLoad={props.onLoadRelations}
             onFocus={setFocused}
@@ -1156,7 +1168,10 @@ function Ontology(props: OntologyProps & { visible: boolean }) {
                     key={proposal.id}
                     proposal={proposal}
                     canWrite={props.canWrite === true}
-                    onDecide={(decision) => props.onDecide(proposal.id, decision)}
+                    onDecide={async (decision) => {
+                      await props.onDecide(proposal.id, decision);
+                      setRevision((n) => n + 1);
+                    }}
                   />
                 ))}
               </ul>
@@ -1246,50 +1261,53 @@ function ClassRow({
   );
 }
 
-function InstanceRelations({
+function RelationsPanel({
   instance,
+  revision,
   onLoad,
   onFocus,
   onOpenAtom,
   onClose,
 }: {
   instance: ClassInstance;
+  revision: number;
   onLoad: OntologyProps["onLoadRelations"];
   onFocus: (instance: ClassInstance) => void;
   onOpenAtom: (atomId: string, title: string) => void;
   onClose: () => void;
 }) {
-  const [result, setResult] = useState<{ id: string; value: Loadable<readonly InstanceRelation[]> }>({
-    id: instance.id,
-    value: { status: "loading" },
-  });
+  const [value, setValue] = useState<Loadable<InstanceRelations>>({ status: "loading" });
   const [attempt, setAttempt] = useState(0);
   const load = useRef(onLoad);
   load.current = onLoad;
+  const panel = useRef<HTMLElement>(null);
+
+  // The panel sits above the tree: bring it, and keyboard focus, to the reader.
+  useEffect(() => {
+    panel.current?.focus();
+    panel.current?.scrollIntoView({ block: "nearest" });
+  }, []);
 
   useEffect(() => {
     let current = true;
-    const id = instance.id;
-    setResult({ id, value: { status: "loading" } });
-    load.current(id).then(
-      (data) => current && setResult({ id, value: { status: "ready", data } }),
+    load.current(instance.id).then(
+      (data) => current && setValue({ status: "ready", data }),
       (error: unknown) =>
         current &&
-        setResult({
-          id,
-          value: { status: "error", error: error instanceof Error ? error.message : String(error) },
-        }),
+        setValue({ status: "error", error: error instanceof Error ? error.message : String(error) }),
     );
     return () => {
       current = false;
     };
-  }, [instance.id, attempt]);
-
-  const value: Loadable<readonly InstanceRelation[]> =
-    result.id === instance.id ? result.value : { status: "loading" };
+  }, [instance.id, revision, attempt]);
 
   return (
-    <section className="ws-relations" aria-label={`Relations of ${instance.label}`}>
+    <section
+      ref={panel}
+      tabIndex={-1}
+      className="ws-relations"
+      aria-label={`Relations of ${instance.label}`}
+    >
       <div className="ws-proposal-top">
         <strong>{instance.label}</strong>
         <button type="button" className="ws-link" onClick={onClose}>Close</button>
@@ -1304,20 +1322,23 @@ function InstanceRelations({
         </button>
       )}
       <Resource value={value} onRetry={() => setAttempt((n) => n + 1)}>
-        {(relations) =>
-          relations.length === 0 ? (
+        {({ rows, truncated }) =>
+          rows.length === 0 ? (
             <Hint>No relations yet.</Hint>
           ) : (
-            <ul>
-              {relations.map((relation) => (
-                <li key={relation.key}>
-                  <span className="ws-muted">{relation.label}</span>{" "}
-                  <button type="button" className="ws-link" onClick={() => onFocus(relation.target)}>
-                    {relation.target.label}
-                  </button>
-                </li>
-              ))}
-            </ul>
+            <>
+              <ul>
+                {rows.map((relation) => (
+                  <li key={relation.key}>
+                    <span className="ws-muted">{relation.label}</span>{" "}
+                    <button type="button" className="ws-link" onClick={() => onFocus(relation.target)}>
+                      {relation.target.label}
+                    </button>
+                  </li>
+                ))}
+              </ul>
+              {truncated && <Hint>Showing the first {rows.length} relations.</Hint>}
+            </>
           )
         }
       </Resource>

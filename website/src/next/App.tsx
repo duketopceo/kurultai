@@ -626,7 +626,10 @@ export function NextApp() {
     onToggleProposalHistory: () => setProposalHistory((v) => !v),
     onExpandClass: (classId: string) => void loadClassInstances(classId),
     onRetryClass: (classId: string) => void loadClassInstances(classId),
-    onLoadRelations: async (id: string) => relationRows(await api.fetchOntologyRelations(id)),
+    onLoadRelations: async (id: string) => {
+      const { relations, truncated } = await api.fetchOntologyRelations(id);
+      return { rows: relationRows(relations), truncated };
+    },
     onRetry: () => { void loadOntologyClasses(); void loadProposals(); },
     onDecide: async (proposalId: string, decision: 'approved' | 'rejected') => {
       await api.decideOntologyProposal(proposalId, decision === 'approved' ? 'approve' : 'reject');
