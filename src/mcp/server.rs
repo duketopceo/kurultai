@@ -6,7 +6,6 @@
 
 use crate::error::{KurultaiError, Result};
 use crate::mcp::brain::BrainService;
-use crate::mcp::interface::AgentRead;
 use crate::ontology;
 use crate::project::{resolve_project, PROJECT_METADATA_KEY};
 use crate::write_policy::{WriteContext, WriteTransport};
@@ -1185,6 +1184,7 @@ mod tests {
     use crate::connectors::markdown::MarkdownConnector;
     use crate::connectors::Connector;
     use crate::embed::{Embedder, NullEmbedder};
+    use crate::mcp::interface::AgentRead;
     use crate::pipeline::IndexPipeline;
     use crate::rerank::NullReranker;
     use crate::store::{SqliteVecStore, Store};

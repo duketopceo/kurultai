@@ -1139,11 +1139,10 @@ impl Store for PostgresStore {
             return Ok(vec![]);
         }
         let mut fetch = limit.max(1);
-        let mut partial = Vec::new();
         loop {
             let atoms = self.list_atoms(fetch, filter.clone()).await?;
             let page_len = atoms.len();
-            partial = atoms
+            let partial: Vec<KnowledgeAtom> = atoms
                 .into_iter()
                 .filter(|a| filter.atom_visible(a))
                 .take(limit)
@@ -1152,11 +1151,10 @@ impl Store for PostgresStore {
                 return Ok(partial);
             }
             if fetch >= 50_000 {
-                break;
+                return Ok(partial);
             }
             fetch = fetch.saturating_mul(2).min(50_000);
         }
-        Ok(partial)
     }
 
     async fn find_atoms_by_source_id_patterns(

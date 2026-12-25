@@ -37,9 +37,7 @@ pub async fn audit_visibility(
     max_examples: usize,
 ) -> crate::error::Result<VisibilityAuditReport> {
     fn axis_empty(v: &Option<String>) -> bool {
-        v.as_deref()
-            .map(str::trim)
-            .is_none_or(|s| s.is_empty())
+        v.as_deref().map(str::trim).is_none_or(|s| s.is_empty())
     }
     if axis_empty(&scope.agent_id) && axis_empty(&scope.device_id) {
         return Err(crate::KurultaiError::Config(
@@ -101,6 +99,21 @@ fn audit_verdict(
     (safe_to_enable, warnings, scan_truncated)
 }
 
+fn example_from_atom(atom: &KnowledgeAtom) -> HiddenAtomExample {
+    HiddenAtomExample {
+        id: atom.id.clone(),
+        source: atom.source.clone(),
+        source_id: atom.source_id.clone(),
+        capture_kind: if atom.provenance.capture_kind.is_empty() {
+            "legacy".into()
+        } else {
+            atom.provenance.capture_kind.clone()
+        },
+        agent_id: atom.provenance.agent_id.clone(),
+        device_id: atom.provenance.device_id.clone(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::audit_verdict;
@@ -117,20 +130,5 @@ mod tests {
         let (safe, warnings, _) = audit_verdict(10, 3, 500);
         assert!(safe);
         assert!(!warnings.iter().any(|w| w.contains("zero atoms")));
-    }
-}
-
-fn example_from_atom(atom: &KnowledgeAtom) -> HiddenAtomExample {
-    HiddenAtomExample {
-        id: atom.id.clone(),
-        source: atom.source.clone(),
-        source_id: atom.source_id.clone(),
-        capture_kind: if atom.provenance.capture_kind.is_empty() {
-            "legacy".into()
-        } else {
-            atom.provenance.capture_kind.clone()
-        },
-        agent_id: atom.provenance.agent_id.clone(),
-        device_id: atom.provenance.device_id.clone(),
     }
 }
