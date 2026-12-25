@@ -2,7 +2,7 @@
 index: kurultai/v1
 folder: .
 updated: 2026-12-25
-version: 35
+version: 36
 ---
 
 # `.`
@@ -79,6 +79,8 @@ Live product queue: [`docs/plans/phase-6-next-work-orders.md`](docs/plans/phase-
 
 ## Recent
 
+- 2026-12-25 — with `provenance_scope` on, by-id reads and writes, neighbor text, ontology listings, collection rows and activity follow the seat scope
+- 2026-12-25 — with `provenance_scope` off, seat writes keep the header device and stored codename
 - 2026-12-25 — ontology bulk decide hardening across `src/` and `website/src/` (#540)
 - 2026-12-25 — #115 review: hub keys refused on activity and note writes, blank teams rejected, `/mcp` 401 on a Postgres hub
 - 2026-12-25 — hub keys are refused on collections routes (#115)

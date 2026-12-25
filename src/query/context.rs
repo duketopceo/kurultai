@@ -16,7 +16,8 @@ pub async fn expand_markdown_context(
     expand_markdown_context_scoped(store, results, &SearchFilter::default()).await
 }
 
-/// [`expand_markdown_context`] limited to a hub caller's lane (#115). Neighbor
+/// [`expand_markdown_context`] limited to what the caller may see: hub lane
+/// (#115) and provenance scope. Neighbor
 /// text is merged into the hit's `summary`, so it has to be checked here; a
 /// later result filter cannot see it.
 pub async fn expand_markdown_context_scoped(
@@ -46,7 +47,7 @@ pub async fn expand_markdown_context_scoped(
             if let Some(prev) = prev {
                 if prev.trust_lane == TrustLane::Trusted
                     && !top_ids.contains(&prev.id)
-                    && filter.admits(&prev)
+                    && filter.atom_visible(&prev)
                 {
                     parts.push(format!("…prev: {}", neighbor_snippet(&prev)));
                 }
@@ -59,7 +60,7 @@ pub async fn expand_markdown_context_scoped(
         if let Some(next) = next {
             if next.trust_lane == TrustLane::Trusted
                 && !top_ids.contains(&next.id)
-                && filter.admits(&next)
+                && filter.atom_visible(&next)
             {
                 parts.push(format!("…next: {}", neighbor_snippet(&next)));
             }

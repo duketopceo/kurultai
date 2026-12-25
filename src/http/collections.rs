@@ -6,8 +6,8 @@
 //! write rows over HTTP with per-agent attribution (R5). Under `SharedClosed`,
 //! every mutating collection route requires the admin token.
 
-use super::auth::MaybeHubPrincipal;
-use super::{json_error, refuse_hub_key_unscoped, AppState};
+use super::auth::{HubCallerContext, MaybeHubPrincipal};
+use super::{json_error, refuse_hub_key_unscoped, refuse_scoped_seat, AppState};
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::Json;
@@ -172,11 +172,13 @@ struct RowQueryParams {
 async fn list_rows(
     State(state): State<AppState>,
     principal: MaybeHubPrincipal,
+    HubCallerContext(caller_ctx): HubCallerContext,
     Path(slug): Path<String>,
     Query(params): Query<RowQueryParams>,
 ) -> Result<Json<RowQueryResult>, ApiError> {
     let request_id = Uuid::new_v4().to_string();
     refuse_hub_key_unscoped(&principal, "collections", &request_id)?;
+    refuse_scoped_seat(&caller_ctx, "collection rows", &request_id)?;
     state.status.touch_client_activity();
     let filters: Vec<RowFilter> = match params.filters.as_deref() {
         Some(raw) => serde_json::from_str(raw).map_err(|e| {
@@ -209,10 +211,12 @@ async fn list_rows(
 async fn get_row(
     State(state): State<AppState>,
     principal: MaybeHubPrincipal,
+    HubCallerContext(caller_ctx): HubCallerContext,
     Path((slug, row_id)): Path<(String, String)>,
 ) -> Result<Json<Row>, ApiError> {
     let request_id = Uuid::new_v4().to_string();
     refuse_hub_key_unscoped(&principal, "collections", &request_id)?;
+    refuse_scoped_seat(&caller_ctx, "collection rows", &request_id)?;
     state.status.touch_client_activity();
     match collections::get_row(
         state.brain.store().as_ref(),
@@ -234,12 +238,14 @@ async fn get_row(
 async fn upsert_row(
     State(state): State<AppState>,
     principal: MaybeHubPrincipal,
+    HubCallerContext(caller_ctx): HubCallerContext,
     headers: HeaderMap,
     Path(slug): Path<String>,
     Json(body): Json<RowInput>,
 ) -> Result<Json<Row>, ApiError> {
     let request_id = Uuid::new_v4().to_string();
     refuse_hub_key_unscoped(&principal, "collections", &request_id)?;
+    refuse_scoped_seat(&caller_ctx, "collection rows", &request_id)?;
     let _span =
         tracing::info_span!("api_collection_row_upsert", request_id = %request_id, slug = %slug);
     state.status.touch_client_activity();
@@ -261,10 +267,12 @@ async fn upsert_row(
 async fn delete_row(
     State(state): State<AppState>,
     principal: MaybeHubPrincipal,
+    HubCallerContext(caller_ctx): HubCallerContext,
     Path((slug, row_id)): Path<(String, String)>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
     let request_id = Uuid::new_v4().to_string();
     refuse_hub_key_unscoped(&principal, "collections", &request_id)?;
+    refuse_scoped_seat(&caller_ctx, "collection rows", &request_id)?;
     state.status.touch_client_activity();
     collections::delete_row(
         state.brain.store().as_ref(),

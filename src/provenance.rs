@@ -124,33 +124,98 @@ fn build_from_context(ctx: &WriteContext, capture_kind: &str) -> AtomProvenance 
 }
 
 /// Caller identity for source-scoped visibility (device + agent).
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct ProvenanceScope {
     pub device_id: Option<String>,
     pub agent_id: Option<String>,
 }
 
-/// When `provenance_scope` feature is off, always true. Legacy atoms without
-/// `device_id` match on `agent_id` only when the caller supplies an agent.
+fn is_legacy_provenance(p: &AtomProvenance) -> bool {
+    p.capture_kind.is_empty() || p.capture_kind == "legacy"
+}
+
+/// When `provenance_scope` feature is off, always true.
+///
+/// Production rule: v19 `legacy` rows and atoms missing `device_id` / `agent_id`
+/// must not vanish when the flag is enabled — legacy without `agent_id` stays
+/// visible; legacy without `device_id` is not filtered by device.
 pub fn atom_matches_scope(atom: &KnowledgeAtom, scope: &ProvenanceScope) -> bool {
-    if !crate::features::enabled(FEATURE_PROVENANCE_SCOPE) {
+    atom_matches_scope_with_flag(
+        atom,
+        scope,
+        crate::features::enabled(FEATURE_PROVENANCE_SCOPE),
+    )
+}
+
+/// Same as [`atom_matches_scope`] but simulates the feature flag without touching env (audit CLI).
+pub fn atom_matches_scope_with_flag(
+    atom: &KnowledgeAtom,
+    scope: &ProvenanceScope,
+    provenance_scope_on: bool,
+) -> bool {
+    if !provenance_scope_on {
         return true;
     }
     let p = &atom.provenance;
+    let legacy = is_legacy_provenance(p);
     let agent_want = scope.agent_id.as_deref().filter(|s| !s.is_empty());
     let device_want = scope.device_id.as_deref().filter(|s| !s.is_empty());
     if agent_want.is_none() && device_want.is_none() {
         return true;
     }
     if let Some(want) = agent_want {
-        if p.agent_id.as_deref() != Some(want) {
-            return false;
+        match p.agent_id.as_deref() {
+            Some(have) if have == want => {}
+            None if legacy => {}
+            _ => return false,
         }
     }
     if let Some(want) = device_want {
-        return p.device_id.as_deref() == Some(want);
+        if p.device_id.as_deref() == Some(want) {
+            return true;
+        }
+        if legacy && p.device_id.is_none() {
+            return true;
+        }
+        return false;
     }
     true
+}
+
+/// Caller scope for reads: seat grants win, then write context, then env fallback.
+pub fn scope_for_caller(
+    seat_scope: Option<&ProvenanceScope>,
+    ctx: Option<&crate::write_policy::WriteContext>,
+) -> Option<ProvenanceScope> {
+    if !crate::features::enabled(FEATURE_PROVENANCE_SCOPE) {
+        return None;
+    }
+    if let Some(seat) = seat_scope {
+        if seat.device_id.is_some() || seat.agent_id.is_some() {
+            return Some(seat.clone());
+        }
+    }
+    if let Some(ctx) = ctx {
+        let device_id = ctx
+            .device_id
+            .as_ref()
+            .map(|s| s.trim())
+            .filter(|s| !s.is_empty())
+            .map(str::to_string);
+        let agent_id = ctx
+            .agent_id
+            .as_ref()
+            .map(|s| s.trim())
+            .filter(|s| !s.is_empty())
+            .map(str::to_string);
+        if device_id.is_some() || agent_id.is_some() {
+            return Some(ProvenanceScope {
+                device_id,
+                agent_id,
+            });
+        }
+    }
+    None
 }
 
 /// Whether a stored `provenance_json` row still needs legacy enrichment.
@@ -343,15 +408,18 @@ mod tests {
     }
 
     #[test]
-    fn atom_matches_scope_device_only_excludes_legacy_without_device() {
+    fn atom_matches_scope_device_only_legacy_without_device_stays_visible() {
         use crate::testutil::EnvGuard;
         let _g = EnvGuard::set("KURULTAI_FEATURE_PROVENANCE_SCOPE", "1");
         let mut atom = KnowledgeAtom::default();
+        atom.provenance.capture_kind = "legacy".into();
         atom.provenance.agent_id = Some("a1".into());
         let scope = ProvenanceScope {
             device_id: Some("d1".into()),
             agent_id: None,
         };
+        assert!(atom_matches_scope(&atom, &scope));
+        atom.provenance.capture_kind = "agent_write".into();
         assert!(!atom_matches_scope(&atom, &scope));
         atom.provenance.device_id = Some("d1".into());
         assert!(atom_matches_scope(&atom, &scope));
@@ -385,6 +453,35 @@ mod tests {
     }
 
     #[test]
+    fn legacy_without_agent_visible_to_scoped_caller() {
+        use crate::testutil::EnvGuard;
+        let _g = EnvGuard::set("KURULTAI_FEATURE_PROVENANCE_SCOPE", "1");
+        let mut atom = KnowledgeAtom::default();
+        atom.provenance.capture_kind = "legacy".into();
+        let scope = ProvenanceScope {
+            device_id: Some("d1".into()),
+            agent_id: Some("cursor".into()),
+        };
+        assert!(atom_matches_scope(&atom, &scope));
+    }
+
+    #[test]
+    fn legacy_with_agent_requires_match() {
+        use crate::testutil::EnvGuard;
+        let _g = EnvGuard::set("KURULTAI_FEATURE_PROVENANCE_SCOPE", "1");
+        let mut atom = KnowledgeAtom::default();
+        atom.provenance.capture_kind = "legacy".into();
+        atom.provenance.agent_id = Some("hermes".into());
+        let scope = ProvenanceScope {
+            device_id: None,
+            agent_id: Some("cursor".into()),
+        };
+        assert!(!atom_matches_scope(&atom, &scope));
+        atom.provenance.agent_id = Some("cursor".into());
+        assert!(atom_matches_scope(&atom, &scope));
+    }
+
+    #[test]
     fn stamp_indexed_sets_kind() {
         let mut atom = KnowledgeAtom {
             source: "markdown".into(),
@@ -397,3 +494,6 @@ mod tests {
         assert_eq!(atom.provenance.write_transport.as_deref(), Some("index"));
     }
 }
+
+#[path = "provenance/audit.rs"]
+pub mod audit;

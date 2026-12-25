@@ -23,6 +23,8 @@ mod ontology_write;
 mod open;
 mod openrouter;
 mod proposals;
+#[cfg(test)]
+mod provenance_scope_tests;
 mod repos;
 mod ui;
 #[cfg(test)]
@@ -32,8 +34,8 @@ mod write_guard_tests;
 pub use auth::HubPrincipal;
 pub use auth::{
     path_requires_hub_auth, resolve_admin_token, resolve_bind_all_from_env,
-    resolve_hub_gate_from_env, write_route_decision, HubAuth, HubGate, MaybeHubPrincipal,
-    WriteRouteDecision, ENV_ADMIN_TOKEN,
+    resolve_hub_gate_from_env, write_route_decision, HubAuth, HubCallerContext, HubGate,
+    MaybeHubPrincipal, WriteRouteDecision, ENV_ADMIN_TOKEN,
 };
 pub use hub_listen::{resolve_listen_socket, resolve_listen_socket_flag};
 mod ingest;
@@ -48,6 +50,7 @@ use crate::mcp::brain::BrainService;
 use crate::metrics::{MetricOp, MetricsRegistry, TimedObserve};
 use crate::synthesize::WhoKnowsEntry;
 use crate::types::{Answer, Citation};
+use crate::write_policy::WriteContext;
 use auth::hub_api_auth;
 use axum::extract::{ConnectInfo, Path, Query, Request, State};
 use axum::http::{header, Extensions, HeaderMap, HeaderValue, StatusCode};
@@ -631,6 +634,7 @@ struct AtomRow {
 async fn api_atoms(
     State(state): State<AppState>,
     principal: MaybeHubPrincipal,
+    HubCallerContext(caller_ctx): HubCallerContext,
     Query(params): Query<std::collections::HashMap<String, String>>,
 ) -> Result<Json<Vec<AtomRow>>, (StatusCode, Json<serde_json::Value>)> {
     let request_id = Uuid::new_v4().to_string();
@@ -643,7 +647,12 @@ async fn api_atoms(
         .unwrap_or(false);
     state
         .brain
-        .list_atoms_filtered(limit, include_quarantine, principal.team_id())
+        .list_atoms_for_caller(
+            limit,
+            include_quarantine,
+            principal.team_id(),
+            Some(&caller_ctx),
+        )
         .await
         .map(|atoms| {
             Json(
@@ -677,6 +686,7 @@ async fn api_atoms(
 async fn api_db_table(
     State(state): State<AppState>,
     principal: MaybeHubPrincipal,
+    HubCallerContext(caller_ctx): HubCallerContext,
     Path(table): Path<String>,
     Query(params): Query<std::collections::HashMap<String, String>>,
 ) -> Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
@@ -684,6 +694,15 @@ async fn api_db_table(
     let _span = tracing::info_span!("api_db_table", request_id=%request_id, table=%table);
     state.status.touch_client_activity();
     refuse_hub_key_unscoped(&principal, "db browse", &request_id)?;
+    let scope_filter =
+        crate::store::SearchFilter::default().with_provenance_caller(None, Some(&caller_ctx));
+    if scope_filter.provenance_scope.is_some() {
+        return Err(json_error(
+            StatusCode::FORBIDDEN,
+            "db browser is not available for scoped seat tokens; use /api/search or /api/graph",
+            &request_id,
+        ));
+    }
     let sort = params.get("sort").cloned().unwrap_or_default();
     let desc = params.get("dir").map(|d| d == "desc").unwrap_or(false);
     let browse = crate::store::DbBrowse {
@@ -732,6 +751,8 @@ async fn api_db_table(
 
 async fn api_ontology(
     State(state): State<AppState>,
+    principal: MaybeHubPrincipal,
+    HubCallerContext(caller_ctx): HubCallerContext,
 ) -> Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
     let request_id = Uuid::new_v4().to_string();
     let _span = tracing::info_span!("api_ontology", request_id=%request_id);
@@ -782,6 +803,17 @@ async fn api_ontology(
             ));
         }
     };
+    let view = scoped_ontology(&state, &principal, &caller_ctx);
+    let internal = |e: KurultaiError| {
+        json_error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            e.to_string(),
+            &request_id,
+        )
+    };
+    let entities = view.entities(entities).await.map_err(internal)?;
+    let links = view.links(links).await.map_err(internal)?;
+    let classes = view.entities(classes).await.map_err(internal)?;
     Ok(Json(serde_json::json!({
         "ok": true,
         "request_id": &request_id,
@@ -804,6 +836,8 @@ fn class_instances_default_limit() -> usize {
 
 async fn api_ontology_class_instances(
     State(state): State<AppState>,
+    principal: MaybeHubPrincipal,
+    HubCallerContext(caller_ctx): HubCallerContext,
     axum::extract::Path(class_id): axum::extract::Path<String>,
     axum::extract::Query(q): axum::extract::Query<ClassInstancesQuery>,
 ) -> Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
@@ -825,6 +859,16 @@ async fn api_ontology_class_instances(
             ));
         }
     };
+    let instances = scoped_ontology(&state, &principal, &caller_ctx)
+        .entities(instances)
+        .await
+        .map_err(|e| {
+            json_error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                e.to_string(),
+                &request_id,
+            )
+        })?;
     Ok(Json(serde_json::json!({
         "ok": true,
         "request_id": &request_id,
@@ -844,6 +888,7 @@ struct OntologyPromoteBody {
 async fn api_ontology_promote(
     State(state): State<AppState>,
     principal: MaybeHubPrincipal,
+    HubCallerContext(caller_ctx): HubCallerContext,
     Json(body): Json<OntologyPromoteBody>,
 ) -> Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
     let request_id = Uuid::new_v4().to_string();
@@ -858,7 +903,7 @@ async fn api_ontology_promote(
             &request_id,
         ));
     }
-    ensure_atom_in_scope(&state, &principal, atom_id, &request_id).await?;
+    ensure_atom_in_scope(&state, &principal, &caller_ctx, atom_id, &request_id).await?;
     let actor = http_actor(&principal);
     match crate::ontology::promote_atom_to_entity(
         state.brain.store().as_ref(),
@@ -914,6 +959,7 @@ async fn api_ontology_promote(
 async fn api_graph(
     State(state): State<AppState>,
     principal: MaybeHubPrincipal,
+    HubCallerContext(caller_ctx): HubCallerContext,
     Query(params): Query<std::collections::HashMap<String, String>>,
 ) -> Result<Response, (StatusCode, Json<serde_json::Value>)> {
     let request_id = Uuid::new_v4().to_string();
@@ -953,6 +999,11 @@ async fn api_graph(
         source: source.map(String::from),
         exclude_source: exclude_source.map(String::from),
     };
+    let scope_filter = crate::store::SearchFilter::trusted(!include_quarantine)
+        .with_source(source)
+        .with_exclude_source(exclude_source)
+        .with_provenance_caller(None, Some(&caller_ctx));
+    let scoped_graph = scope_filter.provenance_scope.is_some();
     // Publish-on-mutation (#324): when the store can observe its own writes
     // (SQLite solo — the indexer + API + MCP all funnel through it), serve a
     // prepared snapshot built at the current `atom_epoch` byte-for-byte. The
@@ -960,7 +1011,7 @@ async fn api_graph(
     // always assembles live. Ordering-only writes (`touch_access`) don't bump:
     // prepared ordering may lag until the next content mutation.
     let epoch = state.brain.store().atom_epoch();
-    if epoch != u64::MAX {
+    if !scoped_graph && epoch != u64::MAX {
         if let Ok(cache) = state.graph_cache.lock() {
             if let Some(p) = cache.get(&key) {
                 if p.epoch == epoch {
@@ -972,7 +1023,14 @@ async fn api_graph(
     }
     match state
         .brain
-        .list_graph_nodes(tier, limit, include_quarantine, source, exclude_source)
+        .list_graph_nodes_for_caller(
+            tier,
+            limit,
+            include_quarantine,
+            source,
+            exclude_source,
+            Some(&caller_ctx),
+        )
         .await
     {
         Ok(nodes) => {
@@ -982,7 +1040,7 @@ async fn api_graph(
                 count,
                 nodes_json: serde_json::to_string(&nodes).unwrap_or_else(|_| "[]".to_string()),
             });
-            if epoch != u64::MAX {
+            if !scoped_graph && epoch != u64::MAX {
                 if let Ok(mut cache) = state.graph_cache.lock() {
                     if cache.len() >= GRAPH_CACHE_MAX_KEYS {
                         cache.retain(|_, p| p.epoch == epoch);
@@ -1043,13 +1101,18 @@ struct TouchBody {
 async fn api_touch(
     State(state): State<AppState>,
     principal: MaybeHubPrincipal,
+    HubCallerContext(caller_ctx): HubCallerContext,
     Json(body): Json<TouchBody>,
 ) -> Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
     let request_id = Uuid::new_v4().to_string();
     let _span = tracing::info_span!("api_touch", request_id=%request_id);
     state.status.touch_client_activity();
-    ensure_atom_in_scope(&state, &principal, &body.atom_id, &request_id).await?;
-    match state.brain.touch_access(&body.atom_id).await {
+    ensure_atom_in_scope(&state, &principal, &caller_ctx, &body.atom_id, &request_id).await?;
+    match state
+        .brain
+        .touch_access_for_caller(&body.atom_id, Some(&caller_ctx))
+        .await
+    {
         Ok(Some(atom)) => {
             let file_path = atom
                 .metadata
@@ -1176,6 +1239,7 @@ async fn api_remember(
 async fn api_promote(
     State(state): State<AppState>,
     principal: MaybeHubPrincipal,
+    HubCallerContext(caller_ctx): HubCallerContext,
     Json(body): Json<PromoteBody>,
 ) -> Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
     let request_id = Uuid::new_v4().to_string();
@@ -1190,7 +1254,7 @@ async fn api_promote(
             ));
         }
     }
-    ensure_atom_in_scope(&state, &principal, &body.atom_id, &request_id).await?;
+    ensure_atom_in_scope(&state, &principal, &caller_ctx, &body.atom_id, &request_id).await?;
     let actor = http_actor(&principal);
     match state
         .brain
@@ -1228,10 +1292,12 @@ async fn api_promote(
 async fn api_activity(
     State(state): State<AppState>,
     principal: MaybeHubPrincipal,
+    HubCallerContext(caller_ctx): HubCallerContext,
     Query(params): Query<std::collections::HashMap<String, String>>,
 ) -> Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
     let request_id = Uuid::new_v4().to_string();
     refuse_hub_key_unscoped(&principal, "activity", &request_id)?;
+    refuse_scoped_seat(&caller_ctx, "activity", &request_id)?;
     let since: u64 = params
         .get("since")
         .and_then(|v| v.parse().ok())
@@ -1304,20 +1370,50 @@ fn refuse_hub_key_unscoped(
     Ok(())
 }
 
-/// By-id mutations must not reach atoms outside the caller's lane. Out-of-lane
-/// ids look exactly like missing ones (404) so ids cannot be probed.
+/// Surfaces whose rows carry no usable provenance filter are refused to seats
+/// with a provenance scope.
+fn refuse_scoped_seat(
+    caller_ctx: &WriteContext,
+    surface: &str,
+    request_id: &str,
+) -> Result<(), (StatusCode, Json<serde_json::Value>)> {
+    if BrainService::caller_read_filter(None, Some(caller_ctx))
+        .provenance_scope
+        .is_some()
+    {
+        return Err(json_error(
+            StatusCode::FORBIDDEN,
+            format!("{surface} is not available to scoped seat tokens"),
+            request_id,
+        ));
+    }
+    Ok(())
+}
+
+fn scoped_ontology<'a>(
+    state: &'a AppState,
+    principal: &MaybeHubPrincipal,
+    caller_ctx: &WriteContext,
+) -> crate::ontology::ScopedView<'a> {
+    crate::ontology::ScopedView::new(
+        state.brain.store_ref(),
+        BrainService::caller_read_filter(principal.team_id(), Some(caller_ctx)),
+    )
+}
+
+/// By-id mutations must not reach atoms outside the caller's lane or provenance
+/// scope. Those ids look exactly like missing ones (404).
 async fn ensure_atom_in_scope(
     state: &AppState,
     principal: &MaybeHubPrincipal,
+    caller_ctx: &WriteContext,
     atom_id: &str,
     request_id: &str,
 ) -> Result<(), (StatusCode, Json<serde_json::Value>)> {
-    let Some(team) = principal.team_id() else {
-        return Ok(());
-    };
-    match state.brain.get_in_scope(atom_id.trim(), Some(team)).await {
-        Ok(Some(_)) => Ok(()),
-        Ok(None) => Err(json_error(
+    let filter = BrainService::caller_read_filter(principal.team_id(), Some(caller_ctx));
+    match state.brain.hidden_from(atom_id, &filter).await {
+        Ok(false) => Ok(()),
+        Ok(true) => Err(json_error(
             StatusCode::NOT_FOUND,
             "atom not found",
             request_id,
@@ -1432,6 +1528,7 @@ fn degraded_response<T: serde::Serialize>(
 async fn search_post(
     State(state): State<AppState>,
     principal: MaybeHubPrincipal,
+    HubCallerContext(caller_ctx): HubCallerContext,
     Json(body): Json<SearchBody>,
 ) -> Result<axum::response::Response, (StatusCode, Json<serde_json::Value>)> {
     let request_id = Uuid::new_v4().to_string();
@@ -1440,12 +1537,13 @@ async fn search_post(
     let timer = TimedObserve::start(Arc::clone(&state.metrics), MetricOp::Search);
     match state
         .brain
-        .search_scoped_hub_outcome(
+        .search_scoped_hub_ctx(
             &body.query,
             body.limit,
             body.include_quarantine,
             body.source.as_deref(),
             principal.team_id(),
+            Some(&caller_ctx),
         )
         .await
     {
@@ -1467,6 +1565,7 @@ async fn search_post(
 async fn recall_post(
     State(state): State<AppState>,
     principal: MaybeHubPrincipal,
+    HubCallerContext(caller_ctx): HubCallerContext,
     Json(body): Json<RecallBody>,
 ) -> Result<axum::response::Response, (StatusCode, Json<serde_json::Value>)> {
     let request_id = Uuid::new_v4().to_string();
@@ -1474,12 +1573,13 @@ async fn recall_post(
     state.status.touch_client_activity();
     match state
         .brain
-        .recall_for_agent_outcome(
+        .recall_for_agent_ctx(
             &crate::project::resolve_project(body.project.as_deref()),
             &body.query,
             body.limit,
             body.include_quarantine,
             principal.team_id(),
+            Some(&caller_ctx),
         )
         .await
     {
@@ -1495,6 +1595,7 @@ async fn recall_post(
 async fn search_get(
     State(state): State<AppState>,
     principal: MaybeHubPrincipal,
+    HubCallerContext(caller_ctx): HubCallerContext,
     Query(query): Query<SearchQuery>,
 ) -> Result<axum::response::Response, (StatusCode, Json<serde_json::Value>)> {
     let request_id = Uuid::new_v4().to_string();
@@ -1503,12 +1604,13 @@ async fn search_get(
     let timer = TimedObserve::start(Arc::clone(&state.metrics), MetricOp::Search);
     match state
         .brain
-        .search_scoped_hub_outcome(
+        .search_scoped_hub_ctx(
             &query.q,
             query.limit,
             query.include_quarantine,
             query.source.as_deref(),
             principal.team_id(),
+            Some(&caller_ctx),
         )
         .await
     {
@@ -1539,23 +1641,22 @@ struct AskBody {
 async fn ask_post(
     State(state): State<AppState>,
     principal: MaybeHubPrincipal,
+    HubCallerContext(caller_ctx): HubCallerContext,
     Json(body): Json<AskBody>,
 ) -> Result<Json<Answer>, (StatusCode, Json<serde_json::Value>)> {
     let request_id = Uuid::new_v4().to_string();
     let _span = tracing::info_span!("ask_post", request_id=%request_id);
     state.status.touch_client_activity();
     let timer = TimedObserve::start(Arc::clone(&state.metrics), MetricOp::Ask);
-    let fut = if body.web {
-        state
-            .brain
-            .ask_with_web(&body.question, principal.team_id(), 2)
-            .await
-    } else {
-        state
-            .brain
-            .ask_with_team(&body.question, principal.team_id())
-            .await
-    };
+    let fut = state
+        .brain
+        .ask_for_caller(
+            &body.question,
+            principal.team_id(),
+            Some(&caller_ctx),
+            body.web,
+        )
+        .await;
     match fut {
         Ok(answer) => {
             timer.success(answer.citations.len() as u64);
@@ -1575,23 +1676,22 @@ async fn ask_post(
 async fn ask_get(
     State(state): State<AppState>,
     principal: MaybeHubPrincipal,
+    HubCallerContext(caller_ctx): HubCallerContext,
     Query(query): Query<AskQuery>,
 ) -> Result<Json<Answer>, (StatusCode, Json<serde_json::Value>)> {
     let request_id = Uuid::new_v4().to_string();
     let _span = tracing::info_span!("ask_get", request_id=%request_id);
     state.status.touch_client_activity();
     let timer = TimedObserve::start(Arc::clone(&state.metrics), MetricOp::Ask);
-    let res = if query.web {
-        state
-            .brain
-            .ask_with_web(&query.question, principal.team_id(), 2)
-            .await
-    } else {
-        state
-            .brain
-            .ask_with_team(&query.question, principal.team_id())
-            .await
-    };
+    let res = state
+        .brain
+        .ask_for_caller(
+            &query.question,
+            principal.team_id(),
+            Some(&caller_ctx),
+            query.web,
+        )
+        .await;
     match res {
         Ok(answer) => {
             timer.success(answer.citations.len() as u64);
@@ -1617,6 +1717,7 @@ struct CiteBody {
 async fn cite_post(
     State(state): State<AppState>,
     principal: MaybeHubPrincipal,
+    HubCallerContext(caller_ctx): HubCallerContext,
     Json(body): Json<CiteBody>,
 ) -> Result<Json<Option<Citation>>, (StatusCode, Json<serde_json::Value>)> {
     let request_id = Uuid::new_v4().to_string();
@@ -1624,7 +1725,12 @@ async fn cite_post(
     let timer = TimedObserve::start(Arc::clone(&state.metrics), MetricOp::Cite);
     match state
         .brain
-        .cite_scoped(&body.source, &body.source_id, principal.team_id())
+        .cite_for_caller(
+            &body.source,
+            &body.source_id,
+            principal.team_id(),
+            Some(&caller_ctx),
+        )
         .await
     {
         Ok(citation) => {
@@ -1652,6 +1758,7 @@ struct WhoKnowsBody {
 async fn who_knows_post(
     State(state): State<AppState>,
     principal: MaybeHubPrincipal,
+    HubCallerContext(caller_ctx): HubCallerContext,
     Json(body): Json<WhoKnowsBody>,
 ) -> Result<Json<Vec<WhoKnowsEntry>>, (StatusCode, Json<serde_json::Value>)> {
     let request_id = Uuid::new_v4().to_string();
@@ -1659,7 +1766,12 @@ async fn who_knows_post(
     let timer = TimedObserve::start(Arc::clone(&state.metrics), MetricOp::WhoKnows);
     match state
         .brain
-        .who_knows_with_team(&body.topic, body.limit, principal.team_id())
+        .who_knows_for_caller(
+            &body.topic,
+            body.limit,
+            principal.team_id(),
+            Some(&caller_ctx),
+        )
         .await
     {
         Ok(entries) => {
@@ -3086,6 +3198,13 @@ mod tests {
             Ok(0)
         }
         async fn list_atoms(
+            &self,
+            _limit: usize,
+            _filter: crate::store::SearchFilter,
+        ) -> crate::Result<Vec<crate::types::KnowledgeAtom>> {
+            Ok(vec![])
+        }
+        async fn list_atoms_visible(
             &self,
             _limit: usize,
             _filter: crate::store::SearchFilter,
