@@ -2,8 +2,8 @@
 index: kurultai/v1
 folder: tests
 parent: INDEX.md
-updated: 2026-12-22
-version: 7
+updated: 2026-12-25
+version: 8
 ---
 
 # `tests`
@@ -37,7 +37,7 @@ version: 7
 | [`phase3_ask_test.rs`](phase3_ask_test.rs) | Phase 3 integration: extractive ask + who_knows on fixture vault. | — | — | 2026-07-23 | 1 | 2026-08-16 indexed (v1 seed) |
 | [`phase4_connectors_test.rs`](phase4_connectors_test.rs) | Phase 4: Dayflow fixture index → FTS hit. | — | — | 2026-08-12 | 1 | 2026-08-16 indexed (v1 seed) |
 | [`phase5_daemon_test.rs`](phase5_daemon_test.rs) | Phase 5: daemon poll_once indexes without full sync. | — | — | 2026-07-25 | 1 | 2026-08-16 indexed (v1 seed) |
-| [`sync_repos_script_test.rs`](sync_repos_script_test.rs) | Repo sync script allowlist against stub `git`/`docker`: unset without a list, multi-org write, abort on unlisted owner, bad entries | `bash` | `deploy/server-001/sync-and-reindex-repos.sh` | 2026-12-25 | 1 | 2026-12-25 added |
+| [`sync_repos_script_test.rs`](sync_repos_script_test.rs) | Repo sync script allowlist against stub `git`/`docker`: unset without a list, multi-org write, abort on unlisted owner, bad entries | `bash` | `deploy/server-001/sync-and-reindex-repos.sh` | 2026-12-25 | 2 | 2026-12-25 missing-checkout abort and restart decision · 2026-12-25 added |
 | [`retrieval_hybrid.rs`](retrieval_hybrid.rs) | Phase 2 (#23) hybrid retrieval integration — FTS ∥ vector → RRF → stub rerank. | — | — | 2026-08-14 | 1 | 2026-08-16 indexed (v1 seed) |
 | [`stress_http.rs`](stress_http.rs) | HTTP stress test — 1000 mixed read/write requests against the Axum stack. | `kurultai` crate public HTTP API | — | 2026-08-31 | 1 | 2026-08-31 added stress test |
 | [`evals_search.rs`](evals_search.rs) |  Eval harness: run_eval over served fixture app, matcher variants, stub-judge nDCG, judge circuit-breaker, ignored live Jev smoke  | `src/eval` · `src/http` | `tests/fixtures/evals/` | 2026-09-18 | 3 | 2026-09-18 review_commits flagging-judge test · 2026-09-18 review_commits flagging-judge test · 2026-09-18 judge circuit-breaker test (FailingJudge → 3 calls then disabled) · 2026-09-17 added |
@@ -45,6 +45,7 @@ version: 7
 
 ## Recent
 
+- 2026-12-25 — `sync_repos_script_test.rs`: abort and restart cases
 - 2026-12-22 — MCP OAuth server (`feat/mcp-oauth`): per-approver seats, stable grace refresh, DCR cap eviction, Cursor callback
 - 2026-12-22 — `collections.rs`: typed collections U1 coverage; `acceptance_mcp.rs` read-only tool list; `acceptance_ontology.rs` schema v20
 - 2026-09-30 — `cli_smoke.rs`: `daemon --demo` fails closed without config; `demo/config.toml` parses

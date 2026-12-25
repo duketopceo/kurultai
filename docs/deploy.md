@@ -39,6 +39,8 @@ this page disagree, the repo wins. Secrets are **server-local** and never in git
   admin list may use write routes from the UI (Hey, proposal decisions, Connect
   OpenRouter), provided the request is same-origin. Other viewers are read-only and
   `/api/status` reports `can_write: false` for them. An empty admin list admits nobody.
+  `can_post` reports separately whether the caller may write to Hey. The admin token
+  is compared literally, even when it is 64 hex characters.
 - **MCP OAuth** (optional, per instance): `PERSONAL_OAUTH_ISSUER` and
   `PERSONAL_PUBLIC_URL`, `WORK_OAUTH_ISSUER` and `WORK_PUBLIC_URL`. The issuer is
   the public API host agents reach without Cloudflare Access; the public URL is
@@ -54,8 +56,10 @@ this page disagree, the repo wins. Secrets are **server-local** and never in git
   `owner/repo`, so a repo root holding several orgs must list each one. The next full
   reindex drops atoms of checkouts not listed. It is refused, deleting nothing, if
   the list matches no directory. The script also aborts before reindexing if an
-  owner directory under `KURULTAI_REPOS_DIR` has no entry. Without a list file the
-  key is left unset and every checkout is indexed.
+  owner directory under `KURULTAI_REPOS_DIR` has no entry, or a listed repo has no
+  checkout (for example a failed clone). When the `repos` line changes it restarts
+  the container before indexing, so the daemon's own syncs use the new list. Without
+  a list file the key is left unset and every checkout is indexed.
 - **Actions deploy** needs the production environment secrets
   `KURULTAI_DEPLOY_HOST`, `KURULTAI_DEPLOY_USER` and `KURULTAI_DEPLOY_SSH_KEY`;
   with any missing, the workflow skips.

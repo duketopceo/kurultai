@@ -2,8 +2,8 @@
 index: kurultai/v1
 folder: deploy
 parent: INDEX.md
-updated: 2026-11-07
-version: 3
+updated: 2026-12-25
+version: 4
 ---
 
 # `deploy`
@@ -21,6 +21,7 @@ _None._
 
 ## Recent
 
+- 2026-12-25 — PR1 review fixes: admin-token compare, `can_post`, team-scoped atom list, Access JWT claims, repo sync guards
 - 2026-11-07 — added `selfhost/` proxy/tunnel examples
 - 2026-09-05 — `server-001/` add `add-agent-api-hostnames.sh` for agent-only API subdomains
 - 2026-09-04 — added `server-001/` Kurultai personal + work + landing stack.

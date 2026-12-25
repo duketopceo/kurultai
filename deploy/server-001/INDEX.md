@@ -2,8 +2,8 @@
 index: kurultai/v1
 folder: deploy/server-001
 parent: deploy/INDEX.md
-updated: 2026-11-07
-version: 4
+updated: 2026-12-25
+version: 5
 ---
 
 # `deploy/server-001`
@@ -27,11 +27,12 @@ version: 4
 | [`regen-secrets.sh`](regen-secrets.sh) | Regenerate API keys and MCP/ingest secrets. | `openssl` | — | 2026-09-04 | 1 | 2026-09-04 private fork seed |
 | [`redeploy.sh`](redeploy.sh) | Build or `--pull` image, cold-backup volumes, swap, health-gate, auto-rollback; `backup`/`rollback` modes. | host Docker, `.env` | — | 2026-11-07 | 2 | 2026-11-07 backup + health gate + rollback + GHCR pull · 2026-09-04 redeploy #268 +
 | [`REINDEX-FROM-OTHER-REPOS.md`](REINDEX-FROM-OTHER-REPOS.md) | Webhook/reindex dispatch snippet for other repos | `gh` PAT, `kurultai-reindex` dispatch | — | 2026-09-04 | 1 | 2026-09-04 reindex trigger docs |
-| [`sync-and-reindex-repos.sh`](sync-and-reindex-repos.sh) | Mirror the `owner/repo` entries in `~/kurultai-repos.list` (default: `kurultai`) under `$KURULTAI_REPOS_DIR` + `index --full`; writes the list as the `repos` index allowlist; merges managed `[sources.*]` sections instead of overwriting config.toml | git, Docker | — | 2026-12-25 | 3 | 2026-12-25 `repos` allowlist, multi-org entries, unlisted-owner abort · 2026-10-06 config merge (was clobbering `[embed]` → embed_dim crash loop) · 2026-09-04 Brain Repos lattice |
+| [`sync-and-reindex-repos.sh`](sync-and-reindex-repos.sh) | Mirror the `owner/repo` entries in `~/kurultai-repos.list` (default: `kurultai`) under `$KURULTAI_REPOS_DIR` + `index --full`; writes the list as the `repos` index allowlist; merges managed `[sources.*]` sections instead of overwriting config.toml | git, Docker | — | 2026-12-25 | 4 | 2026-12-25 abort on a missing listed checkout; restart the container when `repos` changes · 2026-12-25 `repos` allowlist, multi-org entries, unlisted-owner abort · 2026-10-06 config merge (was clobbering `[embed]` → embed_dim crash loop) |
 | [`github-deploy-workflow.yml.example`](github-deploy-workflow.yml.example) | Actions template: main push → SSH redeploy + reindex; `repository_dispatch` reindex-only | secrets | — | 2026-09-04 | 1 | 2026-09-04 CI/CD hook |
 
 ## Recent
 
+- 2026-12-25 — repo sync: missing-checkout abort and restart on allowlist change
 - 2026-11-07 — Dockerfile.solo cargo-chef/pinned; redeploy.sh backup+gate+rollback; see `docs/deploy.md`
 - 2026-09-29 — ported from kurultai-private into the public repo; kurultai-private archived. Host `.env` on server-001 is unchanged and remains the only place real secrets live.
 - 2026-09-05 — add `add-agent-api-hostnames.sh` for agent-only `api-knowledge`/`api-work` hostnames
