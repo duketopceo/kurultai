@@ -11,6 +11,7 @@ use std::process::{Command, Output};
 const DOCKER_STUB: &str = r#"#!/usr/bin/env bash
 set -u
 if [[ "$1" == "ps" ]]; then echo kurultai-personal; exit 0; fi
+if [[ "$1" == "restart" ]]; then echo "restart $2" >> "$FAKE_DATA/index.log"; exit 0; fi
 shift
 [[ "$1" == "-u" ]] && shift 2
 shift
@@ -22,7 +23,11 @@ esac
 "#;
 
 const GIT_STUB: &str = r#"#!/usr/bin/env bash
-if [[ "$1" == "clone" ]]; then echo "$3" >> "$FAKE_DATA/clone.log"; mkdir -p "$4/.git"; fi
+if [[ "$1" == "clone" ]]; then
+  echo "$3" >> "$FAKE_DATA/clone.log"
+  [[ "$3" == *private* ]] && exit 128
+  mkdir -p "$4/.git"
+fi
 "#;
 
 struct Host {
@@ -159,5 +164,43 @@ fn malformed_list_entry_is_rejected() {
         assert!(!out.status.success(), "accepted {bad}");
         assert_eq!(host.read("data/clone.log"), "", "{bad}");
         assert_eq!(host.read("data/index.log"), "", "{bad}");
+    }
+}
+
+#[test]
+fn listed_repo_without_a_checkout_aborts_before_reindex() {
+    let host = Host::new();
+    let out = host.run(Some("acme/alpha\nacme/private-beta\n"));
+    assert!(!out.status.success());
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains("ERROR") && stderr.contains("acme/private-beta"),
+        "{stderr}"
+    );
+    assert_eq!(host.read("data/index.log"), "");
+    assert_eq!(host.read("data/.config/kurultai/config.toml"), "");
+}
+
+/// The running daemon reads the allowlist at startup, so a changed `repos`
+/// line needs a restart before the reindex; an unchanged one does not.
+#[test]
+fn container_restarts_only_when_the_repos_line_changes() {
+    const RESTART: &str = "restart kurultai-personal\n";
+    const INDEX: &str = "kurultai index --full\n";
+    let host = Host::new();
+    let mut expected = String::new();
+    for (list, restarts) in [
+        (Some("acme/alpha\n"), true),
+        (Some("acme/alpha\n"), false),
+        (Some("acme/alpha\nacme/beta\n"), true),
+        (None, true),
+        (None, false),
+    ] {
+        ok(&host.run(list));
+        if restarts {
+            expected.push_str(RESTART);
+        }
+        expected.push_str(INDEX);
+        assert_eq!(host.read("data/index.log"), expected, "{list:?}");
     }
 }

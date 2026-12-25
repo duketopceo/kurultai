@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Sync org checkouts into $KURULTAI_REPOS_DIR/<org>/
+# Sync listed repos into $KURULTAI_REPOS_DIR/<owner>/<repo>/,
 # then reindex the personal Kurultai instance (Brain Repos section).
 set -euo pipefail
 
@@ -122,6 +122,20 @@ if [[ -n "$ALLOWLIST" ]]; then
   fi
 fi
 
+# A listed repo with no checkout (clone failed) would be dropped by the reindex.
+if [[ -n "$ALLOWLIST" ]]; then
+  absent=()
+  for repo in "${REPOS[@]}"; do
+    dir="$REPOS_ROOT/$repo"
+    [[ -d "$dir" && ! -L "$dir" ]] || absent+=("$repo")
+  done
+  if [[ ${#absent[@]} -gt 0 ]]; then
+    echo "ERROR: no checkout under $REPOS_ROOT for listed repos: ${absent[*]}" >&2
+    echo "ERROR: aborting before reindex; fix the clone or remove them from $REPOS_LIST" >&2
+    exit 1
+  fi
+fi
+
 if ! docker ps --format '{{.Names}}' | grep -qx "$CONTAINER"; then
   echo "ERROR: container $CONTAINER not running" >&2
   exit 1
@@ -134,7 +148,7 @@ echo "==> ensure config sources.repos → /data/repos"
 # preserved — overwriting them once dropped embed config and crash-looped the
 # daemon on embed_dim mismatch.
 docker exec -u 0 "$CONTAINER" mkdir -p /data/.config/kurultai
-docker exec -u 0 "$CONTAINER" bash -c '
+repos_changed="$(docker exec -u 0 "$CONTAINER" bash -c '
 ALLOWLIST="$1"
 CFG=/data/.config/kurultai/config.toml
 touch "$CFG"
@@ -162,8 +176,17 @@ cat >> "$CFG.new" <<EOF
 enabled = false
 kind = "pond"
 EOF
+repos_line() { awk "/^\[/ { r = /^\[sources\.repos\]/ } r && /^repos[ \t]*=/" "$1"; }
+[[ "$(repos_line "$CFG")" == "$(repos_line "$CFG.new")" ]] || echo changed
 mv "$CFG.new" "$CFG"
-chown -R 1000:1000 /data/.config/kurultai' bash "$ALLOWLIST"
+chown -R 1000:1000 /data/.config/kurultai' bash "$ALLOWLIST")"
+
+# The daemon read its config at startup, and its own syncs must use the new
+# allowlist; the `index` below is a separate process that reads it fresh.
+if [[ -n "$repos_changed" ]]; then
+  echo "==> repos allowlist changed; restarting $CONTAINER"
+  docker restart "$CONTAINER" >/dev/null
+fi
 
 echo "==> kurultai index --full (personal)"
 docker exec "$CONTAINER" kurultai index --full
