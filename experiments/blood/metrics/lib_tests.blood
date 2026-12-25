@@ -1,0 +1,37 @@
+namespace metrics
+
+test "recall_counts_hits_in_top_k" {
+    let flags: [bool] = [true, false, true, false]
+    assert recall_at_k(flags, 2, 10) == 1.0
+    assert recall_at_k(flags, 2, 1) == 0.5
+    assert recall_at_k(flags, 4, 10) == 0.5
+    assert recall_at_k(flags, 0, 10) == 1.0
+}
+
+test "precision_counts_relevant_in_window" {
+    let flags: [bool] = [true, false, true, false]
+    assert precision_at_k(flags, 4) == 0.5
+    assert precision_at_k(flags, 2) == 0.5
+    assert precision_at_k(flags, 0) == 0.0
+}
+
+test "mrr_is_reciprocal_of_first_hit" {
+    assert mrr([true]) == 1.0
+    assert mrr([false, false, true]) == 1.0 / 3.0
+    assert mrr([false, false]) == 0.0
+}
+
+test "ndcg_perfect_ranking_is_one" {
+    let gains: [f64] = [3.0, 2.0, 1.0, 0.0]
+    assert std.f64.abs(ndcg_at_k(gains, gains, 4) - 1.0) < 0.000000001
+    let shuffled: [f64] = [1.0, 3.0, 2.0, 0.0]
+    assert ndcg_at_k(shuffled, gains, 4) < 1.0
+    let zeros: [f64] = [0.0, 0.0]
+    assert std.f64.abs(ndcg_at_k(zeros, zeros, 2) - 1.0) < 0.000000001
+}
+
+test "mean_handles_empty" {
+    let empty: [f64] = []
+    assert mean(empty) == 0.0
+    assert mean([1.0, 3.0]) == 2.0
+}

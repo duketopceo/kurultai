@@ -1,0 +1,27 @@
+---
+index: kurultai/v1
+folder: experiments/blood/oracle
+parent: experiments/blood/INDEX.md
+updated: 2026-12-25
+version: 1
+---
+
+# `experiments/blood/oracle`
+
+**Does:** Nested Rust binary that prints oracle lines from the Kurultai crate
+**Up:** [`../INDEX.md`](../INDEX.md) · **Protocol:** [`docs/agent-index.md`](../../../docs/agent-index.md)
+
+## Files
+
+| File | Does | Needs | Touches | Stamp | Ver | Changelog |
+|------|------|-------|---------|-------|-----|-----------|
+| [`Cargo.toml`](Cargo.toml) | Nested crate depending on the parent Kurultai crate | `../../../Cargo.toml` | `src/main.rs` | 2026-12-25 | 1 | 2026-12-25 indexed (v1 seed) |
+| [`Cargo.lock`](Cargo.lock) | Locked deps for the nested oracle binary | `Cargo.toml` | — | 2026-12-25 | 1 | 2026-12-25 indexed (v1 seed) |
+
+## Children
+
+- [`src/`](src/INDEX.md) — oracle printer source
+
+## Recent
+
+- 2026-12-25 — nested Rust oracle crate for Blood slice compare

@@ -1,8 +1,8 @@
 ---
 index: kurultai/v1
 folder: .
-updated: 2026-12-22
-version: 23
+updated: 2026-12-25
+version: 24
 ---
 
 # `.`
@@ -28,6 +28,7 @@ Live product queue: [`docs/plans/phase-6-next-work-orders.md`](docs/plans/phase-
 - [`design-lab/`](design-lab/INDEX.md) — UI batch-design scratch: committed prompts, gitignored generated variants
 - [`docs/`](docs/INDEX.md) — Product + agent docs
 - [`evals/`](evals/INDEX.md) — Retrieval eval golden set + labeling guide
+- [`experiments/`](experiments/INDEX.md) — Side-by-side experiments outside the Rust product (Blood slice ports)
 - [`launch/`](launch/INDEX.md) — Remotion launch film project ("One brain. Every agent." — 1080p + square + readme loop)
 - [`plans/`](plans/INDEX.md) — Legacy root-level plans (prefer docs/plans/)
 - [`plugin/`](plugin/INDEX.md) — Agent Zero plugin (tools, daemon proxy, embedded Brain UI)
@@ -78,6 +79,7 @@ Live product queue: [`docs/plans/phase-6-next-work-orders.md`](docs/plans/phase-
 
 ## Recent
 
+- 2026-12-25 — `experiments/blood/`: side-by-side Blood ports of six pure slices (RRF ids, metrics, extract parse, dump markdown parse, tier classify, gaps); Rust stays the oracle
 - 2026-12-22 — MCP OAuth server (`feat/mcp-oauth`): per-approver seats, stable grace refresh, DCR cap eviction, Cursor callback
 - 2026-12-22 — typed collections U1: `src/collections.rs` + HTTP routes + MCP tools (`collection_list`, `collection_query`, `row_upsert`) + SQLite schema v20 `collections` table + tests
 - 2026-12-17 — Ontology UI class counts + proposal queue defaults (#564); store/http class-count queries
