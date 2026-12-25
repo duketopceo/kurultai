@@ -50,7 +50,8 @@
 .v2-repo-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
 .v2-app .v2-repo-list button { width: 100%; display: flex; justify-content: space-between; gap: 12px; text-align: left; overflow-wrap: anywhere; }
 .v2-app .v2-repo-list button[aria-pressed="true"] { border-color: var(--v2-hi); background: var(--v2-sel); }
-.v2-repo-file { display: flex; flex-direction: column; gap: 6px; }
+/* Stays in view while a long folder scrolls. */
+.v2-repo-file { display: flex; flex-direction: column; gap: 6px; position: sticky; top: 0; max-height: calc(100vh - 80px); overflow: auto; }
 
 .v2-new-list { top: 32px; right: 90px; max-height: 50vh; overflow: auto; min-width: 220px; }
 @media (max-width: 640px) { .v2-search input { min-width: 140px; } .v2-panel { top: auto !important; height: 55%; width: 100% !important; max-width: 100%; } .v2-seg button { padding: 4px 6px; } }

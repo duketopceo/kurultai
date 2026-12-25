@@ -490,7 +490,7 @@ export default function StoreView({
               <p className="store-inspector-table">atoms / {selectedCurrent.id}</p>
               <h3>{selectedCurrent.title ?? "Untitled row"}</h3>
               {selectedCurrent.quarantine_reason && (
-                <p className="store-state store-error">quarantined: {selectedCurrent.quarantine_reason}</p>
+                <p className="store-quarantine">quarantined: {selectedCurrent.quarantine_reason}</p>
               )}
               {detail?.status === "loading" && <p role="status">loading memory…</p>}
               {detail?.status === "error" && (

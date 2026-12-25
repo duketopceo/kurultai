@@ -283,6 +283,7 @@
 .store-col-lane { width: 12%; }
 .store-col-source { width: 18%; }
 .store-col-date { width: 18%; }
+.store-quarantine { color: var(--store-purple-light); overflow-wrap: anywhere; }
 .store-content { max-height: 40vh; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
 
 .store-grid thead th {
