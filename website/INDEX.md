@@ -2,8 +2,8 @@
 index: kurultai/v1
 folder: website
 parent: INDEX.md
-updated: 2026-10-19
-version: 10
+updated: 2026-12-25
+version: 11
 ---
 
 # `website`
@@ -30,6 +30,7 @@ version: 10
 
 ## Recent
 
+- 2026-12-25 — `/api/open`: custom header required, HEAD refused, not mounted with OAuth or admin token
 - 2026-11-09 — Brain background: monochrome ribbon field (ThreeUI credit in `public/credits.txt`); lane default themes
 - 2026-11-09 — Connect an agent menu panel (MCP endpoint + snippets); no more restart copy after key save
 - 2026-10-19 — README: build-ui.sh runs under node 22 (script now fails closed on other majors)

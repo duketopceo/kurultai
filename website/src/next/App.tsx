@@ -861,10 +861,21 @@ export function NextApp() {
             await api.promoteAtomToOntology(atomId, classId);
             await loadOntologyClasses();
           }}
-          onOpenSource={(a) => { if (a.sourceUrl) void api.openFile(a.sourceUrl); }}
+          onOpenSource={(a) => {
+            if (!a.sourceUrl) return;
+            setToast(null);
+            api.openFile(a.sourceUrl).catch((e) =>
+              setToast({ ok: false, text: `Could not open the source file: ${api.errorText(e)}` }));
+          }}
           onClose={() => setSelected(null)}
         />
       </div>
+      {toast && (
+        <div className={`v2-toast${toast.ok ? '' : ' v2-err'}`} style={{ position: 'fixed' }} role={toast.ok ? 'status' : 'alert'}>
+          <span>{toast.text}</span>
+          <button type="button" onClick={dismissToast}>dismiss</button>
+        </div>
+      )}
       {settingsDialog}
     </div>
   );

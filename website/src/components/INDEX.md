@@ -2,8 +2,8 @@
 index: kurultai/v1
 folder: website/src/components
 parent: website/src/INDEX.md
-updated: 2026-11-07
-version: 12
+updated: 2026-12-25
+version: 13
 ---
 
 # `website/src/components`
@@ -28,7 +28,7 @@ version: 12
 | [`OntologyBoard.tsx`](OntologyBoard.tsx) | Flowsint-style 2D ontology board: entity cards, typed edges, context menus, relate/add dialogs | `@xyflow/react` · `website/src/api` · `website/src/brain/layout/ontoBoard` · `website/src/types` | — | 2026-09-14 | 1 | 2026-09-14 added (#316) | 3D stage host + `__kurultaiBrain` metrics handle + BrainHud chip + intentional-link selection; ontology mode renders OntologyBoard overlay | `website/src/components/../brain/BrainView` · `website/src/components/../brain/linkSelect` · `website/src/components/../types` · `website/src/components/OntologyBoard` | — | 2026-09-14 | 4 | 2026-09-14 ontology mode → `OntologyBoard` overlay (#316) · 2026-09-12 buildLinks routes through selectIntentionalLinks 2026-09-12 buildLinks routes through selectIntentionalLinks (top-K nominations + low-degree survivors) · 2026-09-07 buildLinks strength = shared-tag count · 2026-09-06 BrainHud live FPS/neurons/synapses chip · 2026-09-06 expose `window.__kurultaiBrain` for `metrics()` · 2026-08-16 indexed (v1 seed) |
 | [`CommandRail.tsx`](CommandRail.tsx) | Right-side tabbed command rail: Hey / Repos / Logs / Settings | `../App` · `../styles.css` | — | 2026-09-13 | 1 | 2026-09-13 added (v2 chrome) |
 | [`CommandStrip.tsx`](CommandStrip.tsx) | Compact top-pill: search, tier toggles, memory-horizon | `website/src/components/../types` · `website/src/components/../api` · `website/src/components/../repoLattice` | — | 2026-09-13 | 2 | 2026-09-13 packed into top pill for v2 chrome · 2026-08-16 indexed (v1 seed) |
-| [`InspectorPanel.tsx`](InspectorPanel.tsx) | Atom inspector + ontology promote | `../api` · `../types` | — | 2026-09-05 | 2 | 2026-09-05 suggest+promote · 2026-08-16 indexed (v1 seed) |
+| [`InspectorPanel.tsx`](InspectorPanel.tsx) | Atom inspector + ontology promote | `../api` · `../types` | — | 2026-12-25 | 3 | 2026-12-25 show open-file errors · 2026-09-05 suggest+promote · 2026-08-16 indexed (v1 seed) |
 | [`LogsPanel.tsx`](LogsPanel.tsx) | Structured monospace log stream with agent/source tags and filtering | `../App` · `../types` · `./SettingsPanel` | — | 2026-09-13 | 1 | 2026-09-13 added (v2 chrome) |
 | [`MissionControl.tsx`](MissionControl.tsx) | Collapsible bottom Mission Control strip: Pulse / Focus / Synthesize / Ask | `../App` · `../styles.css` | — | 2026-09-13 | 1 | 2026-09-13 added (v2 chrome) |
 | [`RepoBrain.tsx`](RepoBrain.tsx) | Repo brain panel | `website/src/components/../brain/BrainView` · `website/src/components/../api` · `website/src/components/../repoLattice` · `website/src/components/../types` | — | 2026-09-05 | 2 | 2026-09-05 fetchGraph with limit for repo list/repo view · 2026-08-16 indexed (v1 seed) |
@@ -40,6 +40,7 @@ version: 12
 
 ## Recent
 
+- 2026-12-25 — `/api/open`: custom header required, HEAD refused, not mounted with OAuth or admin token
 - 2026-11-07 — `BrainStage` renders v2 by default (`?brain=v1` for legacy)
 - 2026-11-08 — BrainStage `theme` / `effects` props
 - 2026-11-08 — BrainStage `pixel` prop (32-bit mode)

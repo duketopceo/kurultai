@@ -3,7 +3,7 @@ index: kurultai/v1
 folder: src/http
 parent: src/INDEX.md
 updated: 2026-12-25
-version: 14
+version: 16
 ---
 
 # `src/http`
@@ -29,6 +29,7 @@ version: 14
 | [`repos.rs`](repos.rs) | Read-only repo index (`GET /api/repos`, `/api/repos/tree`, `/api/repos/file`) over `source = "repos"` atoms | `src/store` · `src/types` | `src/http/mod.rs` | 2026-12-25 | 1 | 2026-12-25 added — repo list, tree and file chunks |
 | [`device_auth.rs`](device_auth.rs) | Device-code login endpoints (`/auth/device/*`) for hosted agent tokens | `src/http` · `src/store` · `src/hashutil` | `src/http/mod.rs` | 2026-09-16 | 2 | 2026-09-16 `create_device_flow` gains `instance_id`; `human_base_url` shared with `device.rs` · 2026-09-06 added |
 | [`hey.rs`](hey.rs) | Multi-agent message board REST (`/api/hey/...`) | `src/store` · `src/brain` · `src/error` | `src/daemon/mod.rs` · `src/http/mod.rs` · `src/http/proposals.rs` · `src/http/ontology_write.rs` | 2026-12-25 | 6 | 2026-12-25 `can_post` dry-runs the writer rule; `is_agent_caller` shared with human-only lanes · 2026-09-19 `resolve_thread_id` prefers `get_thread(id)` over name — path ids no longer hop to threads named with that UUID · 2026-09-17 zero-auth solo path: `require_writer` posts as `luke`/local when no auth surface configured |
+| [`open.rs`](open.rs) | `GET /api/open` reveal-in-OS for the Brain UI — solo loopback only, path confined to indexed roots, document types only, no shell | `src/security/paths.rs` | `src/http/mod.rs` | 2026-12-25 | 3 | 2026-12-25 require `X-Kurultai-Open`, refuse HEAD, no mount with OAuth or admin token · 2026-12-25 reap the opener child · 2026-10-27 added — was reachable by any caller |
 | [`proposals.rs`](proposals.rs) | O3 ontology proposal queue REST (`/api/ontology/proposals`, decide) — agent bearer submits, humans decide | `src/http/hey.rs` · `src/http/auth.rs` · `src/ontology` | `src/http/mod.rs` | 2026-12-25 | 2 | 2026-12-25 agent refusal via `is_agent_caller` · 2026-09-11 added (#118) |
 | [`onboarding.rs`](onboarding.rs) | First-run welcome page (`/ui/welcome`), `/api/onboarding`, first-note write; `/ui/` redirects while the brain is empty | `src/mcp/brain.rs` · `welcome.html` | `src/http/mod.rs` · `src/http/ui.rs` | 2026-12-22 | 3 | 2026-12-22 MCP enablement covers OAuth-only mounts · 2026-11-09 `/api/onboarding` adds `mcp_http_enabled` + `mcp_path` · 2026-11-07 added |
 | [`welcome.html`](welcome.html) | Static onboarding page (note, folder import, embeddings) embedded via include_str | — | `src/http/onboarding.rs` | 2026-11-07 | 2 | 2026-11-07 Connect button -> /ui/?or_connect=start; drop GET probe · 2026-11-07 added |
@@ -36,13 +37,15 @@ version: 14
 | [`hub_listen.rs`](hub_listen.rs) | Pure bind × auth start-fail (HUB-3) | `src/http/auth.rs` · `src/error` | `src/http/mod.rs` · `src/main.rs` | 2026-09-15 | 2 | 2026-09-15 `resolve_listen_socket_flag` + `resolve_tailscale_ip` for `--bind` (#329) |
 | [`ingest.rs`](ingest.rs) | Opt-in POST /ingest dump; `remote_ingest` flag admits secret-authenticated non-loopback callers | `src/embed` · `src/hashutil` · `src/ingest` · `src/quality` · `src/store` · `src/features` | `src/daemon/mod.rs` · `src/connectors/inbox.rs` · `src/connectors/json.rs` · `src/connectors/markdown.rs` · `src/query/hybrid.rs` | 2026-10-03 | 2 | 2026-10-03 remote_ingest flag + peer audit log · 2026-08-16 indexed (v1 seed) |
 | [`mcp.rs`](mcp.rs) | MCP HTTP/SSE transport — shared secret → read-only; seat token → full surface + stamped WriteContext | `src/mcp` · `src/write_policy` | `src/daemon/mod.rs` · `src/doctor.rs` · `src/http/mod.rs` · `src/mcp/server.rs` | 2026-12-22 | 5 | 2026-12-22 OAuth access tokens and 401 resource-metadata challenge · 2026-11-09 `mcp_http_enabled()` flag helper · 2026-09-30 `McpAuth` seat-token auth via `resolve_agent_by_key_hash` + `X-Kurultai-*` stamp headers (plan 2026-09-28-001 U4) · 2026-08-16 indexed (v1 seed) |
-| [`mod.rs`](mod.rs) | Axum daemon: /api/*, /ui/, /auth/*, /connect, optional /mcp SSE | `src/brain` · `src/daemon` · `src/error` · `src/mcp` · `src/metrics` · `src/http/agents.rs` · `src/http/hub_listen.rs` · `src/http/device_auth.rs` · `src/http/device.rs` | `src/daemon/mod.rs` | 2026-12-25 | 12 | 2026-12-25 `/api/status` adds `can_post`; `/api/atoms` applies the hub team scope · 2026-12-22 mounts OAuth routes; `/mcp` mounts for secret or OAuth · 2026-12-17 `/api/ontology` adds `classes` + `class_counts`; class instances route (#564) |
+| [`mod.rs`](mod.rs) | Axum daemon: /api/*, /ui/, /auth/*, /connect, optional /mcp SSE | `src/brain` · `src/daemon` · `src/error` · `src/mcp` · `src/metrics` · `src/http/agents.rs` · `src/http/hub_listen.rs` · `src/http/device_auth.rs` · `src/http/device.rs` | `src/daemon/mod.rs` | 2026-12-25 | 14 | 2026-12-25 `/api/open` mount goes through `open::may_mount` · 2026-12-25 `/api/open` moves to `open.rs`, mounted for solo loopback only · 2026-12-25 `/api/status` adds `can_post`; `/api/atoms` applies the hub team scope |
 | [`write_guard_tests.rs`](write_guard_tests.rs) | Test-only: admin-write guard, same-origin, `read_only` refusal and `can_write` scenarios | `src/http/auth.rs` · `src/http/cf_access.rs` · `src/http/hey.rs` | `src/http/mod.rs` | 2026-12-25 | 2 | 2026-12-25 64-hex admin token and `can_write`/`can_post` scenarios · 2026-12-25 added |
 | [`ui.rs`](ui.rs) | Embedded ui/ static; `/ui/` serves ui-next (new surface), `brain.html` still reachable | — | `src/daemon/mod.rs` | 2026-09-30 | 2 | 2026-09-30 default route → ui-next.html · 2026-08-16 indexed (v1 seed) |
 | [`openrouter.rs`](openrouter.rs) | `POST /api/openrouter/connect` + `GET /api/openrouter/callback` — hosted OpenRouter PKCE connect | `src/openrouter_connect` · `src/http/device_auth.rs` | `src/http/mod.rs` | 2026-11-09 | 3 | 2026-11-09 `set_key` swaps live holder, `restart_required:false` · 2026-11-07 add `POST /api/openrouter/key` (browser SDK flow hands over key; restart required) · 2026-11-07 added |
 
 ## Recent
 
+- 2026-12-25 — `/api/open`: custom header required, HEAD refused, not mounted with OAuth or admin token
+- 2026-12-25 — `open.rs`: `/api/open` locked down (loopback peer + host, no proxy/cross-site, confined to indexed roots, openable extensions only); mounted only for solo loopback daemons, `ServeOptions.open_roots` from watch roots
 - 2026-12-25 — admin token is compared literally everywhere; `/api/status` adds `can_post`; team-scoped atom list; stricter Access JWT claims
 - 2026-12-25 — `repos.rs`: repo index API; `mod.rs`: `/api/db/atoms` adds `total`, `sources`, `source` filter and memory tier
 - 2026-12-25 — `atoms.rs`: full-atom read route; `/api/status` adds `synthesizer`

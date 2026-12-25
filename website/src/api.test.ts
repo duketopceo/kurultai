@@ -185,3 +185,23 @@ describe('applyToken', () => {
     assert.equal(storage.get(TOKEN_KEY), undefined);
   });
 });
+
+describe('request headers', () => {
+  const sent = () => new Headers(calls[0].init?.headers);
+
+  it('openFile sends the open header alongside auth', async () => {
+    reply(200, { ok: true });
+    await api.openFile('/notes/a b.md');
+    assert.equal(calls[0].url, '/api/open?file=%2Fnotes%2Fa%20b.md');
+    assert.equal(sent().get('x-kurultai-open'), '1');
+    assert.equal(sent().get('authorization'), 'Bearer stored-token');
+    assert.equal(sent().get('accept'), 'application/json');
+  });
+
+  it('keeps the JSON content type on writes and adds no open header', async () => {
+    reply(200, { question: 'q', answer: 'a', citations: [], confidence: 0, synthesizer: 'x' });
+    await api.askBrain('q');
+    assert.equal(sent().get('content-type'), 'application/json');
+    assert.equal(sent().get('x-kurultai-open'), null);
+  });
+});

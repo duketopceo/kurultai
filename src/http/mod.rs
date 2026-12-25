@@ -20,6 +20,7 @@ mod mcp;
 mod oauth;
 mod onboarding;
 mod ontology_write;
+mod open;
 mod openrouter;
 mod proposals;
 mod repos;
@@ -135,6 +136,8 @@ pub struct ServeOptions {
     /// `daemon --bind` override — wins over env when set.
     pub bind: Option<String>,
     pub hub: HubGate,
+    /// Indexed source roots `GET /api/open` may reveal (solo loopback only).
+    pub open_roots: Vec<std::path::PathBuf>,
 }
 
 fn json_error(
@@ -163,6 +166,7 @@ pub async fn serve(brain: BrainService, status: Arc<DaemonStatus>, port: u16) ->
             bind_all: false,
             bind: None,
             hub: HubGate::default(),
+            open_roots: Vec::new(),
         },
     )
     .await
@@ -223,7 +227,22 @@ pub async fn serve_with(
         state.hub_activity = hub_activity;
         state
     };
-    let app = router(state);
+    let mut app = router(state);
+    // `/api/open` launches an OS opener on this host: solo, loopback-bound,
+    // unauthenticated daemons only — never hub mode, never behind CF Access,
+    // OAuth or an admin token.
+    if open::may_mount(
+        &hub,
+        &auth::WriteAuthConfig::resolve(&axum::http::Extensions::new()),
+        addr,
+        oauth.is_some(),
+        crate::features::enabled("hub"),
+    ) {
+        let open_routes = open::routes(open::OpenState::new(opts.open_roots));
+        app = app.merge(open_routes.layer(middleware::from_fn(no_store_api)));
+    } else {
+        tracing::info!("/api/open disabled (hub mode, configured auth, or non-loopback bind)");
+    }
     let mcp_secret = mcp::resolve_mcp_http_secret(opts.mcp_http_secret.as_deref());
     if mcp_secret.is_some() || oauth.is_some() {
         mcp::mark_mounted();
@@ -317,7 +336,6 @@ fn router(state: AppState) -> Router {
         .route("/api/search", get(search_get).post(search_post))
         .route("/api/recall", post(recall_post))
         .route("/api/ask", get(ask_get).post(ask_post))
-        .route("/api/open", get(api_open))
         .route("/search", get(search_get).post(search_post))
         .route("/ask", get(ask_get).post(ask_post))
         .route("/cite", post(cite_post))
@@ -1556,17 +1574,6 @@ async fn who_knows_post(
             ))
         }
     }
-}
-
-async fn api_open(
-    Query(params): Query<std::collections::HashMap<String, String>>,
-) -> impl IntoResponse {
-    if let Some(file) = params.get("file") {
-        if let Ok(path) = crate::security::resolve_allowed_path(file) {
-            let _ = std::process::Command::new("open").arg(&path).status();
-        }
-    }
-    StatusCode::OK
 }
 
 #[cfg(test)]
