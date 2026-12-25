@@ -9,7 +9,7 @@ use crate::mcp::interface::{AgentRead, AgentWrite};
 use crate::memory::{classify_atom, GraphNode, MemoryTier, TierPolicy};
 use crate::project::{normalize_project, resolve_project, PROJECT_METADATA_KEY};
 use crate::quality::{apply_gate, evaluate, promote_atom, PromoteResult};
-use crate::query::{expand_markdown_context, hybrid_search_outcome, stamp_degraded};
+use crate::query::{expand_markdown_context_scoped, hybrid_search_outcome, stamp_degraded};
 use crate::rerank::Reranker;
 use crate::store::{SearchFilter, Store};
 use crate::synthesize::{who_knows_from_hits, Synthesizer, WhoKnowsEntry};
@@ -299,7 +299,7 @@ impl BrainService {
         // Hub RBAC (#115): enforce the caller's lane in Rust as well as in the
         // store's SQL. No-op without a hub team scope.
         results.retain(|r| hub_filter.admits(&r.atom));
-        let mut results = expand_markdown_context(&self.store, results).await?;
+        let mut results = expand_markdown_context_scoped(&self.store, results, &hub_filter).await?;
         results.retain(|r| hub_filter.admits(&r.atom));
         stamp_degraded(&mut results, &degraded);
         Ok((results, degraded))

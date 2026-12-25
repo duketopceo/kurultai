@@ -2,7 +2,7 @@
 
 use crate::brain::DEFAULT_EXCERPT_CAP;
 use crate::error::Result;
-use crate::store::Store;
+use crate::store::{SearchFilter, Store};
 use crate::types::{KnowledgeAtom, SearchResult, TrustLane};
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -11,7 +11,18 @@ use std::sync::Arc;
 /// (excerpt source), hit-first, under `DEFAULT_EXCERPT_CAP`.
 pub async fn expand_markdown_context(
     store: &Arc<dyn Store>,
+    results: Vec<SearchResult>,
+) -> Result<Vec<SearchResult>> {
+    expand_markdown_context_scoped(store, results, &SearchFilter::default()).await
+}
+
+/// [`expand_markdown_context`] limited to a hub caller's lane (#115). Neighbor
+/// text is merged into the hit's `summary`, so it has to be checked here; a
+/// later result filter cannot see it.
+pub async fn expand_markdown_context_scoped(
+    store: &Arc<dyn Store>,
     mut results: Vec<SearchResult>,
+    filter: &SearchFilter,
 ) -> Result<Vec<SearchResult>> {
     if results.is_empty() {
         return Ok(results);
@@ -30,14 +41,20 @@ pub async fn expand_markdown_context(
 
         if idx > 0 {
             if let Some(prev) = store.get_by_chunk_meta(&source, &rel_path, idx - 1).await? {
-                if prev.trust_lane == TrustLane::Trusted && !top_ids.contains(&prev.id) {
+                if prev.trust_lane == TrustLane::Trusted
+                    && !top_ids.contains(&prev.id)
+                    && filter.admits(&prev)
+                {
                     parts.push(format!("…prev: {}", neighbor_snippet(&prev)));
                 }
             }
         }
 
         if let Some(next) = store.get_by_chunk_meta(&source, &rel_path, idx + 1).await? {
-            if next.trust_lane == TrustLane::Trusted && !top_ids.contains(&next.id) {
+            if next.trust_lane == TrustLane::Trusted
+                && !top_ids.contains(&next.id)
+                && filter.admits(&next)
+            {
                 parts.push(format!("…next: {}", neighbor_snippet(&next)));
             }
         }
@@ -93,6 +110,50 @@ fn merge_budgeted(parts: &[String], cap: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn scoped_expansion_skips_other_teams_neighbors() {
+        use crate::store::SqliteVecStore;
+        use crate::types::VisibilityScope;
+
+        let dir = tempfile::tempdir().unwrap();
+        let store: Arc<dyn Store> =
+            Arc::new(SqliteVecStore::open(dir.path().join("s.db"), 4).unwrap());
+        let chunk = |id: &str, team: &str, idx: u32| {
+            let mut a = KnowledgeAtom {
+                id: id.into(),
+                source: "notes".into(),
+                source_id: id.into(),
+                title: id.into(),
+                summary: format!("{team} text {idx}"),
+                content: format!("{team} text {idx}"),
+                visibility: VisibilityScope::Team,
+                ..Default::default()
+            };
+            a.metadata.insert("team_id".into(), team.into());
+            a.metadata.insert("rel_path".into(), "README.md".into());
+            a.metadata.insert("chunk_index".into(), idx.to_string());
+            a
+        };
+        let hit = chunk("eng-0", "eng", 0);
+        store.upsert(&hit).await.unwrap();
+        store.upsert(&chunk("sales-1", "sales", 1)).await.unwrap();
+        let hits = vec![SearchResult {
+            atom: hit,
+            score: 1.0,
+            rank: 0,
+            matched_by: vec!["fts".into()],
+        }];
+
+        let unscoped = expand_markdown_context(&store, hits.clone()).await.unwrap();
+        assert!(unscoped[0].atom.summary.contains("sales text"));
+
+        let eng = SearchFilter::default().with_hub_team(Some("eng"));
+        let scoped = expand_markdown_context_scoped(&store, hits, &eng)
+            .await
+            .unwrap();
+        assert!(!scoped[0].atom.summary.contains("sales text"));
+    }
 
     #[test]
     fn merge_hit_first_under_cap() {
