@@ -82,7 +82,7 @@ pub(crate) enum McpAuth {
     Secret,
     /// Agent seat (OAuth access token or seat token) — full surface; identity carries through
     /// to stamped writes (broker path, plan 2026-09-28-001 U4).
-    Seat(String),
+    Seat(crate::store::AgentCredential),
 }
 
 /// 401 for `/mcp`. With OAuth on it carries the RFC 9728 challenge; otherwise
@@ -114,6 +114,21 @@ fn unauthorized(state: &McpHttpState, bearer_rejected: bool) -> Response {
     response
 }
 
+/// Seat credential for an OAuth grant. The grant's seat supplies the default
+/// provenance scope (codename + instance), same as a connect-minted seat key.
+fn oauth_credential(grant: crate::store::OAuthAccessGrant) -> crate::store::AgentCredential {
+    crate::store::AgentCredential {
+        agent: crate::store::Agent {
+            id: grant.agent_id,
+            codename: grant.codename,
+            created_at: String::new(),
+        },
+        instance_id: Some(grant.instance_id),
+        scope_device_id: None,
+        scope_agent_id: None,
+    }
+}
+
 async fn authorize(headers: &HeaderMap, state: &McpHttpState) -> Result<McpAuth, Box<Response>> {
     let Some(token) = extract_bearer(headers) else {
         return Err(Box::new(unauthorized(state, false)));
@@ -136,7 +151,7 @@ async fn authorize(headers: &HeaderMap, state: &McpHttpState) -> Result<McpAuth,
             .await
         {
             Ok(Some(grant)) if oauth.is_resource(&grant.resource) => {
-                return Ok(McpAuth::Seat(grant.codename));
+                return Ok(McpAuth::Seat(oauth_credential(grant)));
             }
             Ok(Some(_)) => return Err(Box::new(unauthorized(state, true))),
             Ok(None) => {}
@@ -146,8 +161,13 @@ async fn authorize(headers: &HeaderMap, state: &McpHttpState) -> Result<McpAuth,
             }
         }
     }
-    match state.brain.store().resolve_agent_by_key_hash(&hash).await {
-        Ok(Some(agent)) => Ok(McpAuth::Seat(agent.codename)),
+    match state
+        .brain
+        .store()
+        .resolve_agent_credential_by_key_hash(&hash)
+        .await
+    {
+        Ok(Some(cred)) => Ok(McpAuth::Seat(cred)),
         Ok(None) => Err(Box::new(unauthorized(state, true))),
         Err(e) => {
             tracing::error!(error = %e, "seat token lookup failed");
@@ -171,14 +191,23 @@ async fn mcp_post(
             ToolSurface::ReadOnly,
             WriteContext::from_env(WriteTransport::Mcp),
         ),
-        McpAuth::Seat(codename) => {
+        McpAuth::Seat(cred) => {
             // Seat identity is authenticated; headers only fill device/chat/message gaps.
+            // With `provenance_scope` on, the seat instance is also the device, so
+            // the header hint does not apply: a seat must be able to read its own writes.
+            let (agent_id, device_id) =
+                if crate::features::enabled(crate::provenance::FEATURE_PROVENANCE_SCOPE) {
+                    let scope = cred.provenance_scope();
+                    (scope.agent_id, scope.device_id)
+                } else {
+                    (Some(cred.agent.codename), None)
+                };
             let mut ctx = WriteContext {
-                agent_id: Some(codename.clone()),
+                agent_id,
                 namespace: None,
                 transport: WriteTransport::Mcp,
                 mode: crate::write_policy::WriteMode::from_env(),
-                device_id: None,
+                device_id,
                 conversation_id: None,
                 message_id: None,
             };

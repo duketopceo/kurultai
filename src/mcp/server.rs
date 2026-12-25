@@ -6,7 +6,6 @@
 
 use crate::error::{KurultaiError, Result};
 use crate::mcp::brain::BrainService;
-use crate::mcp::interface::AgentRead;
 use crate::ontology;
 use crate::project::{resolve_project, PROJECT_METADATA_KEY};
 use crate::write_policy::{WriteContext, WriteTransport};
@@ -802,6 +801,42 @@ async fn resolve_or_create_thread(
         .await
 }
 
+/// By-id tools treat an atom outside the seat's scope like a missing one.
+async fn ensure_atom_visible(
+    brain: &BrainService,
+    ctx: &WriteContext,
+    tool: &str,
+    atom_id: &str,
+) -> Result<()> {
+    let filter = BrainService::caller_read_filter(None, Some(ctx));
+    if brain.hidden_from(atom_id, &filter).await? {
+        return Err(KurultaiError::Store(format!(
+            "{tool}: atom {atom_id} not found"
+        )));
+    }
+    Ok(())
+}
+
+fn scoped_ontology<'a>(brain: &'a BrainService, ctx: &WriteContext) -> ontology::ScopedView<'a> {
+    ontology::ScopedView::new(
+        brain.store_ref(),
+        BrainService::caller_read_filter(None, Some(ctx)),
+    )
+}
+
+/// Collection rows are not filtered by provenance, so scoped seats get none.
+fn refuse_scoped_rows(ctx: &WriteContext) -> Result<()> {
+    if BrainService::caller_read_filter(None, Some(ctx))
+        .provenance_scope
+        .is_some()
+    {
+        return Err(KurultaiError::Store(
+            "collection rows are not available to scoped seat tokens".into(),
+        ));
+    }
+    Ok(())
+}
+
 async fn call_tool(
     brain: &BrainService,
     params: Value,
@@ -837,14 +872,28 @@ async fn call_tool(
         TOOL_SEARCH => {
             let args: SearchArgs = serde_json::from_value(call.arguments)
                 .map_err(|e| KurultaiError::Other(anyhow::anyhow!("bad search args: {e}")))?;
-            let (views, degraded) = brain
-                .search_views_outcome(
+            let (results, degraded) = brain
+                .search_scoped_hub_ctx(
                     &args.query,
                     args.limit,
                     args.include_quarantine,
                     args.source.as_deref(),
+                    None,
+                    Some(ctx),
                 )
                 .await?;
+            let views: Vec<_> = results
+                .into_iter()
+                .map(|r| {
+                    let mut view = crate::brain::AgentAtomView::from_atom(
+                        &r.atom,
+                        r.score,
+                        crate::brain::DEFAULT_EXCERPT_CAP,
+                    );
+                    view.degraded = r.degraded;
+                    view
+                })
+                .collect();
             if views.is_empty() {
                 empty_degraded = degraded;
             }
@@ -856,12 +905,13 @@ async fn call_tool(
                 .map_err(|e| KurultaiError::Other(anyhow::anyhow!("bad recall args: {e}")))?;
             let project = resolve_project(args.project.as_deref());
             let (views, degraded) = brain
-                .recall_for_agent_outcome(
+                .recall_for_agent_ctx(
                     &project,
                     &args.query,
                     args.limit,
                     args.include_quarantine,
                     None,
+                    Some(ctx),
                 )
                 .await?;
             if views.is_empty() {
@@ -873,7 +923,10 @@ async fn call_tool(
         TOOL_CITE => {
             let args: CiteArgs = serde_json::from_value(call.arguments)
                 .map_err(|e| KurultaiError::Other(anyhow::anyhow!("bad cite args: {e}")))?;
-            match brain.cite(&args.source, &args.source_id).await? {
+            match brain
+                .cite_for_caller(&args.source, &args.source_id, None, Some(ctx))
+                .await?
+            {
                 Some(c) => serde_json::to_string(&c)
                     .map_err(|e| KurultaiError::Other(anyhow::anyhow!("{e}")))?,
                 None => format!("No atom for {}/{}", args.source, args.source_id),
@@ -912,6 +965,7 @@ async fn call_tool(
         TOOL_PROMOTE => {
             let args: PromoteArgs = serde_json::from_value(call.arguments)
                 .map_err(|e| KurultaiError::Other(anyhow::anyhow!("bad promote args: {e}")))?;
+            ensure_atom_visible(brain, ctx, "promote", &args.atom_id).await?;
             let res = brain
                 .promote(&args.atom_id, &ctx.actor(), args.reason.as_deref())
                 .await?;
@@ -920,18 +974,18 @@ async fn call_tool(
         TOOL_ASK => {
             let args: AskArgs = serde_json::from_value(call.arguments)
                 .map_err(|e| KurultaiError::Other(anyhow::anyhow!("bad ask args: {e}")))?;
-            let answer = if args.web {
-                brain.ask_with_web(&args.question, None, 2).await?
-            } else {
-                brain.ask(&args.question).await?
-            };
+            let answer = brain
+                .ask_for_caller(&args.question, None, Some(ctx), args.web)
+                .await?;
             serde_json::to_string(&answer)
                 .map_err(|e| KurultaiError::Other(anyhow::anyhow!("{e}")))?
         }
         TOOL_WHO_KNOWS => {
             let args: WhoKnowsArgs = serde_json::from_value(call.arguments)
                 .map_err(|e| KurultaiError::Other(anyhow::anyhow!("bad who_knows args: {e}")))?;
-            let entries = brain.who_knows(&args.topic, args.limit).await?;
+            let entries = brain
+                .who_knows_for_caller(&args.topic, args.limit, None, Some(ctx))
+                .await?;
             serde_json::to_string(&entries)
                 .map_err(|e| KurultaiError::Other(anyhow::anyhow!("{e}")))?
         }
@@ -939,13 +993,22 @@ async fn call_tool(
             let args: OntologyGetArgs = serde_json::from_value(call.arguments)
                 .map_err(|e| KurultaiError::Other(anyhow::anyhow!("bad ontology_get args: {e}")))?;
             if let Some(id) = args.entity_id.filter(|s| !s.is_empty()) {
+                let view = scoped_ontology(brain, ctx);
                 let entity = brain.store().get_ontology_entity(&id).await?;
-                let links = brain.store().list_ontology_links(Some(&id)).await?;
+                let entity = view.entities(entity.into_iter().collect()).await?.pop();
+                let links = match entity {
+                    Some(_) => brain.store().list_ontology_links(Some(&id)).await?,
+                    None => Vec::new(),
+                };
+                let links = view.links(links).await?;
                 serde_json::to_string(&json!({ "entity": entity, "links": links }))
                     .map_err(|e| KurultaiError::Other(anyhow::anyhow!("{e}")))?
             } else {
                 let entities = brain.store().list_ontology_entities(500).await?;
                 let links = brain.store().list_ontology_links(None).await?;
+                let view = scoped_ontology(brain, ctx);
+                let entities = view.entities(entities).await?;
+                let links = view.links(links).await?;
                 serde_json::to_string(&json!({ "entities": entities, "links": links }))
                     .map_err(|e| KurultaiError::Other(anyhow::anyhow!("{e}")))?
             }
@@ -955,6 +1018,7 @@ async fn call_tool(
                 serde_json::from_value(call.arguments).map_err(|e| {
                     KurultaiError::Other(anyhow::anyhow!("bad ontology_promote args: {e}"))
                 })?;
+            ensure_atom_visible(brain, ctx, "ontology_promote", &args.atom_id).await?;
             let entity = ontology::promote_atom_to_entity(
                 brain.store().as_ref(),
                 &args.atom_id,
@@ -970,6 +1034,9 @@ async fn call_tool(
                 serde_json::from_value(call.arguments).map_err(|e| {
                     KurultaiError::Other(anyhow::anyhow!("bad propose_memory_link args: {e}"))
                 })?;
+            for id in [&args.from_atom_id, &args.to_atom_id] {
+                ensure_atom_visible(brain, ctx, "propose_memory_link", id).await?;
+            }
             let proposal = ontology::submit_memory_link_proposal(
                 brain.store().as_ref(),
                 &args.from_atom_id,
@@ -987,6 +1054,14 @@ async fn call_tool(
                 serde_json::from_value(call.arguments).map_err(|e| {
                     KurultaiError::Other(anyhow::anyhow!("bad ontology_propose args: {e}"))
                 })?;
+            if scoped_ontology(brain, ctx)
+                .payload_hidden(&args.payload)
+                .await?
+            {
+                return Err(KurultaiError::Store(
+                    "ontology_propose: atom not found".into(),
+                ));
+            }
             let proposal = ontology::submit_proposal(
                 brain.store().as_ref(),
                 args.kind.trim(),
@@ -1012,6 +1087,7 @@ async fn call_tool(
                 .store()
                 .list_ontology_proposals(status, args.limit.clamp(1, 500))
                 .await?;
+            let proposals = scoped_ontology(brain, ctx).proposals(proposals).await?;
             serde_json::to_string(&proposals)
                 .map_err(|e| KurultaiError::Other(anyhow::anyhow!("{e}")))?
         }
@@ -1105,6 +1181,7 @@ async fn call_tool(
                 serde_json::from_value(call.arguments).map_err(|e| {
                     KurultaiError::Other(anyhow::anyhow!("bad collection_query args: {e}"))
                 })?;
+            refuse_scoped_rows(ctx)?;
             let result = crate::collections::query_rows(
                 brain.store().as_ref(),
                 &args.collection,
@@ -1118,6 +1195,7 @@ async fn call_tool(
         TOOL_ROW_UPSERT => {
             let args: RowUpsertArgs = serde_json::from_value(call.arguments)
                 .map_err(|e| KurultaiError::Other(anyhow::anyhow!("bad row_upsert args: {e}")))?;
+            refuse_scoped_rows(ctx)?;
             let embedder = brain.embedder();
             let row = crate::collections::upsert_row(
                 brain.store().as_ref(),
@@ -1167,6 +1245,7 @@ mod tests {
     use crate::connectors::markdown::MarkdownConnector;
     use crate::connectors::Connector;
     use crate::embed::{Embedder, NullEmbedder};
+    use crate::mcp::interface::AgentRead;
     use crate::pipeline::IndexPipeline;
     use crate::rerank::NullReranker;
     use crate::store::{SqliteVecStore, Store};

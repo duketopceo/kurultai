@@ -22,6 +22,10 @@ use std::sync::Arc;
 
 static REMEMBER_SEQ: AtomicU64 = AtomicU64::new(1);
 
+fn hybrid_fetch_cap(limit: usize) -> usize {
+    limit.saturating_mul(4).min(40)
+}
+
 /// Default connector names sequestered from unscoped hot retrieval (pond session noise).
 pub const DEFAULT_NOISY_SOURCES: &[&str] = &["pond"];
 
@@ -48,7 +52,7 @@ async fn multi_hop_expand(
     brain: &BrainService,
     primary: Vec<SearchResult>,
     limit: usize,
-    hub_team_id: Option<&str>,
+    filter: SearchFilter,
 ) -> Result<Vec<SearchResult>> {
     if primary.is_empty() {
         return Ok(primary);
@@ -86,17 +90,16 @@ async fn multi_hop_expand(
 
     // Bounded second-hop searches — concurrent fan-out (≤4).
     let tags: Vec<String> = tags.into_iter().take(4).collect();
-    // Hop queries must carry the caller's hub team scope (#115): a second-hop
-    // search with the default filter would pull other teams' atoms into the
-    // synthesized answer. Solo callers have no scope, so this stays the default.
-    let hop_filter = SearchFilter::default().with_hub_team(hub_team_id);
+    // Hop queries carry the caller's hub team (#115) and provenance scope: a
+    // second-hop search with the default filter would pull other callers' atoms
+    // into the synthesized answer.
     let mut set = tokio::task::JoinSet::new();
     for tag in tags {
         let brain = brain.clone();
-        let hop_filter = hop_filter.clone();
+        let filter = filter.clone();
         set.spawn(async move {
             let hits = brain
-                .hybrid_hits_filtered(&tag, 4, hop_filter)
+                .hybrid_hits_filtered(&tag, 4, filter.clone())
                 .await
                 .unwrap_or_default();
             let ids: Vec<String> = hits.iter().map(|r| r.atom.id.clone()).collect();
@@ -110,6 +113,9 @@ async fn multi_hop_expand(
             Err(_) => continue,
         };
         for mut r in hop {
+            if !filter.atom_visible(&r.atom) {
+                continue;
+            }
             if primary_ids.contains(&r.atom.id) {
                 continue;
             }
@@ -383,6 +389,19 @@ impl BrainService {
         Ok(atoms)
     }
 
+    pub async fn list_atoms_for_caller(
+        &self,
+        limit: usize,
+        include_quarantine: bool,
+        hub_team_id: Option<&str>,
+        caller_ctx: Option<&WriteContext>,
+    ) -> Result<Vec<KnowledgeAtom>> {
+        let filter = SearchFilter::trusted(!include_quarantine)
+            .with_hub_team(hub_team_id)
+            .with_provenance_caller(None, caller_ctx);
+        self.store.list_atoms_visible(limit, filter).await
+    }
+
     /// Explicit promote (never called from remember).
     pub async fn promote(
         &self,
@@ -408,6 +427,10 @@ impl BrainService {
 
     pub fn store(&self) -> Arc<dyn Store> {
         Arc::clone(&self.store)
+    }
+
+    pub(crate) fn store_ref(&self) -> &dyn Store {
+        self.store.as_ref()
     }
 
     /// Embedder handle for loopback ingest (skip-on-quarantine applied by caller).
@@ -462,7 +485,23 @@ impl BrainService {
         source: Option<&str>,
         hub_team_id: Option<&str>,
     ) -> Result<(Vec<SearchResult>, Vec<String>)> {
-        let filter = SearchFilter::trusted(!include_quarantine).with_hub_team(hub_team_id);
+        self.search_scoped_hub_ctx(query, limit, include_quarantine, source, hub_team_id, None)
+            .await
+    }
+
+    /// Like [`Self::search_scoped_hub_outcome`] with the caller's provenance scope.
+    pub async fn search_scoped_hub_ctx(
+        &self,
+        query: &str,
+        limit: usize,
+        include_quarantine: bool,
+        source: Option<&str>,
+        hub_team_id: Option<&str>,
+        caller_ctx: Option<&WriteContext>,
+    ) -> Result<(Vec<SearchResult>, Vec<String>)> {
+        let filter = SearchFilter::trusted(!include_quarantine)
+            .with_hub_team(hub_team_id)
+            .with_provenance_caller(None, caller_ctx);
         let src = source.map(str::trim).filter(|s| !s.is_empty());
         let fetch = if src.is_some() {
             (limit.max(1) * 8).min(80)
@@ -504,7 +543,7 @@ impl BrainService {
             .hybrid_hits_filtered(question, 16, filter.clone())
             .await?;
         let primary = self.apply_retrieval_policy(primary, 8, None);
-        let hits = multi_hop_expand(self, primary, 8, filter.hub_team_scope()).await?;
+        let hits = multi_hop_expand(self, primary, 8, filter.clone()).await?;
         let hits = self.apply_retrieval_policy(hits, 8, None);
         let mut answer = self.synthesizer.synthesize(question, &hits).await?;
         if answer.graph_chain.is_empty() {
@@ -555,7 +594,7 @@ impl BrainService {
             .hybrid_hits_filtered(question, 16, filter.clone())
             .await?;
         let primary = self.apply_retrieval_policy(primary, 8, None);
-        let hits = multi_hop_expand(self, primary, 8, filter.hub_team_scope()).await?;
+        let hits = multi_hop_expand(self, primary, 8, filter.clone()).await?;
         let hits = self.apply_retrieval_policy(hits, 8, None);
 
         let sufficient = self
@@ -642,6 +681,98 @@ impl BrainService {
         }
     }
 
+    /// Hub lane plus the caller's provenance scope, for reads outside search.
+    pub(crate) fn caller_read_filter(
+        hub_team_id: Option<&str>,
+        caller_ctx: Option<&WriteContext>,
+    ) -> SearchFilter {
+        SearchFilter::default()
+            .with_hub_team(hub_team_id)
+            .with_provenance_caller(None, caller_ctx)
+    }
+
+    /// Whether a restricted caller may not see atom `id`. A missing atom is
+    /// hidden too, so the two look the same. Unrestricted callers get `false`.
+    pub(crate) async fn hidden_from(&self, id: &str, filter: &SearchFilter) -> Result<bool> {
+        if filter.hub_team_scope().is_none() && filter.provenance_scope.is_none() {
+            return Ok(false);
+        }
+        let atom = self.store.get(id.trim()).await?;
+        Ok(!atom.is_some_and(|a| filter.atom_visible(&a)))
+    }
+
+    pub async fn ask_for_caller(
+        &self,
+        question: &str,
+        hub_team_id: Option<&str>,
+        caller_ctx: Option<&WriteContext>,
+        web: bool,
+    ) -> Result<Answer> {
+        let filter = Self::caller_read_filter(hub_team_id, caller_ctx);
+        if web {
+            self.ask_with_web_filtered(question, filter, 2).await
+        } else {
+            self.ask_with_filter(question, filter).await
+        }
+    }
+
+    pub async fn who_knows_for_caller(
+        &self,
+        topic: &str,
+        limit: usize,
+        hub_team_id: Option<&str>,
+        caller_ctx: Option<&WriteContext>,
+    ) -> Result<Vec<WhoKnowsEntry>> {
+        let filter = Self::caller_read_filter(hub_team_id, caller_ctx);
+        let limit = limit.max(1);
+        let mut hits = self
+            .hybrid_hits_filtered(topic, hybrid_fetch_cap(limit), filter)
+            .await?;
+        hits = self.apply_retrieval_policy(hits, limit, None);
+        let ids: Vec<String> = hits.iter().map(|r| r.atom.id.clone()).collect();
+        self.touch_non_noisy(&hits).await;
+        self.activity.record("who_knows", topic, ids, None);
+        Ok(who_knows_from_hits(&hits))
+    }
+
+    /// Cite by source key; returns `None` when out of scope for the caller.
+    pub async fn cite_for_caller(
+        &self,
+        source: &str,
+        source_id: &str,
+        hub_team_id: Option<&str>,
+        caller_ctx: Option<&WriteContext>,
+    ) -> Result<Option<Citation>> {
+        let filter = Self::caller_read_filter(hub_team_id, caller_ctx);
+        let Some(atom) = self
+            .store
+            .get_by_source_id_scoped(source, source_id, &filter)
+            .await?
+        else {
+            self.activity.record(
+                "cite",
+                &format!("{source}/{source_id}"),
+                vec![],
+                Some("miss".into()),
+            );
+            return Ok(None);
+        };
+        if !filter.atom_visible(&atom) {
+            self.activity.record(
+                "cite",
+                &format!("{source}/{source_id}"),
+                vec![],
+                Some("out_of_scope".into()),
+            );
+            return Ok(None);
+        }
+        let id = atom.id.clone();
+        let _ = self.store.touch_access(&id).await;
+        self.activity
+            .record("cite", &format!("{source}/{source_id}"), vec![id], None);
+        Ok(Some(citation_from_atom(&atom, 1.0, true)))
+    }
+
     pub async fn who_knows_with_team(
         &self,
         topic: &str,
@@ -651,7 +782,7 @@ impl BrainService {
         let filter = SearchFilter::default().with_hub_team(hub_team_id);
         let limit = limit.max(1);
         let mut hits = self
-            .hybrid_hits_filtered(topic, (limit * 4).min(40), filter)
+            .hybrid_hits_filtered(topic, hybrid_fetch_cap(limit), filter)
             .await?;
         hits = self.apply_retrieval_policy(hits, limit, None);
         let ids: Vec<String> = hits.iter().map(|r| r.atom.id.clone()).collect();
@@ -692,13 +823,28 @@ impl BrainService {
         include_quarantine: bool,
         hub_team_id: Option<&str>,
     ) -> Result<(Vec<AgentAtomView>, Vec<String>)> {
+        self.recall_for_agent_ctx(project, query, limit, include_quarantine, hub_team_id, None)
+            .await
+    }
+
+    /// Like [`Self::recall_for_agent_outcome`] with the caller's provenance scope.
+    pub async fn recall_for_agent_ctx(
+        &self,
+        project: &str,
+        query: &str,
+        limit: usize,
+        include_quarantine: bool,
+        hub_team_id: Option<&str>,
+        caller_ctx: Option<&WriteContext>,
+    ) -> Result<(Vec<AgentAtomView>, Vec<String>)> {
         let project = normalize_project(project);
         let filter = SearchFilter::trusted(!include_quarantine)
             .with_project(Some(&project))
-            .with_hub_team(hub_team_id);
+            .with_hub_team(hub_team_id)
+            .with_provenance_caller(None, caller_ctx);
         let limit = limit.max(1);
         let (mut results, degraded) = self
-            .hybrid_hits_outcome(query, (limit * 4).min(40), filter)
+            .hybrid_hits_outcome(query, hybrid_fetch_cap(limit), filter)
             .await?;
         // Belt and braces: SQL already scoped, this catches any store impl that ignores it.
         results.retain(|r| r.atom.project_id() == project);
@@ -729,13 +875,34 @@ impl BrainService {
         source: Option<&str>,
         exclude_source: Option<&str>,
     ) -> Result<Vec<GraphNode>> {
+        self.list_graph_nodes_for_caller(
+            tier,
+            limit,
+            include_quarantine,
+            source,
+            exclude_source,
+            None,
+        )
+        .await
+    }
+
+    pub async fn list_graph_nodes_for_caller(
+        &self,
+        tier: Option<MemoryTier>,
+        limit: usize,
+        include_quarantine: bool,
+        source: Option<&str>,
+        exclude_source: Option<&str>,
+        caller_ctx: Option<&WriteContext>,
+    ) -> Result<Vec<GraphNode>> {
         self.store
             .list_graph_nodes(
                 tier,
                 limit,
                 SearchFilter::trusted(!include_quarantine)
                     .with_source(source)
-                    .with_exclude_source(exclude_source),
+                    .with_exclude_source(exclude_source)
+                    .with_provenance_caller(None, caller_ctx),
                 self.tier_policy.clone(),
             )
             .await
@@ -782,6 +949,21 @@ impl BrainService {
 
     /// Bump access timestamp (UI focus / explicit touch).
     pub async fn touch_access(&self, id: &str) -> Result<Option<KnowledgeAtom>> {
+        self.touch_access_for_caller(id, None).await
+    }
+
+    pub async fn touch_access_for_caller(
+        &self,
+        id: &str,
+        caller_ctx: Option<&WriteContext>,
+    ) -> Result<Option<KnowledgeAtom>> {
+        let filter = SearchFilter::default().with_provenance_caller(None, caller_ctx);
+        let Some(atom) = self.store.get(id).await? else {
+            return Ok(None);
+        };
+        if !filter.atom_visible(&atom) {
+            return Ok(None);
+        }
         self.store.touch_access(id).await?;
         self.store.get(id).await
     }

@@ -177,7 +177,8 @@ async fn device_code_post(
     let codename = if body.codename.trim().is_empty() {
         "anonymous".to_string()
     } else {
-        body.codename.trim().to_string()
+        // Lowercase, as the agent-token path does (`agents::validate_codename`).
+        body.codename.trim().to_ascii_lowercase()
     };
     if is_reserved_codename(&codename) {
         return json_error(
