@@ -18,7 +18,7 @@ pub use oauth::{
 use rusqlite::{params, Connection, OptionalExtension};
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, PoisonError, TryLockError};
 use zerocopy::AsBytes;
 
 /// Norm below this is treated as a zero / stub vector — never written to `atoms_vec`.
@@ -692,6 +692,12 @@ pub trait Store: Send + Sync {
     /// Pending merge_candidates count.
     async fn count_merge_candidates_pending(&self) -> Result<u64>;
 
+    /// Periodic housekeeping: fold the write-ahead log back into the database
+    /// without waiting on readers or writers. No-op for stores without one.
+    async fn checkpoint_wal(&self) -> Result<()> {
+        Ok(())
+    }
+
     /// Quarantine + recently indexed atoms for near-dupe scan.
     async fn list_near_dupe_candidates(&self, limit: usize) -> Result<Vec<KnowledgeAtom>>;
 
@@ -1289,6 +1295,10 @@ fn busy_timeout_ms() -> u32 {
         .unwrap_or(BUSY_TIMEOUT_MS)
 }
 
+/// Size the WAL file is truncated back to once it has been checkpointed and
+/// restarted. Sustained reads can still grow it past this while they last.
+const WAL_SIZE_LIMIT_BYTES: i64 = 64 * 1024 * 1024;
+
 /// Put a freshly opened connection into a state safe for concurrent
 /// multi-process access.
 ///
@@ -1332,6 +1342,9 @@ fn configure_multiprocess(conn: &Connection, path: &std::path::Path) -> Result<(
 
     conn.pragma_update(None, "synchronous", "NORMAL")
         .map_err(|e| KurultaiError::Store(format!("set synchronous=NORMAL: {e}")))?;
+
+    conn.pragma_update(None, "journal_size_limit", WAL_SIZE_LIMIT_BYTES)
+        .map_err(|e| KurultaiError::Store(format!("set journal_size_limit: {e}")))?;
 
     tracing::debug!(
         path = %path.display(),
@@ -1403,6 +1416,15 @@ fn open_readers(writer: &Connection, path: &std::path::Path) -> Result<Vec<Mutex
         .collect()
 }
 
+/// The reader pool, or none (every call shares the writer) if it cannot be
+/// opened, e.g. when the process is out of file descriptors.
+fn reader_pool(writer: &Connection, path: &std::path::Path) -> Vec<Mutex<Connection>> {
+    open_readers(writer, path).unwrap_or_else(|err| {
+        tracing::warn!(error = %err, "no read connections; reads will wait on the writer");
+        Vec::new()
+    })
+}
+
 /// Neighbor-chunk lookup. The two `json_extract` expressions must stay
 /// textually equal to `idx_atoms_chunk` (see `migrations::ensure_chunk_index`)
 /// or SQLite scans every atom of the source.
@@ -1449,7 +1471,7 @@ impl SqliteVecStore {
         if let Err(err) = migrations::ensure_chunk_index(&conn) {
             tracing::warn!(error = %err, "chunk index not created; search will be slow");
         }
-        let readers = open_readers(&conn, &path)?;
+        let readers = reader_pool(&conn, &path);
 
         tracing::debug!(
             path = %path.display(),
@@ -1550,6 +1572,7 @@ impl SqliteVecStore {
     /// matching `browse`, ignoring `limit` / `offset`. `table` selects a fixed
     /// whitelist — SELECT only, sortable columns whitelisted, `q` always
     /// parameterized, `limit` capped at 500. Unknown tables error.
+    // Each statement reads its own snapshot: a concurrent write can land between them.
     pub fn db_page_sync(&self, browse: &DbBrowse) -> Result<(Vec<serde_json::Value>, u64)> {
         let conn = self.read()?;
         let limit = browse.limit.clamp(1, 500);
@@ -1855,13 +1878,16 @@ impl SqliteVecStore {
             .next_reader
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         for i in 0..n {
-            if let Ok(conn) = self.readers[start.wrapping_add(i) % n].try_lock() {
-                return Ok(conn);
+            match self.readers[start.wrapping_add(i) % n].try_lock() {
+                Ok(conn) => return Ok(conn),
+                // A panic cannot leave a read-only connection half-written.
+                Err(TryLockError::Poisoned(p)) => return Ok(p.into_inner()),
+                Err(TryLockError::WouldBlock) => {}
             }
         }
-        self.readers[start % n]
+        Ok(self.readers[start % n]
             .lock()
-            .map_err(|e| KurultaiError::Store(format!("lock poisoned: {e}")))
+            .unwrap_or_else(PoisonError::into_inner))
     }
 
     fn upsert_sync(conn: &Connection, atom: &KnowledgeAtom, embed_dim: usize) -> Result<()> {
@@ -2238,6 +2264,7 @@ impl Store for SqliteVecStore {
         if ids.is_empty() {
             return Ok(vec![]);
         }
+        // Each lookup reads its own snapshot: a concurrent write can land between them.
         let conn = self.read()?;
         let mut out = Vec::with_capacity(ids.len());
         for id in ids {
@@ -2824,6 +2851,12 @@ impl Store for SqliteVecStore {
             )
             .map_err(|e| KurultaiError::Store(format!("insert_merge_candidate: {e}")))?;
         Ok(n > 0)
+    }
+
+    async fn checkpoint_wal(&self) -> Result<()> {
+        self.lock()?
+            .query_row("PRAGMA wal_checkpoint(PASSIVE)", [], |_| Ok(()))
+            .map_err(|e| KurultaiError::Store(format!("wal_checkpoint: {e}")))
     }
 
     async fn count_merge_candidates_pending(&self) -> Result<u64> {
@@ -5473,6 +5506,74 @@ mod tests {
         drop(writer);
         thread.join().unwrap();
         assert!(finished.is_ok(), "a search read blocked on the writer lock");
+    }
+
+    #[test]
+    fn writer_caps_the_wal_left_on_disk() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = SqliteVecStore::open(dir.path().join("store.db"), 4).unwrap();
+        assert_eq!(
+            store.pragma_i64("journal_size_limit").unwrap(),
+            WAL_SIZE_LIMIT_BYTES
+        );
+    }
+
+    #[tokio::test]
+    async fn checkpoint_wal_copies_the_log_into_the_database() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = SqliteVecStore::open(dir.path().join("store.db"), 4).unwrap();
+        store
+            .upsert(&sample_atom("a", "t", "c", None))
+            .await
+            .unwrap();
+        store.checkpoint_wal().await.unwrap();
+        // Without its WAL, the database file holds only checkpointed pages.
+        let copy = dir.path().join("copy.db");
+        std::fs::copy(dir.path().join("store.db"), &copy).unwrap();
+        let rows: i64 = Connection::open(copy)
+            .unwrap()
+            .query_row("SELECT COUNT(*) FROM knowledge_atoms", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(rows, 1);
+    }
+
+    #[test]
+    fn reads_recover_a_poisoned_reader() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = SqliteVecStore::open(dir.path().join("store.db"), 4).unwrap();
+        for reader in &store.readers {
+            let panicked = std::thread::scope(|s| {
+                s.spawn(|| {
+                    let _held = reader.lock().unwrap();
+                    panic!("poison this reader");
+                })
+                .join()
+            });
+            assert!(panicked.is_err() && reader.is_poisoned());
+        }
+        assert_eq!(store.count_sync().unwrap(), 0);
+
+        // Same with every reader busy, so the blocking wait is the path taken.
+        let held: Vec<_> = store
+            .readers
+            .iter()
+            .map(|r| r.lock().unwrap_or_else(std::sync::PoisonError::into_inner))
+            .collect();
+        std::thread::scope(|s| {
+            let count = s.spawn(|| store.count_sync());
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            drop(held);
+            assert_eq!(count.join().unwrap().unwrap(), 0);
+        });
+    }
+
+    #[test]
+    fn reader_open_failure_leaves_an_empty_pool() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = SqliteVecStore::open(dir.path().join("store.db"), 4).unwrap();
+        let unopenable = dir.path().join("missing").join("store.db");
+        let writer = store.lock().unwrap();
+        assert!(reader_pool(&writer, &unopenable).is_empty());
     }
 
     #[tokio::test]

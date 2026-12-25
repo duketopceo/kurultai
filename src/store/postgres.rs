@@ -21,6 +21,13 @@ const ATOM_SELECT: &str = "id, source, source_id, title, summary, content, quest
      last_accessed_at, visibility, team_id, content_hash, soft_labels_json, \
      corpus_tier, visibility_labels_json, superseded_at, superseded_by, provenance_json";
 
+/// `metadata_json` as jsonb, or NULL for a row holding a NUL escape (an odd run
+/// of backslashes before `u0000`), which jsonb rejects. Index expressions run on
+/// every insert, so a bare cast would refuse such rows. `idx_hub_atoms_chunk`
+/// and the lookup it serves must use the same expression.
+const CHUNK_METADATA: &str =
+    r"(CASE WHEN metadata_json !~ '(^|[^\\])(\\\\)*\\u0000' THEN CAST(metadata_json AS jsonb) END)";
+
 pub struct PostgresStore {
     pool: PgPool,
     embed_dim: usize,
@@ -107,13 +114,14 @@ impl PostgresStore {
             "idx source",
         )
         .await?;
-        exec_ddl(
-            conn,
+        // Speed only: a row the index cannot parse must not stop the store opening.
+        let chunk_index = format!(
             "CREATE INDEX IF NOT EXISTS idx_hub_atoms_chunk \
-             ON knowledge_atoms(source, (CAST(metadata_json AS jsonb)->>'rel_path'))",
-            "idx chunk",
-        )
-        .await?;
+             ON knowledge_atoms(source, ({CHUNK_METADATA}->>'rel_path'))"
+        );
+        if let Err(err) = exec_ddl(conn, &chunk_index, "idx chunk").await {
+            tracing::warn!(error = %err, "chunk index not created; search will be slow");
+        }
         exec_ddl(
             conn,
             "CREATE INDEX IF NOT EXISTS idx_hub_atoms_visibility ON knowledge_atoms(visibility)",
@@ -1069,8 +1077,8 @@ impl Store for PostgresStore {
         let sql = format!(
             "SELECT {ATOM_SELECT} FROM knowledge_atoms
              WHERE source = $1
-               AND CAST(metadata_json AS jsonb)->>'rel_path' = $2
-               AND (CAST(metadata_json AS jsonb)->>'chunk_index')::int = $3{vis_sql}
+               AND {CHUNK_METADATA}->>'rel_path' = $2
+               AND ({CHUNK_METADATA}->>'chunk_index')::int = $3{vis_sql}
              LIMIT 1"
         );
         let mut query = sqlx::query(&sql)
@@ -1619,6 +1627,66 @@ mod tests {
         assert!(is_benign_catalog_race(&table), "{table}");
         assert!(is_benign_catalog_race(&index), "{index}");
         assert!(!is_benign_catalog_race(&other), "{other}");
+    }
+
+    /// Uses a database of its own: the rows below would break the unguarded
+    /// jsonb casts of tests sharing one.
+    #[tokio::test]
+    async fn unparseable_metadata_blocks_neither_open_nor_insert() {
+        let Some(shared) = test_store().await else {
+            return;
+        };
+        let name = format!("chunk_{}", uuid::Uuid::new_v4().simple());
+        sqlx::query(&format!("CREATE DATABASE {name}"))
+            .execute(&shared.pool)
+            .await
+            .unwrap();
+        let base = std::env::var("KURULTAI_TEST_DATABASE_URL").unwrap();
+        let (server, database) = base.rsplit_once('/').expect("database url");
+        let params = database.find('?').map_or("", |i| &database[i..]);
+        let url = format!("{server}/{name}{params}");
+        let store = PostgresStore::connect(&url, 4).await.unwrap();
+
+        let chunk = |id: &str, note: &str| {
+            let mut atom = sample_team(id, "Chunk", "body", None);
+            atom.metadata.insert("rel_path".into(), "a.md".into());
+            atom.metadata.insert("chunk_index".into(), "0".into());
+            atom.metadata.insert("note".into(), note.into());
+            atom
+        };
+        // A literal backslash-u0000 is valid jsonb; a NUL character is not.
+        let good = chunk("good", "\\u0000");
+        store.upsert(&chunk("nul", "a\0b")).await.unwrap();
+        store.upsert(&good).await.unwrap();
+        let found = store
+            .get_by_chunk_meta_scoped(&good.source, "a.md", 0, &SearchFilter::default())
+            .await
+            .unwrap();
+        assert_eq!(found.map(|a| a.id), Some("good".to_string()));
+
+        // Reopening builds the index over the NUL row already stored.
+        let exec = |sql: &'static str| sqlx::query(sql).execute(&store.pool);
+        exec("DROP INDEX idx_hub_atoms_chunk").await.unwrap();
+        PostgresStore::connect(&url, 4).await.unwrap();
+        let indexed: bool =
+            sqlx::query_scalar("SELECT to_regclass('idx_hub_atoms_chunk') IS NOT NULL")
+                .fetch_one(&store.pool)
+                .await
+                .unwrap();
+        assert!(indexed);
+
+        // Metadata that is not JSON at all costs the index, not the store.
+        exec("DROP INDEX idx_hub_atoms_chunk").await.unwrap();
+        exec("UPDATE knowledge_atoms SET metadata_json = '' WHERE id = 'nul'")
+            .await
+            .unwrap();
+        PostgresStore::connect(&url, 4).await.unwrap();
+
+        store.pool.close().await;
+        sqlx::query(&format!("DROP DATABASE {name} WITH (FORCE)"))
+            .execute(&shared.pool)
+            .await
+            .unwrap();
     }
 
     #[tokio::test]
