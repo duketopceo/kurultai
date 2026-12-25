@@ -174,7 +174,7 @@ export function App() {
             onRandom={handleRandom}
           />
         </div>
-        <section id="brain" className="brain-hero" aria-label="Brain visualization">
+        <section id="brain" className="brain-hero theme-dark" aria-label="Brain visualization">
           <BrainStage
             ref={brainRef}
             atoms={visible}

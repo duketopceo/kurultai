@@ -7,7 +7,10 @@
      [U3] dark scrollbars    [U4] prefers-reduced-motion
    ========================================================================== */
 
-:root {
+/* `.theme-dark` keeps a subtree dark in the light theme: the legacy brain
+   canvases draw glowing nodes that need a dark ground. */
+:root,
+.theme-dark {
   color-scheme: dark;
 
   /* ---- Canvas (single near-black family) -------------------------------- */
@@ -182,6 +185,7 @@
   --z-toast:    400;
   --z-tooltip:  500;
 }
+.theme-dark { color: var(--text-1); }
 
 /* ---- Light theme: same roles, ink on paper. --accent stays the fill colour;
    --accent-strong darkens so accent text and the focus ring stay readable. */

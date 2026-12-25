@@ -825,7 +825,7 @@ export function NextApp() {
         onLayoutChange={setLayout}
       />
       <main id="ws" className="next-main">
-        <section className="next-hero">
+        <section className="next-hero theme-dark">
           <BrainHero
             atomCount={atoms.length}
             atomTotal={Math.max(atomTotal, atoms.length)}

@@ -2,7 +2,8 @@
 @import './next/tokens.css';
 
 /* Legacy names, all derived from next/tokens.css (dark and light come from there). */
-:root {
+:root,
+.theme-dark {
   --bg:             var(--canvas-0);
   --bg-grid:        var(--canvas-1);
   --surface:        var(--surface-glass-2);
