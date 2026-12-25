@@ -2,8 +2,8 @@
 index: kurultai/v1
 folder: src/brain
 parent: src/INDEX.md
-updated: 2026-08-16
-version: 1
+updated: 2026-12-25
+version: 2
 ---
 
 # `src/brain`
@@ -19,9 +19,10 @@ _None._
 
 | File | Does | Needs | Touches | Stamp | Ver | Changelog |
 |------|------|-------|---------|-------|-----|-----------|
-| [`mod.rs`](mod.rs) | AgentAtomView doctrine and graph payload for HTTP/UI | `src/types` | `src/http/mod.rs` · `src/mcp/brain.rs` · `src/query/context.rs` · `src/query/hybrid.rs` | 2026-08-14 | 1 | 2026-08-16 indexed (v1 seed) |
+| [`mod.rs`](mod.rs) | AgentAtomView doctrine and graph payload for HTTP/UI | `src/types` | `src/http/mod.rs` · `src/mcp/brain.rs` · `src/query/context.rs` · `src/query/hybrid.rs` | 2026-12-25 | 2 | 2026-12-25 `AgentAtomView.degraded` · 2026-08-16 indexed (v1 seed) |
 
 ## Recent
 
+- 2026-12-25 — `mod.rs`: `AgentAtomView.degraded`
 - 2026-08-16 — indexed this folder (v1 seed)
 

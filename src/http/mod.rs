@@ -42,14 +42,13 @@ pub use ingest::resolve_ingest_secret;
 pub use mcp::resolve_mcp_http_secret;
 pub use oauth::{resolve_oauth_config, resolve_oauth_config_from_env, OAuthConfig};
 
-use crate::brain::AgentAtomView;
 use crate::daemon::DaemonStatus;
 use crate::error::KurultaiError;
 use crate::mcp::brain::BrainService;
 use crate::mcp::interface::AgentRead;
 use crate::metrics::{MetricOp, MetricsRegistry, TimedObserve};
 use crate::synthesize::WhoKnowsEntry;
-use crate::types::{Answer, Citation, SearchResult};
+use crate::types::{Answer, Citation};
 use auth::hub_api_auth;
 use axum::extract::{ConnectInfo, Path, Query, Request, State};
 use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
@@ -657,6 +656,7 @@ async fn api_atoms(
                             score: 1.0,
                             rank: i,
                             matched_by: vec!["list".to_string()],
+                            degraded: Vec::new(),
                         },
                     })
                     .collect(),
@@ -1335,18 +1335,34 @@ struct RecallBody {
     include_quarantine: bool,
 }
 
+/// JSON hits plus an `X-Kurultai-Degraded` header (comma-separated arms) so an
+/// empty array from a failed arm is distinguishable from a true miss.
+fn degraded_response<T: serde::Serialize>(
+    hits: Vec<T>,
+    degraded: &[String],
+) -> axum::response::Response {
+    use axum::response::IntoResponse;
+    let mut resp = Json(hits).into_response();
+    if !degraded.is_empty() {
+        if let Ok(v) = axum::http::HeaderValue::from_str(&degraded.join(",")) {
+            resp.headers_mut().insert("x-kurultai-degraded", v);
+        }
+    }
+    resp
+}
+
 async fn search_post(
     State(state): State<AppState>,
     principal: MaybeHubPrincipal,
     Json(body): Json<SearchBody>,
-) -> Result<Json<Vec<SearchResult>>, (StatusCode, Json<serde_json::Value>)> {
+) -> Result<axum::response::Response, (StatusCode, Json<serde_json::Value>)> {
     let request_id = Uuid::new_v4().to_string();
     let _span = tracing::info_span!("search_post", request_id=%request_id);
     state.status.touch_client_activity();
     let timer = TimedObserve::start(Arc::clone(&state.metrics), MetricOp::Search);
     match state
         .brain
-        .search_scoped_hub(
+        .search_scoped_hub_outcome(
             &body.query,
             body.limit,
             body.include_quarantine,
@@ -1355,9 +1371,9 @@ async fn search_post(
         )
         .await
     {
-        Ok(results) => {
+        Ok((results, degraded)) => {
             timer.success(results.len() as u64);
-            Ok(Json(results))
+            Ok(degraded_response(results, &degraded))
         }
         Err(e) => {
             timer.failure();
@@ -1373,13 +1389,13 @@ async fn search_post(
 async fn recall_post(
     State(state): State<AppState>,
     Json(body): Json<RecallBody>,
-) -> Result<Json<Vec<AgentAtomView>>, (StatusCode, Json<serde_json::Value>)> {
+) -> Result<axum::response::Response, (StatusCode, Json<serde_json::Value>)> {
     let request_id = Uuid::new_v4().to_string();
     let _span = tracing::info_span!("recall_post", request_id=%request_id);
     state.status.touch_client_activity();
     match state
         .brain
-        .recall_for_agent(
+        .recall_for_agent_outcome(
             &crate::project::resolve_project(body.project.as_deref()),
             &body.query,
             body.limit,
@@ -1387,7 +1403,7 @@ async fn recall_post(
         )
         .await
     {
-        Ok(views) => Ok(Json(views)),
+        Ok((views, degraded)) => Ok(degraded_response(views, &degraded)),
         Err(e) => Err(json_error(
             StatusCode::INTERNAL_SERVER_ERROR,
             e.to_string(),
@@ -1400,14 +1416,14 @@ async fn search_get(
     State(state): State<AppState>,
     principal: MaybeHubPrincipal,
     Query(query): Query<SearchQuery>,
-) -> Result<Json<Vec<SearchResult>>, (StatusCode, Json<serde_json::Value>)> {
+) -> Result<axum::response::Response, (StatusCode, Json<serde_json::Value>)> {
     let request_id = Uuid::new_v4().to_string();
     let _span = tracing::info_span!("search_get", request_id=%request_id);
     state.status.touch_client_activity();
     let timer = TimedObserve::start(Arc::clone(&state.metrics), MetricOp::Search);
     match state
         .brain
-        .search_scoped_hub(
+        .search_scoped_hub_outcome(
             &query.q,
             query.limit,
             query.include_quarantine,
@@ -1416,9 +1432,9 @@ async fn search_get(
         )
         .await
     {
-        Ok(results) => {
+        Ok((results, degraded)) => {
             timer.success(results.len() as u64);
-            Ok(Json(results))
+            Ok(degraded_response(results, &degraded))
         }
         Err(e) => {
             timer.failure();
@@ -1587,6 +1603,7 @@ mod tests {
     use crate::store::{SqliteVecStore, Store};
     use crate::synthesize::ExtractiveSynthesizer;
     use crate::synthesize::Synthesizer;
+    use crate::types::SearchResult;
     use crate::types::{SourceConfig, SourceKind};
     use axum::body::Body;
     use axum::http::{Request, StatusCode};
