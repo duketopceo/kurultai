@@ -143,6 +143,7 @@ mod tests {
             score: 1.0,
             rank: 0,
             matched_by: vec!["fts".into()],
+            degraded: Vec::new(),
         }];
 
         let unscoped = expand_markdown_context(&store, hits.clone()).await.unwrap();
