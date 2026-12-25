@@ -5,7 +5,7 @@ mod gaps;
 mod hybrid;
 mod rrf;
 
-pub use context::expand_markdown_context;
+pub use context::{expand_markdown_context, expand_markdown_context_scoped};
 pub use gaps::analyze_gaps;
 pub use hybrid::{
     hybrid_search, hybrid_search_filtered, hybrid_search_outcome, stamp_degraded, HybridOutcome,

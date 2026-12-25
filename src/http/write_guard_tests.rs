@@ -826,7 +826,7 @@ async fn remember_reports_a_failed_key_lookup_as_a_server_error() {
 
 #[cfg(feature = "postgres")]
 #[tokio::test]
-async fn remember_admits_a_hub_issued_agent_key_under_shared_closed() {
+async fn remember_refuses_an_issued_hub_key_under_shared_closed() {
     let url = match std::env::var("KURULTAI_TEST_DATABASE_URL") {
         Ok(url) if !url.is_empty() => url,
         _ if std::env::var("CI").is_ok() => {
@@ -835,7 +835,10 @@ async fn remember_admits_a_hub_issued_agent_key_under_shared_closed() {
         _ => return,
     };
     let keys = crate::hub::HubKeyStore::connect(&url).await.unwrap();
-    let (key, id) = keys.issue("hub-scout", "eng").await.unwrap();
+    let (key, id) = keys
+        .issue("hub-scout", "eng", crate::hub::HubRole::Admin)
+        .await
+        .unwrap();
     let keys = Arc::new(keys);
     let hub = HubGate {
         auth: HubAuth::ApiKey,
@@ -850,10 +853,8 @@ async fn remember_admits_a_hub_issued_agent_key_under_shared_closed() {
         .await;
     keys.revoke_by_id(id).await.unwrap();
 
-    assert_eq!(status, StatusCode::OK, "{response}");
-    let atom = stored_atom(&f, &response).await;
-    assert_eq!(atom.trust_lane, TrustLane::Quarantine);
-    assert_eq!(atom.provenance.agent_id.as_deref(), Some("hub-scout"));
+    assert_eq!(status, StatusCode::FORBIDDEN, "{response}");
+    assert_eq!(f.store.count().await.unwrap(), 0);
 }
 
 // ── Who may approve a device flow ────────────────────────────────────────────
@@ -1079,5 +1080,147 @@ async fn store_without_an_agent_registry_refuses_unknown_bearers_with_401() {
             .await
             .unwrap();
         assert_eq!(resp.status(), StatusCode::OK);
+    }
+}
+
+#[cfg(feature = "postgres")]
+fn hub_request(
+    method: &str,
+    uri: &str,
+    body: &str,
+    role: Option<crate::hub::HubRole>,
+) -> Request<Body> {
+    let bearer = format!("Bearer {TOKEN}");
+    let mut builder = Request::builder()
+        .method(method)
+        .uri(uri)
+        .header(header::HOST, HOST)
+        .header(header::CONTENT_TYPE, "application/json");
+    if role.is_none() {
+        builder = builder.header(header::AUTHORIZATION, bearer);
+    }
+    let mut req = builder.body(Body::from(body.to_string())).unwrap();
+    if let Some(role) = role {
+        req.extensions_mut().insert(super::HubPrincipal {
+            key_id: 1,
+            agent_id: "agent".into(),
+            team_id: "red".into(),
+            key_prefix: "kt_test".into(),
+            role,
+        });
+    }
+    from_peer(req, REMOTE)
+}
+
+#[cfg(feature = "postgres")]
+const COLLECTION_CALLS: [(&str, &str, &str); 9] = [
+    (
+        "POST",
+        "/api/collections",
+        r#"{"slug":"deals","name":"Deals","properties":[]}"#,
+    ),
+    ("GET", "/api/collections", ""),
+    ("GET", "/api/collections/deals", ""),
+    (
+        "POST",
+        "/api/collections/deals/rows",
+        r#"{"row_id":"r1","title":"One"}"#,
+    ),
+    ("GET", "/api/collections/deals/rows", ""),
+    ("GET", "/api/collections/deals/rows/r1", ""),
+    ("PATCH", "/api/collections/deals", r#"{"name":"Renamed"}"#),
+    ("DELETE", "/api/collections/deals/rows/r1", ""),
+    ("DELETE", "/api/collections/deals?force=true", ""),
+];
+
+/// Solo write mode, so only the collections handlers stand between a
+/// contributor key and a write.
+#[cfg(feature = "postgres")]
+#[tokio::test]
+async fn hub_keys_are_refused_on_every_collections_route() {
+    use crate::hub::HubRole;
+
+    let f = fixture_with(solo(), false);
+    for (method, uri, body) in &COLLECTION_CALLS[..4] {
+        let (status, json) = f.send(hub_request(method, uri, body, None)).await;
+        if *method == "POST" {
+            assert_eq!(status, StatusCode::OK, "seed {method} {uri}: {json}");
+        }
+    }
+    let mut served = Vec::new();
+    for role in [HubRole::Viewer, HubRole::Contributor] {
+        for (method, uri, body) in COLLECTION_CALLS {
+            let (status, _) = f.send(hub_request(method, uri, body, Some(role))).await;
+            if status != StatusCode::FORBIDDEN {
+                served.push(format!("{role} {method} {uri} -> {status}"));
+            }
+        }
+    }
+    assert!(served.is_empty(), "{served:#?}");
+}
+
+#[cfg(feature = "postgres")]
+#[tokio::test]
+async fn admin_token_still_reaches_every_collections_route() {
+    for config in [solo_with_token(), config()] {
+        let f = fixture_with(config, false);
+        for (method, uri, body) in COLLECTION_CALLS {
+            let (status, json) = f.send(hub_request(method, uri, body, None)).await;
+            assert_eq!(status, StatusCode::OK, "{method} {uri}: {json}");
+        }
+    }
+}
+
+#[cfg(feature = "postgres")]
+fn solo_with_token() -> WriteAuthConfig {
+    WriteAuthConfig {
+        admin_token: Some(TOKEN.into()),
+        ..solo()
+    }
+}
+
+/// Surfaces that hold other teams' text, or that a team-scoped key cannot use.
+#[cfg(feature = "postgres")]
+const HUB_KEY_REFUSED: [(&str, &str, &str); 3] = [
+    ("GET", "/api/activity?since=0", ""),
+    (
+        "POST",
+        "/api/remember",
+        r#"{"title":"Note","summary":"A note worth keeping","tags":["hub"]}"#,
+    ),
+    (
+        "POST",
+        "/api/onboarding/note",
+        r#"{"title":"Note","body":"A first note worth keeping","tags":["hub"]}"#,
+    ),
+];
+
+#[cfg(feature = "postgres")]
+#[tokio::test]
+async fn hub_keys_are_refused_on_activity_and_note_writes() {
+    use crate::hub::HubRole;
+
+    let f = fixture_with(solo(), false);
+    let mut served = Vec::new();
+    for role in [HubRole::Viewer, HubRole::Contributor, HubRole::Admin] {
+        for (method, uri, body) in HUB_KEY_REFUSED {
+            let (status, json) = f.send(hub_request(method, uri, body, Some(role))).await;
+            if status != StatusCode::FORBIDDEN {
+                served.push(format!("{role} {method} {uri} -> {status} {json}"));
+            }
+        }
+    }
+    assert!(served.is_empty(), "{served:#?}");
+}
+
+#[cfg(feature = "postgres")]
+#[tokio::test]
+async fn admin_token_still_reaches_activity_and_note_writes() {
+    for config in [solo_with_token(), config()] {
+        let f = fixture_with(config, false);
+        for (method, uri, body) in HUB_KEY_REFUSED {
+            let (status, json) = f.send(hub_request(method, uri, body, None)).await;
+            assert_eq!(status, StatusCode::OK, "{method} {uri}: {json}");
+        }
     }
 }

@@ -2,7 +2,7 @@
 index: kurultai/v1
 folder: .
 updated: 2026-12-25
-version: 32
+version: 34
 ---
 
 # `.`
@@ -52,7 +52,7 @@ Live product queue: [`docs/plans/phase-6-next-work-orders.md`](docs/plans/phase-
 | [`ACCEPTANCE_REPORT.md`](ACCEPTANCE_REPORT.md) | Acceptance Report — KHAN-251 | — | — | 2026-08-14 | 1 | 2026-08-16 indexed (v1 seed) |
 | [`AGENTS.md`](AGENTS.md) | Agent start-here: preferences, daemon/UI facts, MCP wiring | `INDEX.md` · `docs/agent-index.md` | — | 2026-10-19 | 4 | 2026-10-19 ui rebuilds require node 22 (hash parity w/ CI) · 2026-09-05 hosted brain + ontology promote notes · 2026-08-16 point agents at INDEX.md · 2026-08-16 indexed (v1 seed) |
 | [`AGENT_SETUP_PROMPT.md`](AGENT_SETUP_PROMPT.md) | Prompt snippet for wiring agents to Kurultai | — | — | 2026-08-12 | 1 | 2026-08-16 indexed (v1 seed) |
-| [`CHANGELOG.md`](CHANGELOG.md) | Shipped crate versions and unreleased hub notes | — | — | 2026-10-19 | 5 | 2026-10-19 v0.7.0 section backfill (was missing since release) · 2026-09-11 v0.6.0 release notes · 2026-09-01 v0.5.0 release notes · 2026-08-29 HUB-3 unreleased notes · 2026-08-16 indexed (v1 seed) |
+| [`CHANGELOG.md`](CHANGELOG.md) | Shipped crate versions and unreleased hub notes | — | — | 2026-12-25 | 8 | 2026-12-25 unreleased note: hub key routes, blank teams, `/mcp` 401 (#115) · 2026-12-25 unreleased note: collections routes and hub keys (#115) · 2026-12-25 Hub RBAC unreleased notes (#115) |
 | [`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md) | Contributor covenant | — | — | 2026-07-22 | 1 | 2026-08-16 indexed (v1 seed) |
 | [`CONCEPTS.md`](CONCEPTS.md) | Shared domain vocabulary (atoms, hub, FTS-first, ontology, golden set, judge, web augmentation) | — | — | 2026-09-17 | 3 | 2026-09-17 golden set / judge / web augmentation terms · 2026-08-29 Hub paragraph points at railway-hub.md · 2026-08-16 indexed (v1 seed) |
 | [`CONTRIBUTING.md`](CONTRIBUTING.md) | Dev setup, tests, PR and architecture guidelines | `INDEX.md` · `docs/agent-index.md` | — | 2026-09-15 | 4 | 2026-09-15 FEATURE_MATRIX sync-contract note (#329) |
@@ -79,6 +79,9 @@ Live product queue: [`docs/plans/phase-6-next-work-orders.md`](docs/plans/phase-
 
 ## Recent
 
+- 2026-12-25 — #115 review: hub keys refused on activity and note writes, blank teams rejected, `/mcp` 401 on a Postgres hub
+- 2026-12-25 — hub keys are refused on collections routes (#115)
+- 2026-12-25 — #115 hub RBAC review fixes: team-scoped single-row lookups, `viewer` column default, accurate role docs
 - 2026-12-25 — admin-only device approval (`src/http`), Postgres unknown-bearer 401 (`src/store`), docs
 - 2026-12-25 — `docs/deploy.md`: who may `POST /api/remember`
 - 2026-12-25 — `tests/`: `/api/remember` write-route cases

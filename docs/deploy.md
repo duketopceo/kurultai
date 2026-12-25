@@ -43,9 +43,11 @@ this page disagree, the repo wins. Secrets are **server-local** and never in git
   is compared literally, even when it is 64 hex characters.
 - **HTTP remember:** on a shared (`shared_write`) instance `POST /api/remember`
   accepts the admin token, a same-origin admin sign-in and agent keys; what they
-  write is quarantined. Everyone else is refused, hub API keys included. In every
-  mode a bearer the daemon does not know gets 401 instead of falling back to
-  `x-kurultai-agent-id`, unless an admin sign-in comes with it.
+  write is quarantined. Everyone else is refused, hub API keys included. Issued hub
+  keys (`kurultai hub key issue`) get `403` in every mode: a Postgres hub cannot
+  store their writes yet. In every mode a bearer the daemon does not know gets 401
+  instead of falling back to `x-kurultai-agent-id`, unless an admin sign-in comes
+  with it.
 - **Device approval** (`/connect` for `kurultai connect`, `/auth/device` for
   `kurultai login`): only an admin may approve. That is a Cloudflare Access
   sign-in from the instance's admin list, or a request carrying the admin token.

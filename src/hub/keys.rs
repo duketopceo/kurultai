@@ -3,10 +3,30 @@
 use crate::error::{KurultaiError, Result};
 use crate::hashutil::sha256_hex;
 use crate::hub::activity::HubActivityStore;
+use crate::hub::role::HubRole;
 use chrono::Utc;
 use sqlx::postgres::PgPoolOptions;
 use sqlx::{PgPool, Row};
 use uuid::Uuid;
+
+/// Idempotent upgrade for `hub_api_keys` tables created before roles (#115).
+pub(crate) const HUB_KEYS_ADD_ROLE_SQL: &str =
+    "ALTER TABLE hub_api_keys ADD COLUMN IF NOT EXISTS role TEXT NOT NULL DEFAULT 'admin'";
+
+/// Runs after [`HUB_KEYS_ADD_ROLE_SQL`] has backfilled: an older binary that
+/// mints a key during a mixed-version window omits `role` and must not get admin.
+pub(crate) const HUB_KEYS_ROLE_DEFAULT_SQL: &str =
+    "ALTER TABLE hub_api_keys ALTER COLUMN role SET DEFAULT 'viewer'";
+
+/// Concurrent first-time DDL (parallel test processes, multiple daemons booting
+/// together) can lose a catalog race that is harmless: the other side created it.
+pub(crate) fn tolerate_catalog_race(err: sqlx::Error) -> std::result::Result<(), sqlx::Error> {
+    if crate::store::postgres::is_benign_catalog_race(&err) {
+        Ok(())
+    } else {
+        Err(err)
+    }
+}
 
 /// Authenticated hub caller resolved from a bearer token.
 #[derive(Debug, Clone)]
@@ -15,6 +35,7 @@ pub struct HubPrincipal {
     pub agent_id: String,
     pub team_id: String,
     pub key_prefix: String,
+    pub role: HubRole,
 }
 
 /// Key metadata returned by list — never includes hash or plaintext.
@@ -24,6 +45,7 @@ pub struct HubKeyRecord {
     pub key_prefix: String,
     pub agent_id: String,
     pub team_id: String,
+    pub role: HubRole,
     pub created_at: String,
     pub revoked_at: Option<String>,
 }
@@ -58,6 +80,7 @@ impl HubKeyStore {
                 key_prefix TEXT NOT NULL,
                 agent_id TEXT NOT NULL,
                 team_id TEXT NOT NULL,
+                role TEXT NOT NULL DEFAULT 'admin',
                 created_at TEXT NOT NULL,
                 revoked_at TEXT
             )
@@ -65,11 +88,28 @@ impl HubKeyStore {
         )
         .execute(&self.pool)
         .await
+        .map(|_| ())
+        .or_else(tolerate_catalog_race)
         .map_err(|e| KurultaiError::Store(format!("hub_api_keys ddl: {e}")))?;
+
+        // #115: keys issued before roles existed could do everything, so they
+        // backfill as `admin`; `issue` always sets the role explicitly.
+        sqlx::query(HUB_KEYS_ADD_ROLE_SQL)
+            .execute(&self.pool)
+            .await
+            .map(|_| ())
+            .or_else(tolerate_catalog_race)
+            .map_err(|e| KurultaiError::Store(format!("hub_api_keys role ddl: {e}")))?;
+        sqlx::query(HUB_KEYS_ROLE_DEFAULT_SQL)
+            .execute(&self.pool)
+            .await
+            .map_err(|e| KurultaiError::Store(format!("hub_api_keys role default: {e}")))?;
 
         sqlx::query("CREATE INDEX IF NOT EXISTS idx_hub_api_keys_hash ON hub_api_keys(key_hash)")
             .execute(&self.pool)
             .await
+            .map(|_| ())
+            .or_else(tolerate_catalog_race)
             .map_err(|e| KurultaiError::Store(format!("hub_api_keys idx: {e}")))?;
 
         Ok(())
@@ -85,15 +125,24 @@ impl HubKeyStore {
     }
 
     /// Issue a key; returns `(plaintext_token, record_id)`.
-    pub async fn issue(&self, agent_id: &str, team_id: &str) -> Result<(String, i64)> {
+    pub async fn issue(
+        &self,
+        agent_id: &str,
+        team_id: &str,
+        role: HubRole,
+    ) -> Result<(String, i64)> {
+        // A blank team reads as "no team scope" downstream, so it is never stored.
+        if team_id.trim().is_empty() {
+            return Err(KurultaiError::config("hub key team must not be blank"));
+        }
         let token = format!("krt_{}", Uuid::new_v4().simple());
         let hash = sha256_hex(&token);
         let prefix = token.chars().take(12).collect::<String>();
         let created_at = Utc::now().to_rfc3339();
         let row: (i64,) = sqlx::query_as(
             r#"
-            INSERT INTO hub_api_keys (key_hash, key_prefix, agent_id, team_id, created_at)
-            VALUES ($1, $2, $3, $4, $5)
+            INSERT INTO hub_api_keys (key_hash, key_prefix, agent_id, team_id, role, created_at)
+            VALUES ($1, $2, $3, $4, $5, $6)
             RETURNING id
             "#,
         )
@@ -101,6 +150,7 @@ impl HubKeyStore {
         .bind(&prefix)
         .bind(agent_id)
         .bind(team_id)
+        .bind(role.as_str())
         .bind(&created_at)
         .fetch_one(&self.pool)
         .await
@@ -143,7 +193,7 @@ impl HubKeyStore {
 
     pub async fn list(&self) -> Result<Vec<HubKeyRecord>> {
         let rows = sqlx::query(
-            "SELECT id, key_prefix, agent_id, team_id, created_at, revoked_at
+            "SELECT id, key_prefix, agent_id, team_id, role, created_at, revoked_at
              FROM hub_api_keys ORDER BY created_at ASC",
         )
         .fetch_all(&self.pool)
@@ -165,6 +215,10 @@ impl HubKeyStore {
                     team_id: row
                         .try_get("team_id")
                         .map_err(|e| KurultaiError::Store(e.to_string()))?,
+                    role: HubRole::from_stored(
+                        &row.try_get::<String, _>("role")
+                            .map_err(|e| KurultaiError::Store(e.to_string()))?,
+                    ),
                     created_at: row
                         .try_get("created_at")
                         .map_err(|e| KurultaiError::Store(e.to_string()))?,
@@ -174,10 +228,12 @@ impl HubKeyStore {
             .collect()
     }
 
+    /// The principal for an active key. A stored blank team resolves to `None`:
+    /// such a key is invalid, never an unscoped caller.
     pub async fn resolve_token(&self, token: &str) -> Result<Option<HubPrincipal>> {
         let hash = sha256_hex(token);
         let row = sqlx::query(
-            "SELECT id, key_prefix, agent_id, team_id FROM hub_api_keys
+            "SELECT id, key_prefix, agent_id, team_id, role FROM hub_api_keys
              WHERE key_hash = $1 AND revoked_at IS NULL",
         )
         .bind(&hash)
@@ -185,12 +241,14 @@ impl HubKeyStore {
         .await
         .map_err(|e| KurultaiError::Store(format!("resolve hub key: {e}")))?;
 
-        Ok(row.map(|row| HubPrincipal {
+        let principal = row.map(|row| HubPrincipal {
             key_id: row.try_get("id").expect("id column"),
             key_prefix: row.try_get("key_prefix").expect("key_prefix column"),
             agent_id: row.try_get("agent_id").expect("agent_id column"),
             team_id: row.try_get("team_id").expect("team_id column"),
-        }))
+            role: HubRole::from_stored(&row.try_get::<String, _>("role").expect("role column")),
+        });
+        Ok(principal.filter(|p| !p.team_id.trim().is_empty()))
     }
 }
 
@@ -215,14 +273,146 @@ mod tests {
         let Some(store) = test_keys().await else {
             return;
         };
-        let (token, _id) = store.issue("alice", "eng").await.unwrap();
+        let (token, key_id) = store
+            .issue("alice", "eng", HubRole::Contributor)
+            .await
+            .unwrap();
         let principal = store.resolve_token(&token).await.unwrap().unwrap();
         assert_eq!(principal.agent_id, "alice");
         assert_eq!(principal.team_id, "eng");
+        assert_eq!(principal.role, HubRole::Contributor);
+        let rec = store
+            .list()
+            .await
+            .unwrap()
+            .into_iter()
+            .find(|r| r.id == key_id)
+            .expect("issued key listed");
+        assert_eq!(rec.role, HubRole::Contributor);
         assert!(store
             .revoke_by_prefix(&token.chars().take(12).collect::<String>())
             .await
             .unwrap());
         assert!(store.resolve_token(&token).await.unwrap().is_none());
+    }
+
+    /// A binary older than roles inserts without naming the column.
+    #[tokio::test]
+    async fn key_minted_without_a_role_is_viewer() {
+        let Some(store) = test_keys().await else {
+            return;
+        };
+        let token = format!("krt_{}", Uuid::new_v4().simple());
+        let id: (i64,) = sqlx::query_as(
+            "INSERT INTO hub_api_keys (key_hash, key_prefix, agent_id, team_id, created_at)
+             VALUES ($1, 'krt_old', 'old', 'eng', 'now') RETURNING id",
+        )
+        .bind(sha256_hex(&token))
+        .fetch_one(store.pool())
+        .await
+        .unwrap();
+        let principal = store.resolve_token(&token).await.unwrap().unwrap();
+        assert_eq!(principal.role, HubRole::Viewer);
+        store.revoke_by_id(id.0).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn issue_rejects_a_blank_team() {
+        let Some(store) = test_keys().await else {
+            return;
+        };
+        for team in ["", "   ", "\t\n"] {
+            let err = store
+                .issue("blank", team, HubRole::Viewer)
+                .await
+                .map(|(_, id)| id);
+            let err = match err {
+                Ok(id) => {
+                    store.revoke_by_id(id).await.unwrap();
+                    panic!("team {team:?} was accepted");
+                }
+                Err(e) => e.to_string(),
+            };
+            assert!(err.contains("team"), "{err}");
+        }
+    }
+
+    #[tokio::test]
+    async fn blank_team_row_resolves_to_no_principal() {
+        let Some(store) = test_keys().await else {
+            return;
+        };
+        for team in ["", "  "] {
+            let token = format!("krt_{}", Uuid::new_v4().simple());
+            let (id,): (i64,) = sqlx::query_as(
+                "INSERT INTO hub_api_keys (key_hash, key_prefix, agent_id, team_id, created_at)
+                 VALUES ($1, 'krt_blank', 'blank', $2, 'now') RETURNING id",
+            )
+            .bind(sha256_hex(&token))
+            .bind(team)
+            .fetch_one(store.pool())
+            .await
+            .unwrap();
+            let principal = store.resolve_token(&token).await.unwrap();
+            store.revoke_by_id(id).await.unwrap();
+            assert!(principal.is_none(), "team {team:?}: {principal:?}");
+        }
+    }
+
+    /// Keys that existed before the `role` column could do everything.
+    #[tokio::test]
+    async fn migration_keeps_pre_role_keys_admin_and_defaults_new_rows_to_viewer() {
+        let Ok(url) = std::env::var("KURULTAI_TEST_DATABASE_URL") else {
+            assert!(
+                std::env::var("CI").is_err(),
+                "KURULTAI_TEST_DATABASE_URL must be set in CI for hub key tests"
+            );
+            return;
+        };
+        // A private schema, so the table starts in its pre-role shape.
+        let schema = format!("pre_role_{}", Uuid::new_v4().simple());
+        let search_path = format!("SET search_path TO {schema}");
+        let pool = PgPoolOptions::new()
+            .max_connections(1)
+            .after_connect(move |conn, _| {
+                let search_path = search_path.clone();
+                Box::pin(async move {
+                    sqlx::query(&search_path).execute(conn).await?;
+                    Ok(())
+                })
+            })
+            .connect(&url)
+            .await
+            .unwrap();
+        let exec = |sql: String| {
+            let pool = pool.clone();
+            async move { sqlx::query(&sql).execute(&pool).await.unwrap() }
+        };
+        exec(format!("CREATE SCHEMA {schema}")).await;
+        exec(
+            "CREATE TABLE hub_api_keys (
+                id BIGSERIAL PRIMARY KEY, key_hash TEXT NOT NULL UNIQUE,
+                key_prefix TEXT NOT NULL, agent_id TEXT NOT NULL, team_id TEXT NOT NULL,
+                created_at TEXT NOT NULL, revoked_at TEXT)"
+                .into(),
+        )
+        .await;
+        let insert = |hash: &str| {
+            format!(
+                "INSERT INTO hub_api_keys (key_hash, key_prefix, agent_id, team_id, created_at)
+                 VALUES ('{hash}', 'krt_x', 'a', 'eng', 'now')"
+            )
+        };
+        exec(insert(&sha256_hex("before"))).await;
+
+        let store = HubKeyStore { pool: pool.clone() };
+        store.migrate().await.unwrap();
+        exec(insert(&sha256_hex("after"))).await;
+
+        let before = store.resolve_token("before").await.unwrap().unwrap();
+        let after = store.resolve_token("after").await.unwrap().unwrap();
+        exec(format!("DROP SCHEMA {schema} CASCADE")).await;
+        assert_eq!(before.role, HubRole::Admin, "pre-existing key");
+        assert_eq!(after.role, HubRole::Viewer, "row written without a role");
     }
 }

@@ -1,6 +1,7 @@
 //! Append-only hub write activity log (HUB-4).
 
 use crate::error::{KurultaiError, Result};
+use crate::hub::keys::tolerate_catalog_race;
 use chrono::Utc;
 use sqlx::{PgPool, Row};
 
@@ -50,6 +51,8 @@ impl HubActivityStore {
         )
         .execute(&mut *conn)
         .await
+        .map(|_| ())
+        .or_else(tolerate_catalog_race)
         .map_err(|e| KurultaiError::Store(format!("hub_activity ddl: {e}")))?;
 
         sqlx::query("DROP INDEX IF EXISTS idx_hub_activity_at")
@@ -61,6 +64,8 @@ impl HubActivityStore {
         )
         .execute(&mut *conn)
         .await
+        .map(|_| ())
+        .or_else(tolerate_catalog_race)
         .map_err(|e| KurultaiError::Store(format!("hub_activity idx: {e}")))?;
 
         Ok(())
@@ -103,11 +108,23 @@ impl HubActivityStore {
     }
 
     pub async fn list(&self, limit: usize) -> Result<Vec<HubActivityEntry>> {
+        self.list_scoped(None, limit).await
+    }
+
+    /// Activity limited to one team (`Some`), or every team (`None`, operator CLI).
+    pub async fn list_scoped(
+        &self,
+        team_id: Option<&str>,
+        limit: usize,
+    ) -> Result<Vec<HubActivityEntry>> {
         let rows = sqlx::query(
             "SELECT id, at, agent_id, team_id, namespace, transport, reason, atom_id
-             FROM hub_activity ORDER BY at DESC, id DESC LIMIT $1",
+             FROM hub_activity
+             WHERE ($2::text IS NULL OR team_id = $2)
+             ORDER BY at DESC, id DESC LIMIT $1",
         )
         .bind(limit as i64)
+        .bind(team_id)
         .fetch_all(&self.pool)
         .await
         .map_err(|e| KurultaiError::Store(format!("hub activity list: {e}")))?;
@@ -138,5 +155,37 @@ impl HubActivityStore {
                 })
             })
             .collect()
+    }
+}
+
+#[cfg(all(test, feature = "postgres"))]
+mod tests {
+    use super::*;
+    use crate::hub::HubKeyStore;
+
+    #[tokio::test]
+    async fn list_scoped_returns_only_the_requested_team() {
+        let Ok(url) = std::env::var("KURULTAI_TEST_DATABASE_URL") else {
+            assert!(
+                std::env::var("CI").is_err(),
+                "KURULTAI_TEST_DATABASE_URL must be set in CI for hub activity tests"
+            );
+            return;
+        };
+        let keys = HubKeyStore::connect(&url).await.unwrap();
+        let store = HubActivityStore::new(keys.pool().clone());
+        let run = uuid::Uuid::new_v4().simple().to_string();
+        let (mine, theirs) = (format!("mine-{run}"), format!("theirs-{run}"));
+        for team in [&mine, &theirs] {
+            store
+                .append("agent", team, "remember", "http", None, None)
+                .await
+                .unwrap();
+        }
+        let scoped = store.list_scoped(Some(&mine), 500).await.unwrap();
+        assert_eq!(scoped.len(), 1, "{scoped:?}");
+        assert_eq!(scoped[0].team_id, mine);
+        let all = store.list_scoped(None, 500).await.unwrap();
+        assert!(all.iter().any(|e| e.team_id == theirs), "operator sees all");
     }
 }

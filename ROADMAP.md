@@ -64,7 +64,7 @@ Update this file when a stage flips or a scope decision changes — not per PR.
 
 | Item | Status | Notes |
 |------|--------|-------|
-| RBAC on search/ask: personal vs promoted-shared vs company | Open | [#115](https://github.com/duketopceo/kurultai/issues/115) |
+| RBAC on search/ask: personal vs promoted-shared vs company | In Progress | [#115](https://github.com/duketopceo/kurultai/issues/115): slice 1 shipped (roles + lane scoping on read paths, see [`docs/multi-user-kurultai.md`](docs/multi-user-kurultai.md#hub-rbac-115)). Open: personal→shared promote API, company org boundaries, `/mcp` scoping |
 | Connectors: Slack channel allowlist, webhook runtime, Notion sync | Open | [#114](https://github.com/duketopceo/kurultai/issues/114) · [#134](https://github.com/duketopceo/kurultai/issues/134) · [#135](https://github.com/duketopceo/kurultai/issues/135) |
 | Structured source contract (objects+edges+atoms); schema/lineage catalog ingest | Open | [#133](https://github.com/duketopceo/kurultai/issues/133) · [#130](https://github.com/duketopceo/kurultai/issues/130) |
 | Store: Redis L2 hot cache; typed edge index + bulk import | Open | [#112](https://github.com/duketopceo/kurultai/issues/112) · [#131](https://github.com/duketopceo/kurultai/issues/131) |

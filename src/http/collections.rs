@@ -1,14 +1,13 @@
 //! Typed collection REST routes (plan 2026-12-22-001 U1).
 //!
-//! Reads are scoped by the hub principal's team id when present. Writes carry
-//! the same write-provenance context as `/api/remember`, so in solo mode agents
-//! can write rows over HTTP with per-agent attribution (R5). Under
-//! `SharedClosed`, every mutating collection route requires the admin token;
-//! collection schemas are store-global, while row reads and deletes enforce
-//! row visibility for hub principals.
+//! Hub keys are refused on every collections route (#115): schemas are
+//! store-global and these routes are not team-aware yet. Writes carry the same
+//! write-provenance context as `/api/remember`, so in solo mode agents can
+//! write rows over HTTP with per-agent attribution (R5). Under `SharedClosed`,
+//! every mutating collection route requires the admin token.
 
 use super::auth::MaybeHubPrincipal;
-use super::{json_error, AppState};
+use super::{json_error, refuse_hub_key_unscoped, AppState};
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::Json;
@@ -62,8 +61,12 @@ fn map_err(e: CollectionsError, request_id: &str) -> ApiError {
     json_error(status, message, request_id)
 }
 
-async fn list(State(state): State<AppState>) -> Result<Json<serde_json::Value>, ApiError> {
+async fn list(
+    State(state): State<AppState>,
+    principal: MaybeHubPrincipal,
+) -> Result<Json<serde_json::Value>, ApiError> {
     let request_id = Uuid::new_v4().to_string();
+    refuse_hub_key_unscoped(&principal, "collections", &request_id)?;
     state.status.touch_client_activity();
     let defs = collections::list_collections(state.brain.store().as_ref())
         .await
@@ -73,9 +76,11 @@ async fn list(State(state): State<AppState>) -> Result<Json<serde_json::Value>, 
 
 async fn create(
     State(state): State<AppState>,
+    principal: MaybeHubPrincipal,
     Json(body): Json<Collection>,
 ) -> Result<Json<Collection>, ApiError> {
     let request_id = Uuid::new_v4().to_string();
+    refuse_hub_key_unscoped(&principal, "collections", &request_id)?;
     state.status.touch_client_activity();
     let created = collections::create_collection(state.brain.store().as_ref(), body)
         .await
@@ -85,9 +90,11 @@ async fn create(
 
 async fn get_one(
     State(state): State<AppState>,
+    principal: MaybeHubPrincipal,
     Path(slug): Path<String>,
 ) -> Result<Json<Collection>, ApiError> {
     let request_id = Uuid::new_v4().to_string();
+    refuse_hub_key_unscoped(&principal, "collections", &request_id)?;
     state.status.touch_client_activity();
     match collections::get_collection(state.brain.store().as_ref(), &slug)
         .await
@@ -109,6 +116,7 @@ async fn update(
     Json(body): Json<CollectionUpdate>,
 ) -> Result<Json<Collection>, ApiError> {
     let request_id = Uuid::new_v4().to_string();
+    refuse_hub_key_unscoped(&principal, "collections", &request_id)?;
     state.status.touch_client_activity();
     let ctx = super::http_write_context(&principal, &headers, None);
     let embedder = state.brain.embedder();
@@ -137,6 +145,7 @@ async fn delete_one(
     Query(query): Query<DeleteQuery>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
     let request_id = Uuid::new_v4().to_string();
+    refuse_hub_key_unscoped(&principal, "collections", &request_id)?;
     state.status.touch_client_activity();
     collections::delete_collection(
         state.brain.store().as_ref(),
@@ -167,6 +176,7 @@ async fn list_rows(
     Query(params): Query<RowQueryParams>,
 ) -> Result<Json<RowQueryResult>, ApiError> {
     let request_id = Uuid::new_v4().to_string();
+    refuse_hub_key_unscoped(&principal, "collections", &request_id)?;
     state.status.touch_client_activity();
     let filters: Vec<RowFilter> = match params.filters.as_deref() {
         Some(raw) => serde_json::from_str(raw).map_err(|e| {
@@ -202,6 +212,7 @@ async fn get_row(
     Path((slug, row_id)): Path<(String, String)>,
 ) -> Result<Json<Row>, ApiError> {
     let request_id = Uuid::new_v4().to_string();
+    refuse_hub_key_unscoped(&principal, "collections", &request_id)?;
     state.status.touch_client_activity();
     match collections::get_row(
         state.brain.store().as_ref(),
@@ -228,6 +239,7 @@ async fn upsert_row(
     Json(body): Json<RowInput>,
 ) -> Result<Json<Row>, ApiError> {
     let request_id = Uuid::new_v4().to_string();
+    refuse_hub_key_unscoped(&principal, "collections", &request_id)?;
     let _span =
         tracing::info_span!("api_collection_row_upsert", request_id = %request_id, slug = %slug);
     state.status.touch_client_activity();
@@ -252,6 +264,7 @@ async fn delete_row(
     Path((slug, row_id)): Path<(String, String)>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
     let request_id = Uuid::new_v4().to_string();
+    refuse_hub_key_unscoped(&principal, "collections", &request_id)?;
     state.status.touch_client_activity();
     collections::delete_row(
         state.brain.store().as_ref(),
