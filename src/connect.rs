@@ -167,7 +167,7 @@ fn reject_access_redirect(base: &str, res: &reqwest::Response) -> Result<()> {
         return Err(KurultaiError::Other(anyhow::anyhow!(
             "{base} is behind Cloudflare Access: {} redirected to a login page. \
              Run `kurultai connect` against the API host instead (the direct host \
-             without Access, e.g. https://api-knowledge.shippedit.dev). Access service \
+             without Access, often an `api-` hostname). Access service \
              tokens only help clients that send CF-Access-Client-Id/Secret headers; \
              `connect` does not.",
             res.url().path()
