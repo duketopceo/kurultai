@@ -221,8 +221,9 @@ fn parse_simple_yaml(yaml: &str) -> HashMap<String, String> {
         if let Some((k, v)) = line.split_once(':') {
             let key = k.trim().to_string();
             let mut val = v.trim().to_string();
-            if (val.starts_with('"') && val.ends_with('"'))
-                || (val.starts_with('\'') && val.ends_with('\''))
+            if val.len() >= 2
+                && ((val.starts_with('"') && val.ends_with('"'))
+                    || (val.starts_with('\'') && val.ends_with('\'')))
             {
                 val = val[1..val.len() - 1].to_string();
             }
@@ -660,8 +661,17 @@ pub fn walk_dump_files(
 
 #[cfg(test)]
 mod tests {
+
     use super::*;
     use std::io::Write;
+
+    #[test]
+    fn parse_simple_yaml_keeps_a_lone_quote_without_panicking() {
+        let map = parse_simple_yaml("title: \"\nauthor: '\nname: \"Ada\"");
+        assert_eq!(map.get("title").map(String::as_str), Some("\""));
+        assert_eq!(map.get("author").map(String::as_str), Some("'"));
+        assert_eq!(map.get("name").map(String::as_str), Some("Ada"));
+    }
 
     fn write_temp(dir: &Path, name: &str, content: &str) -> std::path::PathBuf {
         let path = dir.join(name);
