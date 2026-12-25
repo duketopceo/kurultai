@@ -406,6 +406,9 @@ pub(crate) async fn poll_loop(
             )
             .await;
         }
+        if let Err(e) = pipeline.store().checkpoint_wal().await {
+            tracing::warn!(error = %e, "wal checkpoint failed");
+        }
         tokio::time::sleep(interval).await;
     }
 }
