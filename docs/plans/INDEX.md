@@ -2,8 +2,8 @@
 index: kurultai/v1
 folder: docs/plans
 parent: docs/INDEX.md
-updated: 2026-12-24
-version: 15
+updated: 2026-12-25
+version: 16
 ---
 
 # `docs/plans`
@@ -116,9 +116,11 @@ _None._
 | [`phase-6-work-orders.md`](phase-6-work-orders.md) | Phase 6 — work orders (post–v0.4.0) | — | — | 2026-08-12 | 1 | 2026-08-16 indexed (v1 seed) |
 | [`2026-09-28-001-feat-device-broker-agent-onboarding-plan.md`](2026-09-28-001-feat-device-broker-agent-onboarding-plan.md) | Device broker + per-chat minted agent keys (local broker holds upstream session; agents board over loopback) | — | `src/broker` · `src/http/mcp.rs` · `src/mcp` | 2026-09-30 | 1 | U1–U3 implemented 2026-09-30 (daemon + registry + relay + seat auth) |
 | [`2026-10-27-001-feat-hub-rbac-search-ask-plan.md`](2026-10-27-001-feat-hub-rbac-search-ask-plan.md) | feat: Hub RBAC on search/ask — roles + lane scoping (slice 1 of #115) | — | — | 2026-10-27 | 1 | 2026-10-27 added |
+| [`2026-12-25-001-feat-settings-page-plan.md`](2026-12-25-001-feat-settings-page-plan.md) | Plan: Settings page and agent access controls (PR2) | — | — | 2026-12-25 | 1 | 2026-12-25 added |
 
 ## Recent
 
+- 2026-12-25 — `2026-12-25-001-feat-settings-page-plan.md` added
 - 2026-12-22 — `2026-12-22-001`: Notion/AppFlowy into kurultai typed collections plan indexed (U1 shipped in #576)
 - 2026-12-22 — MCP OAuth server (`feat/mcp-oauth`): per-approver seats, stable grace refresh, DCR cap eviction, Cursor callback
 - 2026-11-07 — every plan now carries `status:` front matter (`completed` with `merged_prs`, `superseded`, `reference`, or `unverified` where no merged PR was found)

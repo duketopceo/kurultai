@@ -102,7 +102,11 @@ export interface StatusResponse {
   auth?: {
     mode?: 'cloudflare' | 'token' | 'open';
     cf_access?: boolean;
+    oauth?: boolean;
   };
+  uptime_secs?: number;
+  /** Base URL agents connect to, when the server has one configured. */
+  api_url?: string | null;
   /** Total atoms in the store. */
   atoms?: number;
   /** Whether this viewer may use write controls. */
@@ -227,3 +231,53 @@ export type LayoutMode = 'brain' | 'ontology';
 export type LoadTier = 'low' | 'mid' | 'high' | 'max' | 'all';
 export const LOAD_TIER_CAPS: Record<LoadTier, number> = { low: 500, mid: 2000, high: 6000, max: 20000, all: 50000 };
 export type Theme = 'dark' | 'light';
+
+export interface SettingRow {
+  key: string;
+  group: 'models' | 'features' | 'config';
+  label: string;
+  value: string | number | boolean | null;
+  source: 'db' | 'env' | 'config' | 'default';
+  editable: boolean;
+  hint: string;
+  /** Feature switches only: the environment's value and the stored one. */
+  env?: boolean | null;
+  stored?: string | null;
+}
+
+export interface SettingsSource {
+  name: string;
+  kind: string;
+  enabled: boolean;
+  poll_interval_secs: number;
+  root: string | null;
+  repos: string[] | null;
+  repos_key: string | null;
+  repos_source: 'db' | 'config';
+}
+
+export interface OAuthClientRow {
+  client_id: string;
+  kind: string;
+  client_name: string;
+  redirect_uris: string[];
+  created_at: string;
+  approved_at: string | null;
+}
+
+export interface SettingsResponse {
+  instance: {
+    name: string | null;
+    version: string;
+    uptime_secs: number;
+    public_url: string | null;
+    api_url: string | null;
+    mcp_url: string | null;
+    config_loaded: boolean;
+  };
+  auth: { mode: string; cf_access: boolean; oauth: boolean; write_policy: string; admin_emails: number };
+  settings: SettingRow[];
+  secrets: { id: string; set: boolean; editable: boolean; hint: string }[];
+  sources: SettingsSource[];
+  oauth_clients: OAuthClientRow[];
+}

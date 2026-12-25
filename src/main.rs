@@ -516,13 +516,14 @@ async fn main() -> Result<()> {
             if index {
                 let app = bootstrap_app(&cli).await?;
                 tracing::info!(full = true, "starting index");
-                let stats = app.pipeline.index_all(&app.connectors, true).await?;
-                for s in &stats {
+                let report = app.pipeline.index_each(&app.connectors, true).await;
+                for s in &report.stats {
                     println!(
                         "  {} — fetched {}, indexed {} ({}ms)",
                         s.source, s.atoms_fetched, s.atoms_indexed, s.duration_ms
                     );
                 }
+                report.into_result()?;
             }
             if doctor {
                 kurultai::doctor::run(cli.env.as_deref(), Some(config_path.as_ref())).await?;
@@ -566,14 +567,14 @@ async fn main() -> Result<()> {
                 env!("CARGO_PKG_VERSION")
             );
             tracing::info!(full, "starting index");
-            let stats = app.pipeline.index_all(&app.connectors, full).await?;
-            for s in &stats {
+            let report = app.pipeline.index_each(&app.connectors, full).await;
+            for s in &report.stats {
                 println!(
                     "  {} — fetched {}, indexed {} ({}ms)",
                     s.source, s.atoms_fetched, s.atoms_indexed, s.duration_ms
                 );
             }
-            if stats.is_empty() {
+            if report.into_result()?.is_empty() {
                 println!(
                     "No enabled sources configured. Add sources to ~/.config/kurultai/config.toml"
                 );
@@ -835,18 +836,28 @@ async fn main() -> Result<()> {
                 println!("  Synthesizer: extractive (set OPENROUTER_API_KEY for LLM ask)");
             }
             {
-                let judge = kurultai::eval::judge::judge_from_config(&app.config);
+                use kurultai::eval::judge::Judge;
+                let judge = kurultai::settings::LiveJudge::new(
+                    app.config.judge_enabled,
+                    app.config.judge_model.clone(),
+                    kurultai::settings::Overrides::global(),
+                );
                 if judge.is_live() {
+                    let stored = kurultai::settings::Overrides::global()
+                        .get(kurultai::settings::JUDGE_MODEL);
                     println!(
                         "  Judge: {} ({})",
                         judge.name(),
-                        app.config
-                            .judge_model
+                        stored
                             .as_deref()
+                            .or(app.config.judge_model.as_deref())
                             .unwrap_or(kurultai::eval::judge::DEFAULT_JUDGE_MODEL)
                     );
-                } else if !app.config.judge_enabled {
-                    println!("  Judge: disabled ([judge] enabled = false)");
+                } else if kurultai::settings::Overrides::global()
+                    .get(kurultai::settings::JUDGE_ENABLED)
+                    .map_or(!app.config.judge_enabled, |v| v == "false")
+                {
+                    println!("  Judge: disabled (config or Settings)");
                 } else {
                     println!("  Judge: none (set OPENROUTER_API_KEY for Jev grading)");
                 }
@@ -924,7 +935,7 @@ async fn main() -> Result<()> {
             match command {
                 AgentCommands::Add { codename } => {
                     let (id, key) = store.register_agent(&codename).await?;
-                    println!("Agent '{}' registered (id={}).", codename, id);
+                    println!("Agent '{}' has a new key (id={}).", codename, id);
                     println!();
                     println!("  {key}");
                     println!();
@@ -1585,12 +1596,15 @@ fn brain_from_app(app: &App) -> BrainService {
         Arc::clone(&app.synthesizer),
     )
     .with_tier_policy(app.config.tier_policy.clone())
-    .with_web_searcher(if kurultai::features::enabled("web_search") {
-        kurultai::web::web_searcher_from_env()
-    } else {
-        std::sync::Arc::new(kurultai::web::NullWebSearcher)
-    })
-    .with_judge(kurultai::eval::judge::judge_from_config(&app.config))
+    .with_web_searcher(Arc::new(kurultai::settings::GatedWebSearcher(
+        kurultai::web::web_searcher_from_env(),
+    )))
+    .with_judge(Arc::new(kurultai::settings::LiveJudge::new(
+        app.config.judge_enabled,
+        app.config.judge_model.clone(),
+        kurultai::settings::Overrides::global(),
+    )))
+    .with_config(Arc::new(app.config.clone()))
 }
 
 async fn bootstrap_app(cli: &Cli) -> Result<App> {

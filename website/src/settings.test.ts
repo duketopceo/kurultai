@@ -1,7 +1,7 @@
 import { beforeEach, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { AUTH_CHANGED_EVENT, TOKEN_KEY, applyToken } from './auth.ts';
-import { agentSummary, visibleAgents } from './agents.ts';
+import { agentSummary } from './agents.ts';
 import { fetchConnectInfo } from './openrouterConnect.ts';
 import type { RegisteredAgent } from './api.ts';
 
@@ -51,11 +51,6 @@ test('an unreachable daemon is not reported as a successful sign-in', async () =
 const agent = (codename: string, over: Partial<RegisteredAgent> = {}): RegisteredAgent => ({
   id: codename, codename, created_at: '2026-12-01T00:00:00Z', revoked: false, reserved: false,
   seat_count: 1, grant_count: 0, last_refresh: null, ...over,
-});
-
-test('fully revoked agents are hidden', () => {
-  const rows = [agent('a'), agent('gone', { revoked: true }), agent('human', { reserved: true })];
-  assert.deepEqual(visibleAgents(rows).map((a) => a.codename), ['a', 'human']);
 });
 
 test('an agent row states seats, grants and last refresh', () => {

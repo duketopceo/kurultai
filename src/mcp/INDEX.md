@@ -3,7 +3,7 @@ index: kurultai/v1
 folder: src/mcp
 parent: src/INDEX.md
 updated: 2026-12-25
-version: 9
+version: 10
 ---
 
 # `src/mcp`
@@ -19,7 +19,7 @@ _None._
 
 | File | Does | Needs | Touches | Stamp | Ver | Changelog |
 |------|------|-------|---------|-------|-----|-----------|
-| [`brain.rs`](brain.rs) | BrainService implementing AgentRead; `ask_with_web` ephemeral web augmentation + Jev sufficiency gate | `src/activity` · `src/brain` · `src/embed` · `src/eval` · `src/web` | `src/daemon/mod.rs` · `src/doctor.rs` · `src/http/mcp.rs` · `src/http/mod.rs` · `src/mcp/server.rs` | 2026-12-25 | 9 | 2026-12-25 `hidden_from` by-id scope check · 2026-12-25 `cite_scoped` picks the caller's team row (#115) · 2026-12-25 `*_outcome` variants of search views and recall carry `degraded` |
+| [`brain.rs`](brain.rs) | BrainService implementing AgentRead; `ask_with_web` ephemeral web augmentation + Jev sufficiency gate | `src/activity` · `src/brain` · `src/embed` · `src/eval` · `src/web` | `src/daemon/mod.rs` · `src/doctor.rs` · `src/http/mcp.rs` · `src/http/mod.rs` · `src/mcp/server.rs` | 2026-12-25 | 10 | 2026-12-25 carry loaded config · 2026-12-25 `hidden_from` by-id scope check · 2026-12-25 `cite_scoped` picks the caller's team row (#115) · 2026-12-25 `*_outcome` variants of search views and recall carry `degraded` |
 | [`broker_stdio.rs`](broker_stdio.rs) | `mcp --broker` stdio↔broker relay: frames → `POST /mcp` with `X-Kurultai-Session` | `src/mcp/server.rs` · `reqwest` | `src/main.rs` | 2026-09-30 | 1 | 2026-09-30 added — agent lane holds no upstream credentials (plan 2026-09-28-001 U3) |
 | [`init.rs`](init.rs) | kurultai init --agent cursor/claude/codex/hermes | `src/config` · `src/error` | `src/daemon/mod.rs` · `src/doctor.rs` · `src/http/mcp.rs` · `src/http/mod.rs` · `src/mcp/server.rs` | 2026-08-12 | 1 | 2026-08-16 indexed (v1 seed) |
 | [`interface.rs`](interface.rs) | AgentRead trait | `src/synthesize` · `src/types` | `src/daemon/mod.rs` · `src/doctor.rs` · `src/http/mcp.rs` · `src/http/mod.rs` · `src/mcp/server.rs` | 2026-07-23 | 1 | 2026-08-16 indexed (v1 seed) |
@@ -29,6 +29,7 @@ _None._
 ## Recent
 
 - 2026-12-25 — with `provenance_scope` on, by-id reads and writes, neighbor text, ontology listings, collection rows and activity follow the seat scope
+- 2026-12-25 — `brain.rs`: carry loaded config
 - 2026-12-25 — `brain.rs`: `cite_scoped` picks the caller's team row (#115)
 - 2026-12-25 — `brain.rs`: `*_outcome` variants of search views and recall carry `degraded` · `server.rs`: empty search/recall adds a `{"degraded":[...]}` content block
 - 2026-12-25 — #115: ask multi-hop second pass no longer searches unscoped (cross-team leak); lane post-filter on every hit; scoped recall/cite helpers

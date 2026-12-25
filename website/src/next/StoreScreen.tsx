@@ -13,6 +13,7 @@ interface Page {
   rows: StoreRow[];
   total: number;
   sources: string[];
+  stats: { source: string; atoms: number; last_indexed: string | null }[];
   /** The filters these rows answer; anything else on screen is still loading. */
   filters: StoreFilters | null;
   error: string | null;
@@ -20,7 +21,7 @@ interface Page {
 
 export function StoreScreen() {
   const [filters, setFilters] = useState<StoreFilters>(FIRST);
-  const [page, setPage] = useState<Page>({ rows: [], total: 0, sources: [], filters: null, error: null });
+  const [page, setPage] = useState<Page>({ rows: [], total: 0, sources: [], stats: [], filters: null, error: null });
   const [openId, setOpenId] = useState<string | null>(null);
   const [detail, setDetail] = useState<StoreDetail | null>(null);
   const [detailAttempt, setDetailAttempt] = useState(0);
@@ -31,7 +32,7 @@ export function StoreScreen() {
     fetchDbTable('atoms', storeRequest(filters), ac.signal).then(
       (data) => {
         if (ac.signal.aborted) return;
-        setPage({ rows: data.rows.map(storeRow), total: data.total, sources: data.sources ?? [], filters, error: null });
+        setPage({ rows: data.rows.map(storeRow), total: data.total, sources: data.sources ?? [], stats: data.source_stats ?? [], filters, error: null });
       },
       (e) => {
         if (ac.signal.aborted) return;
@@ -53,6 +54,17 @@ export function StoreScreen() {
   }, [openId, detailAttempt]);
 
   return (
+    <div className="v2-store">
+      {page.stats.length > 0 && (
+        <ul className="v2-source-stats" aria-label="Atoms per source">
+          {page.stats.map((s) => (
+            <li key={s.source} className="v2-meta">
+              <strong>{s.source}</strong> {s.atoms.toLocaleString()} · last indexed{' '}
+              {s.last_indexed ? new Date(s.last_indexed).toLocaleString() : 'never'}
+            </li>
+          ))}
+        </ul>
+      )}
     <StoreView
       rows={page.rows}
       total={page.total}
@@ -72,5 +84,6 @@ export function StoreScreen() {
       detail={detail}
       onRetryDetail={() => setDetailAttempt((n) => n + 1)}
     />
+    </div>
   );
 }

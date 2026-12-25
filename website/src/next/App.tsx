@@ -28,6 +28,7 @@ import { computeWhatsNew, readLastVisit, safeLocalStorage, writeLastVisit } from
 import { RepoBrowser } from '../repos/RepoBrowser';
 import { memoryTierLabel, type MemoryTierLabel } from '../memoryTier';
 import { StoreScreen } from './StoreScreen';
+import { SettingsScreen } from './SettingsScreen';
 import { useMode32 } from '../brain/v2/mode32';
 import { useReduceEffects, useTheme } from '../brain/v2/theme';
 
@@ -85,6 +86,7 @@ export function NextApp() {
   const [daemon, setDaemon] = useState<{
     status: 'online' | 'connecting' | 'offline';
     apiVersion?: string | null;
+    uptimeSec?: number | null;
     instance?: string | null;
     authMode?: AccessMode | null;
     cfAccess?: boolean;
@@ -259,6 +261,7 @@ export function NextApp() {
       setDaemon({
         status: 'online',
         apiVersion: s.version ?? null,
+        uptimeSec: s.uptime_secs ?? null,
         instance: s.instance ?? null,
         authMode: s.auth?.mode ?? null,
         cfAccess: s.auth?.cf_access ?? false,
@@ -680,6 +683,7 @@ export function NextApp() {
           online: daemon.status === 'online',
           version: daemon.apiVersion ?? null,
           instance: daemon.instance ?? null,
+          uptimeSec: daemon.uptimeSec ?? null,
         }}
         presence={presenceSeats}
         mode={(daemon.authMode ?? (authMode === 'locked' ? 'token' : 'open')) as AccessMode}
@@ -777,6 +781,7 @@ export function NextApp() {
           availableViews={['repos', 'ontology', 'store']}
           renderView={(v) => {
             if (v === 'ontology') return workSurface('ontology');
+            if (v === 'settings') return <SettingsScreen />;
             return v === 'store' ? <StoreScreen /> : <RepoBrowser onOpenAtom={openAtom} />;
           }}
           themePref={themeCtl.pref}

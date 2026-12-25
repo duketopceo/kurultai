@@ -114,6 +114,8 @@ pub struct GitHubConnector {
     /// Lowercased `owner/repo` entries; `None` walks every directory.
     repos: Option<HashSet<String>>,
     last_poll: Mutex<Option<SystemTime>>,
+    /// Sync list used by the last poll, to notice live edits.
+    applied_repos: std::sync::Mutex<Option<Option<HashSet<String>>>>,
 }
 
 impl GitHubConnector {
@@ -129,6 +131,7 @@ impl GitHubConnector {
                 .collect(),
             max_file_bytes: DEFAULT_MAX_FILE_BYTES,
             repos: None,
+            applied_repos: Default::default(),
             last_poll: Mutex::new(None),
         }
     }
@@ -171,6 +174,21 @@ impl GitHubConnector {
         Ok((!repos.is_empty()).then_some(repos))
     }
 
+    /// The stored override for this source wins over the file's `repos`.
+    fn effective_repos(&self) -> Result<Option<HashSet<String>>> {
+        let key = format!("{}{}", crate::settings::REPOS_PREFIX, self.source_name);
+        match crate::settings::Overrides::global().get(&key) {
+            Some(raw) => Self::parse_repos(&self.source_name, Some(&raw)),
+            None => Ok(self.repos.clone()),
+        }
+    }
+
+    fn applied(&self) -> Result<std::sync::MutexGuard<'_, Option<Option<HashSet<String>>>>> {
+        self.applied_repos
+            .lock()
+            .map_err(|e| KurultaiError::connector("github", format!("lock: {e}")))
+    }
+
     async fn sync_atoms(
         &self,
         since: Option<SystemTime>,
@@ -186,7 +204,7 @@ impl GitHubConnector {
             .ok_or_else(|| KurultaiError::connector("github", "not initialized"))?;
         let extensions = self.extensions.clone();
         let max_file_bytes = self.max_file_bytes;
-        let repos = self.repos.clone();
+        let repos = self.effective_repos()?;
 
         let atoms = tokio::task::spawn_blocking(move || {
             collect_atoms(
@@ -244,7 +262,14 @@ impl Connector for GitHubConnector {
             .last_poll
             .lock()
             .map_err(|e| KurultaiError::connector("github", format!("lock: {e}")))?;
-        self.sync_atoms(since, false).await
+        // A changed sync list needs one pass over unchanged files too.
+        let repos = self.effective_repos()?;
+        let changed = self.applied()?.as_ref().is_some_and(|prev| *prev != repos);
+        let since = if changed { None } else { since };
+        let atoms = self.sync_atoms(since, false).await?;
+        // Only a successful pass counts, so a failed one is retried in full.
+        *self.applied()? = Some(repos);
+        Ok(atoms)
     }
 
     async fn full_sync(&self) -> Result<Vec<KnowledgeAtom>> {
@@ -823,5 +848,30 @@ mod tests {
         let err = c.full_sync().await.unwrap_err();
         assert!(err.to_string().contains("matches no directory"), "{err}");
         assert!(c.poll().await.unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn stored_sync_list_overrides_the_file_and_reindexes_unchanged_files() {
+        let tree = org_tree();
+        let mut source = source_with_repos(tree.path(), None);
+        source.name = "override-test".into();
+        let mut connector = GitHubConnector::new();
+        connector.init(&source).await.unwrap();
+        let everything = indexed_paths(&connector.poll().await.unwrap());
+        assert!(!everything.is_empty());
+
+        let first = everything[0].clone();
+        let repo = first.split('/').take(2).collect::<Vec<_>>().join("/");
+        let overrides = crate::settings::Overrides::global();
+        overrides
+            .set("repos.override-test", Some(&repo.to_ascii_lowercase()))
+            .unwrap();
+        let listed = indexed_paths(&connector.poll().await.unwrap());
+        overrides.set("repos.override-test", None).unwrap();
+        assert!(
+            !listed.is_empty() && listed.len() < everything.len(),
+            "{listed:?}"
+        );
+        assert!(listed.iter().all(|p| p.starts_with(&repo)), "{listed:?}");
     }
 }

@@ -1,7 +1,9 @@
-import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import * as api from '../api';
-import { agentSummary, visibleAgents } from '../agents';
-import type { MintTokenResponse, RegisteredAgent } from '../api';
+import { READ_TOKEN, resolveApiOrigin, tokenSnippets, urlSnippets } from '../agentConnect';
+import type { MintTokenResponse } from '../api';
+import { AgentRoster } from './AgentRoster';
+import { revokes } from '../agentConnect';
 
 export interface AgentConnectModalProps {
   mcpPath: string;
@@ -9,7 +11,7 @@ export interface AgentConnectModalProps {
   mcpEnabled: boolean | null;
   mcpError?: string | null;
   instanceName?: string | null;
-  initialTab?: 'mint' | 'oauth';
+  initialTab?: 'url' | 'mint' | 'oauth';
   onClose: () => void;
 }
 
@@ -20,12 +22,6 @@ const PRESET_CODENAMES = [
   'hermes',
   'antigravity',
 ] as const;
-
-export function resolveApiOrigin(hostname: string, origin: string): string {
-  if (hostname === 'work.shippedit.dev') return 'https://api-work.shippedit.dev';
-  if (hostname === 'knowledge.shippedit.dev') return 'https://api-knowledge.shippedit.dev';
-  return origin;
-}
 
 export function resolveLaneName(hostname: string, instanceName?: string | null): 'work' | 'personal' {
   if (hostname.startsWith('work.') || instanceName?.trim().toLowerCase() === 'work') {
@@ -65,40 +61,34 @@ export function AgentConnectModal({
   mcpEnabled,
   mcpError,
   instanceName,
-  initialTab = 'mint',
+  initialTab = 'url',
   onClose,
 }: AgentConnectModalProps) {
-  const [tab, setTab] = useState<'mint' | 'oauth'>(initialTab);
+  const [tab, setTab] = useState<'url' | 'mint' | 'oauth'>(initialTab);
   const [codename, setCodename] = useState('claude');
   const [instanceId, setInstanceId] = useState('laptop-a');
   const [minting, setMinting] = useState(false);
   const [minted, setMinted] = useState<MintTokenResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
-  // `null` until a load succeeds.
-  const [agents, setAgents] = useState<RegisteredAgent[] | null>(null);
-  const [agentsError, setAgentsError] = useState<string | null>(null);
-  const [confirmRevoke, setConfirmRevoke] = useState<string | null>(null);
-  const [revoking, setRevoking] = useState<string | null>(null);
+  const [rosterKey, setRosterKey] = useState(0);
+  // Server-configured agent URL and whether OAuth is on; `null` while unknown.
+  const [server, setServer] = useState<{ apiUrl: string | null; oauth: boolean } | null>(null);
   const [copied, setCopied] = useState<string | null>(null);
 
   const hostname = typeof window !== 'undefined' ? window.location.hostname : '';
   const origin = typeof window !== 'undefined' ? window.location.origin : '';
-  const apiOrigin = resolveApiOrigin(hostname, origin);
+  const apiOrigin = resolveApiOrigin(server?.apiUrl, origin);
   const mcpUrl = `${apiOrigin}${mcpPath || '/mcp'}`;
   const lane = resolveLaneName(hostname, instanceName);
 
-  const loadAgents = useCallback(async () => {
-    try {
-      setAgentsError(null);
-      setAgents(await api.fetchAgents());
-    } catch (e) {
-      setAgentsError(api.loadErrorText(e, 'The agent list'));
-    }
-  }, []);
-
   useEffect(() => {
-    void loadAgents();
-  }, [loadAgents]);
+    const ac = new AbortController();
+    api.fetchStatus(ac.signal).then(
+      (s) => setServer({ apiUrl: s.api_url ?? null, oauth: s.auth?.oauth === true }),
+      () => { if (!ac.signal.aborted) setError('Could not read the server URL. Showing this page address.'); },
+    );
+    return () => ac.abort();
+  }, []);
 
   const handleCopy = (key: string, text: string) => {
     navigator.clipboard?.writeText(text).then(
@@ -123,7 +113,7 @@ export function AgentConnectModal({
     try {
       const res = await api.mintAgentToken(cleanCode, cleanSeat);
       setMinted(res);
-      await loadAgents();
+      setRosterKey((n) => n + 1);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Token mint failed');
     } finally {
@@ -131,31 +121,11 @@ export function AgentConnectModal({
     }
   };
 
-  const handleRevoke = async (targetCodename: string) => {
-    if (confirmRevoke !== targetCodename) {
-      setConfirmRevoke(targetCodename);
-      return;
-    }
-    setConfirmRevoke(null);
-    setRevoking(targetCodename);
-    setError(null);
-    try {
-      await api.revokeAgentToken(targetCodename, undefined, true);
-      if (minted?.codename === targetCodename) {
-        setMinted(null);
-      }
-      await loadAgents();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Revoke failed');
-    } finally {
-      setRevoking(null);
-    }
-  };
-
-  const roster = agents && visibleAgents(agents);
   const previewCodename = codename.trim().toLowerCase() || 'claude';
   const previewSeat = instanceId.trim() || 'default';
   const connectCmd = `kurultai connect ${apiOrigin} --codename ${previewCodename} --instance-id ${previewSeat}`;
+  const byUrl = urlSnippets(`kurultai-${lane}`, mcpUrl);
+  const shell = minted && tokenSnippets({ lane, codename: minted.codename, seat: minted.instance_id, mcpUrl });
 
   return (
     <div
@@ -177,11 +147,20 @@ export function AgentConnectModal({
           <button
             type="button"
             role="tab"
+            aria-selected={tab === 'url'}
+            className={tab === 'url' ? 'on' : ''}
+            onClick={() => setTab('url')}
+          >
+            Connect by URL
+          </button>
+          <button
+            type="button"
+            role="tab"
             aria-selected={tab === 'mint'}
             className={tab === 'mint' ? 'on' : ''}
             onClick={() => setTab('mint')}
           >
-            Mint token
+            Advanced: mint token
           </button>
           <button
             type="button"
@@ -190,7 +169,7 @@ export function AgentConnectModal({
             className={tab === 'oauth' ? 'on' : ''}
             onClick={() => setTab('oauth')}
           >
-            Device OAuth (/connect)
+            Device code (/connect)
           </button>
         </div>
 
@@ -201,7 +180,23 @@ export function AgentConnectModal({
           </p>
         )}
 
-        {tab === 'mint' ? (
+        {tab === 'url' ? (
+          <div className="v2-modal-body">
+            <p className="v2-sum">
+              Give an MCP client only the URL. It opens a sign-in page where you approve it and name its seat.
+              No token to copy.
+            </p>
+            {server && !server.oauth && (
+              <p className="v2-meta v2-err">
+                OAuth is off on this server (set KURULTAI_OAUTH_ISSUER and KURULTAI_PUBLIC_URL). Use a minted token instead.
+              </p>
+            )}
+            <CopyBlock label="MCP URL" value={mcpUrl} copyKey="url" copied={copied} onCopy={handleCopy} />
+            <CopyBlock label="Claude Code" value={byUrl.claude} copyKey="url-claude" copied={copied} onCopy={handleCopy} />
+            <CopyBlock label="Other MCP clients" value={byUrl.json} copyKey="url-json" copied={copied} onCopy={handleCopy} />
+            <AgentRoster reloadKey={rosterKey} onMinted={(m) => { setMinted(m); setTab('mint'); }} onRevoked={(c, seat) => setMinted((m) => (m && revokes(m, c, seat) ? null : m))} />
+          </div>
+        ) : tab === 'mint' ? (
           <div className="v2-modal-body">
             <form onSubmit={handleMint} className="v2-agent-form">
               <div className="v2-chip-row" aria-label="Common codenames">
@@ -264,19 +259,18 @@ export function AgentConnectModal({
                   onCopy={handleCopy}
                 />
                 <CopyBlock
-                  label="Save to OmaSeal (stdin — avoids tty prompt)"
-                  value={`printf '%s' '${minted.token}' | omaseal set kurultai ${lane}-${minted.codename}-agent-token`}
-                  copyKey="omaseal"
+                  label="1. In your shell, then paste the token at the silent prompt"
+                  value={READ_TOKEN}
+                  copyKey="read-token"
                   copied={copied}
                   onCopy={handleCopy}
                 />
-                <CopyBlock
-                  label="Claude Code MCP"
-                  value={`claude mcp add --transport http kurultai-${lane} ${mcpUrl} --header "Authorization: Bearer ${minted.token}" --header "X-Kurultai-Chat: ${minted.instance_id}"`}
-                  copyKey="claude-cmd"
-                  copied={copied}
-                  onCopy={handleCopy}
-                />
+                {shell && (
+                  <>
+                    <CopyBlock label="Save to OmaSeal" value={shell.omaseal} copyKey="omaseal" copied={copied} onCopy={handleCopy} />
+                    <CopyBlock label="Claude Code MCP" value={shell.claude} copyKey="claude-cmd" copied={copied} onCopy={handleCopy} />
+                  </>
+                )}
                 <CopyBlock
                   label="Codex / generic MCP JSON"
                   value={JSON.stringify(
@@ -297,45 +291,11 @@ export function AgentConnectModal({
               </section>
             )}
 
-            <section className="v2-agent-roster">
-              <div className="v2-copy-head">
-                <span className="v2-meta">Registered agent identities{roster ? ` (${roster.length})` : ''}</span>
-                <button type="button" onClick={() => void loadAgents()}>refresh</button>
-              </div>
-              {agentsError && <p className="v2-meta v2-err" role="alert">Could not load agents: {agentsError}</p>}
-              {!roster ? (
-                !agentsError && <p className="v2-meta" role="status">loading agents</p>
-              ) : roster.length === 0 ? (
-                <p className="v2-meta">No agents registered yet.</p>
-              ) : (
-                <ul className="v2-agent-list">
-                  {roster.map((a) => (
-                    <li key={a.id} className="v2-agent-row">
-                      <span>
-                        <strong>{a.codename}</strong>
-                        <span className="v2-meta"> · {a.created_at.slice(0, 10)}</span>
-                        <span className="v2-meta"> · {agentSummary(a)}</span>
-                      </span>
-                      {a.reserved ? (
-                        <span className="v2-meta">reserved</span>
-                      ) : (
-                      <button
-                        type="button"
-                        disabled={revoking === a.codename}
-                        onClick={() => void handleRevoke(a.codename)}
-                      >
-                        {revoking === a.codename
-                          ? 'revoking...'
-                          : confirmRevoke === a.codename
-                            ? 'confirm revoke all'
-                            : 'revoke'}
-                      </button>
-                      )}
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </section>
+            <AgentRoster
+              reloadKey={rosterKey}
+              onMinted={setMinted}
+              onRevoked={(c, seat) => setMinted((m) => (m && revokes(m, c, seat) ? null : m))}
+            />
           </div>
         ) : (
           <div className="v2-modal-body">

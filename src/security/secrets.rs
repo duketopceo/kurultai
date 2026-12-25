@@ -109,6 +109,12 @@ impl KeyHolder {
         self.get().is_some()
     }
 
+    /// Forget the key-file key. An environment key is unaffected.
+    pub fn clear_file_key(&self) {
+        let mut g = self.0.write().unwrap_or_else(|e| e.into_inner());
+        g.file = None;
+    }
+
     /// Swap the key-file slot after Connect stores a new key.
     pub fn set_file_key(&self, key: &str) {
         let mut g = self.0.write().unwrap_or_else(|e| e.into_inner());

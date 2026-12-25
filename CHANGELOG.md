@@ -2,6 +2,15 @@
 
 ## [Unreleased]
 
+**Settings page and agent access controls:**
+
+- A full Settings page in the Brain UI, backed by admin-only `GET`/`PATCH /api/settings`. Synthesizer, reranker and judge models, the `web_search` switch and each GitHub source's repo list apply without a restart. Stored values override the environment, which overrides `config.toml`; a feature switched off with `KURULTAI_FEATURE_<ID>=false` stays off. Secrets are only ever reported as set or not set.
+- Connect an agent by URL; revoke or re-grant single seats; remove OAuth clients; disconnect or replace the OpenRouter key.
+- **Behaviour change:** `POST /api/openrouter/key` and `/connect` admit only the admin token, a `KURULTAI_ADMIN_EMAILS` Access sign-in, or zero-auth direct loopback. Hub-key users no longer have the browser Connect button.
+- `kurultai agent add` re-keys a revoked codename instead of failing on a unique constraint (#426). Revoked token families stay revoked.
+- `KURULTAI_API_URL` sets the agent-facing URL the UI shows (defaults to the OAuth issuer, then `KURULTAI_PUBLIC_URL`).
+- Store shows totals and last index time per source. Schema version 24.
+
 **Hub RBAC (#115, slice 1):**
 
 - Roles for issued hub keys — `viewer < contributor < admin`, `kurultai hub key issue --role`; per-route role guard (promote, ontology promote, activity log and the model key are admin-only; ontology entity/link writes and proposal decide stay human-only, so no hub key can use them). Keys minted by older binaries after the upgrade default to `viewer`. Existing keys migrate as `admin`; new keys default to `contributor`.

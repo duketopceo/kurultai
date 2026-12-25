@@ -441,7 +441,11 @@ async fn status_flags_in_solo_zero_auth() {
     assert_eq!(flags(&f, &[], REMOTE).await, (true, false));
 
     let (status, _) = f.send(from_peer(key_post(&[]), REMOTE)).await;
-    assert_eq!(status, StatusCode::BAD_REQUEST, "guard lets it through");
+    assert_eq!(
+        status,
+        StatusCode::FORBIDDEN,
+        "the model key still needs an admin"
+    );
     let (status, _) = f.send(hey_post(&[], REMOTE)).await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
 }
@@ -463,7 +467,7 @@ async fn status_flags_for_a_solo_hub_key_user() {
     let hub = [("authorization", "Bearer hub-key")];
     assert_eq!(flags(&f, &hub, REMOTE).await, (true, false));
     let (status, _) = f.send(key_post(&hub)).await;
-    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(status, StatusCode::FORBIDDEN, "not the model key");
     let (status, _) = f.send(hey_post(&hub, REMOTE)).await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
 }

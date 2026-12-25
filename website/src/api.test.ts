@@ -1,7 +1,8 @@
 import { beforeEach, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import * as api from './api.ts';
-import { applyToken, TOKEN_INVALID_EVENT, TOKEN_KEY } from './auth.ts';
+import { postKey } from './openrouterConnect.ts';
+import { applyToken, authHeaders, TOKEN_INVALID_EVENT, TOKEN_KEY } from './auth.ts';
 
 const storage = new Map<string, string>();
 let invalidEvents = 0;
@@ -203,5 +204,74 @@ describe('request headers', () => {
     await api.askBrain('q');
     assert.equal(sent().get('content-type'), 'application/json');
     assert.equal(sent().get('x-kurultai-open'), null);
+  });
+});
+
+describe('a caller-supplied token', () => {
+  it('replaces the stored one', () => {
+    storage.set(TOKEN_KEY, 'stored');
+    const sent = new Headers(authHeaders({ Authorization: 'Bearer admin' }));
+    assert.equal(sent.get('Authorization'), 'Bearer admin');
+    storage.clear();
+  });
+});
+
+describe('a stored key that Settings refuses', () => {
+  const auth = () => calls.map((c) => new Headers(c.init?.headers).get('authorization'));
+  /** Refuses any Authorization header, as the gate does when Access is the sign-in. */
+  function gate(refusal = 401): void {
+    globalThis.fetch = (async (url: string, init?: RequestInit) => {
+      calls.push({ url: String(url), init });
+      const sent = new Headers(init?.headers).has('authorization');
+      return new Response(JSON.stringify(sent ? { ok: false, error: 'read_only' } : { ok: true }), { status: sent ? refusal : 200 });
+    }) as typeof fetch;
+  }
+
+  it('is left off on a second try, and kept in storage', async () => {
+    gate();
+    await api.patchSettings({ 'judge.enabled': true });
+    assert.deepEqual(auth(), ['Bearer stored-token', null]);
+    assert.equal(calls[1].init?.method, 'PATCH');
+    assert.equal(new Headers(calls[1].init?.headers).get('content-type'), 'application/json');
+    assert.equal(storage.get(TOKEN_KEY), 'stored-token');
+  });
+
+  it('is left off on a second try after a 403 as well', async () => {
+    gate(403);
+    await api.fetchSettings();
+    assert.deepEqual(auth(), ['Bearer stored-token', null]);
+  });
+
+  it('does not retry a typed admin token', async () => {
+    gate();
+    await assert.rejects(api.fetchSettings('typed'));
+    assert.deepEqual(auth(), ['Bearer typed']);
+  });
+
+  it('retries only once', async () => {
+    reply(401, { ok: false, error: 'read_only' });
+    await assert.rejects(api.fetchSettings());
+    assert.equal(calls.length, 2);
+  });
+
+  it('also connects OpenRouter past a stored key', async () => {
+    gate(403);
+    assert.equal((await postKey('sk-or-v1-x')).status, 200);
+    assert.deepEqual(auth(), ['Bearer stored-token', null]);
+  });
+});
+
+describe('agent tokens', () => {
+  it('send the admin token and forward an abort signal', async () => {
+    const signal = new AbortController().signal;
+    reply(200, {});
+    await api.mintAgentToken('codex', 'a', 'admin', signal);
+    reply(200, {});
+    await api.revokeAgentToken('codex', 'a', false, 'admin', signal);
+    for (const call of calls) {
+      assert.equal(call.init?.signal, signal, call.url);
+      assert.deepEqual(call.init?.headers && new Headers(call.init.headers).get('authorization'), 'Bearer admin');
+    }
+    assert.equal(calls.length, 2);
   });
 });

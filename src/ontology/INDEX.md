@@ -3,8 +3,7 @@ index: kurultai/v1
 folder: src/ontology
 parent: src/INDEX.md
 updated: 2026-12-25
-updated: 2026-12-25
-version: 11
+version: 12
 ---
 
 # `src/ontology`
@@ -20,12 +19,13 @@ _None._
 
 | File | Does | Needs | Touches | Stamp | Ver | Changelog |
 |------|------|-------|---------|-------|-----|-----------|
-| [`mod.rs`](mod.rs) | Entity/Link helpers + O3 proposal queue (submit/decide/bulk) + human-lane direct writes + re-exports `extract` | `src/error` · `src/store` · `src/types` · `src/ontology/extract.rs` | `src/mcp/server.rs` · `src/http/proposals.rs` · `src/http/ontology_write.rs` · `src/pipeline/mod.rs` | 2026-12-25 | 15 | 2026-12-25 governance fixes: no orphan instances, deleted links can return, blocklist and pending dedupe bind agents only · 2026-12-17 instance `class_id` + blocklist + link-triple dedupe (#565) · 2026-12-25 approval refuses a taken entity id; category and memory-link drafts get class and link tiers · 2026-12-25 `ScopedView` filters rows by seat scope · `extract_supersedes`/`resolve_supersede_targets` re-exports · 2026-12-25 `list_proposals_matching` filters before the limit; `ProposalListFilter` denies unknown fields (#540) · 2026-12-22 test expects schema v20 · 2026-12-03 `decide_proposals_bulk` ordered class→entity→link · 2026-10-03 `extract_supersedes`/`resolve_supersede_targets` re-exports |
+| [`mod.rs`](mod.rs) | Entity/Link helpers + O3 proposal queue (submit/decide/bulk) + human-lane direct writes + re-exports `extract` | `src/error` · `src/store` · `src/types` · `src/ontology/extract.rs` | `src/mcp/server.rs` · `src/http/proposals.rs` · `src/http/ontology_write.rs` · `src/pipeline/mod.rs` | 2026-12-25 | 17 | 2026-12-25 schema v24 · 2026-12-25 schema 22 assertion · 2026-12-25 schema 24 assertion · 2026-12-25 governance fixes: no orphan instances, deleted links can return, blocklist and pending dedupe bind agents only · 2026-12-25 approval refuses a taken entity id; category and memory-link drafts get class and link tiers · 2026-12-25 `ScopedView` filters rows by seat scope · 2026-12-25 `list_proposals_matching` filters before the limit; `ProposalListFilter` denies unknown fields (#540) · 2026-12-22 test expects schema v20 · 2026-12-17 instance `class_id` + blocklist + link-triple dedupe (#565) · 2026-12-03 `decide_proposals_bulk` ordered class→entity→link · 2026-10-03 `extract_supersedes`/`resolve_supersede_targets` re-exports · `extract_supersedes`/`resolve_supersede_targets` re-exports |
 | [`extract.rs`](extract.rs) | Zero-LLM edge extraction: `[[wiki-links]]`, `@mentions`, frontmatter `related:`/`depends_on:` → `references` links + entity stubs at index time | `src/error` · `src/store` · `src/types` | `src/pipeline/mod.rs` | 2026-10-03 | 2 | U4: `extract_supersedes` (fm_supersedes metadata + raw-fm fallback) + `resolve_supersede_targets`; fm_* metadata rels merged into mentions ·2026-10-02 indexed (U3 zero-LLM edge extraction) |
 
 ## Recent
 
 - 2026-12-25 — with `provenance_scope` on, by-id reads and writes, neighbor text, ontology listings, collection rows and activity follow the seat scope
+- 2026-12-25 — `mod.rs`: schema 24 assertion
 - 2026-12-25 — `mod.rs`: proposal filters run over the whole queue (#540)
 - 2026-12-22 — MCP OAuth server (`feat/mcp-oauth`): per-approver seats, stable grace refresh, DCR cap eviction, Cursor callback
 - 2026-12-22 — `mod.rs`: test schema version assertion sync to v20 (collections table)

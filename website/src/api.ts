@@ -12,8 +12,9 @@ import type {
   RepoFile,
   RepoList,
   RepoTree,
+  SettingsResponse,
 } from './types';
-import { authHeaders, emitTokenInvalid } from './auth.ts';
+import { authHeaders, emitTokenInvalid, readToken } from './auth.ts';
 import { describeProposal, type OntologyProposal } from './proposals.ts';
 
 export { describeProposal };
@@ -113,15 +114,18 @@ async function toApiError(path: string, r: Response): Promise<ApiError> {
  * Every call in this module goes through here. Only a bad token clears the stored
  * one: a `read_only` refusal means this sign-in may not write.
  */
-async function request(path: string, init: RequestInit = {}): Promise<Response> {
+async function request(path: string, init: RequestInit = {}, stored = true): Promise<Response> {
   dbg(init.method ?? 'GET', path);
   const headers = new Headers(init.headers);
   if (init.body) headers.set('Content-Type', 'application/json');
-  const r = await fetch(path, { ...init, headers: authHeaders(headers) });
+  if (!stored) headers.set('Accept', 'application/json');
+  const r = await fetch(path, { ...init, headers: stored ? authHeaders(headers) : headers });
   if (!r.ok) {
     const error = await toApiError(path, r);
     dbg('failed', path, r.status, error.code);
-    if (r.status === 401 && (error.code === undefined || error.code === 'unauthorized')) {
+    // A refused caller-supplied token says nothing about the stored one.
+    const ownToken = new Headers(init.headers).has('Authorization');
+    if (stored && !ownToken && r.status === 401 && (error.code === undefined || error.code === 'unauthorized')) {
       emitTokenInvalid('unauthorized');
     }
     throw error;
@@ -175,6 +179,8 @@ export type DbTableResponse = {
   total: number;
   /** Distinct atom sources, for the source filter. */
   sources: string[];
+  /** Totals per source; `null` when this store cannot count them. */
+  source_stats?: { source: string; atoms: number; last_indexed: string | null }[] | null;
   rows: DbRow[];
 };
 
@@ -587,6 +593,14 @@ export type RegisteredAgent = {
   seat_count: number;
   grant_count: number;
   last_refresh: string | null;
+  seats?: AgentSeat[];
+};
+
+export type AgentSeat = {
+  instance_id: string;
+  approved_by: string;
+  created_at: string;
+  revoked: boolean;
 };
 
 export type MintTokenResponse = {
@@ -604,25 +618,68 @@ export type RevokeAgentResponse = {
   revoked: number;
 };
 
-export async function fetchAgents(signal?: AbortSignal): Promise<RegisteredAgent[]> {
-  const data = await getJson<{ agents?: RegisteredAgent[] }>('/api/agents', signal);
+/** A typed admin token is sent for this call only; it is never stored. */
+const adminHeaders = (token?: string): HeadersInit | undefined =>
+  token ? { Authorization: `Bearer ${token}` } : undefined;
+
+async function settingsCall<T>(method: string, path: string, adminToken?: string, body?: unknown, signal?: AbortSignal): Promise<T> {
+  const init: RequestInit = {
+    method,
+    cache: 'no-store',
+    headers: adminHeaders(adminToken),
+    body: body === undefined ? undefined : JSON.stringify(body),
+    signal,
+  };
+  const hadStored = readToken() !== '';
+  let r: Response;
+  try {
+    r = await request(path, init);
+  } catch (e) {
+    // A stored hub key outranks the Cloudflare Access cookie and is refused
+    // here, so try once more as the signed-in browser alone.
+    if (adminToken || !hadStored || !(e instanceof ApiError) || (e.status !== 401 && e.status !== 403)) throw e;
+    r = await request(path, init, false);
+  }
+  return (await r.json()) as T;
+}
+
+export const fetchSettings = (adminToken?: string, signal?: AbortSignal) =>
+  settingsCall<SettingsResponse>('GET', '/api/settings', adminToken, undefined, signal);
+
+export const patchSettings = (changes: Record<string, string | boolean | null>, adminToken?: string) =>
+  settingsCall<SettingsResponse>('PATCH', '/api/settings', adminToken, { changes });
+
+export const removeOAuthClient = (clientId: string, adminToken?: string) =>
+  settingsCall<{ ok: boolean }>('DELETE', '/api/settings/oauth-clients', adminToken, { client_id: clientId });
+
+export const clearOpenRouterKey = (adminToken?: string) =>
+  settingsCall<{ ok: boolean; still_set: boolean }>('DELETE', '/api/settings/openrouter-key', adminToken);
+
+/** Write-only: the daemon never returns a key. */
+export const replaceOpenRouterKey = (key: string, adminToken?: string) =>
+  settingsCall<{ ok: boolean }>('POST', '/api/settings/openrouter-key', adminToken, { key });
+export async function fetchAgents(signal?: AbortSignal, adminToken?: string): Promise<RegisteredAgent[]> {
+  const data = await settingsCall<{ agents?: RegisteredAgent[] }>('GET', '/api/agents', adminToken, undefined, signal);
   return expectArray<RegisteredAgent>(data.agents, '/api/agents');
 }
 
 export async function mintAgentToken(
   codename: string,
   instanceId: string,
+  adminToken?: string,
   signal?: AbortSignal,
 ): Promise<MintTokenResponse> {
-  return sendJson<MintTokenResponse>('POST', '/api/agents/token', { codename, instance_id: instanceId }, signal);
+  return settingsCall<MintTokenResponse>('POST', '/api/agents/token', adminToken, { codename, instance_id: instanceId }, signal);
 }
 
 export async function revokeAgentToken(
   codename: string,
   instanceId?: string,
   allSeats = false,
+  adminToken?: string,
   signal?: AbortSignal,
 ): Promise<RevokeAgentResponse> {
   const body = { codename, instance_id: instanceId || undefined, all_seats: allSeats };
-  return sendJson<RevokeAgentResponse>('POST', '/api/agents/revoke', body, signal);
+  return settingsCall<RevokeAgentResponse>('POST', '/api/agents/revoke', adminToken, body, signal);
 }
+

@@ -8,7 +8,7 @@ type Props = {
   onContinueOpen?: () => void;
 };
 
-const LOGIN_USERNAME = 'knowledge.shippedit.dev';
+const LOGIN_USERNAME = typeof window !== 'undefined' ? window.location.hostname : 'kurultai';
 
 /** Full-screen human access gate — only when the instance is locked. */
 export function HumanLoginGate({ mode, error, onSaved, onContinueOpen }: Props) {

@@ -106,7 +106,7 @@ struct KeyBody {
 }
 
 /// OpenRouter keys look like `sk-or-v1-<hex>`; accept a sane shape only.
-fn valid_key_shape(k: &str) -> bool {
+pub(crate) fn valid_key_shape(k: &str) -> bool {
     (12..=256).contains(&k.len())
         && k.starts_with("sk-or-")
         && k.chars()

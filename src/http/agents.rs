@@ -11,7 +11,7 @@
 use super::approver::{approver_gate, is_direct_loopback, ApproverGate};
 use super::auth::{extract_bearer, token_accepted, WriteAuthConfig};
 use super::AppState;
-use crate::store::{Agent, AgentAccess};
+use crate::store::{Agent, AgentAccess, AgentSeatInfo};
 use axum::extract::{ConnectInfo, State};
 use axum::http::{Extensions, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
@@ -124,10 +124,11 @@ struct AgentSummary {
     seat_count: u64,
     grant_count: u64,
     last_refresh: Option<String>,
+    seats: Vec<AgentSeatInfo>,
 }
 
 impl AgentSummary {
-    fn new(agent: Agent, access: Option<&AgentAccess>) -> Self {
+    fn new(agent: Agent, access: Option<&AgentAccess>, seats: Vec<AgentSeatInfo>) -> Self {
         let reserved = super::device::is_reserved_codename(&agent.codename);
         Self {
             reserved,
@@ -137,6 +138,7 @@ impl AgentSummary {
             seat_count: access.map_or(0, |a| a.live_seats),
             grant_count: access.map_or(0, |a| a.live_grants),
             last_refresh: access.and_then(|a| a.last_refresh.clone()),
+            seats,
             agent,
         }
     }
@@ -150,13 +152,18 @@ async fn agent_summaries(state: &AppState) -> crate::Result<Vec<AgentSummary>> {
         .into_iter()
         .map(|a| (a.agent_id.clone(), a))
         .collect();
+    let mut seats: std::collections::HashMap<String, Vec<AgentSeatInfo>> = Default::default();
+    for seat in store.list_agent_seats().await? {
+        seats.entry(seat.agent_id.clone()).or_default().push(seat);
+    }
     Ok(store
         .list_agents()
         .await?
         .into_iter()
         .map(|agent| {
             let found = access.get(&agent.id);
-            AgentSummary::new(agent, found)
+            let own = seats.remove(&agent.id).unwrap_or_default();
+            AgentSummary::new(agent, found, own)
         })
         .collect())
 }

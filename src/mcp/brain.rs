@@ -45,6 +45,8 @@ pub struct BrainService {
     web_searcher: Arc<dyn crate::web::WebSearcher>,
     /// Optional Jev judge for the `ask --web` local-sufficiency gate.
     judge: Arc<dyn crate::eval::judge::Judge>,
+    /// Loaded config, for the settings page. `None` for embedded test brains.
+    config: Option<Arc<crate::types::Config>>,
 }
 
 /// Second-hop expansion: search shared tags from primary hits, merge unique atoms (#74).
@@ -211,6 +213,7 @@ impl BrainService {
             tier_policy: TierPolicy::default(),
             web_searcher: Arc::new(crate::web::NullWebSearcher),
             judge: Arc::new(crate::eval::judge::NullJudge),
+            config: None,
         }
     }
 
@@ -218,6 +221,15 @@ impl BrainService {
     pub fn with_web_searcher(mut self, searcher: Arc<dyn crate::web::WebSearcher>) -> Self {
         self.web_searcher = searcher;
         self
+    }
+
+    pub fn with_config(mut self, config: Arc<crate::types::Config>) -> Self {
+        self.config = Some(config);
+        self
+    }
+
+    pub fn config(&self) -> Option<&crate::types::Config> {
+        self.config.as_deref()
     }
 
     /// Optional Jev judge for the ask-web sufficiency gate.

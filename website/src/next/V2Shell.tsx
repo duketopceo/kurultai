@@ -102,7 +102,7 @@ export function V2Shell(p: V2ShellProps) {
   const [width, setWidth] = useState<number>(() => readPanelW());
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [agentOpen, setAgentOpen] = useState(false);
-  const [agentTab, setAgentTab] = useState<'mint' | 'oauth'>('mint');
+  const [agentTab, setAgentTab] = useState<'url' | 'mint' | 'oauth'>('url');
   const [menuOpen, setMenuOpen] = useState(false);
   const [pq, setPq] = useState('');
   const [answer, setAnswer] = useState<{ id: string; answer: Answer } | { id: string; error: string } | null>(null);
@@ -147,7 +147,7 @@ export function V2Shell(p: V2ShellProps) {
   useEffect(() => { setAnswer(null); }, [p.selected?.id]);
   useEffect(() => { if (p.selected) setPanel('inspect'); }, [p.selected?.id, p.inspectRequest]); // selecting opens Inspect
 
-  const matches = useMemo(() => filterCommands(PALETTE_COMMANDS.filter((c) => !c.view || c.view === 'brain' || views.some((v) => v.key === c.view)), pq), [pq, views.length]);
+  const matches = useMemo(() => filterCommands(PALETTE_COMMANDS.filter((c) => !c.view || c.view === 'brain' || c.view === 'settings' || views.some((v) => v.key === c.view)), pq), [pq, views.length]);
   const run = (c: PaletteCommand) => {
     setPaletteOpen(false);
     setMenuOpen(false);
@@ -257,10 +257,10 @@ export function V2Shell(p: V2ShellProps) {
               <button
                 type="button"
                 role="menuitem"
-                onClick={() => { setMenuOpen(false); setAgentTab('mint'); setAgentOpen(true); }}
+                onClick={() => { setMenuOpen(false); setAgentTab('url'); setAgentOpen(true); }}
               >
                 <span>Agents &amp; tokens</span>
-                <span className="v2-meta">mint</span>
+                <span className="v2-meta">connect</span>
               </button>
               <a
                 className="v2-menu-link"
@@ -285,6 +285,9 @@ export function V2Shell(p: V2ShellProps) {
 
               <div className="v2-menu-sep" role="separator" />
               <div className="v2-menu-sect">Daemon</div>
+              <button type="button" role="menuitem" onClick={() => { setMenuOpen(false); setPanel(null); setView('settings'); }}>
+                <span>Settings</span>
+              </button>
               <button type="button" role="menuitem" onClick={() => { setMenuOpen(false); p.onOpenSettings(); }}>
                 <span>Access &amp; status</span>
                 {p.instanceName && <span className="v2-meta">{p.instanceName}</span>}

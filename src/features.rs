@@ -2,6 +2,8 @@
 //!
 //! Defaults are the shipped-on version. Override with `KURULTAI_FEATURE_<ID>=0|1`
 //! (`true`/`false`/`on`/`off` also work). Unknown ids are ignored (stay default).
+//! For switches editable in Settings, a stored value beats an env `true`; an
+//! env `false` beats everything.
 //! These flags document the v# roadmap; they do not turn off kernel FTS/search.
 
 /// One named flag and the release that introduced it.
@@ -74,13 +76,28 @@ pub const ALL: &[FeatureSpec] = &[
 
 /// Whether `id` is on after env overlay.
 pub fn enabled(id: &str) -> bool {
-    let spec = ALL.iter().find(|f| f.id.eq_ignore_ascii_case(id));
+    let id = id.to_ascii_lowercase();
+    let id = id.as_str();
+    let spec = ALL.iter().find(|f| f.id == id);
     let default = spec.map(|s| s.default_on).unwrap_or(false);
-    let key = format!("KURULTAI_FEATURE_{}", id.to_ascii_uppercase());
-    match std::env::var(&key) {
-        Ok(raw) => parse_bool(&raw).unwrap_or(default),
-        Err(_) => default,
+    let env = env_value(id);
+    // An env `false` is a kill switch: no stored override turns it back on.
+    if env != Some(false) && crate::settings::EDITABLE_FEATURES.contains(&id) {
+        let key = format!("feature.{id}");
+        if let Some(on) = crate::settings::Overrides::global()
+            .get(&key)
+            .and_then(|v| parse_bool(&v))
+        {
+            return on;
+        }
     }
+    env.unwrap_or(default)
+}
+
+/// The environment's explicit choice for `id`, if any.
+pub fn env_value(id: &str) -> Option<bool> {
+    let key = format!("KURULTAI_FEATURE_{}", id.to_ascii_uppercase());
+    std::env::var(key).ok().and_then(|raw| parse_bool(&raw))
 }
 
 fn parse_bool(raw: &str) -> Option<bool> {
@@ -128,6 +145,26 @@ mod tests {
         assert_eq!(parse_bool("1"), Some(true));
         assert_eq!(parse_bool("off"), Some(false));
         assert_eq!(parse_bool("maybe"), None);
+    }
+
+    #[test]
+    fn env_false_is_a_kill_switch_over_a_stored_on() {
+        let _off = crate::testutil::EnvGuard::set("KURULTAI_FEATURE_WEB_SEARCH", "false");
+        let global = crate::settings::Overrides::global();
+        global.set("feature.web_search", Some("true")).unwrap();
+        let on = enabled("web_search");
+        global.set("feature.web_search", None).unwrap();
+        assert!(!on);
+    }
+
+    #[test]
+    fn a_stored_override_applies_whatever_case_the_id_is_asked_in() {
+        let _env = crate::testutil::EnvGuard::remove("KURULTAI_FEATURE_WEB_SEARCH");
+        let global = crate::settings::Overrides::global();
+        global.set("feature.web_search", Some("true")).unwrap();
+        let on = enabled("WEB_SEARCH");
+        global.set("feature.web_search", None).unwrap();
+        assert!(on);
     }
 
     #[test]

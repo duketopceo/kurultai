@@ -45,6 +45,7 @@ version: 17
 
 ## Recent
 
+- 2026-12-25 — settings page, settings API, agent access controls (PR2)
 - 2026-12-25 — `deploy.md`: issued hub keys cannot remember (#115)
 - 2026-12-25 — `multi-user-kurultai.md`: hub key limits and the MCP shared secret (#115)
 - 2026-12-25 — `multi-user-kurultai.md`: hub keys are refused on collections routes (#115)
