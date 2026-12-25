@@ -192,13 +192,22 @@ async fn mcp_post(
             WriteContext::from_env(WriteTransport::Mcp),
         ),
         McpAuth::Seat(cred) => {
-            let scope = cred.provenance_scope();
+            // Seat identity is authenticated; headers only fill device/chat/message gaps.
+            // With `provenance_scope` on, the seat instance is also the device, so
+            // the header hint does not apply: a seat must be able to read its own writes.
+            let (agent_id, device_id) =
+                if crate::features::enabled(crate::provenance::FEATURE_PROVENANCE_SCOPE) {
+                    let scope = cred.provenance_scope();
+                    (scope.agent_id, scope.device_id)
+                } else {
+                    (Some(cred.agent.codename), None)
+                };
             let mut ctx = WriteContext {
-                agent_id: scope.agent_id.clone(),
+                agent_id,
                 namespace: None,
                 transport: WriteTransport::Mcp,
                 mode: crate::write_policy::WriteMode::from_env(),
-                device_id: scope.device_id.clone(),
+                device_id,
                 conversation_id: None,
                 message_id: None,
             };

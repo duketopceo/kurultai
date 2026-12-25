@@ -429,6 +429,10 @@ impl BrainService {
         Arc::clone(&self.store)
     }
 
+    pub(crate) fn store_ref(&self) -> &dyn Store {
+        self.store.as_ref()
+    }
+
     /// Embedder handle for loopback ingest (skip-on-quarantine applied by caller).
     pub fn embedder(&self) -> Arc<dyn Embedder> {
         Arc::clone(&self.embedder)
@@ -677,13 +681,24 @@ impl BrainService {
         }
     }
 
-    fn caller_read_filter(
+    /// Hub lane plus the caller's provenance scope, for reads outside search.
+    pub(crate) fn caller_read_filter(
         hub_team_id: Option<&str>,
         caller_ctx: Option<&WriteContext>,
     ) -> SearchFilter {
         SearchFilter::default()
             .with_hub_team(hub_team_id)
             .with_provenance_caller(None, caller_ctx)
+    }
+
+    /// Whether a restricted caller may not see atom `id`. A missing atom is
+    /// hidden too, so the two look the same. Unrestricted callers get `false`.
+    pub(crate) async fn hidden_from(&self, id: &str, filter: &SearchFilter) -> Result<bool> {
+        if filter.hub_team_scope().is_none() && filter.provenance_scope.is_none() {
+            return Ok(false);
+        }
+        let atom = self.store.get(id.trim()).await?;
+        Ok(!atom.is_some_and(|a| filter.atom_visible(&a)))
     }
 
     pub async fn ask_for_caller(

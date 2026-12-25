@@ -3,7 +3,7 @@ index: kurultai/v1
 folder: src
 parent: INDEX.md
 updated: 2026-12-25
-version: 17
+version: 18
 ---
 
 # `src`
@@ -69,6 +69,7 @@ version: 17
 
 ## Recent
 
+- 2026-12-25 — with `provenance_scope` off, seat writes keep the header device and stored codename
 - 2026-12-25 — #115 review: hub keys refused on activity and note writes, blank teams rejected, `/mcp` 401 on a Postgres hub
 - 2026-12-25 — `http/`: hub keys are refused on collections routes (#115)
 - 2026-12-25 — #115 review: team condition in single-row lookups; hub key role default `viewer`; role docs corrected
@@ -76,15 +77,6 @@ version: 17
 - 2026-12-25 — `http/`: `/api/remember` guarded under SharedClosed: admin or agent key (quarantined), `agent_id` bound to the key, unknown bearer 401
 - 2026-12-25 — `connect.rs`: a Cloudflare Access login redirect fails with a hint to use the API host instead of a JSON parse error (#362)
 - 2026-12-25 — search: degraded arms reported
-- 2026-12-25 — `/api/open`: custom header required, HEAD refused, not mounted with OAuth or admin token
-- 2026-12-25 — PR1 review fixes: admin-token compare, `can_post`, team-scoped atom list, Access JWT claims, repo sync guards
-- 2026-12-22 — MCP OAuth server (`feat/mcp-oauth`): per-approver seats, stable grace refresh, DCR cap eviction, Cursor callback
-- 2026-12-22 — typed collections U1: `collections.rs` schema/row CRUD + coercion + relations; `http/collections.rs` routes + write guard; MCP `collection_list`/`collection_query`/`row_upsert`; schema v20 `collections` table
-- 2026-12-16 — Foundry-inspired exact provenance ship 1: `AtomProvenance` + schema v18 `provenance_json`; `provenance.rs` stamps remember/ingest/index/MCP HTTP seat path
-- 2026-11-09 — live OpenRouter key reload: shared `KeyHolder` (security/embed/rerank/synthesize/app/http); `/api/onboarding` MCP flags
-- 2026-11-07 — `selfhost.rs`: zero-config container bootstrap
-- 2026-10-04 — U5 consolidation sweep: `sweep.rs` (dedupe→`mark_superseded`, `prune_stale_ontology`, tier census, Hey `kurultai-sweep` post); `store/` `duplicate_content_groups` + `prune_stale_ontology`; `daemon/mod.rs` sweep after nightly full sync; `pipeline/mod.rs` `store()` accessor; `main.rs` `sweep` subcommand
-- 2026-10-03 — U4 bi-temporal-lite: `types.rs` superseded_at/by fields; `main.rs` search+ask `--as-of`/`--include-superseded`; `store/` schema v17 + `mark_superseded` + supersede predicates; `ingest/dump.rs` `fm_*` metadata; `ontology/extract.rs` resolve_supersede_targets
 
 - 2026-10-02 — U3 zero-LLM edge extraction: `ontology/extract.rs` (`[[links]]`/`@mentions`/frontmatter rels → `references` edges + entity stubs post-upsert); `types.rs`: `OntologyLinkType::References`
 - 2026-10-02 — `types.rs`: `Answer.gaps` (serde skip-if-empty, no wire break); `main.rs`: ask prints gaps

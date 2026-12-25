@@ -1,7 +1,8 @@
 //! `GET /api/atoms/{id}` — one full atom for the UI.
 
-use super::auth::MaybeHubPrincipal;
+use super::auth::{HubCallerContext, MaybeHubPrincipal};
 use super::{json_error, AppState};
+use crate::mcp::brain::BrainService;
 use crate::types::{KnowledgeAtom, VisibilityScope};
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
@@ -24,6 +25,7 @@ fn visible_to_team(atom: &KnowledgeAtom, team_id: Option<&str>) -> bool {
 pub(super) async fn get_atom(
     State(state): State<AppState>,
     principal: MaybeHubPrincipal,
+    HubCallerContext(caller_ctx): HubCallerContext,
     Path(id): Path<String>,
 ) -> Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
     let request_id = Uuid::new_v4().to_string();
@@ -39,7 +41,10 @@ pub(super) async fn get_atom(
         .get(&id)
         .await
         .map_err(|e| internal(e.to_string()))?;
-    let Some(mut atom) = atom.filter(|a| visible_to_team(a, principal.team_id())) else {
+    let filter = BrainService::caller_read_filter(principal.team_id(), Some(&caller_ctx));
+    let visible =
+        atom.filter(|a| visible_to_team(a, principal.team_id()) && filter.atom_visible(a));
+    let Some(mut atom) = visible else {
         return Err(json_error(
             StatusCode::NOT_FOUND,
             "atom not found",

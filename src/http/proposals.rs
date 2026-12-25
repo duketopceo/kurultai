@@ -5,9 +5,10 @@
 //! inert — approval is the only path that mutates entities/links, and agent
 //! keys are refused on the decide route so agents can't approve their own.
 
-use super::auth::MaybeHubPrincipal;
+use super::auth::{HubCallerContext, MaybeHubPrincipal};
 use super::hey::{is_agent_caller, require_agent};
-use super::{http_actor, json_error, AppState};
+use super::{http_actor, json_error, scoped_ontology, AppState};
+use crate::write_policy::WriteContext;
 use axum::extract::rejection::JsonRejection;
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
@@ -52,6 +53,8 @@ const BULK_DECIDE_CAP: usize = 500;
 
 async fn list_proposals(
     State(state): State<AppState>,
+    principal: MaybeHubPrincipal,
+    HubCallerContext(caller_ctx): HubCallerContext,
     Query(q): Query<ListQuery>,
 ) -> Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
     let request_id = Uuid::new_v4().to_string();
@@ -92,6 +95,16 @@ async fn list_proposals(
             &request_id,
         )
     })?;
+    let proposals = scoped_ontology(&state, &principal, &caller_ctx)
+        .proposals(proposals)
+        .await
+        .map_err(|e| {
+            json_error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                e.to_string(),
+                &request_id,
+            )
+        })?;
     Ok(Json(serde_json::json!({
         "ok": true,
         "request_id": request_id,
@@ -117,9 +130,37 @@ struct MemoryLinkBody {
     reason: Option<String>,
 }
 
+/// A seat may only propose over atoms it can see; anything else is "not found".
+async fn ensure_payload_in_scope(
+    state: &AppState,
+    principal: &MaybeHubPrincipal,
+    caller_ctx: &WriteContext,
+    payload: &serde_json::Value,
+    request_id: &str,
+) -> Result<(), (StatusCode, Json<serde_json::Value>)> {
+    match scoped_ontology(state, principal, caller_ctx)
+        .payload_hidden(payload)
+        .await
+    {
+        Ok(false) => Ok(()),
+        Ok(true) => Err(json_error(
+            StatusCode::NOT_FOUND,
+            "atom not found",
+            request_id,
+        )),
+        Err(e) => Err(json_error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            e.to_string(),
+            request_id,
+        )),
+    }
+}
+
 /// Propose a link between two memory atoms (pending until human approve).
 async fn submit_memory_link(
     State(state): State<AppState>,
+    principal: MaybeHubPrincipal,
+    HubCallerContext(caller_ctx): HubCallerContext,
     headers: HeaderMap,
     Json(body): Json<MemoryLinkBody>,
 ) -> Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
@@ -128,6 +169,11 @@ async fn submit_memory_link(
     let agent = require_agent(&state, &headers)
         .await
         .map_err(|s| json_error(s, "agent bearer required", &request_id))?;
+    let ids = serde_json::json!({
+        "from_atom_id": body.from_atom_id,
+        "to_atom_id": body.to_atom_id,
+    });
+    ensure_payload_in_scope(&state, &principal, &caller_ctx, &ids, &request_id).await?;
     match crate::ontology::submit_memory_link_proposal(
         state.brain.store().as_ref(),
         body.from_atom_id.trim(),
@@ -155,6 +201,8 @@ async fn submit_memory_link(
 /// the proposal is `pending` and mutates nothing until a human decides.
 async fn submit_proposal(
     State(state): State<AppState>,
+    principal: MaybeHubPrincipal,
+    HubCallerContext(caller_ctx): HubCallerContext,
     headers: HeaderMap,
     Json(body): Json<ProposeBody>,
 ) -> Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
@@ -165,6 +213,7 @@ async fn submit_proposal(
         .await
         .map_err(|s| json_error(s, "agent bearer required", &request_id))?;
     let proposer = agent.codename.clone();
+    ensure_payload_in_scope(&state, &principal, &caller_ctx, &body.payload, &request_id).await?;
     match crate::ontology::submit_proposal(
         state.brain.store().as_ref(),
         body.kind.trim(),

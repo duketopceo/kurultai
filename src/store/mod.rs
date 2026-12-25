@@ -3610,20 +3610,28 @@ impl Store for SqliteVecStore {
         // `unissued:` key_hash placeholder that no token hashes to; real
         // credentials live per-seat.
         let mut stmt = conn
-            .prepare("SELECT id, created_at FROM agents WHERE codename = ?1 COLLATE NOCASE")
+            .prepare(
+                "SELECT id, created_at, codename FROM agents WHERE codename = ?1 COLLATE NOCASE",
+            )
             .map_err(|e| {
                 KurultaiError::Store(format!("issue_agent_seat_token agent select: {e}"))
             })?;
         let existing = stmt
             .query_row(params![codename], |row| {
-                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                ))
             })
             .optional()
             .map_err(|e| {
                 KurultaiError::Store(format!("issue_agent_seat_token agent query: {e}"))
             })?;
-        let (agent_id, created_at) = match existing {
-            Some(pair) => pair,
+        // The scope grant uses the agent row's codename, whatever casing this
+        // seat was requested with.
+        let (agent_id, created_at, stored_codename) = match existing {
+            Some(row) => row,
             None => {
                 let id = uuid::Uuid::new_v4().to_string();
                 let placeholder = format!("unissued:{id}");
@@ -3634,7 +3642,7 @@ impl Store for SqliteVecStore {
                 .map_err(|e| {
                     KurultaiError::Store(format!("issue_agent_seat_token agent insert: {e}"))
                 })?;
-                (id, now.clone())
+                (id, now.clone(), codename.to_string())
             }
         };
 
@@ -3663,7 +3671,7 @@ impl Store for SqliteVecStore {
                 &approved_by,
                 &now,
                 &instance_id,
-                codename
+                &stored_codename
             ],
         )
         .map_err(|e| KurultaiError::Store(format!("issue_agent_seat_token seat upsert: {e}")))?;

@@ -5,7 +5,7 @@
 //! this module mutates entities or links without an explicit decide.
 
 use crate::error::{KurultaiError, Result};
-use crate::store::Store;
+use crate::store::{SearchFilter, Store};
 use crate::types::{OntologyEntity, OntologyLink, OntologyLinkType, OntologyProposal};
 
 pub mod extract;
@@ -110,6 +110,115 @@ fn payload_str<'a>(payload: &'a serde_json::Value, key: &str) -> Result<&'a str>
         .and_then(|v| v.as_str())
         .filter(|s| !s.is_empty())
         .ok_or_else(|| KurultaiError::Store(format!("ontology_propose: payload.{key} required")))
+}
+
+/// Drops ontology rows that point at atoms outside a seat's provenance scope.
+/// A filter without a scope passes everything through.
+pub struct ScopedView<'a> {
+    store: &'a dyn Store,
+    filter: SearchFilter,
+}
+
+impl<'a> ScopedView<'a> {
+    pub fn new(store: &'a dyn Store, filter: SearchFilter) -> Self {
+        Self { store, filter }
+    }
+
+    fn unrestricted(&self) -> bool {
+        self.filter.provenance_scope.is_none()
+    }
+
+    async fn atom_hidden(&self, atom_id: &str) -> Result<bool> {
+        let atom = self.store.get(atom_id).await?;
+        Ok(!atom.is_some_and(|a| self.filter.atom_visible(&a)))
+    }
+
+    async fn entity_hidden(&self, entity_id: &str) -> Result<bool> {
+        if let Some(entity) = self.store.get_ontology_entity(entity_id).await? {
+            return match entity.atom_id {
+                Some(atom_id) => self.atom_hidden(&atom_id).await,
+                None => Ok(false),
+            };
+        }
+        // No entity row yet: `ent:{atom_id}` still names an atom.
+        let Some(atom_id) = entity_id.strip_prefix("ent:") else {
+            return Ok(false);
+        };
+        let atom = self.store.get(atom_id).await?;
+        Ok(atom.is_some_and(|a| !self.filter.atom_visible(&a)))
+    }
+
+    /// Whether a proposal payload references anything outside the scope.
+    pub async fn payload_hidden(&self, payload: &serde_json::Value) -> Result<bool> {
+        if self.unrestricted() {
+            return Ok(false);
+        }
+        let field = |key: &str| {
+            payload
+                .get(key)
+                .and_then(|v| v.as_str())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+        };
+        for key in ["atom_id", "from_atom_id", "to_atom_id"] {
+            if let Some(id) = field(key) {
+                if self.atom_hidden(id).await? {
+                    return Ok(true);
+                }
+            }
+        }
+        for key in ["from_id", "to_id"] {
+            if let Some(id) = field(key) {
+                if self.entity_hidden(id).await? {
+                    return Ok(true);
+                }
+            }
+        }
+        Ok(false)
+    }
+
+    pub async fn entities(&self, rows: Vec<OntologyEntity>) -> Result<Vec<OntologyEntity>> {
+        if self.unrestricted() {
+            return Ok(rows);
+        }
+        let mut kept = Vec::with_capacity(rows.len());
+        for row in rows {
+            let hidden = match &row.atom_id {
+                Some(atom_id) => self.atom_hidden(atom_id).await?,
+                None => false,
+            };
+            if !hidden {
+                kept.push(row);
+            }
+        }
+        Ok(kept)
+    }
+
+    pub async fn links(&self, rows: Vec<OntologyLink>) -> Result<Vec<OntologyLink>> {
+        if self.unrestricted() {
+            return Ok(rows);
+        }
+        let mut kept = Vec::with_capacity(rows.len());
+        for row in rows {
+            if !self.entity_hidden(&row.from_id).await? && !self.entity_hidden(&row.to_id).await? {
+                kept.push(row);
+            }
+        }
+        Ok(kept)
+    }
+
+    pub async fn proposals(&self, rows: Vec<OntologyProposal>) -> Result<Vec<OntologyProposal>> {
+        if self.unrestricted() {
+            return Ok(rows);
+        }
+        let mut kept = Vec::with_capacity(rows.len());
+        for row in rows {
+            if !self.payload_hidden(&row.payload).await? {
+                kept.push(row);
+            }
+        }
+        Ok(kept)
+    }
 }
 
 /// Slugify a display name into an entity-id suffix (`"Vector DB"` → `vector-db`).

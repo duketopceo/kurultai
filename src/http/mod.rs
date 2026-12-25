@@ -23,6 +23,8 @@ mod ontology_write;
 mod open;
 mod openrouter;
 mod proposals;
+#[cfg(test)]
+mod provenance_scope_tests;
 mod repos;
 mod ui;
 #[cfg(test)]
@@ -48,6 +50,7 @@ use crate::mcp::brain::BrainService;
 use crate::metrics::{MetricOp, MetricsRegistry, TimedObserve};
 use crate::synthesize::WhoKnowsEntry;
 use crate::types::{Answer, Citation};
+use crate::write_policy::WriteContext;
 use auth::hub_api_auth;
 use axum::extract::{ConnectInfo, Path, Query, Request, State};
 use axum::http::{header, Extensions, HeaderMap, HeaderValue, StatusCode};
@@ -748,6 +751,8 @@ async fn api_db_table(
 
 async fn api_ontology(
     State(state): State<AppState>,
+    principal: MaybeHubPrincipal,
+    HubCallerContext(caller_ctx): HubCallerContext,
 ) -> Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
     let request_id = Uuid::new_v4().to_string();
     let _span = tracing::info_span!("api_ontology", request_id=%request_id);
@@ -798,6 +803,17 @@ async fn api_ontology(
             ));
         }
     };
+    let view = scoped_ontology(&state, &principal, &caller_ctx);
+    let internal = |e: KurultaiError| {
+        json_error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            e.to_string(),
+            &request_id,
+        )
+    };
+    let entities = view.entities(entities).await.map_err(internal)?;
+    let links = view.links(links).await.map_err(internal)?;
+    let classes = view.entities(classes).await.map_err(internal)?;
     Ok(Json(serde_json::json!({
         "ok": true,
         "request_id": &request_id,
@@ -820,6 +836,8 @@ fn class_instances_default_limit() -> usize {
 
 async fn api_ontology_class_instances(
     State(state): State<AppState>,
+    principal: MaybeHubPrincipal,
+    HubCallerContext(caller_ctx): HubCallerContext,
     axum::extract::Path(class_id): axum::extract::Path<String>,
     axum::extract::Query(q): axum::extract::Query<ClassInstancesQuery>,
 ) -> Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
@@ -841,6 +859,16 @@ async fn api_ontology_class_instances(
             ));
         }
     };
+    let instances = scoped_ontology(&state, &principal, &caller_ctx)
+        .entities(instances)
+        .await
+        .map_err(|e| {
+            json_error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                e.to_string(),
+                &request_id,
+            )
+        })?;
     Ok(Json(serde_json::json!({
         "ok": true,
         "request_id": &request_id,
@@ -860,6 +888,7 @@ struct OntologyPromoteBody {
 async fn api_ontology_promote(
     State(state): State<AppState>,
     principal: MaybeHubPrincipal,
+    HubCallerContext(caller_ctx): HubCallerContext,
     Json(body): Json<OntologyPromoteBody>,
 ) -> Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
     let request_id = Uuid::new_v4().to_string();
@@ -874,7 +903,7 @@ async fn api_ontology_promote(
             &request_id,
         ));
     }
-    ensure_atom_in_scope(&state, &principal, atom_id, &request_id).await?;
+    ensure_atom_in_scope(&state, &principal, &caller_ctx, atom_id, &request_id).await?;
     let actor = http_actor(&principal);
     match crate::ontology::promote_atom_to_entity(
         state.brain.store().as_ref(),
@@ -1078,7 +1107,7 @@ async fn api_touch(
     let request_id = Uuid::new_v4().to_string();
     let _span = tracing::info_span!("api_touch", request_id=%request_id);
     state.status.touch_client_activity();
-    ensure_atom_in_scope(&state, &principal, &body.atom_id, &request_id).await?;
+    ensure_atom_in_scope(&state, &principal, &caller_ctx, &body.atom_id, &request_id).await?;
     match state
         .brain
         .touch_access_for_caller(&body.atom_id, Some(&caller_ctx))
@@ -1210,6 +1239,7 @@ async fn api_remember(
 async fn api_promote(
     State(state): State<AppState>,
     principal: MaybeHubPrincipal,
+    HubCallerContext(caller_ctx): HubCallerContext,
     Json(body): Json<PromoteBody>,
 ) -> Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
     let request_id = Uuid::new_v4().to_string();
@@ -1224,7 +1254,7 @@ async fn api_promote(
             ));
         }
     }
-    ensure_atom_in_scope(&state, &principal, &body.atom_id, &request_id).await?;
+    ensure_atom_in_scope(&state, &principal, &caller_ctx, &body.atom_id, &request_id).await?;
     let actor = http_actor(&principal);
     match state
         .brain
@@ -1262,10 +1292,12 @@ async fn api_promote(
 async fn api_activity(
     State(state): State<AppState>,
     principal: MaybeHubPrincipal,
+    HubCallerContext(caller_ctx): HubCallerContext,
     Query(params): Query<std::collections::HashMap<String, String>>,
 ) -> Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
     let request_id = Uuid::new_v4().to_string();
     refuse_hub_key_unscoped(&principal, "activity", &request_id)?;
+    refuse_scoped_seat(&caller_ctx, "activity", &request_id)?;
     let since: u64 = params
         .get("since")
         .and_then(|v| v.parse().ok())
@@ -1338,20 +1370,50 @@ fn refuse_hub_key_unscoped(
     Ok(())
 }
 
-/// By-id mutations must not reach atoms outside the caller's lane. Out-of-lane
-/// ids look exactly like missing ones (404) so ids cannot be probed.
+/// Surfaces whose rows carry no usable provenance filter are refused to seats
+/// with a provenance scope.
+fn refuse_scoped_seat(
+    caller_ctx: &WriteContext,
+    surface: &str,
+    request_id: &str,
+) -> Result<(), (StatusCode, Json<serde_json::Value>)> {
+    if BrainService::caller_read_filter(None, Some(caller_ctx))
+        .provenance_scope
+        .is_some()
+    {
+        return Err(json_error(
+            StatusCode::FORBIDDEN,
+            format!("{surface} is not available to scoped seat tokens"),
+            request_id,
+        ));
+    }
+    Ok(())
+}
+
+fn scoped_ontology<'a>(
+    state: &'a AppState,
+    principal: &MaybeHubPrincipal,
+    caller_ctx: &WriteContext,
+) -> crate::ontology::ScopedView<'a> {
+    crate::ontology::ScopedView::new(
+        state.brain.store_ref(),
+        BrainService::caller_read_filter(principal.team_id(), Some(caller_ctx)),
+    )
+}
+
+/// By-id mutations must not reach atoms outside the caller's lane or provenance
+/// scope. Those ids look exactly like missing ones (404).
 async fn ensure_atom_in_scope(
     state: &AppState,
     principal: &MaybeHubPrincipal,
+    caller_ctx: &WriteContext,
     atom_id: &str,
     request_id: &str,
 ) -> Result<(), (StatusCode, Json<serde_json::Value>)> {
-    let Some(team) = principal.team_id() else {
-        return Ok(());
-    };
-    match state.brain.get_in_scope(atom_id.trim(), Some(team)).await {
-        Ok(Some(_)) => Ok(()),
-        Ok(None) => Err(json_error(
+    let filter = BrainService::caller_read_filter(principal.team_id(), Some(caller_ctx));
+    match state.brain.hidden_from(atom_id, &filter).await {
+        Ok(false) => Ok(()),
+        Ok(true) => Err(json_error(
             StatusCode::NOT_FOUND,
             "atom not found",
             request_id,
