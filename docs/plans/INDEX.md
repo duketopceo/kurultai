@@ -2,8 +2,8 @@
 index: kurultai/v1
 folder: docs/plans
 parent: docs/INDEX.md
-updated: 2026-12-23
-version: 13
+updated: 2026-12-24
+version: 14
 ---
 
 # `docs/plans`
@@ -19,6 +19,7 @@ _None._
 
 | File | Does | Needs | Touches | Stamp | Ver | Changelog |
 |------|------|-------|---------|-------|-----|-----------|
+| [`2026-12-24-001-chore-deps-consolidate-plan.md`](2026-12-24-001-chore-deps-consolidate-plan.md) | Clear audit failures, consolidate dependency bumps, group weekly Dependabot PRs | — | Cargo · website · web · launch · .github | 2026-12-24 | 1 | 2026-12-24 add |
 | [`2026-12-22-002-feat-mcp-oauth-plan.md`](2026-12-22-002-feat-mcp-oauth-plan.md) | OAuth 2.1 sign-in for MCP agents: no manual token minting (U1-U6 first PR) | MCP authorization spec | src/http/oauth · src/store · src/http/mcp.rs | 2026-12-22 | 1 | 2026-12-22 indexed |
 | [`2026-12-23-001-chore-scrub-personal-data-plan.md`](2026-12-23-001-chore-scrub-personal-data-plan.md) | Scrub personal and infra identifiers from the public tree; deploy IDs move to host `.env` | — | `deploy/server-001` · docs · tests | 2026-12-23 | 1 | 2026-12-23 add |
 | [`2026-12-16-001-feat-foundry-inspired-governance-provenance-plan.md`](2026-12-16-001-feat-foundry-inspired-governance-provenance-plan.md) | Foundry-inspired (no dep): provenance v18/19, remember lineage, device+agent scope flag, `propose_memory_link` | Luke decisions 2026-12-16 · O3 | `src/provenance` · `src/ontology` · `src/http` · `src/mcp` | 2026-12-16 | 2 | 2026-12-16 owner decisions + ship 2 slices |
