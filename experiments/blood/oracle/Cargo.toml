@@ -1,0 +1,9 @@
+[package]
+name = "kurultai-blood-oracle"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+kurultai = { path = "../../.." }
+chrono = "0.4"

@@ -1,0 +1,132 @@
+namespace gaps
+
+const THIN_HIT_FLOOR: u64 = 3
+const MAX_GAP_TERMS: u64 = 4
+
+fn stopwords() -> Vec<str> {
+    [
+        "the", "and", "for", "are", "was", "were", "with", "that", "this", "from", "have", "has",
+        "what", "when", "where", "which", "who", "whom", "why", "how", "does", "did", "can", "could",
+        "should", "would", "will", "shall", "about", "into", "over", "under", "between", "there",
+        "their", "they", "them", "then", "than", "its", "our", "your", "you", "not", "but", "all",
+        "any", "each", "other", "some", "such", "only", "own", "same", "also", "just",
+        "work", "works", "mean", "means", "tell", "show", "list", "give", "find", "know", "need",
+        "want", "like", "look", "explain",
+    ]
+}
+
+@derive(Copy, Eq, Show)
+pub enum TrustLane { Trusted, Quarantine }
+
+@derive(Eq, Show)
+pub struct GapHit {
+    pub title: str,
+    pub tags: Vec<str>,
+    pub content: str,
+    pub trust_lane: TrustLane,
+}
+
+fn is_stopword(t: str) -> bool {
+    for w in stopwords() {
+        if w == t {
+            return true
+        }
+    }
+    false
+}
+
+fn take_chars(s: str, n: u64) -> str {
+    let out: str = ""
+    let i: u64 = 0
+    for c in std.text.chars(s) {
+        if i >= n {
+            break
+        }
+        out.push_char(c)
+        i += 1
+    }
+    out
+}
+
+fn flush_token(mut terms: Set<str>, tok: str) {
+    let t: str = std.text.lower(tok.trim_matches("-"))
+    if t.len() >= 4 && !is_stopword(t) {
+        let _ = terms.insert(move t)
+    }
+}
+
+fn unmatched_terms(question: str, hits: [GapHit]) -> Vec<str> {
+    let terms: Set<str> = Set.new()
+    let tok: str = ""
+    for c in std.text.chars(question) {
+        if std.text.is_alphanumeric(c) || c == 45 {
+            tok.push_char(c)
+        } else {
+            flush_token(mut terms, tok)
+            tok = ""
+        }
+    }
+    flush_token(mut terms, tok)
+    if terms.is_empty() {
+        return []
+    }
+
+    let corpus: str = ""
+    for h in hits {
+        corpus.push(h.title)
+        corpus.push(" ")
+        corpus.push(std.text.join(h.tags, " "))
+        corpus.push(" ")
+        corpus.push(take_chars(h.content, 500))
+    }
+    corpus = std.text.lower(corpus)
+
+    let missing: Vec<str> = []
+    for t in terms.items_view() {
+        if !corpus.contains(t) {
+            missing.push(t.clone())
+        }
+    }
+    missing.sort()
+    if missing.len() > MAX_GAP_TERMS {
+        let kept: Vec<str> = []
+        for i in 0..MAX_GAP_TERMS {
+            kept.push(missing[i].clone())
+        }
+        return kept
+    }
+    missing
+}
+
+/// Describe knowledge gaps for a question given its retrieved hits.
+pub fn analyze_gaps(question: str, hits: [GapHit]) -> Vec<str> {
+    let gaps_out: Vec<str> = []
+
+    if hits.is_empty() {
+        gaps_out.push("no coverage — zero atoms matched this question")
+    } else {
+        if hits.len() < THIN_HIT_FLOOR {
+            let plural: str = "s"
+            if hits.len() == 1 {
+                plural = ""
+            }
+            gaps_out.push("thin coverage — only ${hits.len()} atom$plural matched")
+        }
+        let all_q: bool = true
+        for h in hits {
+            if h.trust_lane != .Quarantine {
+                all_q = false
+            }
+        }
+        if all_q {
+            gaps_out.push("coverage exists only in quarantine — nothing trusted")
+        }
+    }
+
+    let missing: Vec<str> = unmatched_terms(question, hits)
+    if !missing.is_empty() {
+        let joined: str = std.text.join(missing, ", ")
+        gaps_out.push("the brain lacks coverage of: $joined")
+    }
+    gaps_out
+}

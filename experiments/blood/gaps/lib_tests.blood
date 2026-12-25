@@ -1,0 +1,38 @@
+namespace gaps
+
+fn hit(move title: str, move content: str, lane: TrustLane) -> GapHit {
+    GapHit { title, tags: [], content, trust_lane: lane }
+}
+
+fn contains_gap(gaps: Vec<str>, needle: str) -> bool {
+    for g in gaps {
+        if g.contains(needle) {
+            return true
+        }
+    }
+    false
+}
+
+test "empty_hits_report_no_coverage_and_missing_terms" {
+    let gaps = analyze_gaps("what is the flux capacitor retention policy", [])
+    assert contains_gap(gaps, "no coverage")
+    assert contains_gap(gaps, "lacks coverage of: capacitor, flux, policy, retention")
+}
+
+test "thin_and_quarantine_only" {
+    let hits: [GapHit] = [hit("Deploy runbook", "how we deploy", .Quarantine)]
+    let gaps = analyze_gaps("deploy runbook", hits)
+    assert contains_gap(gaps, "thin coverage")
+    assert contains_gap(gaps, "quarantine")
+}
+
+test "adequate_coverage_reports_nothing" {
+    let hits: [GapHit] = [
+        hit("Embedding cache", "the embedding cache stores vectors", .Trusted),
+        hit("Embedding cache", "the embedding cache stores vectors", .Trusted),
+        hit("Embedding cache", "the embedding cache stores vectors", .Trusted),
+        hit("Embedding cache", "the embedding cache stores vectors", .Trusted),
+    ]
+    let gaps = analyze_gaps("how does the embedding cache work", hits)
+    assert gaps.is_empty()
+}

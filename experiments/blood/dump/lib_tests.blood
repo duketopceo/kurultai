@@ -1,0 +1,46 @@
+namespace dump
+
+test "quality_score_increases_with_length" {
+    let short: f32 = compute_quality_score("short")
+    let long: f32 = compute_quality_score(
+        "This is a longer piece of knowledge content with many distinct words about deployments, migrations, and rollback procedures for the cluster.",
+    )
+    assert long > short
+    assert long >= 0.0 && long <= 1.0
+}
+
+test "yaml_frontmatter_tags_win" {
+    let text = "---\ntitle: Deploy Guide\ntags: [ops, k8s]\n---\nIntro paragraph with enough content to be useful for operators.\n\n## Database migration\nRun the database migration scripts carefully and verify checksums.\n"
+    let parsed = parse_markdown(text, "ops/deploy.md")
+    assert parsed.title == "Deploy Guide"
+    assert parsed.tags.contains("ops")
+    assert parsed.tags.contains("k8s")
+    assert parsed.titles.len() >= 2
+}
+
+test "hashtag_line_tags_without_frontmatter" {
+    let text = "# IT Doc\n\n#ops #deploy\n\nRun the migration scripts before cutover with full detail.\n"
+    let parsed = parse_markdown(text, "itdoc.md")
+    assert parsed.tags.contains("ops")
+    assert parsed.tags.contains("deploy")
+}
+
+test "heading_is_not_a_hashtag_line" {
+    assert parse_hashtag_line("# IT Doc") is .None
+    assert parse_hashtag_line("#ops #deploy") is .Some(_)
+}
+
+test "split_frontmatter_and_simple_yaml" {
+    let text = "---\ntitle: \"Quoted\"\ntags: [a, b]\n---\nbody line\n"
+    let split = split_frontmatter(text)
+    assert split.0.get_cloned("title") == .Some("Quoted")
+    assert split.1.trim() == "body line"
+    assert parse_tags(.Some("[ops, k8s]")) == ["ops", "k8s"]
+}
+
+test "chunk_splits_on_h2" {
+    let chunks = chunk_markdown("Intro\n\n## Database migration\nRun it.\n")
+    assert chunks.len() == 2
+    assert chunks[0].heading == ""
+    assert chunks[1].heading == "Database migration"
+}
