@@ -309,6 +309,103 @@ fn print_gaps() {
     println!("gaps.adequate={none:?}");
 }
 
+/// Printable ASCII stays; every other scalar prints as `<codepoint>`.
+fn vis(s: &str) -> String {
+    s.chars()
+        .map(|c| match c {
+            ' '..='~' => c.to_string(),
+            _ => format!("<{}>", c as u32),
+        })
+        .collect()
+}
+
+fn print_edge_case(name: &str, content: &str) {
+    let refs: String = extract_references(content)
+        .iter()
+        .map(|(slug, name, person)| format!("({}|{}|{person})", vis(slug), vis(name)))
+        .collect();
+    let atom = KnowledgeAtom {
+        content: content.into(),
+        ..Default::default()
+    };
+    println!("edge.extract.{name}.refs={refs}");
+    println!(
+        "edge.extract.{name}.supersedes={}",
+        vis(&extract_supersedes(&atom).join(";"))
+    );
+}
+
+fn print_edge_extract() {
+    print_edge_case("sup_wiki", "---\nsupersedes: [[Old Note]]\n---");
+    print_edge_case("sup_deep", "---\nsupersedes: [[[[Deep]]]]\n---");
+    print_edge_case("links_double", "---\nlinks: [[x, y]]\n---");
+    print_edge_case("related_mixed_quote", "---\nrelated: ['\"Mixed\"']\n---");
+    print_edge_case("sup_mixed_quote", "---\nsupersedes: '\"m\"'\n---");
+    print_edge_case("related_nbsp", "---\nrelated: \u{a0}Pad\u{a0}, \u{3000}Q\u{3000}\n---");
+    print_edge_case("sup_vtff", "---\nsupersedes:\u{b}\u{c}v\u{c}\u{b}\n---");
+    print_edge_case("key_nbsp", "---\n\u{a0}related\u{3000}: K\n---");
+    print_edge_case("wiki_pad", "[[\u{a0}Padded\u{3000}|alias]] [[\u{b}Sec\u{c}#s]]");
+    print_edge_case("wiki_nesting", "[[a[[b]]c]] [[[t]]] [[d#e|f]] [[g|h#i]] [[unclosed [[j");
+    print_edge_case("mention_scan", "a @bob\n@carol-d_e, x@no @x @@dd @é1 @ab[[C]]@de [[@in]] @tail");
+    let mut meta_brackets = KnowledgeAtom::default();
+    meta_brackets
+        .metadata
+        .insert("fm_supersedes".into(), "\u{a0}[[m1, '\"m2\"', \u{3000}m3\u{3000}]]\u{a0}".into());
+    println!(
+        "edge.extract.meta_brackets={}",
+        vis(&extract_supersedes(&meta_brackets).join(";"))
+    );
+}
+
+fn print_edge_dump_case(label: &str, text: &str) {
+    let atoms = atomize_bytes(
+        "notes",
+        "case.md",
+        text.as_bytes(),
+        DumpFormat::Markdown,
+        Utc.timestamp_opt(1_700_000_000, 0).unwrap(),
+    )
+    .unwrap();
+    println!("{label}.count={}", atoms.len());
+    for (i, atom) in atoms.iter().enumerate() {
+        let heading = atom.metadata.get("heading").cloned().unwrap_or_default();
+        println!("{label}.{i}.title={}", vis(&atom.title));
+        println!("{label}.{i}.tags={}", vis(&atom.tags.join(",")));
+        println!("{label}.{i}.heading={}", vis(&heading));
+        println!("{label}.{i}.content={}", vis(&atom.content));
+    }
+}
+
+fn print_edge_dump() {
+    print_edge_dump_case("edge.dump.heading_nbsp", "## \u{a0}Title\u{a0}\nx");
+    print_edge_dump_case("edge.dump.body_ideographic", "\u{3000}lead\u{3000}text\u{3000}");
+    print_edge_dump_case("edge.dump.body_vtff", "\u{b}\u{c}hello\u{b} world\u{c}");
+    print_edge_dump_case("edge.dump.tags_double_bracket", "---\ntags: [[a], [b]]\n---\nx");
+    print_edge_dump_case("edge.dump.tags_mixed_quote", "---\ntags: ['\"x\"']\n---\nx");
+    print_edge_dump_case("edge.dump.yaml_nbsp", "---\n\u{a0}title\u{a0}:\u{a0}T\u{a0}\ntags:\u{3000}[\u{a0}p\u{a0}]\u{3000}\n---\nx");
+    print_edge_dump_case("edge.dump.fm_eof_nbsp", "---\ntitle: E\n---\u{a0}\u{3000}");
+    print_edge_dump_case("edge.dump.hashtag_nbsp", "#a\u{a0}#b\u{3000}#c\n\ntext");
+}
+
+fn print_edge_gaps() {
+    println!(
+        "edge.gaps.dotted_i={}",
+        vis(&analyze_gaps("İSTANBUL", &[hit("i̇stanbul", "", TrustLane::Trusted)]).join(";"))
+    );
+    println!(
+        "edge.gaps.final_sigma={}",
+        vis(&analyze_gaps("ΟΔΟΣ", &[hit("οδος", "", TrustLane::Trusted)]).join(";"))
+    );
+    println!(
+        "edge.gaps.final_sigma_title={}",
+        vis(&analyze_gaps("οδος", &[hit("ΟΔΟΣ", "", TrustLane::Trusted)]).join(";"))
+    );
+    println!(
+        "edge.gaps.missing_terms={}",
+        vis(&analyze_gaps("İSTANBUL ΟΔΟΣ ΑΣΒΓ ΑΣΒΓΣ'", &[]).join(";"))
+    );
+}
+
 fn main() {
     print_metrics();
     print_rrf();
@@ -316,4 +413,7 @@ fn main() {
     print_dump();
     print_tier();
     print_gaps();
+    print_edge_extract();
+    print_edge_dump();
+    print_edge_gaps();
 }

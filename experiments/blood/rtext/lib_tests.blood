@@ -1,0 +1,43 @@
+namespace rtext
+
+test "trim_strips_unicode_white_space" {
+    assert trim("\u{a0}a b\u{a0}") == "a b"
+    assert trim("\u{3000}x\u{3000}") == "x"
+    assert trim("\u{b}\u{c}x\u{c}\u{b}") == "x"
+    assert trim("\u{85}\u{2028}x\u{205f}") == "x"
+    assert trim(" \u{a0}\t") == ""
+    assert trim("") == ""
+    assert trim("\u{200b}x\u{200b}") == "\u{200b}x\u{200b}"
+    assert trim("\u{1c}x") == "\u{1c}x"
+}
+
+test "split_whitespace_is_unicode" {
+    assert split_whitespace("#a\u{a0}#b\u{3000}#c") == ["#a", "#b", "#c"]
+    assert split_whitespace("\u{a0}").is_empty()
+}
+
+test "pattern_trims_repeat" {
+    assert trim_start_matches("[[[[x", "[[") == "x"
+    assert trim_start_matches("[[[x", "[[") == "[x"
+    assert trim_end_matches("x]]]", "]") == "x"
+    assert trim_end_matches("]", "]]") == "]"
+    assert trim_start_matches("", "[") == ""
+}
+
+test "trim_item_strips_double_then_single_quotes" {
+    assert trim_item("'\"Mixed\"'") == "\"Mixed\""
+    assert trim_item("\"'q'\"") == "q"
+    assert trim_item("\u{a0}\"x\"\u{a0}") == "x"
+}
+
+test "to_lowercase_matches_rust_special_cases" {
+    assert to_lowercase("\u{130}STANBUL") == "i\u{307}stanbul"
+    assert to_lowercase("ΟΔΟΣ") == "οδος"
+    assert to_lowercase("Σ") == "σ"
+    assert to_lowercase("ΣΑ ΑΣ") == "σα ας"
+    assert to_lowercase("ΑΣ.") == "ας."
+    assert to_lowercase("ΑΣ.Β") == "ασ.β"
+    assert to_lowercase("Α'Σ") == "α'ς"
+    assert to_lowercase("1Σ") == "1σ"
+    assert to_lowercase("ÄBC") == "äbc"
+}

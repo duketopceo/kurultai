@@ -49,7 +49,7 @@ fn take_chars(s: str, n: u64) -> str {
 }
 
 fn flush_token(mut terms: Set<str>, tok: str) {
-    let t: str = std.text.lower(tok.trim_matches("-"))
+    let t: str = rtext.to_lowercase(tok.trim_matches("-"))
     if t.len() >= 4 && !is_stopword(t) {
         let _ = terms.insert(move t)
     }
@@ -79,7 +79,7 @@ fn unmatched_terms(question: str, hits: [GapHit]) -> Vec<str> {
         corpus.push(" ")
         corpus.push(take_chars(h.content, 500))
     }
-    corpus = std.text.lower(corpus)
+    corpus = rtext.to_lowercase(corpus)
 
     let missing: Vec<str> = []
     for t in terms.items_view() {

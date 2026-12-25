@@ -10,7 +10,7 @@ from pathlib import Path
 
 def parse_lines(text: str) -> dict[str, str]:
     rows: dict[str, str] = {}
-    for raw in text.splitlines():
+    for raw in text.split("\n"):
         if not raw or "=" not in raw:
             continue
         key, value = raw.split("=", 1)

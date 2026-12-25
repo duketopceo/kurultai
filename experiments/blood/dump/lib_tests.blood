@@ -44,3 +44,22 @@ test "chunk_splits_on_h2" {
     assert chunks[0].heading == ""
     assert chunks[1].heading == "Database migration"
 }
+
+test "heading_and_body_trim_unicode_white_space" {
+    assert chunk_markdown("## \u{a0}Title\u{a0}\nx")[0].heading == "Title"
+    assert chunk_markdown("\u{3000}lead\u{3000}")[0].body == "lead"
+    assert chunk_markdown("\u{b}\u{c}hello\u{c}\u{b}")[0].body == "hello"
+}
+
+test "tag_brackets_and_quotes_match_rust" {
+    assert parse_tags(.Some("[[a], [b]]")) == ["a]", "[b"]
+    assert parse_tags(.Some("['\"x\"']")) == ["\"x\""]
+}
+
+test "hashtag_line_splits_on_unicode_white_space" {
+    assert parse_hashtag_line_tags("#a\u{a0}#b\u{3000}#c") == ["a", "b", "c"]
+}
+
+test "lone_quote_value_is_kept" {
+    assert parse_simple_yaml("title: \"").get_cloned("title") == .Some("\"")
+}

@@ -3,9 +3,16 @@
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 HERE="$(cd "$(dirname "$0")" && pwd)"
-BLOOD_BIN="${BLOOD_BIN:-$HOME/.local/blood/blood}"
-if [[ ! -x "$BLOOD_BIN" ]]; then
-  echo "Blood is not installed at $BLOOD_BIN" >&2
+if [[ -z "${BLOOD_BIN:-}" ]]; then
+  for candidate in "$HOME/.local/blood/blood" "$HOME/.local/bin/blood" "$(command -v blood || true)"; do
+    if [[ -x "$candidate" ]]; then
+      BLOOD_BIN="$candidate"
+      break
+    fi
+  done
+fi
+if [[ ! -x "${BLOOD_BIN:-}" ]]; then
+  echo "Blood is not installed; set BLOOD_BIN to the blood executable" >&2
   exit 2
 fi
 export PATH="$(dirname "$BLOOD_BIN"):$PATH"
