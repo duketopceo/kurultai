@@ -47,24 +47,29 @@ impl Overrides {
             .cloned()
     }
 
-    /// `None` removes the override.
-    pub fn set(&self, key: &str, value: Option<&str>) {
-        let mut map = self.0.write().unwrap_or_else(|e| e.into_inner());
-        match value {
-            Some(v) => map.insert(key.to_string(), v.to_string()),
-            None => map.remove(key),
-        };
+    /// `None` removes the override. A value that does not validate is refused.
+    pub fn set(&self, key: &str, value: Option<&str>) -> Result<()> {
+        self.apply(&[(key.to_string(), value.map(str::to_string))])
     }
 
-    /// Apply a committed batch so readers never see half of it.
-    pub fn apply(&self, changes: &[(String, Option<String>)]) {
+    /// Apply a committed batch so readers never see half of it. One invalid
+    /// value refuses the whole batch.
+    pub fn apply(&self, changes: &[(String, Option<String>)]) -> Result<()> {
+        let checked = changes
+            .iter()
+            .map(|(key, value)| {
+                let value = value.as_deref().map(|v| normalize(key, v)).transpose()?;
+                Ok((key, value))
+            })
+            .collect::<Result<Vec<_>>>()?;
         let mut map = self.0.write().unwrap_or_else(|e| e.into_inner());
-        for (key, value) in changes {
+        for (key, value) in checked {
             match value {
-                Some(v) => map.insert(key.clone(), v.clone()),
+                Some(v) => map.insert(key.clone(), v),
                 None => map.remove(key),
             };
         }
+        Ok(())
     }
 
     /// Replace everything with what the store holds, dropping rows that no
@@ -334,8 +339,29 @@ mod tests {
         ]);
         assert_eq!(o.get(JUDGE_ENABLED).as_deref(), Some("true"));
         assert_eq!(o.get("feature.hub"), None);
-        o.set(JUDGE_ENABLED, None);
+        o.set(JUDGE_ENABLED, None).unwrap();
         assert_eq!(o.get(JUDGE_ENABLED), None);
+    }
+
+    #[test]
+    fn set_and_apply_refuse_what_load_would_drop() {
+        let o = Overrides::default();
+        for (key, value) in [
+            (SYNTHESIZER_MODEL, "sk-or-v1-abcdef0123456789"),
+            (JUDGE_ENABLED, "yes"),
+            ("feature.hub", "true"),
+        ] {
+            assert!(o.set(key, Some(value)).is_err(), "{key}");
+            assert_eq!(o.get(key), None, "set stored {key}");
+            // One bad row refuses the whole batch.
+            let batch = [
+                (JUDGE_MODEL.into(), Some("some/model".into())),
+                (key.into(), Some(value.into())),
+            ];
+            assert!(o.apply(&batch).is_err(), "{key}");
+            assert_eq!(o.get(key), None, "apply stored {key}");
+            assert_eq!(o.get(JUDGE_MODEL), None, "apply half-wrote");
+        }
     }
 
     #[test]
@@ -343,7 +369,7 @@ mod tests {
         let o = Overrides::default();
         let r = LiveReranker::new(KeyHolder::fixed("k".into()), None, o.clone());
         assert!(!r.is_live());
-        o.set(RERANKER_MODEL, Some("some/model"));
+        o.set(RERANKER_MODEL, Some("some/model")).unwrap();
         assert!(r.is_live());
         assert_eq!(r.name(), "openrouter");
     }

@@ -17,8 +17,9 @@ use crate::openrouter_connect::{FileKeyStore, KeyStore};
 use crate::security::KeyHolder;
 use crate::settings::{self, Overrides};
 use crate::types::{Config, SourceConfig, SourceKind};
-use axum::extract::{ConnectInfo, State};
-use axum::http::{Extensions, HeaderMap, StatusCode, Uri};
+use axum::extract::{ConnectInfo, Request, State};
+use axum::http::{Extensions, HeaderMap, Method, StatusCode, Uri};
+use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, post};
 use axum::{Json, Router};
@@ -38,6 +39,8 @@ pub(crate) struct SettingsDeps {
     pub overrides: Overrides,
     pub key: KeyHolder,
     pub key_file: Option<PathBuf>,
+    /// The environment supplies the model key, so the key file is shadowed.
+    pub key_env: bool,
 }
 
 impl SettingsDeps {
@@ -48,18 +51,36 @@ impl SettingsDeps {
             key_file: FileKeyStore::default_location()
                 .ok()
                 .map(|s| s.path().to_path_buf()),
+            key_env: ["OPENROUTER_API_KEY", "KURULTAI_API_KEY"]
+                .iter()
+                .any(|k| set_from_env(k)),
         })
     }
 }
 
-pub(crate) fn routes() -> Router<AppState> {
-    Router::new()
+pub(crate) fn routes(hub: HubGate) -> Router<AppState> {
+    let table = Router::new()
         .route("/api/settings", get(read).patch(update))
         .route("/api/settings/oauth-clients", delete(delete_client))
         .route(
             "/api/settings/openrouter-key",
             post(replace_openrouter_key).delete(clear_openrouter_key),
-        )
+        );
+    gated(table, hub)
+}
+
+/// Admin-gate every route in `router`, whatever its handler checks: hub auth
+/// skips the whole `/api/settings/` prefix.
+fn gated<S: Clone + Send + Sync + 'static>(router: Router<S>, hub: HubGate) -> Router<S> {
+    router.route_layer(middleware::from_fn_with_state(hub, admin_only))
+}
+
+async fn admin_only(State(hub): State<HubGate>, req: Request, next: Next) -> Response {
+    let write = !matches!(*req.method(), Method::GET | Method::HEAD);
+    match require_admin(&hub, req.headers(), req.uri(), req.extensions(), write).await {
+        Ok(_) => next.run(req).await,
+        Err(refusal) => *refusal,
+    }
 }
 
 /// Seconds since the first caller asked; the daemon calls this at startup.
@@ -466,11 +487,11 @@ fn set_from_env(name: &str) -> bool {
     std::env::var(name).is_ok_and(|v| !v.trim().is_empty())
 }
 
+const KEY_FROM_ENV: &str =
+    "Set by the environment (OPENROUTER_API_KEY or KURULTAI_API_KEY). Change it there.";
+
 /// Presence only. No value, prefix, suffix or length leaves the process.
 fn secrets(state: &AppState, config: &WriteAuthConfig, deps: &SettingsDeps) -> Vec<Value> {
-    let openrouter_env = ["OPENROUTER_API_KEY", "KURULTAI_API_KEY"]
-        .iter()
-        .any(|k| set_from_env(k));
     let row = |id: &str, set: bool, editable: bool, hint: &str| json!({ "id": id, "set": set, "editable": editable, "hint": hint });
     let mcp_file = state
         .brain
@@ -480,9 +501,9 @@ fn secrets(state: &AppState, config: &WriteAuthConfig, deps: &SettingsDeps) -> V
         row(
             "openrouter",
             deps.key.is_set(),
-            !openrouter_env,
-            if openrouter_env {
-                "Set by the environment (OPENROUTER_API_KEY or KURULTAI_API_KEY). Change it there."
+            !deps.key_env,
+            if deps.key_env {
+                KEY_FROM_ENV
             } else {
                 "Stored in the 0600 key file. Replace or clear it here."
             },
@@ -720,7 +741,10 @@ async fn update(
         if let Err(e) = state.brain.store().settings_apply(&accepted, &actor).await {
             return store_error("settings_apply", e);
         }
-        deps.overrides.apply(&accepted);
+        // Already normalized by `checked`, so this cannot refuse in practice.
+        if let Err(e) = deps.overrides.apply(&accepted) {
+            return store_error("settings apply", e);
+        }
     }
     for (key, value) in &accepted {
         tracing::info!(%actor, %key, reset = value.is_none(), "setting changed");
@@ -793,6 +817,9 @@ async fn replace_openrouter_key(
         return error(StatusCode::BAD_REQUEST, "not an OpenRouter key");
     };
     let deps = SettingsDeps::resolve(&extensions);
+    if deps.key_env {
+        return error(StatusCode::BAD_REQUEST, KEY_FROM_ENV);
+    }
     let Some(path) = deps.key_file.clone() else {
         return error(StatusCode::INTERNAL_SERVER_ERROR, "no key file location");
     };

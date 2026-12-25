@@ -151,9 +151,9 @@ mod tests {
     fn env_false_is_a_kill_switch_over_a_stored_on() {
         let _off = crate::testutil::EnvGuard::set("KURULTAI_FEATURE_WEB_SEARCH", "false");
         let global = crate::settings::Overrides::global();
-        global.set("feature.web_search", Some("true"));
+        global.set("feature.web_search", Some("true")).unwrap();
         let on = enabled("web_search");
-        global.set("feature.web_search", None);
+        global.set("feature.web_search", None).unwrap();
         assert!(!on);
     }
 
@@ -161,9 +161,9 @@ mod tests {
     fn a_stored_override_applies_whatever_case_the_id_is_asked_in() {
         let _env = crate::testutil::EnvGuard::remove("KURULTAI_FEATURE_WEB_SEARCH");
         let global = crate::settings::Overrides::global();
-        global.set("feature.web_search", Some("true"));
+        global.set("feature.web_search", Some("true")).unwrap();
         let on = enabled("WEB_SEARCH");
-        global.set("feature.web_search", None);
+        global.set("feature.web_search", None).unwrap();
         assert!(on);
     }
 

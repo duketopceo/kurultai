@@ -89,6 +89,16 @@ fn write_config(admin_token: Option<&str>) -> WriteAuthConfig {
 }
 
 async fn fixture_with(hub: HubGate, cloudflare: bool, write: WriteAuthConfig) -> Fixture {
+    fixture_keyed(hub, cloudflare, write, false).await
+}
+
+/// `key_env`: the model key comes from the environment.
+async fn fixture_keyed(
+    hub: HubGate,
+    cloudflare: bool,
+    write: WriteAuthConfig,
+    key_env: bool,
+) -> Fixture {
     let dir = tempfile::tempdir().unwrap();
     let store: Arc<dyn Store> =
         Arc::new(SqliteVecStore::open(dir.path().join("store.db"), 4).unwrap());
@@ -108,6 +118,7 @@ async fn fixture_with(hub: HubGate, cloudflare: bool, write: WriteAuthConfig) ->
         overrides: Overrides::default(),
         key,
         key_file: Some(key_file),
+        key_env,
     };
     let hub = HubGate {
         cf_access: cloudflare.then(|| Arc::new(cf)),
@@ -840,7 +851,10 @@ async fn a_failed_write_leaves_no_change_behind() {
 async fn an_env_off_switch_beats_a_stored_on_and_is_reported() {
     let _off = crate::testutil::EnvGuard::set("KURULTAI_FEATURE_WEB_SEARCH", "false");
     let f = solo().await;
-    f.deps.overrides.set("feature.web_search", Some("true"));
+    f.deps
+        .overrides
+        .set("feature.web_search", Some("true"))
+        .unwrap();
     let (_, text) = f
         .send(loopback("GET", "/api/settings", "localhost:8421", ""))
         .await;
@@ -881,4 +895,79 @@ fn shown_urls_never_show_a_password_with_delimiters() {
         super::strip_userinfo("https://host.test"),
         "https://host.test"
     );
+}
+
+#[tokio::test]
+async fn a_mixed_case_entry_matches_a_mixed_case_checkout() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(dir.path().join("OpenAI/Whisper")).unwrap();
+    let mut config = config();
+    config.sources[0].extra.insert(
+        "root_path".into(),
+        dir.path().to_string_lossy().into_owned(),
+    );
+    for typed in ["OpenAI/Whisper", "openai/whisper", "OPENAI/WHISPER"] {
+        let stored = super::checked(Some(&config), "repos.code", &json!(typed)).await;
+        assert_eq!(stored, Ok(Some("openai/whisper".into())), "{typed}");
+    }
+}
+
+#[tokio::test]
+async fn an_environment_key_refuses_a_key_file_write() {
+    let hub = HubGate {
+        auth: HubAuth::ApiKey,
+        api_keys: vec![HUB_KEY.into()],
+        ..HubGate::default()
+    };
+    let f = fixture_keyed(hub, true, write_config(Some(TOKEN)), true).await;
+    let token = bearer(TOKEN);
+    let response = f
+        .app
+        .clone()
+        .oneshot(request(
+            "POST",
+            "/api/settings/openrouter-key",
+            &[(BEARER, &token)],
+            &json!({ "key": "sk-or-v1-replacementreplacement" }).to_string(),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    let body = axum::body::to_bytes(response.into_body(), 4096)
+        .await
+        .unwrap();
+    let body = String::from_utf8_lossy(&body);
+    assert!(body.contains("OPENROUTER_API_KEY"), "{body}");
+    let stored = std::fs::read_to_string(f.dir.path().join("openrouter.key")).unwrap();
+    assert_eq!(stored, OR_KEY);
+}
+
+/// A route that never checks who is calling is still gated by the router.
+#[tokio::test]
+async fn every_settings_route_is_admin_gated_by_the_router() {
+    let hub = HubGate {
+        auth: HubAuth::ApiKey,
+        api_keys: vec![HUB_KEY.into()],
+        ..HubGate::default()
+    };
+    let unchecked = Router::new().route(
+        "/api/settings/unchecked",
+        axum::routing::get(|| async { "open" }).post(|| async { "open" }),
+    );
+    let app: Router = super::gated(unchecked, hub).layer(Extension(write_config(Some(TOKEN))));
+    let status = |req: Request<Body>| {
+        let app = app.clone();
+        async move { app.oneshot(req).await.unwrap().status() }
+    };
+    for method in ["GET", "POST"] {
+        let uri = "/api/settings/unchecked";
+        for headers in [vec![], vec![(BEARER, bearer(HUB_KEY))]] {
+            let headers: Vec<_> = headers.iter().map(|(k, v)| (*k, v.as_str())).collect();
+            let got = status(request(method, uri, &headers, "")).await;
+            assert_eq!(got, StatusCode::UNAUTHORIZED, "{method}");
+        }
+        let token = bearer(TOKEN);
+        let got = status(request(method, uri, &[(BEARER, &token)], "")).await;
+        assert_eq!(got, StatusCode::OK, "{method}");
+    }
 }

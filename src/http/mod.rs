@@ -352,7 +352,7 @@ fn router(state: AppState) -> Router {
         .merge(onboarding::routes())
         .merge(ui::routes())
         .merge(openrouter::routes())
-        .merge(settings::routes())
+        .merge(settings::routes(state.hub.clone()))
         .merge(device_auth::routes(state.clone()))
         .merge(device::routes(state.clone()))
         .merge(agents::routes(state.clone()))

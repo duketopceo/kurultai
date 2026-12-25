@@ -3,7 +3,7 @@ index: kurultai/v1
 folder: src
 parent: INDEX.md
 updated: 2026-12-25
-version: 22
+version: 23
 ---
 
 # `src`
@@ -49,7 +49,7 @@ version: 22
 | [`doctor.rs`](doctor.rs) | kurultai doctor PASS/FAIL/WARN diagnostics | `src/config` · `src/embed` · `src/environment` · `src/error` · `src/mcp` | — | 2026-08-13 | 1 | 2026-08-16 indexed (v1 seed) |
 | [`environment.rs`](environment.rs) | KURULTAI_ENV paths (dev/staging/prod store locations) | `src/error` | `src/app/context.rs` · `src/config/loader.rs` · `src/doctor.rs` · `src/logging.rs` · `src/types.rs` | 2026-08-01 | 1 | 2026-08-16 indexed (v1 seed) |
 | [`error.rs`](error.rs) | KurultaiError and Result | — | `src/app/context.rs` · `src/config/loader.rs` · `src/config/mod.rs` · `src/connectors/appflowy.rs` · `src/connectors/dayflow.rs` | 2026-07-18 | 1 | 2026-08-16 indexed (v1 seed) |
-| [`features.rs`](features.rs) | Versioned feature flags (fts, brain_ui, mcp_http, shared_write, remote_ingest, hub, web_search) | — | — | 2026-12-25 | 7 | 2026-12-25 feature ids match any case · 2026-12-25 env `false` beats stored values · 2026-12-25 stored web_search override · 2026-10-03 `remote_ingest` flag (non-loopback /ingest) · 2026-09-17 `web_search` flag (ask --web) |
+| [`features.rs`](features.rs) | Versioned feature flags (fts, brain_ui, mcp_http, shared_write, remote_ingest, hub, web_search) | — | — | 2026-12-25 | 8 | 2026-12-25 tests follow fallible `set` · 2026-12-25 feature ids match any case · 2026-12-25 env `false` beats stored values · 2026-12-25 stored web_search override · 2026-10-03 `remote_ingest` flag (non-loopback /ingest) · 2026-09-17 `web_search` flag (ask --web) |
 | [`hashutil.rs`](hashutil.rs) | Content hashing for incremental index skip | — | `src/connectors/dayflow.rs` · `src/connectors/github.rs` · `src/connectors/pond.rs` · `src/http/auth.rs` · `src/http/ingest.rs` | 2026-12-22 | 3 | 2026-12-22 `hex_encode` shared with OAuth · 2026-08-16 indexed (v1 seed) |
 | [`lib.rs`](lib.rs) | Crate root: module graph and public error/env re-exports | — | — | 2026-12-25 | 8 | 2026-12-25 add settings module · 2026-09-17 `eval` + `web` module exports · 2026-09-16 `connect` module export |
 | [`logging.rs`](logging.rs) | tracing-subscriber setup | `src/environment` · `src/error` | — | 2026-07-21 | 1 | 2026-08-16 indexed (v1 seed) |
@@ -66,7 +66,7 @@ version: 22
 | [`provenance.rs`](provenance.rs) | Exact atom lineage + scope matching (`atom_matches_scope`, seat grants) | `src/types` · `src/write_policy` | `src/mcp/brain.rs` · `src/http/ingest.rs` · `src/http/mcp.rs` · `src/pipeline/mod.rs` · `src/store` · `src/provenance/audit.rs` | 2026-12-17 | 2 | 2026-12-17 `atom_matches_scope_with_flag` + scope-for-caller hardening · 2026-12-16 Foundry-inspired ship 1 |
 | [`write_policy.rs`](write_policy.rs) | Write provenance + SharedClosed quarantine containment | — | `src/mcp/server.rs` · `src/quality/promote.rs` · `src/provenance.rs` | 2026-12-25 | 3 | 2026-12-25 proposals are attributed to the seat label and codename; stdio keeps the `mcp:` prefix · 2026-12-16 WriteContext device/chat/message hint fields |
 | [`openrouter_connect.rs`](openrouter_connect.rs) | OpenRouter OAuth PKCE Connect: S256 verifier/challenge, auth URL, code exchange, pending-state store, 0600 key file, expiry-401 message helper, loopback CLI | `src/error` · `src/security` · `src/webui` · `reqwest` · `sha2` · `base64` | `src/main.rs` · `src/http/openrouter.rs` · `src/embed/mod.rs` · `src/synthesize/mod.rs` | 2026-11-07 | 1 | 2026-11-07 added — no expiry param in OpenRouter docs |
-| [`settings.rs`](settings.rs) | Owner settings: overrides, validation, live model and web search wrappers | `src/eval` · `src/rerank` · `src/web` | `src/http/settings.rs` · `src/app` | 2026-12-25 | 2 | 2026-12-25 repo list bounds, batch apply · 2026-12-25 added |
+| [`settings.rs`](settings.rs) | Owner settings: overrides, validation, live model and web search wrappers | `src/eval` · `src/rerank` · `src/web` | `src/http/settings.rs` · `src/app` | 2026-12-25 | 3 | 2026-12-25 `set`/`apply` validate · 2026-12-25 repo list bounds, batch apply · 2026-12-25 added |
 
 ## Recent
 

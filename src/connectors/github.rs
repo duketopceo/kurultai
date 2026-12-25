@@ -863,9 +863,11 @@ mod tests {
         let first = everything[0].clone();
         let repo = first.split('/').take(2).collect::<Vec<_>>().join("/");
         let overrides = crate::settings::Overrides::global();
-        overrides.set("repos.override-test", Some(&repo.to_ascii_lowercase()));
+        overrides
+            .set("repos.override-test", Some(&repo.to_ascii_lowercase()))
+            .unwrap();
         let listed = indexed_paths(&connector.poll().await.unwrap());
-        overrides.set("repos.override-test", None);
+        overrides.set("repos.override-test", None).unwrap();
         assert!(
             !listed.is_empty() && listed.len() < everything.len(),
             "{listed:?}"
