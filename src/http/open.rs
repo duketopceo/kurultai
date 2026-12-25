@@ -26,10 +26,12 @@ use std::sync::Arc;
 
 /// File types the UI may reveal. Anything else (scripts, `.command`, `.app`,
 /// `.desktop`, installers, …) is refused because the OS opener would run it.
+/// `.html`/`.htm`/`.svg` open in a browser that runs their script, and `.js`/`.py`
+/// can be bound to an interpreter (Windows Script Host, Python Launcher), so they
+/// are refused too.
 const OPENABLE_EXTENSIONS: &[&str] = &[
     "md", "markdown", "txt", "rst", "log", "json", "jsonl", "csv", "tsv", "toml", "yaml", "yml",
-    "pdf", "html", "htm", "png", "jpg", "jpeg", "gif", "webp", "svg", "rs", "ts", "tsx", "js",
-    "jsx", "py", "go",
+    "pdf", "png", "jpg", "jpeg", "gif", "webp", "rs", "ts", "tsx", "jsx", "go",
 ];
 
 type Launcher = dyn Fn(&Path) -> std::io::Result<()> + Send + Sync;
@@ -434,6 +436,16 @@ mod tests {
     fn opener_child_is_waited_on() {
         let child = std::process::Command::new("true").spawn().unwrap();
         assert!(reap(child).join().unwrap().unwrap().success());
+    }
+
+    #[test]
+    fn script_capable_types_are_not_openable() {
+        for ext in ["html", "htm", "svg", "js", "py", "command", "sh", "app"] {
+            assert!(!OPENABLE_EXTENSIONS.contains(&ext), "{ext}");
+        }
+        for ext in ["md", "pdf", "png", "rs"] {
+            assert!(OPENABLE_EXTENSIONS.contains(&ext), "{ext}");
+        }
     }
 
     #[test]
