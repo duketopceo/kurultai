@@ -22,7 +22,7 @@ import { brainVersion } from '../brain/v2/flag';
 import { describeChain, type ChainStep } from '../brain/v2/why';
 import { V2Shell, type AtomDetail, type Toast } from './V2Shell';
 import { EMPTY_FEED, applyActivityPage, pulseStats, type ActivityFeed } from '../activity';
-import { HUMAN_CODENAME, buildTranscript } from '../hey';
+import { HUMAN_CODENAME, buildTranscript, requestGate } from '../hey';
 import { connectStartRequested, fetchConnectInfo, type McpInfo, finishConnectIfReturning, startConnect } from '../openrouterConnect';
 import { computeWhatsNew, readLastVisit, safeLocalStorage, writeLastVisit } from '../brain/v2/whatsNew';
 import { RepoBrowser } from '../repos/RepoBrowser';
@@ -67,6 +67,8 @@ const LANE_TO_STATUS: Record<string, TaskStatus> = {
 const RECENT_ATOMS = 20;
 /** How often the Pulse view polls status and activity. */
 const PULSE_POLL_MS = 5_000;
+/** A polled read that takes longer than this fails, so it cannot wedge its poll. */
+const POLL_TIMEOUT_MS = 15_000;
 
 /** A selection for an atom the loaded graph does not hold; Inspect fetches the rest. */
 const stubAtom = (id: string, title: string): Atom => api.normalizeGraphNode({ id, title });
@@ -103,6 +105,7 @@ export function NextApp() {
   const brainRef = useRef<BrainStageHandle | null>(null);
   // `null` until the first status answer; write controls stay hidden meanwhile.
   const [canWrite, setCanWrite] = useState<boolean | null>(null);
+  const [canPost, setCanPost] = useState<boolean | null>(null);
   const [synthesizer, setSynthesizer] = useState<string | null>(null);
   // ── v2: trace-to-another-node state ───────────────────────────────
   const [tracing, setTracing] = useState(false);
@@ -186,7 +189,6 @@ export function NextApp() {
   const [query, setQuery] = useState('');
   const [results, setResults] = useState<SearchResult[] | null>(null);
   const [searchState, setSearchState] = useState<SearchState>('idle');
-  const searchAbort = useRef<AbortController | null>(null);
   const [searchError, setSearchError] = useState<string | null>(null);
   const searchHits = useRef<readonly Atom[]>([]);
   const proposalsAbort = useRef<AbortController | null>(null);
@@ -197,7 +199,7 @@ export function NextApp() {
   const [activeThread, setActiveThread] = useState<string | null>(null);
   const [presence, setPresence] = useState<L<HeyPresenceClaim | null>>(loading);
   const [heyErrors, setHeyErrors] = useState<Record<string, string | undefined>>({});
-  const messageRequest = useRef<Record<string, number>>({});
+  const heyGate = useRef(requestGate());
   const [presenceSeats, setPresenceSeats] = useState<PresenceSeat[] | null>(null);
   const pulseFeed = useRef<ActivityFeed>(EMPTY_FEED);
   const [classes, setClasses] = useState<L<OntologyClassTree>>(loading);
@@ -261,7 +263,9 @@ export function NextApp() {
         authMode: s.auth?.mode ?? null,
         cfAccess: s.auth?.cf_access ?? false,
       });
-      setCanWrite(s.can_write === true);
+      const access = api.writeAccess(s);
+      setCanWrite(access.canWrite);
+      setCanPost(access.canPost);
       setSynthesizer(s.synthesizer ?? null);
     } catch {
       setDaemon({ status: 'offline' });
@@ -302,9 +306,12 @@ export function NextApp() {
     setHeyErrors((cur) => (cur[part] === error ? cur : { ...cur, [part]: error }));
   }, []);
 
-  const loadThreads = useCallback(async () => {
+  const loadThreads = useCallback(async (poll = false) => {
+    const request = heyGate.current.enter('threads', poll);
+    if (!request) return;
     try {
-      const list = await api.fetchHeyThreads(20);
+      const list = await api.fetchHeyThreads(20, AbortSignal.timeout(POLL_TIMEOUT_MS));
+      if (!request.current()) return;
       setThreads(ready(list.map((t) => ({
         id: t.id,
         name: t.name,
@@ -314,19 +321,22 @@ export function NextApp() {
       setActiveThread((cur) => cur ?? list.find((t) => t.name === 'hey.md')?.id ?? list[0]?.id ?? null);
       noteHey('threads', undefined);
     } catch (e) {
+      if (!request.current()) return;
       setThreads((cur) => (cur.status === 'ready' ? cur : failed(e)));
       noteHey('threads', api.errorText(e));
+    } finally {
+      request.done();
     }
   }, [noteHey]);
 
-  const loadMessages = useCallback(async (threadId: string) => {
-    const request = (messageRequest.current[threadId] ?? 0) + 1;
-    messageRequest.current[threadId] = request;
+  const loadMessages = useCallback(async (threadId: string, poll = false) => {
+    const request = heyGate.current.enter(`messages:${threadId}`, poll);
+    if (!request) return;
     setConversations((c) => (c[threadId]?.status === 'ready' ? c : { ...c, [threadId]: loading }));
     try {
       // Reactions share the limit with messages.
-      const rows = await api.fetchHeyMessages(threadId, 200);
-      if (messageRequest.current[threadId] !== request) return;
+      const rows = await api.fetchHeyMessages(threadId, 200, AbortSignal.timeout(POLL_TIMEOUT_MS));
+      if (!request.current()) return;
       setConversations((c) => ({
         ...c,
         [threadId]: ready(buildTranscript(rows, HUMAN_CODENAME).map(({ message: m, reactions }) => ({
@@ -343,15 +353,17 @@ export function NextApp() {
       }));
       noteHey('messages', undefined);
     } catch (e) {
-      if (messageRequest.current[threadId] !== request) return;
+      if (!request.current()) return;
       setConversations((c) => (c[threadId]?.status === 'ready' ? c : { ...c, [threadId]: failed(e) }));
       noteHey('messages', api.errorText(e));
+    } finally {
+      request.done();
     }
   }, [noteHey]);
 
   const loadPresence = useCallback(async () => {
     try {
-      const seats = await api.fetchHeyPresence(50);
+      const seats = await api.fetchHeyPresence(50, AbortSignal.timeout(POLL_TIMEOUT_MS));
       const bySeat = new Map<string, PresenceSeat>();
       for (const s of seats) {
         const seatId = s.instance_id || 'default';
@@ -389,11 +401,11 @@ export function NextApp() {
       busy = true;
       try {
         const [status, page] = await Promise.all([
-          api.fetchStatus(),
-          api.fetchActivity(pulseFeed.current.cursor),
+          api.fetchStatus(AbortSignal.timeout(POLL_TIMEOUT_MS)),
+          api.fetchActivity(pulseFeed.current.cursor, AbortSignal.timeout(POLL_TIMEOUT_MS)),
         ]);
         let next = applyActivityPage(pulseFeed.current, page);
-        if (next.restarted) next = applyActivityPage(next.feed, await api.fetchActivity(next.feed.cursor));
+        if (next.restarted) next = applyActivityPage(next.feed, await api.fetchActivity(next.feed.cursor, AbortSignal.timeout(POLL_TIMEOUT_MS)));
         if (stopped) return;
         pulseFeed.current = next.feed;
         onSnapshot({
@@ -509,9 +521,7 @@ export function NextApp() {
     setSearchError(null);
     if (!query.trim()) { setResults(null); setSearchState('idle'); return; }
     setSearchState('loading');
-    searchAbort.current?.abort();
     const ac = new AbortController();
-    searchAbort.current = ac;
     const id = setTimeout(async () => {
       try {
         const hits = await api.searchAtoms(query, ac.signal);
@@ -527,7 +537,7 @@ export function NextApp() {
         setSearchError(api.errorText(e));
       }
     }, 250);
-    return () => clearTimeout(id);
+    return () => { clearTimeout(id); ac.abort(); };
   }, [query]);
 
   // ── hey mutations ─────────────────────────────────────────────────
@@ -549,12 +559,12 @@ export function NextApp() {
 
   const heyProps = {
     presence,
-    canWrite,
+    canPost,
     refreshError: Object.values(heyErrors).find(Boolean) ?? null,
     onPoll: () => {
-      void loadThreads();
+      void loadThreads(true);
       void loadPresence();
-      if (activeThread) void loadMessages(activeThread);
+      if (activeThread) void loadMessages(activeThread, true);
     },
     threads,
     conversations,
@@ -631,7 +641,7 @@ export function NextApp() {
     id: selected.id,
     title: fullAtom?.title ?? selected.title,
     summary: fullAtom?.content ?? selected.summary,
-    tier: fullAtom?.memory_tier ?? selected.tier,
+    tier: fullAtom?.memory_tier ?? memoryTierLabel(selected.memory_tier),
     score: selected.score,
     source: fullAtom?.source ?? selected.source,
     sourceUrl: selected.file || null,

@@ -150,6 +150,12 @@ export async function fetchStatus(signal?: AbortSignal): Promise<StatusResponse>
   return getJson<StatusResponse>('/api/status', signal);
 }
 
+/** Hey writes follow `canPost`; every other write control follows `canWrite`. */
+export function writeAccess(s: StatusResponse): { canWrite: boolean; canPost: boolean } {
+  const canWrite = s.can_write === true;
+  return { canWrite, canPost: s.can_post === undefined ? canWrite : s.can_post === true };
+}
+
 export type Onboarding = {
   mcp_http_enabled?: boolean;
   mcp_path?: string;

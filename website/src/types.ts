@@ -107,6 +107,8 @@ export interface StatusResponse {
   atoms?: number;
   /** Whether this viewer may use write controls. */
   can_write?: boolean;
+  /** Whether this viewer may post to Hey; absent means `can_write`. */
+  can_post?: boolean;
   /** Configured synthesizer: `openrouter`, `extractive`, ... */
   synthesizer?: string;
   brain?: {

@@ -63,7 +63,12 @@ export function StoreScreen() {
       onFilter={(patch) => setFilters((f) => ({ ...f, ...patch }))}
       onSort={(sortColumn, sortDirection) => setFilters((f) => ({ ...f, sortColumn, sortDirection, page: 0 }))}
       onPage={(n) => setFilters((f) => ({ ...f, page: n }))}
-      onOpenRow={(row) => { setOpenId(row.id); setDetailAttempt((n) => n + 1); }}
+      onOpenRow={(row) => {
+        // Before the next paint, so the last row's content never shows under this one.
+        setDetail({ status: 'loading' });
+        setOpenId(row.id);
+        setDetailAttempt((n) => n + 1);
+      }}
       detail={detail}
       onRetryDetail={() => setDetailAttempt((n) => n + 1)}
     />

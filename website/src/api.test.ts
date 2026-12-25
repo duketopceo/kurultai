@@ -1,7 +1,7 @@
 import { beforeEach, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import * as api from './api.ts';
-import { TOKEN_INVALID_EVENT, TOKEN_KEY } from './auth.ts';
+import { applyToken, TOKEN_INVALID_EVENT, TOKEN_KEY } from './auth.ts';
 
 const storage = new Map<string, string>();
 let invalidEvents = 0;
@@ -142,5 +142,46 @@ describe('auth refusals', () => {
     assert.equal((await api.createHeyThread('n')).id, 'th1');
     assert.equal(calls[0].url, '/api/hey/threads');
     assert.equal(calls[0].init?.method, 'POST');
+  });
+});
+
+describe('write access', () => {
+  it('takes can_post and can_write separately', () => {
+    assert.deepEqual(api.writeAccess({ ok: true, can_write: false, can_post: true }), { canWrite: false, canPost: true });
+    assert.deepEqual(api.writeAccess({ ok: true, can_write: true, can_post: false }), { canWrite: true, canPost: false });
+  });
+
+  it('treats a missing can_post as can_write, and a missing can_write as no', () => {
+    assert.deepEqual(api.writeAccess({ ok: true, can_write: true }), { canWrite: true, canPost: true });
+    assert.deepEqual(api.writeAccess({ ok: true }), { canWrite: false, canPost: false });
+  });
+});
+
+describe('applyToken', () => {
+  it('keeps an accepted token', async () => {
+    reply(200, { ok: true });
+    await applyToken('new-token');
+    assert.equal(storage.get(TOKEN_KEY), 'new-token');
+  });
+
+  for (const status of [401, 403, 500]) {
+    it(`restores the previous token when the check answers ${status}`, async () => {
+      reply(status, { ok: false });
+      await assert.rejects(applyToken('bad-token'));
+      assert.equal(storage.get(TOKEN_KEY), 'stored-token');
+    });
+  }
+
+  it('restores the previous token on a network error', async () => {
+    globalThis.fetch = (async () => { throw new TypeError('fetch failed'); }) as typeof fetch;
+    await assert.rejects(applyToken('bad-token'), /fetch failed/);
+    assert.equal(storage.get(TOKEN_KEY), 'stored-token');
+  });
+
+  it('leaves no token behind when there was none before', async () => {
+    storage.delete(TOKEN_KEY);
+    reply(401, { ok: false });
+    await assert.rejects(applyToken('bad-token'), /token rejected/);
+    assert.equal(storage.get(TOKEN_KEY), undefined);
   });
 });

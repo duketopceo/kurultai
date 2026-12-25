@@ -4,6 +4,8 @@ import { memoryTierLabel, type MemoryTierLabel } from './memoryTier.ts';
 export const STORE_PAGE = 50;
 
 export type StoreColumn = 'title' | 'tier' | 'corpus_tier' | 'lane' | 'source' | 'indexed_at';
+/** Memory tier is derived from access time and corpus, so no column sorts by it. */
+export type SortColumn = Exclude<StoreColumn, 'tier'>;
 export type SortDirection = 'asc' | 'desc';
 
 export interface StoreFilters {
@@ -12,7 +14,7 @@ export interface StoreFilters {
   /** Memory tier. */
   tier: 'hot' | 'warm' | 'cold' | 'all';
   source: string;
-  sortColumn: StoreColumn;
+  sortColumn: SortColumn;
   sortDirection: SortDirection;
   /** Zero-based. */
   page: number;
@@ -29,15 +31,16 @@ export interface StoreRow {
   quarantine_reason: string | null;
 }
 
-/** Memory tier is derived from access time, so it sorts by last access. */
-const SORT_KEY: Record<StoreColumn, string> = {
+const SORT_KEY: Record<SortColumn, string> = {
   title: 'title',
-  tier: 'last_accessed_at',
   corpus_tier: 'corpus_tier',
   lane: 'trust_lane',
   source: 'source',
   indexed_at: 'indexed_at',
 };
+
+/** Sortable columns, in table order. */
+export const SORT_COLUMNS = Object.keys(SORT_KEY) as SortColumn[];
 
 export function storeRequest(f: StoreFilters) {
   return {

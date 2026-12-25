@@ -45,16 +45,20 @@ export function clearToken(): void {
 
 /**
  * Sign in with a pasted token: store it, check the daemon accepts it, then tell
- * the app to re-probe. A rejected token is dropped and the call rejects.
+ * the app to re-probe. A token that is not accepted is dropped, the previous one
+ * is put back and the call rejects.
  */
 export async function applyToken(token: string): Promise<void> {
+  const previous = readToken();
   saveToken(token);
-  const r = await fetch('/api/status', { cache: 'no-store', headers: authHeaders() });
-  if (r.status === 401 || r.status === 403) {
-    clearToken();
-    throw new Error('token rejected');
+  try {
+    const r = await fetch('/api/status', { cache: 'no-store', headers: authHeaders() });
+    if (r.status === 401 || r.status === 403) throw new Error('token rejected');
+    if (!r.ok) throw new Error(`could not check the token (${r.status})`);
+  } catch (e) {
+    saveToken(previous);
+    throw e;
   }
-  if (!r.ok) throw new Error(`could not check the token (${r.status})`);
   emitAuthChanged();
 }
 

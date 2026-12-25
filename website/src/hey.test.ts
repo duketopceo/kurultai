@@ -1,6 +1,6 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { PRESENCE_STALE_MS, buildTranscript, presenceAge, sortByCreated } from './hey.ts';
+import { PRESENCE_STALE_MS, buildTranscript, presenceAge, sortByCreated, requestGate } from './hey.ts';
 
 const msg = (id: string, created_at: string, extra: Record<string, unknown> = {}) => ({
   id, thread_id: 't', agent_id: `id-${extra.agent_codename ?? 'a'}`, agent_codename: 'a', kind: 'message', content: id, created_at, ...extra,
@@ -58,5 +58,29 @@ describe('presenceAge', () => {
   });
   it('treats an unreadable time as stale', () => {
     assert.deepEqual(presenceAge('nope', now), { label: 'unknown age', stale: true });
+  });
+});
+
+describe('requestGate', () => {
+  it('an interval poll is skipped while a request for the same key is pending', () => {
+    const gate = requestGate();
+    const first = gate.enter('a', true);
+    assert.ok(first);
+    assert.equal(gate.enter('a', true), null);
+    assert.ok(gate.enter('b', true), 'another key is not held back');
+    first.done();
+    assert.ok(gate.enter('a', true));
+  });
+
+  it('an explicit reload supersedes a pending request', () => {
+    const gate = requestGate();
+    const poll = gate.enter('a', true)!;
+    const reload = gate.enter('a', false)!;
+    assert.equal(poll.current(), false);
+    assert.equal(reload.current(), true);
+    poll.done();
+    assert.equal(gate.enter('a', true), null, 'the late poll does not free the reload');
+    reload.done();
+    assert.ok(gate.enter('a', true));
   });
 });

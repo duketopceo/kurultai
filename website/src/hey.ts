@@ -71,3 +71,23 @@ export function presenceAge(createdAt: string, now: number): { label: string; st
     : `${Math.floor(minutes / (24 * 60))}d ago`;
   return { label, stale: age > PRESENCE_STALE_MS };
 }
+
+/**
+ * Latest request wins, per key. An interval poll is skipped while one is pending;
+ * an explicit reload always runs and supersedes it.
+ */
+export function requestGate() {
+  const latest = new Map<string, number>();
+  const pending = new Set<string>();
+  return {
+    /** `null` when a poll should be skipped. */
+    enter(key: string, poll: boolean): { current: () => boolean; done: () => void } | null {
+      if (poll && pending.has(key)) return null;
+      const ticket = (latest.get(key) ?? 0) + 1;
+      latest.set(key, ticket);
+      pending.add(key);
+      const current = () => latest.get(key) === ticket;
+      return { current, done: () => { if (current()) pending.delete(key); } };
+    },
+  };
+}

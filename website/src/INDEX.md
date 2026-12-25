@@ -57,6 +57,7 @@ version: 14
 
 ## Recent
 
+- 2026-12-25 — review fixes: `writeAccess` (`can_post` for Hey), `requestGate` for Hey polling, poll timeouts, `applyToken` restores the previous token, memory tier column no longer sorts
 - 2026-12-25 — `fetchConnectInfo()` replaces `fetchMcpInfo`/`fetchKeyPresent`; `api.ts` exports `errorText`; recent-atoms tiers come from `/api/atoms`
 - 2026-12-25 — `api.ts` matches the daemon's response shapes and rejects on failure; `read_only` refusals keep the token; new pure helpers for activity, Hey, answers and repo trees
 - 2026-12-17 — Ontology tab: `ontologyUi.ts`, API class counts, pending-only proposal queue (#564)

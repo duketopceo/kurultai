@@ -68,7 +68,7 @@ export interface HeyProps {
   /** Latest claim, or `null` when nobody has claimed work. */
   presence: Loadable<HeyPresenceClaim | null>;
   /** `null` until status says; write controls stay hidden meanwhile. */
-  canWrite: boolean | null;
+  canPost: boolean | null;
   /** A refresh failed and the view still shows the last good data. */
   refreshError: string | null;
   /** Silent refresh, called on open and then on an interval. */
@@ -200,7 +200,6 @@ export interface WorkSurfaceProps {
   ontology: OntologyProps;
   ask: AskProps;
   store: StoreProps;
-  defaultTab?: Tab;
   /** Host-driven tab; the built-in tab strip is used when absent. */
   tab?: Tab;
   /** `false` while the host hides the surface: polling stops, state stays. */
@@ -318,11 +317,10 @@ export default function WorkSurface({
   ontology,
   ask,
   store,
-  defaultTab = "hey",
   tab: hostTab,
   visible = true,
 }: WorkSurfaceProps) {
-  const [ownTab, setActive] = useState<Tab>(defaultTab);
+  const [ownTab, setActive] = useState<Tab>("hey");
   const active = hostTab ?? ownTab;
   const id = useId();
   const tabRefs = useRef<Partial<Record<Tab, HTMLButtonElement | null>>>({});
@@ -488,7 +486,7 @@ function Hey(props: HeyProps & { visible: boolean }) {
         </div>
       </div>
 
-      <ReadOnlyNote canWrite={props.canWrite} />
+      <ReadOnlyNote canWrite={props.canPost} />
       {props.refreshError && <Failure>Refresh failed, showing the last data: {props.refreshError}</Failure>}
 
       {mode === "kanban" ? (
@@ -498,7 +496,7 @@ function Hey(props: HeyProps & { visible: boolean }) {
           <aside className="ws-threads" aria-label="Threads">
             <div className="ws-section-heading">
               <h2>Threads</h2>
-              {props.canWrite && (
+              {props.canPost && (
                 <button
                   type="button"
                   className="ws-link"
@@ -516,7 +514,7 @@ function Hey(props: HeyProps & { visible: boolean }) {
             <Resource value={props.threads} onRetry={() => props.onRetry("threads")}>
               {(threads) =>
                 threads.length === 0 ? (
-                  <Hint>{props.canWrite ? "No threads yet — use + New to start coordination." : "No threads yet."}</Hint>
+                  <Hint>{props.canPost ? "No threads yet — use + New to start coordination." : "No threads yet."}</Hint>
                 ) : (
                   <ul className="ws-thread-list">
                     {threads.map((item) => (
@@ -622,7 +620,7 @@ function Conversation(props: HeyProps & { threadId: string }) {
                   <MessageRow
                     key={message.id}
                     message={message}
-                    canWrite={props.canWrite === true}
+                    canPost={props.canPost === true}
                     onReply={() => {
                       setReplyTo(message);
                       inputRef.current?.focus();
@@ -644,7 +642,7 @@ function Conversation(props: HeyProps & { threadId: string }) {
         </Resource>
       </div>
 
-      {props.canWrite && (
+      {props.canPost && (
         <form className="ws-composer" onSubmit={submit}>
           {replyTo && (
             <div className="ws-reply-banner">
@@ -686,14 +684,14 @@ function Conversation(props: HeyProps & { threadId: string }) {
 
 function MessageRow({
   message,
-  canWrite,
+  canPost,
   onReply,
   onEdit,
   onDelete,
   onReact,
 }: {
   message: Message;
-  canWrite: boolean;
+  canPost: boolean;
   onReply: () => void;
   onEdit: (body: string) => Promise<void>;
   onDelete: () => Promise<void>;
@@ -762,7 +760,7 @@ function MessageRow({
               key={reaction.emoji}
               aria-label={`React ${reaction.emoji}, ${reaction.count} reactions`}
               aria-pressed={reaction.reactedByMe}
-              disabled={mutation.pending || !canWrite}
+              disabled={mutation.pending || !canPost}
               onClick={() => void mutation.run(() => onReact(reaction.emoji))}
             >
               {reaction.emoji} {reaction.count}
@@ -771,7 +769,7 @@ function MessageRow({
         </div>
       )}
 
-      {canWrite && (
+      {canPost && (
         <div className="ws-message-actions">
           <button type="button" onClick={onReply}>Reply</button>
           <button
@@ -837,7 +835,7 @@ function Kanban(props: HeyProps) {
   const mutation = useMutation();
   const create = useMutation();
   const [title, setTitle] = useState<string | null>(null);
-  const writable = props.canWrite === true;
+  const writable = props.canPost === true;
   const [draggedId, setDraggedId] = useState<string | null>(null);
   const [over, setOver] = useState<TaskStatus | null>(null);
 

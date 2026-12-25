@@ -16,7 +16,7 @@ import "./inspector.css";
 
 /* ───────────────────────── Types ───────────────────────── */
 
-export type Tier = "hot" | "warm" | "cold";
+export type Tier = "hot" | "warm" | "cold" | "unknown";
 
 export interface OntologyLink {
   id: string;

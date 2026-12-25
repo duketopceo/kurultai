@@ -9,6 +9,8 @@ import {
 import "./store-db.css";
 import {
   STORE_PAGE,
+  SORT_COLUMNS,
+  type SortColumn,
   type StoreColumn,
   type StoreFilters,
   type StoreRow,
@@ -31,7 +33,7 @@ export interface StoreViewProps {
   /** Apply the patch and fetch matching data. */
   onFilter: (patch: Partial<StoreFilters>) => void;
   /** Apply sorting and reset the page to zero. */
-  onSort: (column: StoreColumn, direction: SortDirection) => void;
+  onSort: (column: SortColumn, direction: SortDirection) => void;
   /** Fetch this zero-based page. */
   onPage: (page: number) => void;
   onOpenRow: (row: StoreRow) => void;
@@ -139,7 +141,7 @@ export default function StoreView({
     onFilter({ search, ...patch, page: 0 });
   }
 
-  function sort(column: StoreColumn) {
+  function sort(column: SortColumn) {
     onSort(
       column,
       filters.sortColumn === column && filters.sortDirection === "asc"
@@ -255,10 +257,10 @@ export default function StoreView({
               <select
                 value={filters.sortColumn}
                 onChange={(event) =>
-                  onSort(event.target.value as StoreColumn, filters.sortDirection)
+                  onSort(event.target.value as SortColumn, filters.sortDirection)
                 }
               >
-                {COLUMNS.map((column) => (
+                {SORT_COLUMNS.map((column) => (
                   <option key={column} value={column}>{COLUMN_LABEL[column]}</option>
                 ))}
               </select>
@@ -308,7 +310,9 @@ export default function StoreView({
               </colgroup>
               <thead>
                 <tr>
-                  {COLUMNS.map((column) => (
+                  {COLUMNS.map((column) => column === "tier" ? (
+                    <th key={column} scope="col">{COLUMN_LABEL[column]}</th>
+                  ) : (
                     <th
                       key={column}
                       scope="col"

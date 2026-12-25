@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { STORE_PAGE, storeRequest, storeRow, type StoreFilters } from './storeQuery.ts';
+import { SORT_COLUMNS, STORE_PAGE, storeRequest, storeRow, type StoreFilters } from './storeQuery.ts';
 
 const base: StoreFilters = {
   search: '', lane: 'all', tier: 'all', source: 'all',
@@ -14,14 +14,18 @@ test('unset filters are not sent and a page maps to limit and offset', () => {
   });
 });
 
-test('filters are sent, and the memory tier column sorts by last access', () => {
-  const req = storeRequest({ ...base, search: 'deploy', lane: 'quarantine', tier: 'hot', source: 'repos', sortColumn: 'tier' });
+test('filters are sent', () => {
+  const req = storeRequest({ ...base, search: 'deploy', lane: 'quarantine', tier: 'hot', source: 'repos', sortColumn: 'title' });
   assert.equal(req.q, 'deploy');
   assert.equal(req.lane, 'quarantine');
   assert.equal(req.tier, 'hot');
   assert.equal(req.source, 'repos');
-  assert.equal(req.sort, 'last_accessed_at');
+  assert.equal(req.sort, 'title');
   assert.equal(storeRequest({ ...base, sortColumn: 'lane' }).sort, 'trust_lane');
+});
+
+test('the memory tier column cannot be sorted on', () => {
+  assert.deepEqual([...SORT_COLUMNS], ['title', 'corpus_tier', 'lane', 'source', 'indexed_at']);
 });
 
 test('a row keeps memory tier and corpus tier apart', () => {
