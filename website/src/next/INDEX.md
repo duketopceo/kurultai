@@ -3,7 +3,7 @@ index: kurultai/v1
 folder: website/src/next
 parent: website/src/INDEX.md
 updated: 2026-12-25
-version: 8
+version: 9
 ---
 
 # `website/src/next`
@@ -30,7 +30,7 @@ version: 8
 | [`SettingsDialog.tsx`](SettingsDialog.tsx) | Modal frame for access settings (mount-only focus, close) | — | `website/src/next/App.tsx` | 2026-12-25 | 1 | 2026-12-25 added |
 | [`AnswerView.tsx`](AnswerView.tsx) | One answer: text, synthesizer badge, no-LLM note, gaps, clickable citations | `website/src/answer` · `website/src/types` | `website/src/next/V2Shell.tsx` · `website/src/next/gen/worksurface/worksurface.tsx` | 2026-12-25 | 1 | 2026-12-25 added |
 | [`answer-view.css`](answer-view.css) | AnswerView styles | — | `website/src/next/AnswerView.tsx` | 2026-12-25 | 1 | 2026-12-25 added |
-| [`AgentRoster.tsx`](AgentRoster.tsx) | Agents and seats: revoke, re-grant | `api.ts` | `SettingsScreen.tsx` · `AgentConnectModal.tsx` | 2026-12-25 | 1 | 2026-12-25 added |
+| [`AgentRoster.tsx`](AgentRoster.tsx) | Agents and seats: revoke, re-grant | `api.ts` | `SettingsScreen.tsx` · `AgentConnectModal.tsx` | 2026-12-25 | 2 | 2026-12-25 re-grant never guesses a seat · 2026-12-25 added |
 | [`SettingsScreen.tsx`](SettingsScreen.tsx) | Full Settings page | `api.ts` · `types.ts` | `App.tsx` | 2026-12-25 | 2 | 2026-12-25 env override notes · 2026-12-25 added |
 
 ## Recent

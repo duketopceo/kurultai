@@ -667,8 +667,9 @@ export async function mintAgentToken(
   codename: string,
   instanceId: string,
   adminToken?: string,
+  signal?: AbortSignal,
 ): Promise<MintTokenResponse> {
-  return settingsCall<MintTokenResponse>('POST', '/api/agents/token', adminToken, { codename, instance_id: instanceId });
+  return settingsCall<MintTokenResponse>('POST', '/api/agents/token', adminToken, { codename, instance_id: instanceId }, signal);
 }
 
 export async function revokeAgentToken(
@@ -676,8 +677,9 @@ export async function revokeAgentToken(
   instanceId?: string,
   allSeats = false,
   adminToken?: string,
+  signal?: AbortSignal,
 ): Promise<RevokeAgentResponse> {
   const body = { codename, instance_id: instanceId || undefined, all_seats: allSeats };
-  return settingsCall<RevokeAgentResponse>('POST', '/api/agents/revoke', adminToken, body);
+  return settingsCall<RevokeAgentResponse>('POST', '/api/agents/revoke', adminToken, body, signal);
 }
 

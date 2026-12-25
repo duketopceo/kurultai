@@ -260,3 +260,18 @@ describe('a stored key that Settings refuses', () => {
     assert.deepEqual(auth(), ['Bearer stored-token', null]);
   });
 });
+
+describe('agent tokens', () => {
+  it('send the admin token and forward an abort signal', async () => {
+    const signal = new AbortController().signal;
+    reply(200, {});
+    await api.mintAgentToken('codex', 'a', 'admin', signal);
+    reply(200, {});
+    await api.revokeAgentToken('codex', 'a', false, 'admin', signal);
+    for (const call of calls) {
+      assert.equal(call.init?.signal, signal, call.url);
+      assert.deepEqual(call.init?.headers && new Headers(call.init.headers).get('authorization'), 'Bearer admin');
+    }
+    assert.equal(calls.length, 2);
+  });
+});

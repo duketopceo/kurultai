@@ -1,8 +1,22 @@
 /** Registered agents with their seats: per-seat revoke, revoke all, and re-grant. */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import * as api from '../api';
-import { agentSummary } from '../agents';
+import { agentSummary, regrantSeat } from '../agents';
 import type { MintTokenResponse, RegisteredAgent } from '../api';
+
+/** A fully revoked agent's button. The seat is never guessed. */
+function RegrantAll({ agent, busy, onRegrant }: {
+  agent: RegisteredAgent;
+  busy: boolean;
+  onRegrant: (seat: string) => void;
+}) {
+  const seat = regrantSeat(agent);
+  if (seat !== null) {
+    return <button type="button" disabled={busy} onClick={() => onRegrant(seat)}>re-grant</button>;
+  }
+  if (agent.seats?.length) return <span className="v2-meta">re-grant a seat below</span>;
+  return <span className="v2-meta">no seat on record: mint a token and name the seat</span>;
+}
 
 export function AgentRoster({ reloadKey, adminToken, onMinted, onRevoked }: {
   /** Changes when something outside the list changed it. */
@@ -91,9 +105,7 @@ export function AgentRoster({ reloadKey, adminToken, onMinted, onRevoked }: {
                 {a.reserved ? (
                   <span className="v2-meta">reserved</span>
                 ) : a.revoked ? (
-                  <button type="button" disabled={busy !== null} onClick={() => regrant(a.codename, a.seats?.[0]?.instance_id ?? 'default')}>
-                    re-grant
-                  </button>
+                  <RegrantAll agent={a} busy={busy !== null} onRegrant={(seat) => regrant(a.codename, seat)} />
                 ) : (
                   <button type="button" disabled={busy !== null} onClick={() => revoke(a.codename)}>
                     {label(`${a.codename}/*`, 'revoke all')}
