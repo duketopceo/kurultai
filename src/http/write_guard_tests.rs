@@ -1081,3 +1081,99 @@ async fn store_without_an_agent_registry_refuses_unknown_bearers_with_401() {
         assert_eq!(resp.status(), StatusCode::OK);
     }
 }
+
+#[cfg(feature = "postgres")]
+fn hub_request(
+    method: &str,
+    uri: &str,
+    body: &str,
+    role: Option<crate::hub::HubRole>,
+) -> Request<Body> {
+    let bearer = format!("Bearer {TOKEN}");
+    let mut builder = Request::builder()
+        .method(method)
+        .uri(uri)
+        .header(header::HOST, HOST)
+        .header(header::CONTENT_TYPE, "application/json");
+    if role.is_none() {
+        builder = builder.header(header::AUTHORIZATION, bearer);
+    }
+    let mut req = builder.body(Body::from(body.to_string())).unwrap();
+    if let Some(role) = role {
+        req.extensions_mut().insert(super::HubPrincipal {
+            key_id: 1,
+            agent_id: "agent".into(),
+            team_id: "red".into(),
+            key_prefix: "kt_test".into(),
+            role,
+        });
+    }
+    from_peer(req, REMOTE)
+}
+
+#[cfg(feature = "postgres")]
+const COLLECTION_CALLS: [(&str, &str, &str); 9] = [
+    (
+        "POST",
+        "/api/collections",
+        r#"{"slug":"deals","name":"Deals","properties":[]}"#,
+    ),
+    ("GET", "/api/collections", ""),
+    ("GET", "/api/collections/deals", ""),
+    (
+        "POST",
+        "/api/collections/deals/rows",
+        r#"{"row_id":"r1","title":"One"}"#,
+    ),
+    ("GET", "/api/collections/deals/rows", ""),
+    ("GET", "/api/collections/deals/rows/r1", ""),
+    ("PATCH", "/api/collections/deals", r#"{"name":"Renamed"}"#),
+    ("DELETE", "/api/collections/deals/rows/r1", ""),
+    ("DELETE", "/api/collections/deals?force=true", ""),
+];
+
+/// Solo write mode, so only the collections handlers stand between a
+/// contributor key and a write.
+#[cfg(feature = "postgres")]
+#[tokio::test]
+async fn hub_keys_are_refused_on_every_collections_route() {
+    use crate::hub::HubRole;
+
+    let f = fixture_with(solo(), false);
+    for (method, uri, body) in &COLLECTION_CALLS[..4] {
+        let (status, json) = f.send(hub_request(method, uri, body, None)).await;
+        if *method == "POST" {
+            assert_eq!(status, StatusCode::OK, "seed {method} {uri}: {json}");
+        }
+    }
+    let mut served = Vec::new();
+    for role in [HubRole::Viewer, HubRole::Contributor] {
+        for (method, uri, body) in COLLECTION_CALLS {
+            let (status, _) = f.send(hub_request(method, uri, body, Some(role))).await;
+            if status != StatusCode::FORBIDDEN {
+                served.push(format!("{role} {method} {uri} -> {status}"));
+            }
+        }
+    }
+    assert!(served.is_empty(), "{served:#?}");
+}
+
+#[cfg(feature = "postgres")]
+#[tokio::test]
+async fn admin_token_still_reaches_every_collections_route() {
+    for config in [solo_with_token(), config()] {
+        let f = fixture_with(config, false);
+        for (method, uri, body) in COLLECTION_CALLS {
+            let (status, json) = f.send(hub_request(method, uri, body, None)).await;
+            assert_eq!(status, StatusCode::OK, "{method} {uri}: {json}");
+        }
+    }
+}
+
+#[cfg(feature = "postgres")]
+fn solo_with_token() -> WriteAuthConfig {
+    WriteAuthConfig {
+        admin_token: Some(TOKEN.into()),
+        ..solo()
+    }
+}

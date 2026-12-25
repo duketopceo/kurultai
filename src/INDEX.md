@@ -68,6 +68,7 @@ version: 16
 
 ## Recent
 
+- 2026-12-25 — `http/`: hub keys are refused on collections routes (#115)
 - 2026-12-25 — #115 review: team condition in single-row lookups; hub key role default `viewer`; role docs corrected
 - 2026-12-25 — `http/`, `store/`: admin-only device approval; unknown bearers are 401 on Postgres
 - 2026-12-25 — `http/`: `/api/remember` guarded under SharedClosed: admin or agent key (quarantined), `agent_id` bound to the key, unknown bearer 401
