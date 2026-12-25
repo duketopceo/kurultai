@@ -303,6 +303,7 @@ async fn admin_decides_proposal_and_agent_bearer_stays_refused() {
         serde_json::json!({ "entity_kind": "class", "name": "Widget" }),
         "scout",
         None,
+        Default::default(),
     )
     .await
     .unwrap();

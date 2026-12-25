@@ -31,6 +31,7 @@ const TOOL_ONTOLOGY_PROMOTE: &str = "ontology_promote";
 const TOOL_ONTOLOGY_PROPOSE: &str = "ontology_propose";
 const TOOL_ONTOLOGY_PROPOSALS: &str = "ontology_proposals";
 const TOOL_PROPOSE_MEMORY_LINK: &str = "propose_memory_link";
+const TOOL_PROPOSE_CATEGORY: &str = "propose_category";
 const TOOL_RECALL: &str = "recall";
 const TOOL_HEY_THREADS: &str = "hey_threads";
 const TOOL_HEY_READ: &str = "hey_read";
@@ -410,7 +411,7 @@ fn tool_defs_for(surface: ToolSurface) -> &'static [Value] {
                 "inputSchema": {
                     "type": "object",
                     "properties": {
-                        "kind": { "type": "string", "enum": ["promote_atom", "new_link", "new_entity", "propose_memory_link"] },
+                        "kind": { "type": "string", "enum": ["promote_atom", "new_link", "new_entity", "propose_memory_link", "propose_class"] },
                         "payload": { "type": "object" },
                         "reason": { "type": "string" }
                     },
@@ -418,8 +419,22 @@ fn tool_defs_for(surface: ToolSurface) -> &'static [Value] {
                 }
             }),
             json!({
+                "name": TOOL_PROPOSE_CATEGORY,
+                "description": "Propose a new ontology class (category). Pending until a human approves it in the Brain review panel.",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "name": { "type": "string" },
+                        "id": { "type": "string" },
+                        "attributes": { "type": "object" },
+                        "reason": { "type": "string" }
+                    },
+                    "required": ["name"]
+                }
+            }),
+            json!({
                 "name": TOOL_PROPOSE_MEMORY_LINK,
-                "description": "Propose a typed link between two memory atoms. Creates a pending proposal only — the link is invisible to search/graph until a human approves via ontology_decide or the Brain review panel.",
+                "description": "Propose a typed link between two memory atoms. Creates a pending proposal only — the link is invisible to search/graph until a human approves it in the Brain review panel.",
                 "inputSchema": {
                     "type": "object",
                     "properties": {
@@ -837,6 +852,16 @@ fn refuse_scoped_rows(ctx: &WriteContext) -> Result<()> {
     Ok(())
 }
 
+/// Proposal attribution. A seat is named by its own label and codename, never
+/// by the agent a scope grant lets it read as.
+fn proposal_attribution(ctx: &WriteContext) -> (String, crate::types::AtomProvenance) {
+    let mut provenance = crate::provenance::provenance_from_write_context(ctx);
+    if let Some(label) = &ctx.proposer {
+        provenance.agent_id = label.split('@').next().map(str::to_string);
+    }
+    (ctx.proposer_label(), provenance)
+}
+
 async fn call_tool(
     brain: &BrainService,
     params: Value,
@@ -856,6 +881,7 @@ async fn call_tool(
                 | TOOL_ONTOLOGY_PROPOSE
                 | TOOL_PROPOSE_MEMORY_LINK
                 | TOOL_ROW_UPSERT
+                | TOOL_PROPOSE_CATEGORY
                 | TOOL_HEY_POST
                 | TOOL_HEY_REACT
         )
@@ -1019,7 +1045,7 @@ async fn call_tool(
                     KurultaiError::Other(anyhow::anyhow!("bad ontology_promote args: {e}"))
                 })?;
             ensure_atom_visible(brain, ctx, "ontology_promote", &args.atom_id).await?;
-            let entity = ontology::promote_atom_to_entity(
+            let entity = ontology::agent_promote_atom_to_entity(
                 brain.store().as_ref(),
                 &args.atom_id,
                 &args.class_id,
@@ -1037,13 +1063,40 @@ async fn call_tool(
             for id in [&args.from_atom_id, &args.to_atom_id] {
                 ensure_atom_visible(brain, ctx, "propose_memory_link", id).await?;
             }
+            let (proposer, provenance) = proposal_attribution(ctx);
             let proposal = ontology::submit_memory_link_proposal(
                 brain.store().as_ref(),
                 &args.from_atom_id,
                 &args.to_atom_id,
                 args.rel.as_deref(),
-                &ctx.actor(),
+                &proposer,
                 args.reason,
+                provenance,
+            )
+            .await?;
+            serde_json::to_string(&proposal)
+                .map_err(|e| KurultaiError::Other(anyhow::anyhow!("{e}")))?
+        }
+        TOOL_PROPOSE_CATEGORY => {
+            #[derive(Deserialize)]
+            struct CategoryArgs {
+                name: String,
+                id: Option<String>,
+                attributes: Option<serde_json::Value>,
+                reason: Option<String>,
+            }
+            let args: CategoryArgs = serde_json::from_value(call.arguments).map_err(|e| {
+                KurultaiError::Other(anyhow::anyhow!("bad propose_category args: {e}"))
+            })?;
+            let (proposer, provenance) = proposal_attribution(ctx);
+            let proposal = ontology::submit_class_proposal(
+                brain.store().as_ref(),
+                &args.name,
+                args.id.as_deref(),
+                args.attributes,
+                &proposer,
+                args.reason,
+                provenance,
             )
             .await?;
             serde_json::to_string(&proposal)
@@ -1062,12 +1115,14 @@ async fn call_tool(
                     "ontology_propose: atom not found".into(),
                 ));
             }
+            let (proposer, provenance) = proposal_attribution(ctx);
             let proposal = ontology::submit_proposal(
                 brain.store().as_ref(),
                 args.kind.trim(),
                 args.payload,
-                &ctx.actor(),
+                &proposer,
                 args.reason,
+                provenance,
             )
             .await?;
             serde_json::to_string(&proposal)
@@ -1480,6 +1535,25 @@ mod tests {
         let ltext = list["result"]["content"][0]["text"].as_str().unwrap_or("");
         let proposals: Vec<serde_json::Value> = serde_json::from_str(ltext).unwrap();
         assert!(proposals.iter().any(|p| p["id"] == proposal["id"]));
+    }
+
+    #[tokio::test]
+    async fn stdio_proposals_keep_the_mcp_prefix() {
+        let brain = brain_with_fixture().await;
+        let ctx = WriteContext::resolve(crate::write_policy::WriteTransport::Mcp, Some("s1"), None);
+        let resp = handle_message_with(
+            &brain,
+            json!({"jsonrpc":"2.0","id":1,"method":"tools/call",
+                   "params":{"name":"propose_category","arguments":{"name":"Stdio kind"}}}),
+            ToolSurface::Full,
+            &ctx,
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        let text = resp["result"]["content"][0]["text"].as_str().unwrap_or("");
+        let proposal: serde_json::Value = serde_json::from_str(text).unwrap();
+        assert_eq!(proposal["proposed_by"], "mcp:s1");
     }
 
     #[tokio::test]

@@ -850,6 +850,15 @@ pub trait Store: Send + Sync {
         limit: usize,
     ) -> Result<Vec<OntologyProposal>>;
 
+    /// Whether a `pending` proposal (`new_link` or `propose_memory_link`)
+    /// would create the link `from_id -rel-> to_id`.
+    async fn has_pending_link_proposal(
+        &self,
+        from_id: &str,
+        rel: &str,
+        to_id: &str,
+    ) -> Result<bool>;
+
     /// Transition a `pending` proposal to `approved`/`rejected`. Errors when
     /// the proposal is missing or already decided — a no-op is not a decision.
     async fn decide_ontology_proposal(
@@ -3362,10 +3371,12 @@ impl Store for SqliteVecStore {
         let conn = self.lock()?;
         let payload_json = serde_json::to_string(&p.payload)
             .map_err(|e| KurultaiError::Store(format!("proposal payload serialize: {e}")))?;
+        let prov_json = serde_json::to_string(&p.proposer_provenance)
+            .map_err(|e| KurultaiError::Store(format!("proposal provenance serialize: {e}")))?;
         conn.execute(
             "INSERT INTO ontology_proposals
-                (id, kind, payload_json, status, proposed_by, reason, created_at, decided_by, decided_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+                (id, kind, payload_json, status, proposed_by, reason, created_at, decided_by, decided_at, provenance_json)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
             params![
                 p.id,
                 p.kind,
@@ -3376,6 +3387,7 @@ impl Store for SqliteVecStore {
                 p.created_at,
                 p.decided_by,
                 p.decided_at,
+                prov_json,
             ],
         )
         .map_err(|e| KurultaiError::Store(format!("insert_ontology_proposal: {e}")))?;
@@ -3386,7 +3398,7 @@ impl Store for SqliteVecStore {
         let conn = self.lock()?;
         conn.query_row(
             "SELECT id, kind, payload_json, status, proposed_by, reason,
-                    created_at, decided_by, decided_at
+                    created_at, decided_by, decided_at, provenance_json
              FROM ontology_proposals WHERE id = ?1",
             [id],
             row_to_ontology_proposal,
@@ -3404,7 +3416,7 @@ impl Store for SqliteVecStore {
         let (sql, params): (String, Vec<Box<dyn rusqlite::ToSql>>) = match status {
             Some(s) => (
                 "SELECT id, kind, payload_json, status, proposed_by, reason,
-                        created_at, decided_by, decided_at
+                        created_at, decided_by, decided_at, provenance_json
                  FROM ontology_proposals WHERE status = ?1
                  ORDER BY created_at DESC LIMIT ?2"
                     .to_string(),
@@ -3412,7 +3424,7 @@ impl Store for SqliteVecStore {
             ),
             None => (
                 "SELECT id, kind, payload_json, status, proposed_by, reason,
-                        created_at, decided_by, decided_at
+                        created_at, decided_by, decided_at, provenance_json
                  FROM ontology_proposals
                  ORDER BY created_at DESC LIMIT ?1"
                     .to_string(),
@@ -3428,6 +3440,31 @@ impl Store for SqliteVecStore {
             .map_err(|e| KurultaiError::Store(format!("list_ontology_proposals query: {e}")))?;
         rows.collect::<std::result::Result<Vec<_>, _>>()
             .map_err(|e| KurultaiError::Store(format!("list_ontology_proposals collect: {e}")))
+    }
+
+    async fn has_pending_link_proposal(
+        &self,
+        from_id: &str,
+        rel: &str,
+        to_id: &str,
+    ) -> Result<bool> {
+        let conn = self.lock()?;
+        conn.query_row(
+            "SELECT EXISTS(
+                SELECT 1 FROM ontology_proposals WHERE status = 'pending' AND (
+                    (kind = 'new_link'
+                        AND json_extract(payload_json, '$.from_id') = ?1
+                        AND json_extract(payload_json, '$.rel') = ?2
+                        AND json_extract(payload_json, '$.to_id') = ?3)
+                    OR (kind = 'propose_memory_link'
+                        AND 'ent:' || json_extract(payload_json, '$.from_atom_id') = ?1
+                        AND COALESCE(NULLIF(json_extract(payload_json, '$.rel'), ''),
+                                     'associates_with') = ?2
+                        AND 'ent:' || json_extract(payload_json, '$.to_atom_id') = ?3)))",
+            params![from_id, rel, to_id],
+            |row| row.get(0),
+        )
+        .map_err(|e| KurultaiError::Store(format!("has_pending_link_proposal: {e}")))
     }
 
     async fn decide_ontology_proposal(
@@ -3465,7 +3502,7 @@ impl Store for SqliteVecStore {
         }
         conn.query_row(
             "SELECT id, kind, payload_json, status, proposed_by, reason,
-                    created_at, decided_by, decided_at
+                    created_at, decided_by, decided_at, provenance_json
              FROM ontology_proposals WHERE id = ?1",
             [id],
             row_to_ontology_proposal,
@@ -4431,6 +4468,8 @@ struct OntologyLinkRaw {
 fn row_to_ontology_proposal(row: &rusqlite::Row<'_>) -> rusqlite::Result<OntologyProposal> {
     let payload_raw: String = row.get(2)?;
     let payload = serde_json::from_str(&payload_raw).unwrap_or_else(|_| serde_json::json!({}));
+    let prov_raw: String = row.get::<_, String>(9).unwrap_or_else(|_| "{}".into());
+    let proposer_provenance = serde_json::from_str(&prov_raw).unwrap_or_default();
     Ok(OntologyProposal {
         id: row.get(0)?,
         kind: row.get(1)?,
@@ -4441,6 +4480,7 @@ fn row_to_ontology_proposal(row: &rusqlite::Row<'_>) -> rusqlite::Result<Ontolog
         created_at: row.get(6)?,
         decided_by: row.get(7)?,
         decided_at: row.get(8)?,
+        proposer_provenance,
     })
 }
 
@@ -5175,6 +5215,7 @@ mod tests {
             mode: WriteMode::Solo,
             conversation_id: None,
             message_id: None,
+            proposer: None,
         };
         let filter = SearchFilter::default().with_provenance_caller(None, Some(&ctx));
         assert!(!filter.atom_visible(&atom));

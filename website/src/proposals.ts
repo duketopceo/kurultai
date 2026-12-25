@@ -5,7 +5,7 @@
 
 export type OntologyProposal = {
   id: string;
-  /** `promote_atom` | `new_link` | `new_entity`. */
+  /** `promote_atom` | `new_link` | `new_entity` | `propose_memory_link` | `propose_class`. */
   kind: string;
   /** Kind-specific params (atom_id/class_id, from/to/rel, entity fields). */
   payload: Record<string, unknown>;
@@ -21,8 +21,10 @@ export type OntologyProposal = {
 export function proposalApplyTier(p: OntologyProposal): string {
   switch (p.kind) {
     case 'promote_atom':
+    case 'propose_class':
       return 'class';
     case 'new_link':
+    case 'propose_memory_link':
       return 'link';
     case 'new_entity':
       return p.payload?.entity_kind === 'class' ? 'class' : 'entity';

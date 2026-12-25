@@ -26,6 +26,8 @@ test('proposalApplyTier maps proposal kinds to class, entity, and link', () => {
   assert.equal(proposalApplyTier(prop('new_link', {})), 'link');
   assert.equal(proposalApplyTier(prop('new_entity', { entity_kind: 'class' })), 'class');
   assert.equal(proposalApplyTier(prop('new_entity', { entity_kind: 'instance' })), 'entity');
+  assert.equal(proposalApplyTier(prop('propose_class', {})), 'class');
+  assert.equal(proposalApplyTier(prop('propose_memory_link', {})), 'link');
 });
 
 test('describeProposal renders each kind as a one-line summary', () => {

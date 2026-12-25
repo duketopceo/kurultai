@@ -1513,6 +1513,15 @@ impl Store for PostgresStore {
         Err(KurultaiError::Store("ontology not on hub store yet".into()))
     }
 
+    async fn has_pending_link_proposal(
+        &self,
+        _from_id: &str,
+        _rel: &str,
+        _to_id: &str,
+    ) -> Result<bool> {
+        Err(KurultaiError::Store("ontology not on hub store yet".into()))
+    }
+
     async fn decide_ontology_proposal(
         &self,
         _id: &str,

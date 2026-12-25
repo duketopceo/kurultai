@@ -6,7 +6,10 @@
 
 use crate::error::{KurultaiError, Result};
 use crate::store::{SearchFilter, Store};
-use crate::types::{OntologyEntity, OntologyLink, OntologyLinkType, OntologyProposal};
+use crate::types::{
+    AtomProvenance, OntologyEntity, OntologyLink, OntologyLinkType, OntologyProposal,
+};
+use unicode_normalization::UnicodeNormalization;
 
 pub mod extract;
 pub use extract::{
@@ -28,6 +31,17 @@ pub const SEEDED_CLASS_IDS: &[&str] = &[
     CLASS_PERSON,
     CLASS_SYSTEM,
 ];
+
+/// [`promote_atom_to_entity`] for agent callers: the proposal blocklist applies.
+pub async fn agent_promote_atom_to_entity(
+    store: &dyn Store,
+    atom_id: &str,
+    class_id: &str,
+    actor: &str,
+) -> Result<OntologyEntity> {
+    ensure_atom_entity_allowed(store, atom_id).await?;
+    promote_atom_to_entity(store, atom_id, class_id, actor).await
+}
 
 /// Map an existing atom onto an instance entity + `instance_of` class link.
 /// Does not change `trust_lane`.
@@ -89,16 +103,21 @@ pub const PROPOSAL_PROMOTE_ATOM: &str = "promote_atom";
 pub const PROPOSAL_NEW_LINK: &str = "new_link";
 pub const PROPOSAL_NEW_ENTITY: &str = "new_entity";
 pub const PROPOSAL_MEMORY_LINK: &str = "propose_memory_link";
+pub const PROPOSAL_PROPOSE_CLASS: &str = "propose_class";
 
 pub const PROPOSAL_KINDS: &[&str] = &[
     PROPOSAL_PROMOTE_ATOM,
     PROPOSAL_NEW_LINK,
     PROPOSAL_NEW_ENTITY,
     PROPOSAL_MEMORY_LINK,
+    PROPOSAL_PROPOSE_CLASS,
 ];
 
 /// Ontology links readable outside the proposal queue (search / graph / MCP get).
 pub const LINK_STATUS_APPROVED: &str = "approved";
+
+/// Comma-separated id/name prefixes rejected on `new_entity` / `propose_class` (e.g. `ent:ba-skill-,ba-skill-`).
+pub const PROPOSAL_ID_BLOCKLIST_ENV: &str = "KURULTAI_ONTOLOGY_PROPOSAL_ID_BLOCKLIST";
 
 fn now_sql() -> String {
     chrono::Utc::now().format("%Y-%m-%d %H:%M:%S").to_string()
@@ -234,12 +253,129 @@ fn slugify(name: &str) -> String {
     out.trim_matches('-').to_string()
 }
 
+fn proposal_id_blocklist_prefixes() -> Vec<String> {
+    std::env::var(PROPOSAL_ID_BLOCKLIST_ENV)
+        .ok()
+        .map(|raw| {
+            raw.split(',')
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// Blocklist comparison form: NFKC, invisible characters dropped, case folded,
+/// and every run of other non-alphanumerics collapsed to one `-`. A trailing
+/// separator is kept so a prefix such as `ba-skill-` still ends on a boundary.
+///
+/// Look-alike letters from other scripts (Cyrillic `а` for Latin `a`) are not
+/// folded: that needs the Unicode confusables table.
+fn blocklist_form(raw: &str) -> String {
+    let folded = raw
+        .nfkc()
+        .filter(|c| {
+            !matches!(
+                c,
+                '\u{ad}' | '\u{200b}'..='\u{200f}' | '\u{2060}' | '\u{feff}'
+            )
+        })
+        .collect::<String>()
+        // Upper then lower approximates case folding (`ß` matches `ss`).
+        .to_uppercase()
+        .to_lowercase();
+    let mut out = String::with_capacity(folded.len());
+    for ch in folded.chars() {
+        if ch.is_alphanumeric() {
+            out.push(ch);
+        } else if !out.is_empty() && !out.ends_with('-') {
+            out.push('-');
+        }
+    }
+    out
+}
+
+fn matches_proposal_blocklist(id: &str, name: &str) -> bool {
+    let id = blocklist_form(id);
+    let names = [blocklist_form(name), slugify(name)];
+    proposal_id_blocklist_prefixes().iter().any(|prefix| {
+        let id_prefix = blocklist_form(prefix);
+        let name_prefix = blocklist_form(prefix.strip_prefix("ent:").unwrap_or(prefix));
+        (!id_prefix.is_empty() && id.starts_with(&id_prefix))
+            || (!name_prefix.is_empty()
+                && names
+                    .iter()
+                    .any(|n| n.trim_end_matches('-').starts_with(&name_prefix)))
+    })
+}
+
+/// Agent lanes may not create a blocklisted `ent:{atom_id}` instance. An entity
+/// that already exists creates nothing, and a missing atom is reported by the
+/// caller's own lookup.
+async fn ensure_atom_entity_allowed(store: &dyn Store, atom_id: &str) -> Result<()> {
+    let entity_id = format!("ent:{atom_id}");
+    if store.get_ontology_entity(&entity_id).await?.is_some() {
+        return Ok(());
+    }
+    if let Some(atom) = store.get(atom_id).await? {
+        if matches_proposal_blocklist(&entity_id, &atom.title) {
+            return Err(KurultaiError::Store(format!(
+                "ontology_propose: entity id {entity_id} matches proposal blocklist"
+            )));
+        }
+    }
+    Ok(())
+}
+
+async fn require_existing_class(store: &dyn Store, class_id: &str) -> Result<()> {
+    let class = store.get_ontology_entity(class_id).await?.ok_or_else(|| {
+        KurultaiError::Store(format!("ontology_propose: class {class_id} not found"))
+    })?;
+    if class.kind != "class" {
+        return Err(KurultaiError::Store(format!(
+            "ontology_propose: {class_id} is kind={}, expected class",
+            class.kind
+        )));
+    }
+    Ok(())
+}
+
+/// Who is asking. The governance rules bind agent proposals; humans write
+/// directly (`/api/ontology/entity`, `/link`) and answer only for real state.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Lane {
+    Agent,
+    Human,
+}
+
+/// Whether the triple is a live link, or (agent lane) already queued for review.
+/// Decided proposals claim nothing, so a deleted link can be created again.
+async fn link_triple_already_claimed(
+    store: &dyn Store,
+    lane: Lane,
+    from_id: &str,
+    rel: &str,
+    to_id: &str,
+) -> Result<bool> {
+    if store
+        .list_ontology_links(Some(from_id))
+        .await?
+        .iter()
+        .any(|l| l.from_id == from_id && l.to_id == to_id && l.rel.as_str() == rel)
+    {
+        return Ok(true);
+    }
+    Ok(lane == Lane::Agent && store.has_pending_link_proposal(from_id, rel, to_id).await?)
+}
+
 /// Validate a proposal payload against current ontology state. Pure read —
 /// returns a normalized payload for storage.
 async fn validate_proposal(
     store: &dyn Store,
     kind: &str,
     payload: &serde_json::Value,
+    lane: Lane,
 ) -> Result<serde_json::Value> {
     match kind {
         PROPOSAL_PROMOTE_ATOM => {
@@ -257,6 +393,7 @@ async fn validate_proposal(
                     class.kind
                 )));
             }
+            ensure_atom_entity_allowed(store, atom_id).await?;
             Ok(serde_json::json!({ "atom_id": atom_id, "class_id": class_id }))
         }
         PROPOSAL_NEW_LINK => {
@@ -275,18 +412,16 @@ async fn validate_proposal(
                     )));
                 }
             }
+            if rel == "instance_of" {
+                require_existing_class(store, to_id).await?;
+            }
             let confidence = payload
                 .get("confidence")
                 .and_then(|v| v.as_f64())
                 .unwrap_or(1.0);
-            let exists = store
-                .list_ontology_links(Some(from_id))
-                .await?
-                .iter()
-                .any(|l| l.from_id == from_id && l.to_id == to_id && l.rel.as_str() == rel);
-            if exists {
+            if link_triple_already_claimed(store, lane, from_id, rel, to_id).await? {
                 return Err(KurultaiError::Store(format!(
-                    "ontology_propose: link {from_id} -{rel}-> {to_id} already exists"
+                    "ontology_propose: link {from_id} -{rel}-> {to_id} already exists or is pending"
                 )));
             }
             Ok(serde_json::json!({
@@ -320,6 +455,11 @@ async fn validate_proposal(
                     "ontology_propose: entity id {id} empty or already exists"
                 )));
             }
+            if lane == Lane::Agent && matches_proposal_blocklist(&id, name) {
+                return Err(KurultaiError::Store(format!(
+                    "ontology_propose: entity id {id} matches proposal blocklist"
+                )));
+            }
             let atom_id = payload.get("atom_id").and_then(|v| v.as_str());
             if let Some(aid) = atom_id {
                 if store.get(aid).await?.is_none() {
@@ -328,15 +468,58 @@ async fn validate_proposal(
                     )));
                 }
             }
+            let mut class_id: Option<&str> = None;
+            if kind_field == "instance"
+                && (lane == Lane::Agent || payload.get("class_id").is_some())
+            {
+                let cid = payload_str(payload, "class_id")?;
+                require_existing_class(store, cid).await?;
+                class_id = Some(cid);
+            }
+            let attributes = payload
+                .get("attributes")
+                .cloned()
+                .unwrap_or_else(|| serde_json::json!({}));
+            let mut out = serde_json::json!({
+                "id": id,
+                "entity_kind": kind_field,
+                "name": name,
+                "atom_id": atom_id,
+                "attributes": attributes,
+            });
+            if let Some(cid) = class_id {
+                out["class_id"] = serde_json::Value::String(cid.to_string());
+            }
+            Ok(out)
+        }
+        PROPOSAL_PROPOSE_CLASS => {
+            let name = payload_str(payload, "name")?;
+            let prefix = "class";
+            let id = payload
+                .get("id")
+                .and_then(|v| v.as_str())
+                .filter(|s| !s.is_empty())
+                .map(str::to_string)
+                .unwrap_or_else(|| format!("{prefix}:{}", slugify(name)));
+            if id.is_empty() || store.get_ontology_entity(&id).await?.is_some() {
+                return Err(KurultaiError::Store(format!(
+                    "ontology_propose: entity id {id} empty or already exists"
+                )));
+            }
+            if matches_proposal_blocklist(&id, name) {
+                return Err(KurultaiError::Store(format!(
+                    "ontology_propose: class id {id} matches proposal blocklist"
+                )));
+            }
             let attributes = payload
                 .get("attributes")
                 .cloned()
                 .unwrap_or_else(|| serde_json::json!({}));
             Ok(serde_json::json!({
                 "id": id,
-                "entity_kind": kind_field,
+                "entity_kind": "class",
                 "name": name,
-                "atom_id": atom_id,
+                "atom_id": null,
                 "attributes": attributes,
             }))
         }
@@ -369,19 +552,15 @@ async fn validate_proposal(
                 .unwrap_or(1.0);
             let from_ent = format!("ent:{from_atom_id}");
             let to_ent = format!("ent:{to_atom_id}");
-            let exists = store
-                .list_ontology_links(Some(from_atom_id))
-                .await?
-                .iter()
-                .any(|l| {
-                    l.status == LINK_STATUS_APPROVED
-                        && l.from_id == from_ent
-                        && l.to_id == to_ent
-                        && l.rel.as_str() == rel
-                });
-            if exists {
+            if rel == "instance_of" {
+                require_existing_class(store, &to_ent).await?;
+            }
+            for aid in [from_atom_id, to_atom_id] {
+                ensure_atom_entity_allowed(store, aid).await?;
+            }
+            if link_triple_already_claimed(store, lane, &from_ent, rel, &to_ent).await? {
                 return Err(KurultaiError::Store(format!(
-                    "propose_memory_link: approved link {from_ent} -{rel}-> {to_ent} already exists"
+                    "propose_memory_link: link {from_ent} -{rel}-> {to_ent} already exists or is pending"
                 )));
             }
             Ok(serde_json::json!({
@@ -405,6 +584,7 @@ pub async fn submit_proposal(
     payload: serde_json::Value,
     proposed_by: &str,
     reason: Option<String>,
+    proposer_provenance: AtomProvenance,
 ) -> Result<OntologyProposal> {
     if proposed_by.trim().is_empty() {
         return Err(KurultaiError::Store(
@@ -418,7 +598,7 @@ pub async fn submit_proposal(
             ));
         }
     }
-    let normalized = validate_proposal(store, kind, &payload).await?;
+    let normalized = validate_proposal(store, kind, &payload, Lane::Agent).await?;
 
     // Cheap spam guard: an identical pending proposal is a no-op submit.
     for p in store
@@ -443,9 +623,38 @@ pub async fn submit_proposal(
         created_at: now_sql(),
         decided_by: None,
         decided_at: None,
+        proposer_provenance,
     };
     store.insert_ontology_proposal(&proposal).await?;
     Ok(proposal)
+}
+
+/// Propose a new ontology class (category) — pending until human approve.
+pub async fn submit_class_proposal(
+    store: &dyn Store,
+    name: &str,
+    id: Option<&str>,
+    attributes: Option<serde_json::Value>,
+    proposed_by: &str,
+    reason: Option<String>,
+    proposer_provenance: AtomProvenance,
+) -> Result<OntologyProposal> {
+    let mut payload = serde_json::json!({ "name": name.trim() });
+    if let Some(i) = id.map(str::trim).filter(|s| !s.is_empty()) {
+        payload["id"] = serde_json::Value::String(i.to_string());
+    }
+    if let Some(attrs) = attributes {
+        payload["attributes"] = attrs;
+    }
+    submit_proposal(
+        store,
+        PROPOSAL_PROPOSE_CLASS,
+        payload,
+        proposed_by,
+        reason,
+        proposer_provenance,
+    )
+    .await
 }
 
 /// Agent shortcut: propose a typed link between two memory atoms (pending until human approve).
@@ -456,6 +665,7 @@ pub async fn submit_memory_link_proposal(
     rel: Option<&str>,
     proposed_by: &str,
     reason: Option<String>,
+    proposer_provenance: AtomProvenance,
 ) -> Result<OntologyProposal> {
     let mut payload = serde_json::json!({
         "from_atom_id": from_atom_id.trim(),
@@ -464,7 +674,15 @@ pub async fn submit_memory_link_proposal(
     if let Some(r) = rel.map(str::trim).filter(|s| !s.is_empty()) {
         payload["rel"] = serde_json::Value::String(r.to_string());
     }
-    submit_proposal(store, PROPOSAL_MEMORY_LINK, payload, proposed_by, reason).await
+    submit_proposal(
+        store,
+        PROPOSAL_MEMORY_LINK,
+        payload,
+        proposed_by,
+        reason,
+        proposer_provenance,
+    )
+    .await
 }
 
 async fn ensure_atom_instance_entity(
@@ -492,12 +710,22 @@ async fn ensure_atom_instance_entity(
     Ok(entity_id)
 }
 
+/// Submit-time validation can be stale: approval never overwrites a live entity.
+async fn ensure_entity_id_free(store: &dyn Store, id: &str) -> Result<()> {
+    if store.get_ontology_entity(id).await?.is_some() {
+        return Err(KurultaiError::Store(format!(
+            "ontology_decide: entity id {id} already exists"
+        )));
+    }
+    Ok(())
+}
+
 /// Apply an approved proposal's mutation. Idempotent — entity/link upserts
 /// make a repeated approve safe.
 async fn apply_proposal(store: &dyn Store, p: &OntologyProposal) -> Result<()> {
     match p.kind.as_str() {
         PROPOSAL_PROMOTE_ATOM => {
-            promote_atom_to_entity(
+            agent_promote_atom_to_entity(
                 store,
                 payload_str(&p.payload, "atom_id")?,
                 payload_str(&p.payload, "class_id")?,
@@ -517,6 +745,9 @@ async fn apply_proposal(store: &dyn Store, p: &OntologyProposal) -> Result<()> {
                 .get("confidence")
                 .and_then(|v| v.as_f64())
                 .unwrap_or(1.0) as f32;
+            if rel == OntologyLinkType::InstanceOf {
+                require_existing_class(store, to_id).await?;
+            }
             store
                 .upsert_ontology_link(&OntologyLink {
                     id: format!("link:{from_id}:{rel_str}:{to_id}"),
@@ -530,17 +761,59 @@ async fn apply_proposal(store: &dyn Store, p: &OntologyProposal) -> Result<()> {
                 .await?;
         }
         PROPOSAL_NEW_ENTITY => {
+            let entity_kind = payload_str(&p.payload, "entity_kind")?;
+            let entity_id = payload_str(&p.payload, "id")?.to_string();
             let atom_id = p
                 .payload
                 .get("atom_id")
                 .and_then(|v| v.as_str())
                 .map(str::to_string);
+            ensure_entity_id_free(store, &entity_id).await?;
+            // Every check runs before the first write: no instance without a class.
+            let class_id = match entity_kind {
+                "instance" => {
+                    let class_id = payload_str(&p.payload, "class_id")?;
+                    require_existing_class(store, class_id).await?;
+                    Some(class_id)
+                }
+                _ => None,
+            };
             store
                 .upsert_ontology_entity(&OntologyEntity {
-                    id: payload_str(&p.payload, "id")?.to_string(),
-                    kind: payload_str(&p.payload, "entity_kind")?.to_string(),
+                    id: entity_id.clone(),
+                    kind: entity_kind.to_string(),
                     name: payload_str(&p.payload, "name")?.to_string(),
                     atom_id,
+                    attributes: p
+                        .payload
+                        .get("attributes")
+                        .cloned()
+                        .unwrap_or_else(|| serde_json::json!({})),
+                })
+                .await?;
+            if let Some(class_id) = class_id {
+                store
+                    .upsert_ontology_link(&OntologyLink {
+                        id: format!("link:{entity_id}:instance_of:{class_id}"),
+                        from_id: entity_id,
+                        to_id: class_id.to_string(),
+                        rel: OntologyLinkType::InstanceOf,
+                        confidence: 1.0,
+                        status: LINK_STATUS_APPROVED.into(),
+                        actor: p.proposed_by.clone(),
+                    })
+                    .await?;
+            }
+        }
+        PROPOSAL_PROPOSE_CLASS => {
+            let id = payload_str(&p.payload, "id")?;
+            ensure_entity_id_free(store, id).await?;
+            store
+                .upsert_ontology_entity(&OntologyEntity {
+                    id: id.to_string(),
+                    kind: "class".into(),
+                    name: payload_str(&p.payload, "name")?.to_string(),
+                    atom_id: None,
                     attributes: p
                         .payload
                         .get("attributes")
@@ -566,6 +839,12 @@ async fn apply_proposal(store: &dyn Store, p: &OntologyProposal) -> Result<()> {
                 .get("confidence")
                 .and_then(|v| v.as_f64())
                 .unwrap_or(1.0) as f32;
+            if rel == OntologyLinkType::InstanceOf {
+                require_existing_class(store, &format!("ent:{to_atom}")).await?;
+            }
+            for aid in [from_atom, to_atom] {
+                ensure_atom_entity_allowed(store, aid).await?;
+            }
             let from_id = ensure_atom_instance_entity(store, from_atom, &p.proposed_by).await?;
             let to_id = ensure_atom_instance_entity(store, to_atom, &p.proposed_by).await?;
             store
@@ -629,8 +908,8 @@ pub async fn decide_proposal(
 /// Semantic tier for filters and bulk ordering: class → entity → link.
 pub fn proposal_apply_tier(p: &OntologyProposal) -> &'static str {
     match p.kind.as_str() {
-        PROPOSAL_PROMOTE_ATOM => "class",
-        PROPOSAL_NEW_LINK => "link",
+        PROPOSAL_PROMOTE_ATOM | PROPOSAL_PROPOSE_CLASS => "class",
+        PROPOSAL_NEW_LINK | PROPOSAL_MEMORY_LINK => "link",
         PROPOSAL_NEW_ENTITY => {
             if p.payload
                 .get("entity_kind")
@@ -836,7 +1115,9 @@ pub async fn create_entity(
         "atom_id": atom_id,
         "attributes": attributes.unwrap_or_else(|| serde_json::json!({})),
     });
-    let normalized = validate_proposal(store, PROPOSAL_NEW_ENTITY, &payload).await?;
+    // The class requirement governs agent proposals; human direct writes
+    // (`/api/ontology/entity`) have no class field.
+    let normalized = validate_proposal(store, PROPOSAL_NEW_ENTITY, &payload, Lane::Human).await?;
     let entity = OntologyEntity {
         id: payload_str(&normalized, "id")?.to_string(),
         kind: payload_str(&normalized, "entity_kind")?.to_string(),
@@ -869,7 +1150,7 @@ pub async fn create_link(
         "rel": rel,
         "confidence": 1.0,
     });
-    let normalized = validate_proposal(store, PROPOSAL_NEW_LINK, &payload).await?;
+    let normalized = validate_proposal(store, PROPOSAL_NEW_LINK, &payload, Lane::Human).await?;
     let rel_str = payload_str(&normalized, "rel")?;
     let rel = OntologyLinkType::parse(rel_str)
         .ok_or_else(|| KurultaiError::Store(format!("ontology_link: unknown rel {rel_str}")))?;
@@ -935,10 +1216,121 @@ mod tests {
         }
     }
 
+    async fn propose(
+        store: &SqliteVecStore,
+        kind: &str,
+        payload: serde_json::Value,
+    ) -> OntologyProposal {
+        submit_proposal(store, kind, payload, "agent:a", None, Default::default())
+            .await
+            .unwrap()
+    }
+
+    async fn status_of(store: &SqliteVecStore, id: &str) -> String {
+        store
+            .get_ontology_proposal(id)
+            .await
+            .unwrap()
+            .unwrap()
+            .status
+    }
+
+    #[tokio::test]
+    async fn approving_a_second_class_with_the_same_id_fails_without_renaming() {
+        let store = temp_store();
+        let first = propose(
+            &store,
+            PROPOSAL_PROPOSE_CLASS,
+            serde_json::json!({"id": "class:twin", "name": "First"}),
+        )
+        .await;
+        let second = propose(
+            &store,
+            PROPOSAL_PROPOSE_CLASS,
+            serde_json::json!({"id": "class:twin", "name": "Second"}),
+        )
+        .await;
+        decide_proposal(&store, &first.id, true, "luke")
+            .await
+            .unwrap();
+        let err = decide_proposal(&store, &second.id, true, "luke")
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("already exists"), "{err}");
+        let class = store.get_ontology_entity("class:twin").await.unwrap();
+        assert_eq!(class.unwrap().name, "First");
+        assert_eq!(status_of(&store, &second.id).await, PROPOSAL_PENDING);
+    }
+
+    #[tokio::test]
+    async fn approval_cannot_overwrite_an_entity_created_after_submission() {
+        for (kind, payload) in [
+            (
+                PROPOSAL_PROPOSE_CLASS,
+                serde_json::json!({"id": "class:late", "name": "Draft"}),
+            ),
+            (
+                PROPOSAL_NEW_ENTITY,
+                serde_json::json!({"id": "class:late", "name": "Draft", "entity_kind": "class"}),
+            ),
+        ] {
+            let store = temp_store();
+            let draft = propose(&store, kind, payload).await;
+            store
+                .upsert_ontology_entity(&OntologyEntity {
+                    id: "class:late".into(),
+                    kind: "metric".into(),
+                    name: "Taken".into(),
+                    atom_id: None,
+                    attributes: serde_json::json!({}),
+                })
+                .await
+                .unwrap();
+            let err = decide_proposal(&store, &draft.id, true, "luke")
+                .await
+                .unwrap_err();
+            assert!(err.to_string().contains("already exists"), "{kind}: {err}");
+            let kept = store
+                .get_ontology_entity("class:late")
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(
+                (kept.kind.as_str(), kept.name.as_str()),
+                ("metric", "Taken")
+            );
+            assert_eq!(status_of(&store, &draft.id).await, PROPOSAL_PENDING);
+        }
+    }
+
+    #[tokio::test]
+    async fn category_and_memory_link_drafts_have_class_and_link_tiers() {
+        let store = temp_store();
+        store.upsert(&sample_atom("tier-a")).await.unwrap();
+        store.upsert(&sample_atom("tier-b")).await.unwrap();
+        let link = propose(
+            &store,
+            PROPOSAL_MEMORY_LINK,
+            serde_json::json!({"from_atom_id": "tier-a", "to_atom_id": "tier-b"}),
+        )
+        .await;
+        let class = propose(
+            &store,
+            PROPOSAL_PROPOSE_CLASS,
+            serde_json::json!({"name": "Tiered"}),
+        )
+        .await;
+        assert_eq!(proposal_apply_tier(&class), "class");
+        assert_eq!(proposal_apply_tier(&link), "link");
+        let mut queue = vec![link.clone(), class.clone()];
+        sort_proposals_for_decide(&mut queue);
+        assert_eq!(queue[0].id, class.id);
+    }
+
     #[tokio::test]
     async fn seed_classes_and_is_a_links() {
         let store = temp_store();
-        assert_eq!(migrations::CURRENT_SCHEMA_VERSION, 22);
+        assert_eq!(migrations::CURRENT_SCHEMA_VERSION, 23);
 
         let entities = store.list_ontology_entities(50).await.unwrap();
         let ids: Vec<&str> = entities.iter().map(|e| e.id.as_str()).collect();
@@ -1037,6 +1429,7 @@ mod tests {
             serde_json::json!({"atom_id": "prop-atom", "class_id": CLASS_NOTE}),
             "agent:claude",
             Some("looks like a note".into()),
+            AtomProvenance::default(),
         )
         .await
         .unwrap();
@@ -1067,6 +1460,7 @@ mod tests {
             serde_json::json!({"atom_id": "prop-atom2", "class_id": CLASS_NOTE}),
             "agent:claude",
             None,
+            AtomProvenance::default(),
         )
         .await
         .unwrap();
@@ -1109,6 +1503,7 @@ mod tests {
             serde_json::json!({"atom_id": "prop-atom3", "class_id": CLASS_NOTE}),
             "agent:codex",
             None,
+            AtomProvenance::default(),
         )
         .await
         .unwrap();
@@ -1153,6 +1548,7 @@ mod tests {
             }),
             "agent:claude",
             None,
+            AtomProvenance::default(),
         )
         .await
         .unwrap();
@@ -1180,6 +1576,7 @@ mod tests {
             serde_json::json!({"entity_kind": "class", "name": "Vector DB"}),
             "agent:hermes",
             None,
+            AtomProvenance::default(),
         )
         .await
         .unwrap();
@@ -1210,6 +1607,7 @@ mod tests {
             Some("associates_with"),
             "agent:cursor",
             Some("related memories".into()),
+            AtomProvenance::default(),
         )
         .await
         .unwrap();
@@ -1239,18 +1637,24 @@ mod tests {
         store.upsert(&sample_atom("prop-atom4")).await.unwrap();
 
         // Unknown kind.
-        assert!(
-            submit_proposal(&store, "bogus", serde_json::json!({}), "agent:x", None)
-                .await
-                .is_err()
-        );
+        assert!(submit_proposal(
+            &store,
+            "bogus",
+            serde_json::json!({}),
+            "agent:x",
+            None,
+            AtomProvenance::default(),
+        )
+        .await
+        .is_err());
         // Missing atom.
         assert!(submit_proposal(
             &store,
             PROPOSAL_PROMOTE_ATOM,
             serde_json::json!({"atom_id": "ghost", "class_id": CLASS_NOTE}),
             "agent:x",
-            None
+            None,
+            AtomProvenance::default(),
         )
         .await
         .is_err());
@@ -1260,7 +1664,8 @@ mod tests {
             PROPOSAL_PROMOTE_ATOM,
             serde_json::json!({"atom_id": "prop-atom4", "class_id": "ent:other"}),
             "agent:x",
-            None
+            None,
+            AtomProvenance::default(),
         )
         .await
         .is_err());
@@ -1272,7 +1677,8 @@ mod tests {
                 "from_id": CLASS_NOTE, "to_id": CLASS_MEMORY, "rel": "nope"
             }),
             "agent:x",
-            None
+            None,
+            AtomProvenance::default(),
         )
         .await
         .is_err());
@@ -1298,6 +1704,7 @@ mod tests {
             created_at: "2026-01-01 00:00:00".into(),
             decided_by: None,
             decided_at: None,
+            proposer_provenance: Default::default(),
         };
         let mut proposals = vec![
             mk(PROPOSAL_NEW_LINK, None, "prop:link"),
@@ -1323,6 +1730,7 @@ mod tests {
             serde_json::json!({"atom_id": "bulk-ok", "class_id": CLASS_NOTE}),
             "agent:a",
             None,
+            Default::default(),
         )
         .await
         .unwrap();
@@ -1344,6 +1752,7 @@ mod tests {
             serde_json::json!({"atom_id": "bulk-a", "class_id": CLASS_NOTE}),
             "agent:a",
             None,
+            Default::default(),
         )
         .await
         .unwrap();
@@ -1353,6 +1762,7 @@ mod tests {
             serde_json::json!({"atom_id": "bulk-b", "class_id": CLASS_CODE}),
             "agent:a",
             None,
+            Default::default(),
         )
         .await
         .unwrap();
@@ -1383,12 +1793,20 @@ mod tests {
             payload.clone(),
             "agent:a",
             None,
+            AtomProvenance::default(),
         )
         .await
         .unwrap();
-        let err = submit_proposal(&store, PROPOSAL_PROMOTE_ATOM, payload, "agent:b", None)
-            .await
-            .unwrap_err();
+        let err = submit_proposal(
+            &store,
+            PROPOSAL_PROMOTE_ATOM,
+            payload,
+            "agent:b",
+            None,
+            AtomProvenance::default(),
+        )
+        .await
+        .unwrap_err();
         assert!(err.to_string().contains("duplicate"));
     }
 
@@ -1505,5 +1923,443 @@ mod tests {
         .unwrap();
         store.delete_ontology_link(&link.id).await.unwrap();
         assert!(store.delete_ontology_link(&link.id).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn new_entity_instance_requires_class_id_and_creates_instance_of() {
+        let store = temp_store();
+        let p = submit_proposal(
+            &store,
+            PROPOSAL_NEW_ENTITY,
+            serde_json::json!({
+                "entity_kind": "instance",
+                "name": "Skill Yam",
+                "class_id": CLASS_SYSTEM,
+            }),
+            "agent:hermes",
+            None,
+            AtomProvenance::default(),
+        )
+        .await
+        .unwrap();
+        decide_proposal(&store, &p.id, true, "human:luke")
+            .await
+            .unwrap();
+        let links = store
+            .list_ontology_links(Some("ent:skill-yam"))
+            .await
+            .unwrap();
+        assert!(links
+            .iter()
+            .any(|l| { l.rel == OntologyLinkType::InstanceOf && l.to_id == CLASS_SYSTEM }));
+    }
+
+    #[tokio::test]
+    async fn new_entity_instance_without_class_id_rejected() {
+        let store = temp_store();
+        assert!(submit_proposal(
+            &store,
+            PROPOSAL_NEW_ENTITY,
+            serde_json::json!({"entity_kind": "instance", "name": "Orphan"}),
+            "agent:hermes",
+            None,
+            AtomProvenance::default(),
+        )
+        .await
+        .is_err());
+    }
+
+    #[tokio::test]
+    async fn blocklisted_entity_id_rejected() {
+        let store = temp_store();
+        let _guard =
+            crate::testutil::EnvGuard::set(PROPOSAL_ID_BLOCKLIST_ENV, "ent:ba-skill-,ba-skill-");
+        let err = submit_proposal(
+            &store,
+            PROPOSAL_NEW_ENTITY,
+            serde_json::json!({
+                "entity_kind": "instance",
+                "name": "ba-skill-yam",
+                "class_id": CLASS_SYSTEM,
+            }),
+            "agent:hermes",
+            None,
+            AtomProvenance::default(),
+        )
+        .await
+        .unwrap_err();
+        assert!(err.to_string().contains("blocklist"));
+    }
+
+    #[tokio::test]
+    async fn duplicate_link_triple_rejected_across_pending_and_approved() {
+        let store = temp_store();
+        for (id, kind, name) in [
+            ("ent:left", "instance", "Left"),
+            ("ent:right", "instance", "Right"),
+        ] {
+            store
+                .upsert_ontology_entity(&OntologyEntity {
+                    id: id.into(),
+                    kind: kind.into(),
+                    name: name.into(),
+                    atom_id: None,
+                    attributes: serde_json::json!({}),
+                })
+                .await
+                .unwrap();
+        }
+        let p1 = submit_proposal(
+            &store,
+            PROPOSAL_NEW_LINK,
+            serde_json::json!({
+                "from_id": "ent:left",
+                "to_id": "ent:right",
+                "rel": "associates_with",
+                "confidence": 0.5,
+            }),
+            "agent:a",
+            None,
+            AtomProvenance::default(),
+        )
+        .await
+        .unwrap();
+        let err = submit_proposal(
+            &store,
+            PROPOSAL_NEW_LINK,
+            serde_json::json!({
+                "from_id": "ent:left",
+                "to_id": "ent:right",
+                "rel": "associates_with",
+                "confidence": 0.9,
+            }),
+            "agent:b",
+            None,
+            AtomProvenance::default(),
+        )
+        .await
+        .unwrap_err();
+        assert!(err.to_string().contains("already exists") || err.to_string().contains("pending"));
+
+        decide_proposal(&store, &p1.id, true, "human:luke")
+            .await
+            .unwrap();
+        let err2 = submit_proposal(
+            &store,
+            PROPOSAL_NEW_LINK,
+            serde_json::json!({
+                "from_id": "ent:left",
+                "to_id": "ent:right",
+                "rel": "associates_with",
+                "confidence": 1.0,
+            }),
+            "agent:c",
+            None,
+            AtomProvenance::default(),
+        )
+        .await
+        .unwrap_err();
+        assert!(
+            err2.to_string().contains("already exists") || err2.to_string().contains("pending")
+        );
+    }
+
+    async fn put_entity(store: &SqliteVecStore, id: &str, kind: &str, name: &str) {
+        store
+            .upsert_ontology_entity(&OntologyEntity {
+                id: id.into(),
+                kind: kind.into(),
+                name: name.into(),
+                atom_id: None,
+                attributes: serde_json::json!({}),
+            })
+            .await
+            .unwrap();
+    }
+
+    async fn try_propose(
+        store: &SqliteVecStore,
+        kind: &str,
+        payload: serde_json::Value,
+    ) -> Result<OntologyProposal> {
+        submit_proposal(store, kind, payload, "agent:a", None, Default::default()).await
+    }
+
+    /// A pending row written straight to the queue, as older builds left them.
+    async fn queue_raw(store: &SqliteVecStore, id: &str, kind: &str, payload: serde_json::Value) {
+        store
+            .insert_ontology_proposal(&OntologyProposal {
+                id: id.into(),
+                kind: kind.into(),
+                payload,
+                status: PROPOSAL_PENDING.into(),
+                proposed_by: "agent:a".into(),
+                reason: None,
+                created_at: "2026-01-01 00:00:00".into(),
+                decided_by: None,
+                decided_at: None,
+                proposer_provenance: Default::default(),
+            })
+            .await
+            .unwrap();
+    }
+
+    async fn missing(store: &SqliteVecStore, id: &str) -> bool {
+        store.get_ontology_entity(id).await.unwrap().is_none()
+    }
+
+    fn instance(name: &str, class_id: &str) -> serde_json::Value {
+        serde_json::json!({"entity_kind": "instance", "name": name, "class_id": class_id})
+    }
+
+    fn link(from: &str, to: &str, rel: &str) -> serde_json::Value {
+        serde_json::json!({"from_id": from, "to_id": to, "rel": rel})
+    }
+
+    #[tokio::test]
+    async fn instance_class_must_exist_and_be_a_class() {
+        let store = temp_store();
+        put_entity(&store, "metric:m", "metric", "M").await;
+        for (class_id, want) in [("class:ghost", "not found"), ("metric:m", "expected class")] {
+            let err = try_propose(&store, PROPOSAL_NEW_ENTITY, instance("Thing", class_id))
+                .await
+                .unwrap_err();
+            assert!(err.to_string().contains(want), "{class_id}: {err}");
+        }
+    }
+
+    #[tokio::test]
+    async fn approval_without_a_usable_class_leaves_no_orphan_instance() {
+        let store = temp_store();
+        put_entity(&store, "class:gone", "class", "Gone").await;
+        let stale = try_propose(&store, PROPOSAL_NEW_ENTITY, instance("Stale", "class:gone"))
+            .await
+            .unwrap();
+        store.delete_ontology_entity("class:gone").await.unwrap();
+        queue_raw(
+            &store,
+            "prop:legacy",
+            PROPOSAL_NEW_ENTITY,
+            serde_json::json!({"id": "ent:legacy", "entity_kind": "instance", "name": "Legacy"}),
+        )
+        .await;
+
+        for id in [stale.id.as_str(), "prop:legacy"] {
+            assert!(decide_proposal(&store, id, true, "luke").await.is_err());
+        }
+        let queued = store
+            .list_ontology_proposals(Some(PROPOSAL_PENDING), 10)
+            .await
+            .unwrap();
+        assert_eq!(queued.len(), 2);
+        let summary = decide_proposals_bulk(&store, queued, true, "luke").await;
+        assert_eq!(summary.approved, 0);
+        assert!(missing(&store, "ent:stale").await);
+        assert!(missing(&store, "ent:legacy").await);
+        assert_eq!(status_of(&store, &stale.id).await, PROPOSAL_PENDING);
+        assert_eq!(status_of(&store, "prop:legacy").await, PROPOSAL_PENDING);
+    }
+
+    #[tokio::test]
+    async fn instance_of_approval_rechecks_the_class() {
+        let store = temp_store();
+        put_entity(&store, "class:temp", "class", "Temp").await;
+        put_entity(&store, "ent:x", "instance", "X").await;
+        let p = try_propose(
+            &store,
+            PROPOSAL_NEW_LINK,
+            link("ent:x", "class:temp", "instance_of"),
+        )
+        .await
+        .unwrap();
+        store.delete_ontology_entity("class:temp").await.unwrap();
+        assert!(decide_proposal(&store, &p.id, true, "luke").await.is_err());
+        let links = store.list_ontology_links(Some("ent:x")).await.unwrap();
+        assert!(links.is_empty());
+    }
+
+    #[tokio::test]
+    async fn memory_link_instance_of_needs_an_existing_class() {
+        let store = temp_store();
+        store.upsert(&sample_atom("m-a")).await.unwrap();
+        store.upsert(&sample_atom("m-b")).await.unwrap();
+        let payload = serde_json::json!({
+            "from_atom_id": "m-a", "to_atom_id": "m-b", "rel": "instance_of"
+        });
+        assert!(try_propose(&store, PROPOSAL_MEMORY_LINK, payload.clone())
+            .await
+            .is_err());
+        queue_raw(&store, "prop:mem", PROPOSAL_MEMORY_LINK, payload).await;
+        assert!(decide_proposal(&store, "prop:mem", true, "luke")
+            .await
+            .is_err());
+        assert!(missing(&store, "ent:m-a").await);
+        assert!(missing(&store, "ent:m-b").await);
+    }
+
+    #[tokio::test]
+    async fn deleted_link_can_be_created_again() {
+        let store = temp_store();
+        put_entity(&store, "ent:l", "instance", "L").await;
+        put_entity(&store, "ent:r", "instance", "R").await;
+        let triple = link("ent:l", "ent:r", "associates_with");
+        let p = try_propose(&store, PROPOSAL_NEW_LINK, triple.clone())
+            .await
+            .unwrap();
+        decide_proposal(&store, &p.id, true, "luke").await.unwrap();
+        let made = store.list_ontology_links(Some("ent:l")).await.unwrap();
+        store.delete_ontology_link(&made[0].id).await.unwrap();
+
+        try_propose(&store, PROPOSAL_NEW_LINK, triple)
+            .await
+            .unwrap();
+        create_link(&store, "ent:l", "ent:r", "associates_with", "human:ui")
+            .await
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn pending_agent_proposal_does_not_block_a_human_link() {
+        let store = temp_store();
+        put_entity(&store, "ent:l", "instance", "L").await;
+        put_entity(&store, "ent:r", "instance", "R").await;
+        let triple = link("ent:l", "ent:r", "associates_with");
+        try_propose(&store, PROPOSAL_NEW_LINK, triple.clone())
+            .await
+            .unwrap();
+        create_link(&store, "ent:l", "ent:r", "associates_with", "human:ui")
+            .await
+            .unwrap();
+        assert!(
+            create_link(&store, "ent:l", "ent:r", "associates_with", "human:ui")
+                .await
+                .is_err()
+        );
+    }
+
+    #[tokio::test]
+    async fn pending_triple_is_found_behind_a_long_queue() {
+        let store = temp_store();
+        put_entity(&store, "ent:l", "instance", "L").await;
+        put_entity(&store, "ent:r", "instance", "R").await;
+        store.upsert(&sample_atom("q-a")).await.unwrap();
+        store.upsert(&sample_atom("q-b")).await.unwrap();
+        let mut triple = link("ent:l", "ent:r", "associates_with");
+        triple["confidence"] = serde_json::json!(0.2);
+        queue_raw(&store, "prop:old", PROPOSAL_NEW_LINK, triple).await;
+        queue_raw(
+            &store,
+            "prop:old-mem",
+            PROPOSAL_MEMORY_LINK,
+            serde_json::json!({"from_atom_id": "q-a", "to_atom_id": "q-b"}),
+        )
+        .await;
+        for i in 0..1001 {
+            let mut row = store
+                .get_ontology_proposal("prop:old")
+                .await
+                .unwrap()
+                .unwrap();
+            row.id = format!("prop:newer-{i}");
+            row.payload = serde_json::json!({"n": i});
+            row.created_at = "2026-06-01 00:00:00".into();
+            store.insert_ontology_proposal(&row).await.unwrap();
+        }
+        for (kind, payload) in [
+            (PROPOSAL_NEW_LINK, link("ent:l", "ent:r", "associates_with")),
+            (
+                PROPOSAL_MEMORY_LINK,
+                serde_json::json!({"from_atom_id": "q-a", "to_atom_id": "q-b"}),
+            ),
+        ] {
+            let err = try_propose(&store, kind, payload).await.unwrap_err();
+            assert!(err.to_string().contains("pending"), "{kind}: {err}");
+        }
+    }
+
+    #[tokio::test]
+    async fn blocklist_applies_to_agents_not_humans() {
+        let store = temp_store();
+        let _guard = crate::testutil::EnvGuard::set(PROPOSAL_ID_BLOCKLIST_ENV, "ent:ba-skill-");
+        assert!(try_propose(
+            &store,
+            PROPOSAL_NEW_ENTITY,
+            instance("ba-skill-x", CLASS_SYSTEM)
+        )
+        .await
+        .is_err());
+        create_entity(&store, "instance", "ba-skill-x", None, None)
+            .await
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn blocklist_ignores_case_width_and_separators() {
+        let store = temp_store();
+        let _guard = crate::testutil::EnvGuard::set(PROPOSAL_ID_BLOCKLIST_ENV, "ent:ba-skill-");
+        for name in [
+            "BA-Skill-Yam",
+            "  ba_skill_yam",
+            "ba  skill  yam",
+            "\u{ff42}\u{ff41}\u{ff0d}skill\u{ff0d}yam",
+            "b\u{200b}a-ski\u{ad}ll-yam",
+        ] {
+            let mut payload = instance(name, CLASS_SYSTEM);
+            payload["id"] = "ent:harmless".into();
+            let res = try_propose(&store, PROPOSAL_NEW_ENTITY, payload).await;
+            assert!(res.is_err(), "name {name:?} passed");
+        }
+        for id in ["ENT:BA-SKILL-yam", "ent:ba_skill_yam"] {
+            let mut payload = instance("Harmless", CLASS_SYSTEM);
+            payload["id"] = id.into();
+            let res = try_propose(&store, PROPOSAL_NEW_ENTITY, payload).await;
+            assert!(res.is_err(), "id {id} passed");
+        }
+        try_propose(
+            &store,
+            PROPOSAL_NEW_ENTITY,
+            instance("ba-skillet", CLASS_SYSTEM),
+        )
+        .await
+        .unwrap();
+    }
+
+    #[tokio::test]
+    async fn blocklist_covers_atom_instance_entities() {
+        let store = temp_store();
+        let mut blocked = sample_atom("blk");
+        blocked.title = "BA Skill Yam".into();
+        store.upsert(&blocked).await.unwrap();
+        store.upsert(&sample_atom("ok")).await.unwrap();
+        let promote = serde_json::json!({"atom_id": "blk", "class_id": CLASS_NOTE});
+        let mem = serde_json::json!({"from_atom_id": "ok", "to_atom_id": "blk"});
+        let _guard = crate::testutil::EnvGuard::set(PROPOSAL_ID_BLOCKLIST_ENV, "ba-skill-");
+
+        for (kind, payload) in [
+            (PROPOSAL_PROMOTE_ATOM, &promote),
+            (PROPOSAL_MEMORY_LINK, &mem),
+        ] {
+            assert!(
+                try_propose(&store, kind, payload.clone()).await.is_err(),
+                "{kind}"
+            );
+            let id = format!("prop:{kind}");
+            queue_raw(&store, &id, kind, payload.clone()).await;
+            assert!(
+                decide_proposal(&store, &id, true, "luke").await.is_err(),
+                "{kind}"
+            );
+        }
+        assert!(
+            agent_promote_atom_to_entity(&store, "blk", CLASS_NOTE, "mcp:a")
+                .await
+                .is_err()
+        );
+        assert!(missing(&store, "ent:blk").await);
+        assert!(missing(&store, "ent:ok").await);
+        // The human lane is not restricted.
+        promote_atom_to_entity(&store, "blk", CLASS_NOTE, "human:ui")
+            .await
+            .unwrap();
     }
 }
