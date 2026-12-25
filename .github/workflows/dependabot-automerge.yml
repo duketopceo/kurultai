@@ -19,9 +19,22 @@ jobs:
         id: metadata
         uses: dependabot/fetch-metadata@25dd0e34f4fe68f24cc83900b1fe3fe149efef98 # v3.1.0
 
+      # Skipped: Actions bumps (GITHUB_TOKEN cannot edit workflow files) and
+      # website/ bumps (the committed ui/ bundle must be rebuilt by hand, and
+      # only Lint & Test is a required check, so a red Brain UI build would merge).
       - name: Enable auto-merge for minor and patch updates
-        if: steps.metadata.outputs.update-type == 'version-update:semver-patch' || steps.metadata.outputs.update-type == 'version-update:semver-minor'
-        run: gh pr merge --auto --squash "$PR_URL"
+        if: >-
+          (steps.metadata.outputs.update-type == 'version-update:semver-patch' ||
+           steps.metadata.outputs.update-type == 'version-update:semver-minor') &&
+          steps.metadata.outputs.package-ecosystem != 'github_actions' &&
+          steps.metadata.outputs.directory != '/website'
+        run: |
+          if [ "$(gh api "repos/$REPO" --jq .allow_auto_merge)" != "true" ]; then
+            echo "Repository auto-merge is off; leaving $PR_URL for manual review."
+            exit 0
+          fi
+          gh pr merge --auto --squash "$PR_URL"
         env:
           PR_URL: ${{ github.event.pull_request.html_url }}
+          REPO: ${{ github.repository }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
