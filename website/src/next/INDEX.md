@@ -3,7 +3,7 @@ index: kurultai/v1
 folder: website/src/next
 parent: website/src/INDEX.md
 updated: 2026-12-25
-version: 6
+version: 7
 ---
 
 # `website/src/next`
@@ -23,7 +23,7 @@ version: 6
 | [`App.tsx`](App.tsx) | ui-next shell: TopBar+CommandStrip+BrainHero(BrainStage)+WorkSurface+Inspector+SettingsPanel, all wired to `../api` | `../api` · `../types` · `../perf` · `../components/BrainStage` · `../components/hey-kanban/kanbanMapping` · `../version` | — | 2026-12-25 | 5 | 2026-12-25 toast on open-file failure, also in the v1 branch · 2026-12-13 wires `/api/status` `auth.mode`/`cf_access`/`instance` and `presenceSeats` into SettingsPanel + V2Shell · 2026-11-09 fetches MCP flag; key-save copy no longer asks to restart |
 | [`V2Shell.tsx`](V2Shell.tsx) | ONE shell for Brain v2: top bar (search, Brain/Repos/Ontology switch, panel, status, grouped menu), canvas views, one resizable right panel, Ctrl+K palette | `website/src/brain/v2/palette.ts` · `website/src/brain/v2/why.ts` · `website/src/types` · `./AgentConnectModal` | `website/src/next/App.tsx` | 2026-12-13 | 5 | 2026-12-13 grouped menu (Connect / Daemon / Display) + AgentConnectModal wiring · 2026-11-09 "Connect an agent" menu item + MCP panel · 2026-11-07 menu: Connect OpenRouter item · 2026-11-08 unified shell |
 | [`v2shell.css`](v2shell.css) | V2Shell styles on tokens.css (ember only on the path chain) | `website/src/next/tokens.css` | `website/src/next/V2Shell.tsx` · `website/src/next/AgentConnectModal.tsx` | 2026-12-13 | 4 | 2026-12-13 grouped menu sections + `.v2-agent-modal` token mint/roster styles · 2026-11-09 `.v2-palette pre` wrap · 2026-11-08 segmented switch, slide-over panel, 32-bit pixel theme · 2026-11-07 added |
-| [`bridge.css`](bridge.css) | Font import, `--k-*`/`--kt-*` global var bridge onto `tokens.css`, app-shell layout | `./tokens.css` | `gen/chrome` · `gen/brain-hero` | 2026-09-27 | 1 | 2026-09-27 added |
+| [`bridge.css`](bridge.css) | Font import, `--k-*`/`--kt-*` global var bridge onto `tokens.css`, app-shell layout | `./tokens.css` | `gen/chrome` · `gen/brain-hero` | 2026-12-25 | 2 | 2026-12-25 maps legacy variables for the v1 ontology board (#604) · 2026-09-27 added |
 | [`main.tsx`](main.tsx) | ui-next Vite entry: auth probe + gen HumanAccess gate | `../auth` · `./App` · `gen/settings-access` | — | 2026-09-27 | 1 | 2026-09-27 added |
 | [`tokens.css`](tokens.css) | Design tokens (design-lab tokens winner: opus-5.5 v2) — canvas/accent/text/surface scale | — | `bridge.css` · `gen/*` | 2026-09-27 | 1 | 2026-09-27 extracted from `design-lab/out/tokens/anthropic-claude-opus-5.5-2.md` |
 | [`StoreScreen.tsx`](StoreScreen.tsx) | Store view: filters, paging and row detail bound to `gen/store-db/store-view` | `website/src/api.ts` · `website/src/storeQuery.ts` | `website/src/next/App.tsx` | 2026-12-25 | 1 | 2026-12-25 added |
@@ -33,6 +33,7 @@ version: 6
 
 ## Recent
 
+- 2026-12-25 — `bridge.css`: variables for the v1 ontology board (#604)
 - 2026-12-25 — `/api/open`: custom header required, HEAD refused, not mounted with OAuth or admin token
 - 2026-12-25 — Settings signs in, menu toasts and closes on outside click, honest agent list and Ontology view (R20-R26)
 - 2026-12-25 — Store is a fourth canvas view (R18, R19)

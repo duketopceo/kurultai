@@ -86,6 +86,25 @@ body {
 /* Canvas CSS must track CSS pixels — renderer.setSize(w,h,false) only sizes
    the drawing buffer (device px); unconstrained it overflows 2x on retina. */
 .next-hero .brain-stage canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+/* v1 ontology board (#604): components/ontology-board.css reads the legacy
+   styles.css variables, which this shell does not load. */
+.next-hero .onto-board-host {
+  --bg: var(--canvas-0);
+  --bg-grid: var(--canvas-3);
+  --surface-solid: var(--canvas-2);
+  --surface-strong: var(--surface-glass-4);
+  --text: var(--text-1);
+  --text-muted: var(--text-3);
+  --line: var(--border);
+  --line-strong: var(--border-strong, var(--border));
+  --electric: var(--accent);
+  --electric-strong: var(--accent-strong);
+  --electric-dim: var(--accent-dim);
+  --glow: var(--glow-1);
+  --glow-strong: var(--glow-3);
+  --font-mono: var(--k-font-mono);
+  --font-display: var(--k-font-mono);
+}
 /* Keep legacy HUD inside the hero but restyle to the new language. */
 .next-hero .brain-hud,
 .next-hero .brain-caption,
