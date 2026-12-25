@@ -1045,7 +1045,7 @@ async fn call_tool(
                     KurultaiError::Other(anyhow::anyhow!("bad ontology_promote args: {e}"))
                 })?;
             ensure_atom_visible(brain, ctx, "ontology_promote", &args.atom_id).await?;
-            let entity = ontology::promote_atom_to_entity(
+            let entity = ontology::agent_promote_atom_to_entity(
                 brain.store().as_ref(),
                 &args.atom_id,
                 &args.class_id,

@@ -889,6 +889,7 @@ async fn api_ontology_promote(
     State(state): State<AppState>,
     principal: MaybeHubPrincipal,
     HubCallerContext(caller_ctx): HubCallerContext,
+    headers: HeaderMap,
     Json(body): Json<OntologyPromoteBody>,
 ) -> Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
     let request_id = Uuid::new_v4().to_string();
@@ -905,14 +906,14 @@ async fn api_ontology_promote(
     }
     ensure_atom_in_scope(&state, &principal, &caller_ctx, atom_id, &request_id).await?;
     let actor = http_actor(&principal);
-    match crate::ontology::promote_atom_to_entity(
-        state.brain.store().as_ref(),
-        atom_id,
-        class_id,
-        &actor,
-    )
-    .await
-    {
+    let store = state.brain.store();
+    let promoted = if hey::is_agent_caller(&state, &principal, &headers).await {
+        crate::ontology::agent_promote_atom_to_entity(store.as_ref(), atom_id, class_id, &actor)
+            .await
+    } else {
+        crate::ontology::promote_atom_to_entity(store.as_ref(), atom_id, class_id, &actor).await
+    };
+    match promoted {
         Ok(entity) => {
             #[cfg(feature = "postgres")]
             log_hub_write(
@@ -3386,6 +3387,15 @@ mod tests {
         ) -> crate::Result<Vec<crate::types::OntologyProposal>> {
             Ok(vec![])
         }
+        async fn has_pending_link_proposal(
+            &self,
+            _from_id: &str,
+            _rel: &str,
+            _to_id: &str,
+        ) -> crate::Result<bool> {
+            Ok(false)
+        }
+
         async fn decide_ontology_proposal(
             &self,
             _id: &str,

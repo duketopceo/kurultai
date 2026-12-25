@@ -8,6 +8,7 @@ license = "AGPL-3.0-only"
 repository = "https://github.com/duketopceo/kurultai"
 
 [dependencies]
+unicode-normalization = "0.1"
 # Async runtime
 tokio = { version = "1", features = ["full"] }
 async-trait = "0.1"

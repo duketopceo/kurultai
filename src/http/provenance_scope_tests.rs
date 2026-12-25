@@ -644,3 +644,26 @@ async fn mcp_memory_link_proposal_carries_the_seat_label() {
     assert_eq!(p.proposed_by, "alpha@a-mac");
     assert_eq!(p.proposer_provenance.agent_id.as_deref(), Some("alpha"));
 }
+
+#[tokio::test]
+async fn seat_promotes_cannot_create_a_blocklisted_entity() {
+    let _env = EnvGuard::apply(&[
+        (FLAG, None),
+        (
+            crate::ontology::PROPOSAL_ID_BLOCKLIST_ENV,
+            Some("alpha-title"),
+        ),
+    ]);
+    let hub = hub().await;
+    let args = json!({ "atom_id": "alpha-hit", "class_id": "class:note" });
+    let (status, body) = hub.post("/api/ontology/promote", args.clone()).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    let rpc = hub.tool("ontology_promote", args).await;
+    assert!(rpc.contains("blocklist"), "{rpc}");
+    assert!(hub
+        .store
+        .get_ontology_entity("ent:alpha-hit")
+        .await
+        .unwrap()
+        .is_none());
+}
