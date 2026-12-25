@@ -4,7 +4,8 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as api from '../api';
-import { useAuthMode } from '../auth';
+import { applyToken, useAuthMode } from '../auth';
+import { SettingsDialog } from './SettingsDialog';
 import { describeProposal } from '../proposals';
 import { buildClassTree, entitiesToClassInstances, mergeClassInstances } from '../ontologyUi';
 import { BrainStage, type BrainStageHandle } from '../components/BrainStage';
@@ -19,7 +20,7 @@ import {
 import { UI_VERSION } from '../version';
 import { brainVersion } from '../brain/v2/flag';
 import { describeChain, type ChainStep } from '../brain/v2/why';
-import { V2Shell, type AtomDetail } from './V2Shell';
+import { V2Shell, type AtomDetail, type Toast } from './V2Shell';
 import { EMPTY_FEED, applyActivityPage, pulseStats, type ActivityFeed } from '../activity';
 import { HUMAN_CODENAME, buildTranscript } from '../hey';
 import { connectStartRequested, fetchKeyPresent, fetchMcpInfo, type McpInfo, finishConnectIfReturning, startConnect } from '../openrouterConnect';
@@ -211,15 +212,28 @@ export function NextApp() {
 
   useEffect(() => { initPerf(); }, []);
 
-  const [orConnected, setOrConnected] = useState(false);
-  const [orMessage, setOrMessage] = useState<{ ok: boolean; text: string } | null>(null);
+  // `null` while unknown, including when the check failed (the error says why).
+  const [orConnected, setOrConnected] = useState<boolean | null>(null);
+  const [orError, setOrError] = useState<string | null>(null);
+  const [toast, setToast] = useState<Toast | null>(null);
+  const dismissToast = useCallback(() => setToast(null), []);
   const [mcpInfo, setMcpInfo] = useState<McpInfo | null>(null);
-  useEffect(() => { void fetchMcpInfo().then(setMcpInfo); }, []);
+  const [mcpError, setMcpError] = useState<string | null>(null);
+  const loadOnboarding = useCallback(() => {
+    fetchMcpInfo().then(
+      (info) => { setMcpInfo(info); setMcpError(null); },
+      (e) => setMcpError(errorText(e)),
+    );
+    fetchKeyPresent().then(
+      (present) => { setOrConnected((was) => was === true || present); setOrError(null); },
+      (e) => setOrError(errorText(e)),
+    );
+  }, []);
+  useEffect(() => { loadOnboarding(); }, [loadOnboarding]);
   const connectOpenRouter = useCallback(() => {
-    startConnect().catch(() => setOrMessage({ ok: false, text: 'Could not start OpenRouter connect.' }));
+    startConnect().catch(() => setToast({ ok: false, text: 'Could not start OpenRouter connect.' }));
   }, []);
   useEffect(() => {
-    void fetchKeyPresent().then(setOrConnected);
     if (connectStartRequested()) {
       const u = new URL(window.location.href);
       u.searchParams.delete('or_connect');
@@ -230,9 +244,9 @@ export function NextApp() {
     void finishConnectIfReturning().then((r) => {
       if (r.kind === 'ok') {
         setOrConnected(true);
-        setOrMessage({ ok: true, text: 'OpenRouter connected.' });
+        setToast({ ok: true, text: r.restartRequired ? 'OpenRouter connected. Restart the daemon to use it.' : 'OpenRouter connected.' });
       } else if (r.kind === 'error') {
-        setOrMessage({ ok: false, text: r.message });
+        setToast({ ok: false, text: r.message });
       }
     });
   }, [connectOpenRouter]);
@@ -275,6 +289,14 @@ export function NextApp() {
       setGraphLoaded(true);
     } catch { /* abort or offline — status poll reports it */ }
   }, []);
+
+  const signIn = useCallback(async (token: string) => {
+    await applyToken(token);
+    setSettingsOpen(false);
+    setToast({ ok: true, text: 'Signed in.' });
+    void loadStatus();
+    loadOnboarding();
+  }, [loadStatus, loadOnboarding]);
 
   /** A failed refresh keeps the last good data and says so. */
   const noteHey = useCallback((part: string, error: string | undefined) => {
@@ -583,6 +605,8 @@ export function NextApp() {
 
   const ontologyProps = {
     canWrite,
+    onOpen: () => { void loadOntologyClasses(); void loadProposals(); },
+    onOpenAtom: openAtom,
     classes,
     proposals,
     showProposalHistory: proposalHistory,
@@ -644,9 +668,12 @@ export function NextApp() {
       <>
         <V2Shell
           orConnected={orConnected}
-          orMessage={orMessage}
+          orError={orError}
+          toast={toast}
+          onDismissToast={dismissToast}
           onConnectOpenRouter={connectOpenRouter}
           mcpInfo={mcpInfo}
+          mcpError={mcpError}
           instanceName={daemon.instance ?? null}
           daemonStatus={daemon.status}
           query={query}
@@ -734,29 +761,19 @@ export function NextApp() {
           renderSurface={workSurface}
         />
         {settingsOpen && (
-          <div
-            role="dialog"
-            aria-modal="true"
-            onKeyDown={(e) => { if (e.key === 'Escape') setSettingsOpen(false); }}
-            ref={(el) => el?.focus()}
-            tabIndex={-1}
-            style={{ position: 'fixed', inset: 0, zIndex: 300, background: 'var(--scrim)' }}
-            onClick={(e) => { if (e.target === e.currentTarget) setSettingsOpen(false); }}
-          >
-            <div style={{ maxWidth: 720, margin: '8vh auto', maxHeight: '84vh', overflow: 'auto' }}>
-              <SettingsPanel
-                daemon={{
-                  online: daemon.status === 'online',
-                  version: daemon.apiVersion ?? null,
-                  instance: daemon.instance ?? null,
-                }}
-                presence={presenceSeats}
-                mode={(daemon.authMode ?? (authMode === 'locked' ? 'token' : 'open')) as AccessMode}
-                cfAccess={Boolean(daemon.cfAccess)}
-                onLogin={async () => setSettingsOpen(false)}
-              />
-            </div>
-          </div>
+          <SettingsDialog onClose={() => setSettingsOpen(false)}>
+            <SettingsPanel
+              daemon={{
+                online: daemon.status === 'online',
+                version: daemon.apiVersion ?? null,
+                instance: daemon.instance ?? null,
+              }}
+              presence={presenceSeats}
+              mode={(daemon.authMode ?? (authMode === 'locked' ? 'token' : 'open')) as AccessMode}
+              cfAccess={Boolean(daemon.cfAccess)}
+              onLogin={signIn}
+            />
+          </SettingsDialog>
         )}
       </>
     );
@@ -837,29 +854,19 @@ export function NextApp() {
         />
       </div>
       {settingsOpen && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          onKeyDown={(e) => { if (e.key === 'Escape') setSettingsOpen(false); }}
-          ref={(el) => el?.focus()}
-          tabIndex={-1}
-          style={{ position: 'fixed', inset: 0, zIndex: 300, background: 'var(--scrim)' }}
-          onClick={(e) => { if (e.target === e.currentTarget) setSettingsOpen(false); }}
-        >
-          <div style={{ maxWidth: 720, margin: '8vh auto', maxHeight: '84vh', overflow: 'auto' }}>
-            <SettingsPanel
-              daemon={{
-                online: daemon.status === 'online',
-                version: daemon.apiVersion ?? null,
-                instance: daemon.instance ?? null,
-              }}
-              presence={presenceSeats}
-              mode={(daemon.authMode ?? (authMode === 'locked' ? 'token' : 'open')) as AccessMode}
-              cfAccess={Boolean(daemon.cfAccess)}
-              onLogin={async () => setSettingsOpen(false)}
-            />
-          </div>
-        </div>
+        <SettingsDialog onClose={() => setSettingsOpen(false)}>
+          <SettingsPanel
+            daemon={{
+              online: daemon.status === 'online',
+              version: daemon.apiVersion ?? null,
+              instance: daemon.instance ?? null,
+            }}
+            presence={presenceSeats}
+            mode={(daemon.authMode ?? (authMode === 'locked' ? 'token' : 'open')) as AccessMode}
+            cfAccess={Boolean(daemon.cfAccess)}
+            onLogin={signIn}
+          />
+        </SettingsDialog>
       )}
     </div>
   );

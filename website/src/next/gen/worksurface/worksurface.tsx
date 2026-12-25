@@ -11,6 +11,7 @@ import {
 import { AnswerView, type AnswerViewProps } from "../../AnswerView";
 import type { PulseStats } from "../../../activity";
 import type { MemoryTierLabel } from "../../../memoryTier";
+import { UNLOADED_CLASS_INSTANCES } from "../../../ontologyUi";
 import { presenceAge } from "../../../hey";
 import type { Answer } from "../../../types";
 import "./worksurface.css";
@@ -132,6 +133,8 @@ export interface PulseProps {
 export interface ClassInstance {
   id: string;
   label: string;
+  /** `null` for entities with no source document, such as extracted names. */
+  atomId: string | null;
 }
 
 export interface OntologyClass {
@@ -160,6 +163,9 @@ export interface OntologyProps {
   /** When true, pending + decided proposals; default queue is pending only. */
   showProposalHistory: boolean;
   onToggleProposalHistory: () => void;
+  /** Called each time the view is shown. */
+  onOpen: () => void;
+  onOpenAtom: (atomId: string, title: string) => void;
   onExpandClass: (classId: string) => void;
   onRetryClass: (classId: string) => void;
   onRetry: (section: "classes" | "proposals") => void;
@@ -344,7 +350,7 @@ export default function WorkSurface({
   const content: Record<Tab, ReactNode> = {
     hey: <Hey {...hey} visible={visible && active === "hey"} />,
     pulse: <Pulse {...pulse} visible={visible && active === "pulse"} />,
-    ontology: <Ontology {...ontology} />,
+    ontology: <Ontology {...ontology} visible={visible && active === "ontology"} />,
     ask: <Ask {...ask} />,
     store: <Store {...store} visible={visible && active === "store"} />,
   };
@@ -1074,13 +1080,21 @@ function Pulse({ subscribe, visible }: PulseProps & { visible: boolean }) {
   );
 }
 
-function Ontology(props: OntologyProps) {
+function Ontology(props: OntologyProps & { visible: boolean }) {
+  const { visible } = props;
+  const reload = useRef(props.onOpen);
+  reload.current = props.onOpen;
+  useEffect(() => {
+    if (visible) reload.current();
+  }, [visible]);
+
   return (
     <div className="ws-ontology">
       <aside className="ws-class-pane" aria-label="Ontology classes">
         <div className="ws-section-heading"><h2>Class tree</h2></div>
+        <Hint>Instances come from approved proposals, board edits and names extracted from indexed text.</Hint>
         <Resource value={props.classes} onRetry={() => props.onRetry("classes")}>
-          {(classes) => (
+          {(classes) => classes.length === 0 ? <Hint>No ontology classes yet.</Hint> : (
             <ul className="ws-class-tree">
               {classes.map((item) => (
                 <ClassRow
@@ -1088,6 +1102,7 @@ function Ontology(props: OntologyProps) {
                   item={item}
                   onExpand={() => props.onExpandClass(item.id)}
                   onRetry={() => props.onRetryClass(item.id)}
+                  onOpenAtom={props.onOpenAtom}
                 />
               ))}
             </ul>
@@ -1107,10 +1122,16 @@ function Ontology(props: OntologyProps) {
           </label>
         </div>
         <ReadOnlyNote canWrite={props.canWrite} />
+        <Hint>
+          Promoting a quarantined memory to trusted is CLI-only: <code>kurultai promote &lt;atom id&gt;</code>.
+        </Hint>
         <Resource value={props.proposals} onRetry={() => props.onRetry("proposals")}>
           {(proposals) =>
             proposals.length === 0 ? (
-              <Hint>No proposals yet — ingest a source to discover ontology changes.</Hint>
+              <Hint>
+                {props.showProposalHistory ? "No proposals yet." : "No pending proposals."} Indexing does not
+                create them: agents propose changes and the owner decides.
+              </Hint>
             ) : (
               <ul className="ws-proposal-list">
                 {proposals.map((proposal) => (
@@ -1134,13 +1155,20 @@ function ClassRow({
   item,
   onExpand,
   onRetry,
+  onOpenAtom,
 }: {
   item: OntologyClass;
   onExpand: () => void;
   onRetry: () => void;
+  onOpenAtom: (atomId: string, title: string) => void;
 }) {
   const [expanded, setExpanded] = useState(false);
   const id = useId();
+
+  // A reloaded tree drops instances; an open row asks for them again.
+  useEffect(() => {
+    if (expanded && item.instances === UNLOADED_CLASS_INSTANCES) onExpand();
+  }, [expanded, item.instances]);
 
   return (
     <li>
@@ -1163,11 +1191,23 @@ function ClassRow({
           <Resource value={item.instances} onRetry={onRetry}>
             {(instances) =>
               instances.length === 0 ? (
-                <Hint>No instances yet — ingest a source for this class.</Hint>
+                <Hint>No instances yet.</Hint>
               ) : (
                 <ul>
                   {instances.map((instance) => (
-                    <li key={instance.id}>{instance.label}</li>
+                    <li key={instance.id}>
+                      {instance.atomId ? (
+                        <button
+                          type="button"
+                          className="ws-link"
+                          onClick={() => onOpenAtom(instance.atomId as string, instance.label)}
+                        >
+                          {instance.label}
+                        </button>
+                      ) : (
+                        <>{instance.label} <span className="ws-muted">no source document</span></>
+                      )}
+                    </li>
                   ))}
                 </ul>
               )

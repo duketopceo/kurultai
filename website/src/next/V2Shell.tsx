@@ -23,6 +23,9 @@ export type AtomDetail =
   | { id: string; status: 'error'; error: string }
   | { id: string; status: 'ready'; atom: FullAtom };
 const TABS: PanelTab[] = ['inspect', 'hey', 'pulse', 'ask', 'store'];
+/** The outcome of an action, shown until dismissed (successes also time out). */
+export type Toast = { ok: boolean; text: string };
+const TOAST_MS = 6_000;
 const PANEL_W_KEY = 'kurultai.v2.panelW';
 const VIEWS: { key: ViewKey; label: string }[] = [
   { key: 'brain', label: 'Brain' },
@@ -81,10 +84,14 @@ export interface V2ShellProps {
   chainMissing: boolean;
   onAsk: (atom: Atom, signal: AbortSignal) => Promise<Answer>;
   newBadge?: ReactNode;
-  orConnected?: boolean;
-  orMessage?: { ok: boolean; text: string } | null;
+  /** `null` while unknown. */
+  orConnected?: boolean | null;
+  orError?: string | null;
+  toast?: Toast | null;
+  onDismissToast?: () => void;
   onConnectOpenRouter?: () => void;
   mcpInfo?: { enabled: boolean; path: string } | null;
+  mcpError?: string | null;
   instanceName?: string | null;
 }
 
@@ -102,6 +109,7 @@ export function V2Shell(p: V2ShellProps) {
   if (panel && panel !== 'inspect') surfaceTab.current = panel;
   const [asking, setAsking] = useState(false);
   const paletteInput = useRef<HTMLInputElement>(null);
+  const menu = useRef<HTMLDivElement>(null);
   const views = VIEWS.filter((v) => v.key === 'brain' || p.availableViews?.includes(v.key));
 
   useEffect(() => {
@@ -119,6 +127,21 @@ export function V2Shell(p: V2ShellProps) {
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, []);
+  useEffect(() => {
+    if (!menuOpen) return;
+    const onDown = (e: PointerEvent) => {
+      if (!menu.current?.contains(e.target as Node)) setMenuOpen(false);
+    };
+    // Capture: the brain canvas stops pointer events from bubbling.
+    window.addEventListener('pointerdown', onDown, true);
+    return () => window.removeEventListener('pointerdown', onDown, true);
+  }, [menuOpen]);
+  const { toast, onDismissToast } = p;
+  useEffect(() => {
+    if (!toast?.ok) return;
+    const timer = setTimeout(() => onDismissToast?.(), TOAST_MS);
+    return () => clearTimeout(timer);
+  }, [toast, onDismissToast]);
   useEffect(() => { if (paletteOpen) { setPq(''); setTimeout(() => paletteInput.current?.focus(), 0); } }, [paletteOpen]);
   useEffect(() => { setAnswer(null); }, [p.selected?.id]);
   useEffect(() => { if (p.selected) setPanel('inspect'); }, [p.selected?.id, p.inspectRequest]); // selecting opens Inspect
@@ -223,6 +246,7 @@ export function V2Shell(p: V2ShellProps) {
           {p.newBadge}
           <button type="button" className="v2-panel-toggle" aria-pressed={panel !== null} onClick={() => setPanel((t) => (t ? null : sel ? 'inspect' : 'hey'))}>panel</button>
           <span className={`v2-dot v2-dot-${p.daemonStatus}`} role="status" aria-label={`daemon ${statusLabel}`} title={statusLabel} />
+          <div ref={menu}>
           <button type="button" className="v2-menu" aria-haspopup="menu" aria-expanded={menuOpen} onClick={() => setMenuOpen((o) => !o)}>
             menu
           </button>
@@ -248,15 +272,15 @@ export function V2Shell(p: V2ShellProps) {
                 <span>Approve device</span>
                 <span className="v2-meta">/connect</span>
               </a>
+              {p.orError && <span className="v2-meta v2-err" role="alert">OpenRouter status unavailable: {p.orError}</span>}
               {p.onConnectOpenRouter && !p.orConnected && p.canWrite === false && (
                 <span className="v2-meta" role="note">Connect OpenRouter needs an admin sign-in</span>
               )}
               {p.onConnectOpenRouter && (p.orConnected || p.canWrite) && (
-                <button type="button" role="menuitem" disabled={p.orConnected} onClick={() => { setMenuOpen(false); p.onConnectOpenRouter?.(); }}>
+                <button type="button" role="menuitem" disabled={p.orConnected === true} onClick={() => { setMenuOpen(false); p.onConnectOpenRouter?.(); }}>
                   <span>{p.orConnected ? 'OpenRouter connected' : 'Connect OpenRouter'}</span>
                 </button>
               )}
-              {p.orMessage && <span className={p.orMessage.ok ? 'v2-meta' : 'v2-meta v2-err'} role="status">{p.orMessage.text}</span>}
 
               <div className="v2-menu-sep" role="separator" />
               <div className="v2-menu-sect">Daemon</div>
@@ -286,8 +310,16 @@ export function V2Shell(p: V2ShellProps) {
               </label>
             </div>
           )}
+          </div>
         </div>
       </div>
+
+      {p.toast && (
+        <div className={`v2-toast${p.toast.ok ? '' : ' v2-err'}`} role={p.toast.ok ? 'status' : 'alert'}>
+          <span>{p.toast.text}</span>
+          <button type="button" onClick={p.onDismissToast}>dismiss</button>
+        </div>
+      )}
 
       <aside className="v2-panel" style={{ width }} aria-label="Side panel" hidden={!panel}>
         <div className="v2-grip" role="separator" aria-orientation="vertical" aria-label="Resize panel" onPointerDown={startResize} />
@@ -363,7 +395,8 @@ export function V2Shell(p: V2ShellProps) {
       {agentOpen && (
         <AgentConnectModal
           mcpPath={p.mcpInfo?.path ?? '/mcp'}
-          mcpEnabled={p.mcpInfo?.enabled ?? false}
+          mcpEnabled={p.mcpInfo?.enabled ?? null}
+          mcpError={p.mcpError}
           instanceName={p.instanceName}
           initialTab={agentTab}
           onClose={() => setAgentOpen(false)}

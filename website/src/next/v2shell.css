@@ -150,3 +150,4 @@
 }
 /* Store fills the canvas under the top bar, not the whole viewport. */
 .v2-view .store-view { height: 100%; min-height: 0; }
+.v2-toast { position: absolute; left: 16px; bottom: 16px; z-index: 50; display: flex; gap: 12px; align-items: center; max-width: min(420px, calc(100% - 32px)); padding: 8px 12px; background: var(--canvas-3); border: 1px solid var(--v2-line); border-radius: 8px; box-shadow: 0 12px 32px rgba(0, 0, 0, 0.35); }

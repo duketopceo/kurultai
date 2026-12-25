@@ -361,16 +361,16 @@ export function SettingsPanel({ daemon, presence, mode, onLogin, cfAccess }: Set
         </div>
       </div>
 
-      {/* Agent seats */}
+      {/* Hey presence */}
       <div className="k-sect">
         <h2 className="k-sect__title">
-          agent seats
+          Hey presence
           {seats && seats.length > 0 && <span className="k-count">{seats.length}</span>}
         </h2>
         {seats == null ? (
           <p className="k-empty">presence unavailable</p>
         ) : seats.length === 0 ? (
-          <p className="k-empty">no seats have posted presence</p>
+          <p className="k-empty">nobody has posted on Hey</p>
         ) : (
           <ul className="k-seats">
             {seats.map((s) => {

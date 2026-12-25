@@ -1,10 +1,13 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import * as api from '../api';
+import { agentSummary, visibleAgents } from '../agents';
 import type { MintTokenResponse, RegisteredAgent } from '../api';
 
 export interface AgentConnectModalProps {
   mcpPath: string;
-  mcpEnabled: boolean;
+  /** `null` while unknown. */
+  mcpEnabled: boolean | null;
+  mcpError?: string | null;
   instanceName?: string | null;
   initialTab?: 'mint' | 'oauth';
   onClose: () => void;
@@ -60,6 +63,7 @@ function CopyBlock({
 export function AgentConnectModal({
   mcpPath,
   mcpEnabled,
+  mcpError,
   instanceName,
   initialTab = 'mint',
   onClose,
@@ -70,7 +74,8 @@ export function AgentConnectModal({
   const [minting, setMinting] = useState(false);
   const [minted, setMinted] = useState<MintTokenResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [agents, setAgents] = useState<RegisteredAgent[]>([]);
+  // `null` until a load succeeds.
+  const [agents, setAgents] = useState<RegisteredAgent[] | null>(null);
   const [agentsError, setAgentsError] = useState<string | null>(null);
   const [confirmRevoke, setConfirmRevoke] = useState<string | null>(null);
   const [revoking, setRevoking] = useState<string | null>(null);
@@ -87,7 +92,7 @@ export function AgentConnectModal({
       setAgentsError(null);
       setAgents(await api.fetchAgents());
     } catch (e) {
-      setAgentsError(e instanceof Error ? e.message : 'Failed to load agents');
+      setAgentsError(api.loadErrorText(e, 'The agent list'));
     }
   }, []);
 
@@ -147,6 +152,7 @@ export function AgentConnectModal({
     }
   };
 
+  const roster = agents && visibleAgents(agents);
   const previewCodename = codename.trim().toLowerCase() || 'claude';
   const previewSeat = instanceId.trim() || 'default';
   const connectCmd = `kurultai connect ${apiOrigin} --codename ${previewCodename} --instance-id ${previewSeat}`;
@@ -188,9 +194,10 @@ export function AgentConnectModal({
           </button>
         </div>
 
-        {!mcpEnabled && (
+        {mcpError && <p className="v2-meta v2-err" role="alert">Could not check whether MCP HTTP is on: {mcpError}</p>}
+        {mcpEnabled === false && (
           <p className="v2-meta v2-err">
-            MCP HTTP is off (KURULTAI_MCP_HTTP_SECRET unset). Rest API tokens still work on /api/*.
+            MCP HTTP is off (no KURULTAI_MCP_HTTP_SECRET and OAuth is not enabled). REST API tokens still work on /api/*.
           </p>
         )}
 
@@ -292,20 +299,26 @@ export function AgentConnectModal({
 
             <section className="v2-agent-roster">
               <div className="v2-copy-head">
-                <span className="v2-meta">Registered agent identities ({agents.length})</span>
+                <span className="v2-meta">Registered agent identities{roster ? ` (${roster.length})` : ''}</span>
                 <button type="button" onClick={() => void loadAgents()}>refresh</button>
               </div>
-              {agentsError && <p className="v2-meta v2-err">{agentsError}</p>}
-              {agents.length === 0 ? (
+              {agentsError && <p className="v2-meta v2-err" role="alert">Could not load agents: {agentsError}</p>}
+              {!roster ? (
+                !agentsError && <p className="v2-meta" role="status">loading agents</p>
+              ) : roster.length === 0 ? (
                 <p className="v2-meta">No agents registered yet.</p>
               ) : (
                 <ul className="v2-agent-list">
-                  {agents.map((a) => (
+                  {roster.map((a) => (
                     <li key={a.id} className="v2-agent-row">
                       <span>
                         <strong>{a.codename}</strong>
                         <span className="v2-meta"> · {a.created_at.slice(0, 10)}</span>
+                        <span className="v2-meta"> · {agentSummary(a)}</span>
                       </span>
+                      {a.reserved ? (
+                        <span className="v2-meta">reserved</span>
+                      ) : (
                       <button
                         type="button"
                         disabled={revoking === a.codename}
@@ -317,6 +330,7 @@ export function AgentConnectModal({
                             ? 'confirm revoke all'
                             : 'revoke'}
                       </button>
+                      )}
                     </li>
                   ))}
                 </ul>

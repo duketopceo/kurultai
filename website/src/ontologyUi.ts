@@ -34,5 +34,5 @@ export function mergeClassInstances(
 }
 
 export function entitiesToClassInstances(entities: OntologyEntity[]): readonly ClassInstance[] {
-  return entities.map((e) => ({ id: e.id, label: e.name || e.id }));
+  return entities.map((e) => ({ id: e.id, label: e.name || e.id, atomId: e.atom_id || null }));
 }

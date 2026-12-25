@@ -146,6 +146,16 @@ export async function fetchStatus(signal?: AbortSignal): Promise<StatusResponse>
   return getJson<StatusResponse>('/api/status', signal);
 }
 
+export type Onboarding = {
+  mcp_http_enabled?: boolean;
+  mcp_path?: string;
+  openrouter_key_present?: boolean;
+};
+
+export async function fetchOnboarding(signal?: AbortSignal): Promise<Onboarding> {
+  return getJson<Onboarding>('/api/onboarding', signal);
+}
+
 export type DbRow = Record<string, unknown>;
 export type DbTableResponse = {
   ok: boolean;

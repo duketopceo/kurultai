@@ -51,6 +51,8 @@ version: 14
 | [`textEntry.ts`](textEntry.ts) | Whether Escape belongs to the focused field (pure) | — | `website/src/next/V2Shell.tsx` | 2026-12-25 | 1 | 2026-12-25 added |
 | [`storeQuery.ts`](storeQuery.ts) | Store filters to `/api/db/atoms` params, and row mapping (pure) | `website/src/memoryTier` | `website/src/next/StoreScreen.tsx` · `website/src/next/gen/store-db/store-view.tsx` | 2026-12-25 | 1 | 2026-12-25 added |
 | [`storeQuery.test.ts`](storeQuery.test.ts) | Tests for Store request and row mapping | `website/src/storeQuery` | — | 2026-12-25 | 1 | 2026-12-25 added |
+| [`agents.ts`](agents.ts) | Agent roster: hide revoked, row summary (pure) | `website/src/api` | `website/src/next/AgentConnectModal.tsx` | 2026-12-25 | 1 | 2026-12-25 added |
+| [`settings.test.ts`](settings.test.ts) | Tests for token sign-in, agent roster and onboarding reads | `website/src/auth` · `website/src/agents` · `website/src/openrouterConnect` | — | 2026-12-25 | 1 | 2026-12-25 added |
 | [`ui.test.ts`](ui.test.ts) | Tests for answer, memoryTier, repoTree and textEntry | `website/src/answer` · `website/src/memoryTier` · `website/src/repoTree` · `website/src/textEntry` | — | 2026-12-25 | 1 | 2026-12-25 added |
 
 ## Recent

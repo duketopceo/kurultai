@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { buildClassTree } from './ontologyUi.ts';
+import { buildClassTree, entitiesToClassInstances } from './ontologyUi.ts';
 import type { OntologyResponse } from './types.ts';
 
 test('buildClassTree uses class_counts and lists every API class by id', () => {
@@ -20,4 +20,19 @@ test('buildClassTree uses class_counts and lists every API class by id', () => {
   assert.equal(tree[0].instanceCount, 2653);
   assert.equal(tree[1].instanceCount, 8);
   assert.equal(tree[0].instances.status, 'loading');
+});
+
+test('instances keep their backing atom; entities without one have none', () => {
+  assert.deepEqual(
+    entitiesToClassInstances([
+      { id: 'ent:a1', kind: 'instance', name: 'Deploy notes', atom_id: 'a1' },
+      { id: 'ent:jane-doe', kind: 'instance', name: 'Jane Doe', atom_id: null },
+      { id: 'ent:x', kind: 'instance', name: '' },
+    ]),
+    [
+      { id: 'ent:a1', label: 'Deploy notes', atomId: 'a1' },
+      { id: 'ent:jane-doe', label: 'Jane Doe', atomId: null },
+      { id: 'ent:x', label: 'ent:x', atomId: null },
+    ],
+  );
 });
