@@ -831,18 +831,23 @@ async fn call_tool(
         )));
     }
 
+    // Set when a search returns no hits because retrieval arms failed.
+    let mut empty_degraded: Vec<String> = Vec::new();
     let text = match call.name.as_str() {
         TOOL_SEARCH => {
             let args: SearchArgs = serde_json::from_value(call.arguments)
                 .map_err(|e| KurultaiError::Other(anyhow::anyhow!("bad search args: {e}")))?;
-            let views = brain
-                .search_views_scoped(
+            let (views, degraded) = brain
+                .search_views_outcome(
                     &args.query,
                     args.limit,
                     args.include_quarantine,
                     args.source.as_deref(),
                 )
                 .await?;
+            if views.is_empty() {
+                empty_degraded = degraded;
+            }
             serde_json::to_string(&views)
                 .map_err(|e| KurultaiError::Other(anyhow::anyhow!("{e}")))?
         }
@@ -850,9 +855,17 @@ async fn call_tool(
             let args: RecallArgs = serde_json::from_value(call.arguments)
                 .map_err(|e| KurultaiError::Other(anyhow::anyhow!("bad recall args: {e}")))?;
             let project = resolve_project(args.project.as_deref());
-            let views = brain
-                .recall_for_agent(&project, &args.query, args.limit, args.include_quarantine)
+            let (views, degraded) = brain
+                .recall_for_agent_outcome(
+                    &project,
+                    &args.query,
+                    args.limit,
+                    args.include_quarantine,
+                )
                 .await?;
+            if views.is_empty() {
+                empty_degraded = degraded;
+            }
             serde_json::to_string(&views)
                 .map_err(|e| KurultaiError::Other(anyhow::anyhow!("{e}")))?
         }
@@ -1137,10 +1150,14 @@ async fn call_tool(
         }
     };
 
-    Ok(json!({
-        "content": [{ "type": "text", "text": text }],
-        "isError": false
-    }))
+    let mut content = vec![json!({ "type": "text", "text": text })];
+    // Hits carry `degraded` themselves; an empty array needs a second block so it
+    // is not read as a true miss. The first block keeps its array shape.
+    if !empty_degraded.is_empty() {
+        let note = json!({ "degraded": empty_degraded }).to_string();
+        content.push(json!({ "type": "text", "text": note }));
+    }
+    Ok(json!({ "content": content, "isError": false }))
 }
 
 #[cfg(test)]
@@ -1150,7 +1167,9 @@ mod tests {
     use crate::connectors::Connector;
     use crate::embed::{Embedder, NullEmbedder};
     use crate::pipeline::IndexPipeline;
+    use crate::rerank::NullReranker;
     use crate::store::{SqliteVecStore, Store};
+    use crate::synthesize::ExtractiveSynthesizer;
     use crate::types::{SourceConfig, SourceKind};
     use chrono::Utc;
     use std::collections::HashMap;
@@ -1550,5 +1569,99 @@ mod tests {
         .unwrap();
         let who_text = who["result"]["content"][0]["text"].as_str().unwrap();
         assert!(who_text.contains("notes"));
+    }
+
+    struct FailingEmbedder;
+
+    #[async_trait::async_trait]
+    impl Embedder for FailingEmbedder {
+        fn name(&self) -> &str {
+            "failing"
+        }
+        fn dim(&self) -> usize {
+            4
+        }
+        async fn embed(&self, _t: &str) -> Result<Vec<f32>> {
+            Err(KurultaiError::Embed("boom".into()))
+        }
+        async fn embed_batch(&self, _t: &[&str]) -> Result<Vec<Vec<f32>>> {
+            Err(KurultaiError::Embed("boom".into()))
+        }
+    }
+
+    /// Brain whose vector arm always fails and whose FTS arm works unless dropped.
+    async fn degraded_brain(dir: &tempfile::TempDir, drop_fts: bool) -> BrainService {
+        let path = dir.path().join("store.db");
+        let store = Arc::new(SqliteVecStore::open(path.clone(), 4).unwrap());
+        store
+            .upsert(&crate::types::KnowledgeAtom {
+                id: "q1".into(),
+                source: "t".into(),
+                source_id: "q1".into(),
+                title: "Quokka handbook".into(),
+                summary: "quokka care".into(),
+                content: "quokka care and feeding".into(),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        if drop_fts {
+            rusqlite::Connection::open(&path)
+                .unwrap()
+                .execute_batch("DROP TABLE atoms_fts;")
+                .unwrap();
+        }
+        BrainService::new(
+            store,
+            Arc::new(FailingEmbedder),
+            Arc::new(NullReranker::new()),
+            Arc::new(ExtractiveSynthesizer::new()),
+        )
+    }
+
+    async fn tool_content(brain: &BrainService, tool: &str) -> Vec<Value> {
+        let resp = handle_message(
+            brain,
+            json!({
+                "jsonrpc":"2.0","id":1,"method":"tools/call",
+                "params": { "name": tool, "arguments": { "query":"quokka", "project":"default" } }
+            }),
+            ToolSurface::Full,
+        )
+        .await
+        .unwrap()
+        .expect("response");
+        resp["result"]["content"]
+            .as_array()
+            .expect("content")
+            .iter()
+            .map(|c| serde_json::from_str(c["text"].as_str().unwrap()).unwrap())
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn recall_hits_report_degraded_arms() {
+        let dir = tempfile::tempdir().unwrap();
+        let brain = degraded_brain(&dir, false).await;
+        for tool in ["recall", "search"] {
+            let content = tool_content(&brain, tool).await;
+            assert_eq!(content.len(), 1, "{tool}: {content:?}");
+            assert_eq!(content[0][0]["degraded"], json!(["vector"]), "{tool}");
+        }
+    }
+
+    #[tokio::test]
+    async fn empty_results_report_degraded_arms() {
+        let dir = tempfile::tempdir().unwrap();
+        let brain = degraded_brain(&dir, true).await;
+        for tool in ["recall", "search"] {
+            let content = tool_content(&brain, tool).await;
+            assert_eq!(content[0], json!([]), "{tool}");
+            assert_eq!(
+                content.get(1),
+                Some(&json!({ "degraded": ["fts", "vector"] })),
+                "{tool}"
+            );
+        }
     }
 }
