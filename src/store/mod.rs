@@ -158,6 +158,17 @@ pub struct DbBrowse {
     pub offset: usize,
 }
 
+/// One stored chunk of a source, without its content (repo index).
+#[derive(Debug, Clone)]
+pub struct SourceChunk {
+    pub id: String,
+    pub source_id: String,
+    pub title: String,
+    pub bytes: u64,
+    pub trust_lane: TrustLane,
+    pub indexed_at: DateTime<Utc>,
+}
+
 /// Retrieval filter — default skips quarantine and spans every project.
 ///
 /// `project` is namespacing, not isolation: it keeps one Claude Code session's
@@ -499,6 +510,13 @@ pub trait Store: Send + Sync {
     async fn db_sources(&self) -> Result<Vec<String>> {
         Err(KurultaiError::Unsupported(
             "db browse not supported on this store".into(),
+        ))
+    }
+
+    /// Every live chunk of `source`, both trust lanes, without content.
+    async fn source_chunks(&self, _source: &str) -> Result<Vec<SourceChunk>> {
+        Err(KurultaiError::Unsupported(
+            "repo index not supported on this store".into(),
         ))
     }
 
@@ -2092,6 +2110,31 @@ impl Store for SqliteVecStore {
 
     async fn db_sources(&self) -> Result<Vec<String>> {
         self.db_sources_sync()
+    }
+
+    async fn source_chunks(&self, source: &str) -> Result<Vec<SourceChunk>> {
+        let conn = self.lock()?;
+        let err = |e: rusqlite::Error| KurultaiError::Store(format!("source_chunks: {e}"));
+        let mut stmt = conn
+            .prepare(
+                "SELECT id, source_id, title, length(CAST(content AS BLOB)), trust_lane, \
+                 indexed_at FROM knowledge_atoms \
+                 WHERE source = ?1 AND superseded_at IS NULL",
+            )
+            .map_err(err)?;
+        let rows = stmt
+            .query_map(params![source], |r| {
+                Ok(SourceChunk {
+                    id: r.get(0)?,
+                    source_id: r.get(1)?,
+                    title: r.get(2)?,
+                    bytes: r.get::<_, i64>(3)?.max(0) as u64,
+                    trust_lane: TrustLane::parse(&r.get::<_, String>(4)?),
+                    indexed_at: parse_dt(&r.get::<_, String>(5)?),
+                })
+            })
+            .map_err(err)?;
+        rows.collect::<rusqlite::Result<Vec<_>>>().map_err(err)
     }
 
     async fn list_atoms(&self, limit: usize, filter: SearchFilter) -> Result<Vec<KnowledgeAtom>> {

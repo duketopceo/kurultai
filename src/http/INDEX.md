@@ -2,8 +2,8 @@
 index: kurultai/v1
 folder: src/http
 parent: src/INDEX.md
-updated: 2026-12-22
-version: 12
+updated: 2026-12-25
+version: 13
 ---
 
 # `src/http`
@@ -25,6 +25,7 @@ version: 12
 | [`cf_access.rs`](cf_access.rs) | Verify Cloudflare Access JWTs (`CF_Authorization` cookie / `Cf-Access-Jwt-Assertion`) for human browser auth | `jsonwebtoken` · `reqwest` | `src/http/auth.rs` | 2026-12-22 | 3 | 2026-12-22 test helper signs for a chosen email · 2026-09-06 added — Google/OTP Access login satisfies `/api/*` auth |
 | [`device.rs`](device.rs) | `kurultai connect` endpoints: `POST /api/device/code`, `/api/device/token`, `GET/POST /connect` approval page (CF Access → hub key → loopback gate) | `src/http` · `src/store` · `src/hashutil` | `src/http/mod.rs` · `src/http/agents.rs` | 2026-12-22 | 4 | 2026-12-22 approver gate moved to `approver.rs` · 2026-12-13 export `approver_identity` for `agents.rs` · 2026-09-16 added — seat-scoped agent keys |
 | [`collections.rs`](collections.rs) | Collections REST (`/api/collections`, schema CRUD, row upsert/query/delete) | `src/collections` · `src/error` · `src/write_policy` · `src/brain` | `src/http/mod.rs` · `src/http/auth.rs` | 2026-12-22 | 1 | 2026-12-22 added — typed collections U1 |
+| [`repos.rs`](repos.rs) | Read-only repo index (`GET /api/repos`, `/api/repos/tree`, `/api/repos/file`) over `source = "repos"` atoms | `src/store` · `src/types` | `src/http/mod.rs` | 2026-12-25 | 1 | 2026-12-25 added — repo list, tree and file chunks |
 | [`device_auth.rs`](device_auth.rs) | Device-code login endpoints (`/auth/device/*`) for hosted agent tokens | `src/http` · `src/store` · `src/hashutil` | `src/http/mod.rs` | 2026-09-16 | 2 | 2026-09-16 `create_device_flow` gains `instance_id`; `human_base_url` shared with `device.rs` · 2026-09-06 added |
 | [`hey.rs`](hey.rs) | Multi-agent message board REST (`/api/hey/...`) | `src/store` · `src/brain` · `src/error` | `src/daemon/mod.rs` · `src/http/mod.rs` · `src/http/proposals.rs` · `src/http/ontology_write.rs` | 2026-09-19 | 5 | 2026-09-19 `resolve_thread_id` prefers `get_thread(id)` over name — path ids no longer hop to threads named with that UUID · 2026-09-17 zero-auth solo path: `require_writer` posts as `luke`/local when no auth surface configured · 2026-09-14 `require_agent` reused by ontology_write agent-refusal (#316) · 2026-09-11 `require_agent` now pub(crate) for proposal submit auth (#118) 2026-09-11 `require_agent` now pub(crate) for proposal submit auth (#118) · 2026-09-04 message board endpoints + clamp cleanup |
 | [`proposals.rs`](proposals.rs) | O3 ontology proposal queue REST (`/api/ontology/proposals`, decide) — agent bearer submits, humans decide | `src/http/hey.rs` · `src/http/auth.rs` · `src/ontology` | `src/http/mod.rs` | 2026-09-11 | 1 | 2026-09-11 added (#118) |
@@ -40,6 +41,7 @@ version: 12
 
 ## Recent
 
+- 2026-12-25 — `repos.rs`: repo index API; `mod.rs`: `/api/db/atoms` adds `total`, `sources`, `source` filter and memory tier
 - 2026-12-22 — MCP OAuth server (`feat/mcp-oauth`): per-approver seats, stable grace refresh, DCR cap eviction, Cursor callback
 - 2026-12-22 — `collections.rs`: collection schema CRUD + row upsert/query/delete routes; `auth.rs` write guard; `mod.rs` mount
 - 2026-12-13 — `agents.rs` + `mod.rs`: in-UI agent seat token mint/revoke routes and `/api/status` auth/instance metadata

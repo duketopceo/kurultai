@@ -21,6 +21,7 @@ mod onboarding;
 mod ontology_write;
 mod openrouter;
 mod proposals;
+mod repos;
 mod ui;
 
 #[cfg(feature = "postgres")]
@@ -321,6 +322,7 @@ fn router(state: AppState) -> Router {
         .merge(proposals::routes())
         .merge(ontology_write::routes())
         .merge(collections::routes())
+        .merge(repos::routes())
         .merge(onboarding::routes())
         .merge(ui::routes())
         .merge(openrouter::routes())
