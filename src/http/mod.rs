@@ -2312,6 +2312,7 @@ mod tests {
                 created_at: at.into(),
                 decided_by: None,
                 decided_at: None,
+                proposer_provenance: Default::default(),
             })
             .await
             .unwrap();

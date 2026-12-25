@@ -113,6 +113,9 @@ pub struct WriteContext {
     pub conversation_id: Option<String>,
     /// Source message id within the conversation (`x-kurultai-message-id`).
     pub message_id: Option<String>,
+    /// Authenticated seat label (`codename` or `codename@instance`) for
+    /// ontology proposals. `None` on unauthenticated transports.
+    pub proposer: Option<String>,
 }
 
 impl WriteContext {
@@ -126,6 +129,7 @@ impl WriteContext {
             device_id: None,
             conversation_id: None,
             message_id: None,
+            proposer: None,
         }
     }
 
@@ -143,6 +147,7 @@ impl WriteContext {
             device_id: None,
             conversation_id: None,
             message_id: None,
+            proposer: None,
         }
     }
 
@@ -163,6 +168,11 @@ impl WriteContext {
             Some(id) => format!("{}:{}", self.transport.as_str(), id),
             None => self.transport.as_str().to_string(),
         }
+    }
+
+    /// Who a proposal is attributed to: the seat label, else [`Self::actor`].
+    pub fn proposer_label(&self) -> String {
+        self.proposer.clone().unwrap_or_else(|| self.actor())
     }
 
     /// Namespace to stamp on writes, if any was claimed.
@@ -247,6 +257,7 @@ mod tests {
                 device_id: None,
                 conversation_id: None,
                 message_id: None,
+                proposer: None,
             };
             assert_eq!(ctx.contains_writes(), contained, "{transport:?}");
         }
@@ -262,6 +273,7 @@ mod tests {
             device_id: None,
             conversation_id: None,
             message_id: None,
+            proposer: None,
         };
         assert_eq!(ctx.actor(), "mcp:session-3");
     }
@@ -276,6 +288,7 @@ mod tests {
             device_id: None,
             conversation_id: None,
             message_id: None,
+            proposer: None,
         };
         let mut meta = HashMap::new();
         meta.insert(META_AGENT_ID.to_string(), "forged".to_string());

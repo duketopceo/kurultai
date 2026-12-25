@@ -3,7 +3,7 @@ index: kurultai/v1
 folder: src/mcp
 parent: src/INDEX.md
 updated: 2026-12-25
-version: 7
+version: 8
 ---
 
 # `src/mcp`
@@ -24,7 +24,7 @@ _None._
 | [`init.rs`](init.rs) | kurultai init --agent cursor/claude/codex/hermes | `src/config` · `src/error` | `src/daemon/mod.rs` · `src/doctor.rs` · `src/http/mcp.rs` · `src/http/mod.rs` · `src/mcp/server.rs` | 2026-08-12 | 1 | 2026-08-16 indexed (v1 seed) |
 | [`interface.rs`](interface.rs) | AgentRead trait | `src/synthesize` · `src/types` | `src/daemon/mod.rs` · `src/doctor.rs` · `src/http/mcp.rs` · `src/http/mod.rs` · `src/mcp/server.rs` | 2026-07-23 | 1 | 2026-08-16 indexed (v1 seed) |
 | [`mod.rs`](mod.rs) | MCP module: stdio server + init wiring | — | `src/daemon/mod.rs` · `src/doctor.rs` · `src/http/mcp.rs` · `src/http/mod.rs` · `src/mcp/server.rs` | 2026-08-14 | 1 | 2026-08-16 indexed (v1 seed) |
-| [`server.rs`](server.rs) | MCP tool dispatch (search, ask, ontology_*, hey_*, collection_*, row_upsert); frame/error/response helpers pub(crate) for broker_stdio | `src/collections` · `src/error` · `src/mcp` · `src/ontology` · `src/project` · `src/write_policy` | `src/daemon/mod.rs` · `src/doctor.rs` · `src/http/mcp.rs` · `src/http/mod.rs` · `src/mcp/broker_stdio.rs` | 2026-12-25 | 8 | 2026-12-25 by-id, ontology and collection row tools follow the seat scope · 2026-12-25 empty search/recall adds a `{"degraded":[...]}` content block · 2026-12-22 `collection_list`/`collection_query` read tools + `row_upsert` write tool |
+| [`server.rs`](server.rs) | MCP tool dispatch (search, ask, ontology_*, hey_*, collection_*, row_upsert); frame/error/response helpers pub(crate) for broker_stdio | `src/collections` · `src/error` · `src/mcp` · `src/ontology` · `src/project` · `src/write_policy` | `src/daemon/mod.rs` · `src/doctor.rs` · `src/http/mcp.rs` · `src/http/mod.rs` · `src/mcp/broker_stdio.rs` | 2026-12-25 | 9 | 2026-12-25 proposals are attributed to the seat label and codename; stdio keeps the `mcp:` prefix · 2026-12-25 by-id, ontology and collection row tools follow the seat scope · 2026-12-25 empty search/recall adds a `{"degraded":[...]}` content block · 2026-12-22 `collection_list`/`collection_query` read tools + `row_upsert` write tool |
 
 ## Recent
 

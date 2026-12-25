@@ -43,6 +43,7 @@ fn write_context_from_parts(parts: &Parts) -> WriteContext {
             mode: WriteMode::from_env(),
             conversation_id: None,
             message_id: None,
+            proposer: None,
         };
     }
     #[cfg(feature = "postgres")]
@@ -55,6 +56,7 @@ fn write_context_from_parts(parts: &Parts) -> WriteContext {
             mode: WriteMode::from_env(),
             conversation_id: None,
             message_id: None,
+            proposer: None,
         };
     }
     WriteContext::from_env(WriteTransport::Http)

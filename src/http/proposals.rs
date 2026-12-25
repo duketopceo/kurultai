@@ -5,10 +5,12 @@
 //! inert — approval is the only path that mutates entities/links, and agent
 //! keys are refused on the decide route so agents can't approve their own.
 
-use super::auth::{HubCallerContext, MaybeHubPrincipal};
-use super::hey::{is_agent_caller, require_agent};
+use super::auth::{self, HubCallerContext, MaybeHubPrincipal};
+use super::hey::{is_agent_caller, proposer_label, require_agent_credential};
 use super::{http_actor, json_error, scoped_ontology, AppState};
-use crate::write_policy::WriteContext;
+use crate::provenance::{apply_hints, hints_from_headers, provenance_from_write_context};
+use crate::store::AgentCredential;
+use crate::write_policy::{WriteContext, WriteTransport};
 use axum::extract::rejection::JsonRejection;
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
@@ -29,6 +31,7 @@ pub fn routes() -> Router<AppState> {
             "/api/ontology/proposals/memory-link",
             post(submit_memory_link),
         )
+        .route("/api/ontology/proposals/category", post(submit_category))
         .route("/api/ontology/proposals/{id}/decide", post(decide))
 }
 
@@ -156,6 +159,48 @@ async fn ensure_payload_in_scope(
     }
 }
 
+#[derive(Debug, Deserialize)]
+struct CategoryBody {
+    name: String,
+    #[serde(default)]
+    id: Option<String>,
+    #[serde(default)]
+    attributes: Option<serde_json::Value>,
+    #[serde(default)]
+    reason: Option<String>,
+}
+
+fn agent_write_ctx(
+    principal: &MaybeHubPrincipal,
+    cred: &AgentCredential,
+    headers: &HeaderMap,
+) -> WriteContext {
+    let header_agent = crate::provenance::header_str(headers, "x-kurultai-agent-id");
+    let hub_agent = principal.agent_id();
+    let agent_id = auth::resolve_write_agent_id(
+        hub_agent,
+        Some(&cred.agent.codename),
+        header_agent.as_deref(),
+    );
+    // Same device precedence as other HTTP writes: the header hint applies
+    // unless `provenance_scope` makes the seat instance the device.
+    let device_id = crate::features::enabled(crate::provenance::FEATURE_PROVENANCE_SCOPE)
+        .then(|| cred.provenance_scope().device_id)
+        .flatten();
+    let mut ctx = WriteContext {
+        agent_id,
+        namespace: None,
+        transport: WriteTransport::Http,
+        mode: crate::write_policy::WriteMode::from_env(),
+        device_id,
+        conversation_id: None,
+        message_id: None,
+        proposer: None,
+    };
+    apply_hints(&mut ctx, &hints_from_headers(headers));
+    ctx
+}
+
 /// Propose a link between two memory atoms (pending until human approve).
 async fn submit_memory_link(
     State(state): State<AppState>,
@@ -166,7 +211,7 @@ async fn submit_memory_link(
 ) -> Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
     let request_id = Uuid::new_v4().to_string();
     state.status.touch_client_activity();
-    let agent = require_agent(&state, &headers)
+    let cred = require_agent_credential(&state, &headers)
         .await
         .map_err(|s| json_error(s, "agent bearer required", &request_id))?;
     let ids = serde_json::json!({
@@ -174,13 +219,16 @@ async fn submit_memory_link(
         "to_atom_id": body.to_atom_id,
     });
     ensure_payload_in_scope(&state, &principal, &caller_ctx, &ids, &request_id).await?;
+    let ctx = agent_write_ctx(&principal, &cred, &headers);
+    let proposer = proposer_label(&cred);
     match crate::ontology::submit_memory_link_proposal(
         state.brain.store().as_ref(),
         body.from_atom_id.trim(),
         body.to_atom_id.trim(),
         body.rel.as_deref(),
-        &agent.codename,
+        &proposer,
         body.reason,
+        provenance_from_write_context(&ctx),
     )
     .await
     {
@@ -199,6 +247,42 @@ async fn submit_memory_link(
 
 /// Agent-only draft submission. Bearer must resolve to a registered agent;
 /// the proposal is `pending` and mutates nothing until a human decides.
+async fn submit_category(
+    State(state): State<AppState>,
+    principal: MaybeHubPrincipal,
+    headers: HeaderMap,
+    Json(body): Json<CategoryBody>,
+) -> Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
+    let request_id = Uuid::new_v4().to_string();
+    state.status.touch_client_activity();
+    let cred = require_agent_credential(&state, &headers)
+        .await
+        .map_err(|s| json_error(s, "agent bearer required", &request_id))?;
+    let ctx = agent_write_ctx(&principal, &cred, &headers);
+    match crate::ontology::submit_class_proposal(
+        state.brain.store().as_ref(),
+        body.name.trim(),
+        body.id.as_deref(),
+        body.attributes.clone(),
+        &proposer_label(&cred),
+        body.reason,
+        provenance_from_write_context(&ctx),
+    )
+    .await
+    {
+        Ok(p) => Ok(Json(serde_json::json!({
+            "ok": true,
+            "request_id": request_id,
+            "proposal": p,
+        }))),
+        Err(e) => Err(json_error(
+            StatusCode::BAD_REQUEST,
+            e.to_string(),
+            &request_id,
+        )),
+    }
+}
+
 async fn submit_proposal(
     State(state): State<AppState>,
     principal: MaybeHubPrincipal,
@@ -209,17 +293,18 @@ async fn submit_proposal(
     let request_id = Uuid::new_v4().to_string();
     let _span = tracing::info_span!("api_ontology_propose", request_id=%request_id);
     state.status.touch_client_activity();
-    let agent = require_agent(&state, &headers)
+    let cred = require_agent_credential(&state, &headers)
         .await
         .map_err(|s| json_error(s, "agent bearer required", &request_id))?;
-    let proposer = agent.codename.clone();
     ensure_payload_in_scope(&state, &principal, &caller_ctx, &body.payload, &request_id).await?;
+    let ctx = agent_write_ctx(&principal, &cred, &headers);
     match crate::ontology::submit_proposal(
         state.brain.store().as_ref(),
         body.kind.trim(),
         body.payload,
-        &proposer,
+        &proposer_label(&cred),
         body.reason,
+        provenance_from_write_context(&ctx),
     )
     .await
     {
