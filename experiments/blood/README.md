@@ -2,7 +2,7 @@
 
 Side-by-side Blood rewrites of six Kurultai pure functions. Rust stays the oracle. Nothing here is linked into the daemon, CLI, or Brain UI.
 
-Blood is early pre-alpha. The compiler is installed only on a worker (`~/.local/blood`), not as a Kurultai dependency.
+Blood is early pre-alpha. The compiler is installed only on a worker, not as a Kurultai dependency.
 
 ## Slices
 
@@ -15,11 +15,13 @@ Blood is early pre-alpha. The compiler is installed only on a worker (`~/.local/
 | [`tier/`](tier/) | `src/memory/tier.rs` | `classify` / `classify_atom` with `now` passed in |
 | [`gaps/`](gaps/) | `src/query/gaps.rs` | `analyze_gaps` on a slim hit |
 
+[`rtext/`](rtext/) is a shared helper, not a slice. It gives `dump`, `extract` and `gaps` Rust's `trim`, `split_whitespace`, `trim_*_matches` and `to_lowercase`, which Blood's `std` does not match.
+
 ## Run
 
 ```sh
-# Blood 0.0.22 on this worker only
-export PATH="$HOME/.local/blood:$PATH"
+# Blood 0.0.22 on this worker only; compare.sh also honors BLOOD_BIN
+export PATH="$HOME/.local/blood:$HOME/.local/bin:$PATH"
 cd experiments/blood
 blood test
 ./compare.sh

@@ -79,43 +79,56 @@ pub fn slugify(name: str) -> str {
     out.trim_matches("-")
 }
 
-fn last_char(s: str) -> Option<std.text.Char> {
-    let last: Option<std.text.Char> = .None
-    for c in std.text.chars(s) {
-        last = .Some(c)
-    }
-    last
-}
-
 fn add_mention(mut mentions: std.BTreeMap<str, Mention>, move m: Mention) {
     if !mentions.contains(m.slug) {
         mentions.insert(m.slug.clone(), move m)
     }
 }
 
-fn mention_name_from_tail(tail: str) -> str {
-    let name: str = ""
-    for c in std.text.chars(tail) {
-        if std.text.is_alphanumeric(c) || c == 45 || c == 95 {
-            name.push_char(c)
-        } else {
-            break
-        }
-    }
-    name
+fn is_mention_char(c: std.text.Char) -> bool {
+    std.text.is_alphanumeric(c) || c == 45 || c == 95
 }
 
-fn parse_ref_items(v: str) -> Vec<str> {
-    let t: str = v.trim()
-    if t.starts_with("[") {
-        t = owned(t[1..])
+fn add_person(mut mentions: std.BTreeMap<str, Mention>, name: str) {
+    if name.len() >= 2 {
+        let slug: str = slugify(name)
+        if !slug.is_empty() {
+            add_mention(mut mentions, Mention { slug, name: name.clone(), is_person: true })
+        }
     }
-    if t.ends_with("]") {
-        t = owned(t[0..t.len() - 1])
+}
+
+/// `content[from..end]` is the inside of `[[...]]`; `|alias` and `#section` are cut.
+fn add_wiki(mut mentions: std.BTreeMap<str, Mention>, content: str, from: u64, end: u64) {
+    let stop: u64 = from
+    loop {
+        if stop >= end || content.byte(stop) == '|' || content.byte(stop) == '#' {
+            break
+        }
+        stop += 1
     }
+    let raw: str = rtext.trim(owned(content[from..stop]))
+    if !raw.is_empty() {
+        let slug: str = slugify(raw)
+        if !slug.is_empty() {
+            add_mention(mut mentions, Mention { slug, name: raw, is_person: false })
+        }
+    }
+}
+
+fn find_from_opt(s: str, needle: str, from: u64) -> Option<u64> {
+    try {
+        .Some(s.find_from(needle, from)?)
+    } catch {
+        NotFound { .. } => .None
+    }
+}
+
+fn parse_list(v: str) -> Vec<str> {
+    let t: str = rtext.trim_end_matches(rtext.trim_start_matches(rtext.trim(v), "["), "]")
     let out: Vec<str> = []
     for item in std.text.split(t, ",") {
-        out.push(item.trim().trim_matches("\"'"))
+        out.push(rtext.trim_item(item))
     }
     out
 }
@@ -145,53 +158,44 @@ fn split_once_opt(line: str, sep: str) -> Option<std.text.Pair> {
 pub fn extract_references(content: str) -> Vec<(str, str, bool)> {
     let mentions: std.BTreeMap<str, Mention> = std.BTreeMap.new()
 
+    let prev_word: bool = false
+    let in_name: bool = false
+    let name_start: u64 = 0
+    let close: u64 = 0
+    let have_close: bool = false
+    let no_close: bool = false
+
     for pair in std.text.char_indices(content) {
         let i: u64 = pair.0
         let ch: std.text.Char = pair.1
-        if ch == 91 {
-            let after: str = owned(content[i + 1..])
-            if after.starts_with("[") {
-                let tail: str = owned(content[i + 2..])
-                let end = find_opt(tail, "]]")
-                if end is .Some(n) {
-                    let raw_span: str = owned(content[i + 2..i + 2 + n])
-                    let target: str = raw_span
-                    let pipe = find_opt(target, "|")
-                    if pipe is .Some(p) {
-                        target = owned(target[0..p])
-                    }
-                    let hash = find_opt(target, "#")
-                    if hash is .Some(h) {
-                        target = owned(target[0..h])
-                    }
-                    let raw: str = target.trim()
-                    if !raw.is_empty() {
-                        let slug: str = slugify(raw)
-                        if !slug.is_empty() {
-                            add_mention(mut mentions, Mention { slug, name: raw, is_person: false })
-                        }
-                    }
-                }
-            }
-        } else if ch == 64 {
-            let prev_word: bool = false
-            if i > 0 {
-                let prev = last_char(owned(content[0..i]))
-                if prev is .Some(c) {
-                    prev_word = std.text.is_alphanumeric(c)
-                }
-            }
-            if prev_word {
-                continue
-            }
-            let name: str = mention_name_from_tail(owned(content[i + 1..]))
-            if name.len() >= 2 {
-                let slug: str = slugify(name)
-                if !slug.is_empty() {
-                    add_mention(mut mentions, Mention { slug, name, is_person: true })
-                }
-            }
+        if in_name && !is_mention_char(ch) {
+            add_person(mut mentions, owned(content[name_start..i]))
+            in_name = false
         }
+        if ch == 91 {
+            if i + 1 < content.len() && content.byte(i + 1) == '[' {
+                let from: u64 = i + 2
+                if !no_close && (!have_close || close < from) {
+                    let found = find_from_opt(content, "]]", from)
+                    if found is .Some(n) {
+                        close = n
+                        have_close = true
+                    } else {
+                        no_close = true
+                    }
+                }
+                if !no_close {
+                    add_wiki(mut mentions, content, from, close)
+                }
+            }
+        } else if ch == 64 && !prev_word {
+            in_name = true
+            name_start = i + 1
+        }
+        prev_word = std.text.is_alphanumeric(ch)
+    }
+    if in_name {
+        add_person(mut mentions, owned(content[name_start..]))
     }
 
     let block = scan_frontmatter_block(content)
@@ -199,9 +203,9 @@ pub fn extract_references(content: str) -> Vec<(str, str, bool)> {
         for line in std.text.lines(yaml) {
             let split = split_once_opt(line, ":")
             if split is .Some(pair) {
-                let key: str = std.text.ascii_lower_str(pair.before.trim())
+                let key: str = std.text.ascii_lower_str(rtext.trim(pair.before))
                 if is_ref_key(key) {
-                    for name in parse_ref_items(pair.after) {
+                    for name in parse_list(pair.after) {
                         let owned_name: str = name.clone()
                         let slug: str = slugify(owned_name)
                         if !slug.is_empty() {
@@ -225,24 +229,15 @@ pub fn extract_references(content: str) -> Vec<(str, str, bool)> {
 }
 
 fn metadata_list(atom: AtomStub) -> Vec<str> {
+    let out: Vec<str> = []
     if atom.fm_supersedes is .Some(v) {
-        let t: str = v.trim()
-        if t.starts_with("[") {
-            t = owned(t[1..])
-        }
-        if t.ends_with("]") {
-            t = owned(t[0..t.len() - 1])
-        }
-        let out: Vec<str> = []
-        for s in std.text.split(t, ",") {
-            let item: str = s.trim().trim_matches("\"'")
+        for item in parse_list(v) {
             if !item.is_empty() {
-                out.push(item)
+                out.push(item.clone())
             }
         }
-        return out
     }
-    []
+    out
 }
 
 /// Frontmatter `supersedes:` values. Reads `fm_supersedes` first, then an embedded `---` block.
@@ -253,17 +248,10 @@ pub fn extract_supersedes(atom: AtomStub) -> Vec<str> {
         for line in std.text.lines(yaml) {
             let split = split_once_opt(line, ":")
             if split is .Some(pair) {
-                if std.text.ascii_lower_str(pair.before.trim()) == "supersedes" {
-                    for item in parse_ref_items(pair.after) {
-                        let name: str = item.clone()
-                        if name.starts_with("[[") {
-                            name = owned(name[2..])
-                        }
-                        if name.ends_with("]]") {
-                            name = owned(name[0..name.len() - 2])
-                        }
-                        name = name.trim()
-                                if !name.is_empty() {
+                if std.text.ascii_lower_str(rtext.trim(pair.before)) == "supersedes" {
+                    for item in parse_list(pair.after) {
+                        let name: str = rtext.trim(rtext.trim_end_matches(rtext.trim_start_matches(item, "[["), "]]"))
+                        if !name.is_empty() {
                             out.push(name.clone())
                         }
                     }

@@ -24,5 +24,6 @@ version: 2
 
 ## Recent
 
+- 2026-12-25 — Blood `dump`, `extract` and `gaps` match Rust trim, bracket, quote and lowercase rules; `extract` scans in one pass
 - 2026-12-25 — refresh `Cargo.lock` after rebase onto main dep bumps
 - 2026-12-25 — nested Rust oracle crate for Blood slice compare

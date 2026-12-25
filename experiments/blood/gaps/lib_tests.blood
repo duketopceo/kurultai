@@ -36,3 +36,10 @@ test "adequate_coverage_reports_nothing" {
     let gaps = analyze_gaps("how does the embedding cache work", hits)
     assert gaps.is_empty()
 }
+
+test "lowercase_folding_matches_rust" {
+    let dotted: [GapHit] = [hit("i̇stanbul", "", .Trusted)]
+    assert !contains_gap(analyze_gaps("İSTANBUL", dotted), "lacks coverage")
+    let sigma: [GapHit] = [hit("οδος", "", .Trusted)]
+    assert !contains_gap(analyze_gaps("ΟΔΟΣ", sigma), "lacks coverage")
+}

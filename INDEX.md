@@ -79,6 +79,7 @@ Live product queue: [`docs/plans/phase-6-next-work-orders.md`](docs/plans/phase-
 
 ## Recent
 
+- 2026-12-25 — Blood `dump`, `extract` and `gaps` match Rust trim, bracket, quote and lowercase rules; `extract` scans in one pass
 - 2026-12-25 — PR1 review fixes: admin-token compare, `can_post`, team-scoped atom list, Access JWT claims, repo sync guards
 - 2026-12-25 — `experiments/blood/oracle/Cargo.lock` refreshed after rebase onto main dep bumps
 - 2026-12-25 — `experiments/blood/`: side-by-side Blood ports of six pure slices (RRF ids, metrics, extract parse, dump markdown parse, tier classify, gaps); Rust stays the oracle

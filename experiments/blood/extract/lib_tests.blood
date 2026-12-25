@@ -67,3 +67,41 @@ test "utf8_wiki_and_mention_scan" {
     assert has_wiki
     assert has_person
 }
+
+fn sup(move content: str) -> Vec<str> {
+    extract_supersedes(AtomStub { content, fm_supersedes: .None })
+}
+
+test "supersedes_double_brackets_strip_fully" {
+    assert sup("---\nsupersedes: [[Old Note]]\n---") == ["Old Note"]
+    assert sup("---\nsupersedes: [[[[Deep]]]]\n---") == ["Deep"]
+}
+
+test "list_brackets_strip_repeatedly" {
+    let refs = extract_references("---\nlinks: [[x, y]]\n---")
+    assert refs.len() == 3
+    assert refs[0].1 == "x"
+    assert refs[1].1 == "x, y"
+    assert refs[2].1 == "y"
+}
+
+test "quotes_strip_double_then_single" {
+    let refs = extract_references("---\nrelated: ['\"Mixed\"']\n---")
+    assert refs[0].1 == "\"Mixed\""
+}
+
+test "unicode_white_space_is_trimmed" {
+    let refs = extract_references("---\nrelated: \u{a0}Pad\u{a0}, \u{3000}Q\u{3000}\n---")
+    assert refs.len() == 2
+    assert refs[0].1 == "Pad"
+    assert refs[1].1 == "Q"
+    assert sup("---\nsupersedes:\u{b}\u{c}v\u{c}\u{b}\n---") == ["v"]
+}
+
+test "single_pass_scan_keeps_first_surface_form" {
+    let refs = extract_references("@ab[[C]] [[Zed]] @zed [[unclosed [[j")
+    assert refs.len() == 3
+    assert refs[0].1 == "ab" && refs[0].2
+    assert refs[1].1 == "C" && !refs[1].2
+    assert refs[2].1 == "Zed" && !refs[2].2
+}

@@ -72,28 +72,8 @@ fn strip_bom_start(s: str) -> str {
     out
 }
 
-/// Words split on Unicode whitespace, matching Rust `split_whitespace`.
-pub fn split_words(text: str) -> Vec<str> {
-    let words: Vec<str> = []
-    let cur: str = ""
-    for c in std.text.chars(text) {
-        if std.text.is_whitespace(c) {
-            if !cur.is_empty() {
-                words.push(cur.clone())
-                cur = ""
-            }
-        } else {
-            cur.push_char(c)
-        }
-    }
-    if !cur.is_empty() {
-        words.push(cur)
-    }
-    words
-}
-
 pub fn compute_quality_score(content: str) -> f32 {
-    let trimmed: str = content.trim()
+    let trimmed: str = rtext.trim(content)
     let len: u64 = 0
     for c in std.text.chars(trimmed) {
         len += 1
@@ -103,7 +83,7 @@ pub fn compute_quality_score(content: str) -> f32 {
         return 0.0
     }
     let length_score: f32 = std.f32.clamp(len.to_f32() / 800.0, 0.0, 1.0)
-    let words: Vec<str> = split_words(trimmed)
+    let words: Vec<str> = rtext.split_whitespace(trimmed)
     let word_count: u64 = words.len()
     let word_score: f32 = std.f32.clamp(word_count.to_f32() / 80.0, 0.0, 1.0)
     let unique: Set<str> = Set.new()
@@ -120,14 +100,14 @@ pub fn compute_quality_score(content: str) -> f32 {
 pub fn parse_simple_yaml(yaml: str) -> Map<str, str> {
     let map: Map<str, str> = Map.new()
     for raw_line in std.text.lines(yaml) {
-        let line: str = raw_line.trim()
+        let line: str = rtext.trim(raw_line)
         if line.is_empty() || line.starts_with("#") {
             continue
         }
         let split = split_once_opt(line, ":")
         if split is .Some(pair) {
-            let key: str = pair.before.trim()
-            let val: str = pair.after.trim()
+            let key: str = rtext.trim(pair.before)
+            let val: str = rtext.trim(pair.after)
             if (val.starts_with("\"") && val.ends_with("\"")) || (val.starts_with("'") && val.ends_with("'")) {
                 if val.len() >= 2 {
                     val = owned(val[1..val.len() - 1])
@@ -152,7 +132,7 @@ pub fn split_frontmatter(text: str) -> (Map<str, str>, str) {
         let end = find_opt(body, "\n---")
         if end is .Some(i) {
             let tail: str = owned(body[i + 4..])
-            if tail.trim().is_empty() {
+            if rtext.trim(tail).is_empty() {
                 return (parse_simple_yaml(owned(body[0..i])), "")
             }
         }
@@ -165,16 +145,10 @@ pub fn parse_tags(raw: Option<str>) -> Vec<str> {
         return []
     }
     let raw_s: str = raw ?? ""
-    let t: str = raw_s.trim()
-    if t.starts_with("[") {
-        t = owned(t[1..])
-    }
-    if t.ends_with("]") && t.len() > 0 {
-        t = owned(t[0..t.len() - 1])
-    }
+    let t: str = rtext.trim_end_matches(rtext.trim_start_matches(rtext.trim(raw_s), "["), "]")
     let out: Vec<str> = []
     for part in std.text.split(t, ",") {
-        let tag: str = part.trim().trim_matches("\"'")
+        let tag: str = rtext.trim_item(part)
         if !tag.is_empty() {
             out.push(tag)
         }
@@ -187,12 +161,12 @@ fn is_tag_word_char(c: std.text.Char) -> bool {
 }
 
 pub fn parse_hashtag_line(line: str) -> Option<Vec<str>> {
-    let trimmed: str = line.trim()
+    let trimmed: str = rtext.trim(line)
     if trimmed.is_empty() {
         return .None
     }
     let tags: Vec<str> = []
-    for token in std.text.split_whitespace(trimmed) {
+    for token in rtext.split_whitespace(trimmed) {
         if !token.starts_with("#") {
             return .None
         }
@@ -231,7 +205,7 @@ pub fn parse_hashtag_line_tags(body: str) -> Vec<str> {
 }
 
 fn flush_chunk(mut chunks: Vec<Chunk>, heading: str, body: str) -> str {
-    let trimmed: str = body.trim()
+    let trimmed: str = rtext.trim(body)
     if !trimmed.is_empty() || !heading.is_empty() {
         chunks.push(Chunk { heading: heading.clone(), body: trimmed })
     }
@@ -239,9 +213,9 @@ fn flush_chunk(mut chunks: Vec<Chunk>, heading: str, body: str) -> str {
 }
 
 fn split_by_words(text: str, max_words: u64) -> Vec<str> {
-    let words: Vec<str> = split_words(text)
+    let words: Vec<str> = rtext.split_whitespace(text)
     if words.len() <= max_words {
-        return [text.trim()]
+        return [rtext.trim(text)]
     }
     let out: Vec<str> = []
     let i: u64 = 0
@@ -277,7 +251,7 @@ pub fn chunk_markdown(body: str) -> Vec<Chunk> {
                 }
                 break
             }
-            current_heading = stripped.trim()
+            current_heading = rtext.trim(stripped)
         } else {
             current_body.push(line)
             current_body.push("\n")
@@ -288,7 +262,7 @@ pub fn chunk_markdown(body: str) -> Vec<Chunk> {
     let out: Vec<Chunk> = []
     for chunk in chunks {
         for piece in split_by_words(chunk.body, MAX_CHUNK_WORDS) {
-            if piece.trim().is_empty() {
+            if rtext.trim(piece).is_empty() {
                 continue
             }
             out.push(Chunk { heading: chunk.heading.clone(), body: piece.clone() })
@@ -329,7 +303,7 @@ pub fn parse_markdown(text: str, rel_path: str) -> MarkdownParse {
     let quality_scores: Vec<f32> = []
 
     if chunks.is_empty() {
-        let content: str = body.trim()
+        let content: str = rtext.trim(body)
         if content.is_empty() {
             return MarkdownParse {
                 title: file_title,
