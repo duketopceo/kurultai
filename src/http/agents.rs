@@ -8,7 +8,8 @@
 //! `KURULTAI_ADMIN_EMAILS` when configured — or `KURULTAI_ADMIN_TOKEN` / hub key /
 //! non-proxied loopback). Agent seat keys are explicitly refused.
 
-use super::auth::WriteAuthConfig;
+use super::approver::{approver_gate, is_direct_loopback, ApproverGate};
+use super::auth::{extract_bearer, token_accepted, WriteAuthConfig};
 use super::AppState;
 use crate::store::{Agent, AgentAccess};
 use axum::extract::{ConnectInfo, State};
@@ -89,34 +90,26 @@ fn validate_instance_id(raw: &str) -> Result<String, &'static str> {
     Ok(trimmed.to_string())
 }
 
+/// Who may list, mint and revoke agent tokens. With Cloudflare Access this is
+/// an admin, as for device approval. Without it there is no identity to check,
+/// so the hub key or a direct loopback connection also operates the instance
+/// (the self-host access key is a hub key).
 async fn require_human_approver(
     state: &AppState,
     headers: &HeaderMap,
     peer: Option<SocketAddr>,
     config: &WriteAuthConfig,
 ) -> Result<String, (StatusCode, Json<serde_json::Value>)> {
-    if let Some(token) = super::auth::extract_bearer(headers) {
-        if let Some(admin) = &config.admin_token {
-            if super::auth::admin_token_matches(admin, &token) {
-                return Ok("admin-token".to_string());
-            }
+    match approver_gate(state.hub.cf_access.is_some(), state.hub.auth) {
+        ApproverGate::Hub
+            if extract_bearer(headers)
+                .is_some_and(|token| token_accepted(&token, &state.hub.api_keys)) =>
+        {
+            Ok("hub-api-key".to_string())
         }
+        ApproverGate::Loopback if is_direct_loopback(headers, peer) => Ok("loopback".to_string()),
+        _ => super::device::approver_identity(state, headers, peer, config).await,
     }
-    let approver = super::device::approver_identity(state, headers, peer).await?;
-    // When CF Access and KURULTAI_ADMIN_EMAILS are both configured, restrict
-    // token mint/list/revoke to emails on the admin allowlist (matches Hey admin lane).
-    if state.hub.cf_access.is_some()
-        && !super::approver::admin_permits(&approver, &config.admin_emails)
-    {
-        return Err((
-            StatusCode::FORBIDDEN,
-            Json(serde_json::json!({
-                "ok": false,
-                "error": "verified Cloudflare Access identity is not in KURULTAI_ADMIN_EMAILS"
-            })),
-        ));
-    }
-    Ok(approver)
 }
 
 /// An agent row plus what still lets it sign in.

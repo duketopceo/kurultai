@@ -1501,6 +1501,15 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn unknown_agent_key_hash_is_none_not_an_error() {
+        let Some(store) = test_store().await else {
+            return;
+        };
+        let found = store.resolve_agent_by_key_hash("unknown").await.unwrap();
+        assert!(found.is_none());
+    }
+
+    #[tokio::test]
     async fn personal_upsert_is_rejected_and_writes_nothing() {
         let Some(store) = test_store().await else {
             return;

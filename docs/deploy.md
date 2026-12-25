@@ -41,6 +41,19 @@ this page disagree, the repo wins. Secrets are **server-local** and never in git
   `/api/status` reports `can_write: false` for them. An empty admin list admits nobody.
   `can_post` reports separately whether the caller may write to Hey. The admin token
   is compared literally, even when it is 64 hex characters.
+- **HTTP remember:** on a shared (`shared_write`) instance `POST /api/remember`
+  accepts the admin token, a same-origin admin sign-in and agent keys; what they
+  write is quarantined. Everyone else is refused, hub API keys included. In every
+  mode a bearer the daemon does not know gets 401 instead of falling back to
+  `x-kurultai-agent-id`, unless an admin sign-in comes with it.
+- **Device approval** (`/connect` for `kurultai connect`, `/auth/device` for
+  `kurultai login`): only an admin may approve. That is a Cloudflare Access
+  sign-in from the instance's admin list, or a request carrying the admin token.
+  A loopback connection approves only on an instance with no hub auth, hub keys,
+  Access or admin token. Hub API keys and agent keys never approve. With Access
+  configured, `/api/agents*` (list, mint, revoke) takes the same admins; an empty
+  admin list there and on approval accepts any Access sign-in, so set it. Without
+  Access, `/api/agents*` also accepts a hub API key or a direct loopback connection.
 - **MCP OAuth** (optional, per instance): `PERSONAL_OAUTH_ISSUER` and
   `PERSONAL_PUBLIC_URL`, `WORK_OAUTH_ISSUER` and `WORK_PUBLIC_URL`. The issuer is
   the public API host agents reach without Cloudflare Access; the public URL is

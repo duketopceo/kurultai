@@ -2,8 +2,8 @@
 index: kurultai/v1
 folder: docs
 parent: INDEX.md
-updated: 2026-12-22
-version: 12
+updated: 2026-12-25
+version: 14
 ---
 
 # `docs`
@@ -31,8 +31,8 @@ version: 12
 | File | Does | Needs | Touches | Stamp | Ver | Changelog |
 |------|------|-------|---------|-------|-----|-----------|
 | [`AGENT_CONNECTION_PROMPT.md`](AGENT_CONNECTION_PROMPT.md) | Copy-paste agent prompt for reading/writing the Kurultai brain (local MCP + hosted instances) | — | — | 2026-11-09 | 3 | 2026-11-09 notes the in-app Connect an agent panel · 2026-10-06 §B corrected: seat-token bearer on /mcp grants full write surface, `api-*` hostnames bearer-only · 2026-09-29 ported from the archived private repo |
-| [`self-host.md`](self-host.md) | One-page self-host guide: Docker, TLS/tunnels, embeddings, backup, upgrade | `docker-compose.yml` | — | 2026-11-07 | 1 | 2026-11-07 added |
-| [`deploy.md`](deploy.md) | Hosted deploy flow: topology, redeploy, health, backup, rollback | `deploy/server-001/` | — | 2026-11-07 | 1 | 2026-11-07 added |
+| [`self-host.md`](self-host.md) | One-page self-host guide: Docker, TLS/tunnels, embeddings, backup, upgrade | `docker-compose.yml` | — | 2026-12-25 | 2 | 2026-12-25 who may approve `kurultai connect` · 2026-11-07 added |
+| [`deploy.md`](deploy.md) | Hosted deploy flow: topology, redeploy, health, backup, rollback | `deploy/server-001/` | — | 2026-12-25 | 3 | 2026-12-25 who may approve devices and who may write · 2026-12-25 who may `POST /api/remember` on shared instances · 2026-11-07 added |
 | [`AGENT_SETUP_PROMPT.md`](AGENT_SETUP_PROMPT.md) | Copy-paste agent setup prompt | — | — | 2026-10-19 | 2 | 2026-10-19 install tag v0.4.0 → v0.7.0 · 2026-08-16 indexed (v1 seed) |
 | [`PROJECT_SCOPING.md`](PROJECT_SCOPING.md) | Project scoping notes | — | — | 2026-08-14 | 1 | 2026-08-16 indexed (v1 seed) |
 | [`agent-index.md`](agent-index.md) | Agent INDEX.md schema, skip list, update ritual | — | — | 2026-08-16 | 1 | 2026-08-16 indexed (v1 seed) |
@@ -44,6 +44,8 @@ version: 12
 
 ## Recent
 
+- 2026-12-25 — `deploy.md`, `self-host.md`: who may approve devices
+- 2026-12-25 — `deploy.md`: who may `POST /api/remember` on shared instances
 - 2026-12-22 — MCP OAuth server (`feat/mcp-oauth`): per-approver seats, stable grace refresh, DCR cap eviction, Cursor callback
 - 2026-11-09 — `AGENT_CONNECTION_PROMPT.md`: points to the Connect an agent panel
 - 2026-11-07 — new `archive/` for root-level historical reports

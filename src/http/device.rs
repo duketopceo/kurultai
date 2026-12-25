@@ -2,19 +2,21 @@
 //!
 //! CLI: `POST /api/device/code` → prints a `user_code` + `verify_url`, then polls
 //! `POST /api/device/token` until the human approves. Human: opens `/connect`,
-//! which is gated by Cloudflare Access (`HubGate.cf_access`) when configured,
-//! else a hub API-key bearer, else loopback-only for solo daemons. Approval
+//! where only an admin may approve (see [`approver_identity`]). Approval
 //! mints a seat-scoped key for `(codename, instance_id)` via
 //! `Store::issue_agent_seat_token` — one agents row per codename, seats
 //! distinguished by `instance_id` (never `codename-2`).
 
-use super::approver::{approver_gate, cf_access_identity, is_direct_loopback, ApproverGate};
+use super::approver::{
+    admin_permits, approver_gate, cf_access_identity, is_direct_loopback, ApproverGate,
+};
+use super::auth::{admin_token_matches, extract_bearer, is_zero_auth_loopback, WriteAuthConfig};
 use super::device_auth::human_base_url;
 use super::AppState;
 use crate::hashutil::sha256_hex;
 use crate::store::DeviceFlow;
 use axum::extract::{ConnectInfo, Form, Query, State};
-use axum::http::StatusCode;
+use axum::http::{Extensions, StatusCode};
 use axum::response::{Html, IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
@@ -113,54 +115,55 @@ fn poll_decision(flow: &DeviceFlow, now: DateTime<Utc>) -> PollDecision {
     }
 }
 
-/// Resolve the approving human identity for a `/connect` or agent-token request, or a 401.
+/// The human admin approving a `/connect`, `/auth/device` or agent-token
+/// request: the admin token, an admin Cloudflare Access sign-in, or, on a
+/// zero-auth instance only, a direct loopback connection. Hub API keys never
+/// qualify.
 pub(crate) async fn approver_identity(
     state: &AppState,
     headers: &axum::http::HeaderMap,
     peer: Option<SocketAddr>,
+    config: &WriteAuthConfig,
 ) -> Result<String, (StatusCode, Json<serde_json::Value>)> {
+    if let (Some(admin), Some(token)) = (&config.admin_token, extract_bearer(headers)) {
+        if admin_token_matches(admin, &token) {
+            return Ok("admin-token".to_string());
+        }
+    }
+    let refuse = |status: StatusCode, error: &str| {
+        Err((
+            status,
+            Json(serde_json::json!({"ok": false, "error": error})),
+        ))
+    };
     match approver_gate(state.hub.cf_access.is_some(), state.hub.auth) {
         ApproverGate::CfAccess => {
             let cf = state.hub.cf_access.as_ref().expect("gate checked");
-            if let Some(approver) = cf_access_identity(cf, headers).await {
-                Ok(approver)
-            } else {
-                Err((
-                    StatusCode::UNAUTHORIZED,
-                    Json(
-                        serde_json::json!({"ok": false, "error": "sign in via Cloudflare Access to approve agent connections"}),
-                    ),
-                ))
-            }
-        }
-        ApproverGate::Hub => {
-            if let Some(token) = super::auth::extract_bearer(headers) {
-                if super::auth::token_accepted(&token, &state.hub.api_keys) {
-                    return Ok("hub-api-key".to_string());
-                }
-                if let Some(admin) = super::auth::resolve_admin_token() {
-                    if super::auth::admin_token_matches(&admin, &token) {
-                        return Ok("admin-token".to_string());
-                    }
-                }
-            }
-            Err((
-                StatusCode::UNAUTHORIZED,
-                Json(
-                    serde_json::json!({"ok": false, "error": "hub API key required to approve agent connections"}),
+            match cf_access_identity(cf, headers).await {
+                Some(approver) if admin_permits(&approver, &config.admin_emails) => Ok(approver),
+                Some(_) => refuse(
+                    StatusCode::FORBIDDEN,
+                    "verified Cloudflare Access identity is not in KURULTAI_ADMIN_EMAILS",
                 ),
-            ))
+                None => refuse(
+                    StatusCode::UNAUTHORIZED,
+                    "sign in via Cloudflare Access to approve agent connections",
+                ),
+            }
         }
+        ApproverGate::Hub => refuse(
+            StatusCode::UNAUTHORIZED,
+            "admin token required to approve agent connections",
+        ),
         ApproverGate::Loopback => {
-            if is_direct_loopback(headers, peer) {
+            if is_direct_loopback(headers, peer) && is_zero_auth_loopback(&state.hub, config, peer)
+            {
                 Ok("loopback".to_string())
             } else {
-                Err((
+                refuse(
                     StatusCode::UNAUTHORIZED,
-                    Json(
-                        serde_json::json!({"ok": false, "error": "no human auth configured — /connect approvals are loopback-only"}),
-                    ),
-                ))
+                    "approving agent connections needs the admin token, or a direct loopback connection to a zero-auth instance",
+                )
             }
         }
     }
@@ -289,9 +292,11 @@ async fn connect_page_get(
     State(state): State<AppState>,
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
     headers: axum::http::HeaderMap,
+    extensions: Extensions,
     Query(query): Query<ConnectQuery>,
 ) -> Response {
-    let approver = match approver_identity(&state, &headers, Some(peer)).await {
+    let config = WriteAuthConfig::resolve(&extensions);
+    let approver = match approver_identity(&state, &headers, Some(peer), &config).await {
         Ok(a) => a,
         Err((st, body)) => return (st, body).into_response(),
     };
@@ -333,12 +338,14 @@ async fn connect_page_post(
     State(state): State<AppState>,
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
     headers: axum::http::HeaderMap,
+    extensions: Extensions,
     Form(form): Form<ConnectForm>,
 ) -> Response {
     if !same_origin_form_post(&headers) {
         return json_error(StatusCode::FORBIDDEN, "cross-origin form post rejected");
     }
-    let approver = match approver_identity(&state, &headers, Some(peer)).await {
+    let config = WriteAuthConfig::resolve(&extensions);
+    let approver = match approver_identity(&state, &headers, Some(peer), &config).await {
         Ok(a) => a,
         Err((st, body)) => return (st, body).into_response(),
     };

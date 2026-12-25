@@ -3,7 +3,7 @@ index: kurultai/v1
 folder: tests
 parent: INDEX.md
 updated: 2026-12-25
-version: 9
+version: 10
 ---
 
 # `tests`
@@ -27,7 +27,7 @@ version: 9
 | [`acceptance_ontology.rs`](acceptance_ontology.rs) | Acceptance tests — ontology O1+O3 (KHAN-251, #118). | — | — | 2026-12-22 | 6 | 2026-12-22 expects schema v20 · 2026-09-11 sync schema version assertion to v15 · 2026-09-06 sync schema version assertion to v14 · 2026-12-22 schema version assertion sync to v20 |
 | [`acceptance_search.rs`](acceptance_search.rs) | Acceptance tests — search surface (KHAN-251). | — | — | 2026-08-14 | 1 | 2026-08-16 indexed (v1 seed) |
 | [`acceptance_visibility.rs`](acceptance_visibility.rs) | Acceptance tests — visibility / tiered access (KHAN-251). | — | — | 2026-09-01 | 2 | 2026-09-01 HUB-5 default_visibility_scope source + pipeline tests · 2026-08-16 indexed (v1 seed) |
-| [`acceptance_write_policy.rs`](acceptance_write_policy.rs) | Acceptance tests — shared-store write containment (Track A / A2). | — | — | 2026-08-14 | 1 | 2026-08-16 indexed (v1 seed) |
+| [`acceptance_write_policy.rs`](acceptance_write_policy.rs) | Acceptance tests — shared-store write containment (Track A / A2). | — | — | 2026-12-25 | 2 | 2026-12-25 `/api/remember` in the write-route cases · 2026-08-16 indexed (v1 seed) |
 | [`collections.rs`](collections.rs) | Typed collections integration: schema validation, coercion, idempotent/partial upsert, concurrency, containment, visibility delete scope, entity-backed relations, sweep, export, HTTP + MCP tools | `kurultai::collections` · `kurultai::store` · `kurultai::http` · `kurultai::mcp` | — | 2026-12-22 | 1 | 2026-12-22 added — typed collections U1 |
 | [`chaos.rs`](chaos.rs) | Chaos tests — SIGKILL mid-write WAL recovery, cold-start bound, disk pressure (ignored) — hermetic scratch DBs | spawned daemon subprocess | tmp dirs | 2026-09-30 | 1 | plan 2026-09-30-001 U4 |
 | [`cli_smoke.rs`](cli_smoke.rs) | Phase 1 CLI smoke (#5 / #23) — binary against fixture vault. | — | — | 2026-08-29 | 2 | 2026-08-29 unset ambient hub flag in bin() · 2026-08-16 indexed (v1 seed) |
@@ -45,6 +45,7 @@ version: 9
 
 ## Recent
 
+- 2026-12-25 — `acceptance_write_policy.rs`: `/api/remember` in the write-route cases
 - 2026-12-25 — `retrieval_hybrid.rs`: fixture gains `degraded`
 - 2026-12-25 — `sync_repos_script_test.rs`: abort and restart cases
 - 2026-12-22 — MCP OAuth server (`feat/mcp-oauth`): per-approver seats, stable grace refresh, DCR cap eviction, Cursor callback

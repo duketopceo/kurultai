@@ -3,7 +3,7 @@ index: kurultai/v1
 folder: src
 parent: INDEX.md
 updated: 2026-12-25
-version: 15
+version: 16
 ---
 
 # `src`
@@ -68,6 +68,8 @@ version: 15
 
 ## Recent
 
+- 2026-12-25 — `http/`, `store/`: admin-only device approval; unknown bearers are 401 on Postgres
+- 2026-12-25 — `http/`: `/api/remember` guarded under SharedClosed: admin or agent key (quarantined), `agent_id` bound to the key, unknown bearer 401
 - 2026-12-25 — `connect.rs`: a Cloudflare Access login redirect fails with a hint to use the API host instead of a JSON parse error (#362)
 - 2026-12-25 — search: degraded arms reported
 - 2026-12-25 — `/api/open`: custom header required, HEAD refused, not mounted with OAuth or admin token
