@@ -1,7 +1,7 @@
 /** Command palette model (pure). Secondary surfaces live behind one drawer/palette. */
 export type SurfaceKey = 'hey' | 'pulse' | 'ontology' | 'ask' | 'store';
 
-export type ViewKey = 'brain' | 'repos' | 'ontology' | 'store';
+export type ViewKey = 'brain' | 'repos' | 'ontology' | 'store' | 'settings';
 
 export interface PaletteCommand {
   id: string;
@@ -25,6 +25,7 @@ export const PALETTE_COMMANDS: PaletteCommand[] = [
   { id: 'store', label: 'Recent atoms', hint: 'store panel', surface: 'store' },
   { id: 'reset', label: 'Reset view', hint: 'whole graph', action: 'reset' },
   { id: 'mode32', label: '32-bit mode', hint: 'pixel look, for fun', action: 'mode32' },
+  { id: 'settings-page', label: 'Settings', hint: 'models, sources, keys', view: 'settings' },
   { id: 'settings', label: 'Access settings', action: 'settings' },
 ];
 

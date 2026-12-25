@@ -12,6 +12,7 @@ import type {
   RepoFile,
   RepoList,
   RepoTree,
+  SettingsResponse,
 } from './types';
 import { authHeaders, emitTokenInvalid } from './auth.ts';
 import { describeProposal, type OntologyProposal } from './proposals.ts';
@@ -175,6 +176,8 @@ export type DbTableResponse = {
   total: number;
   /** Distinct atom sources, for the source filter. */
   sources: string[];
+  /** Totals per source; `null` when this store cannot count them. */
+  source_stats?: { source: string; atoms: number; last_indexed: string | null }[] | null;
   rows: DbRow[];
 };
 
@@ -587,6 +590,14 @@ export type RegisteredAgent = {
   seat_count: number;
   grant_count: number;
   last_refresh: string | null;
+  seats?: AgentSeat[];
+};
+
+export type AgentSeat = {
+  instance_id: string;
+  approved_by: string;
+  created_at: string;
+  revoked: boolean;
 };
 
 export type MintTokenResponse = {
@@ -626,3 +637,34 @@ export async function revokeAgentToken(
   const body = { codename, instance_id: instanceId || undefined, all_seats: allSeats };
   return sendJson<RevokeAgentResponse>('POST', '/api/agents/revoke', body, signal);
 }
+
+/** A typed admin token is sent for this call only; it is never stored. */
+const adminHeaders = (token?: string): HeadersInit | undefined =>
+  token ? { Authorization: `Bearer ${token}` } : undefined;
+
+async function settingsCall<T>(method: string, path: string, adminToken?: string, body?: unknown, signal?: AbortSignal): Promise<T> {
+  const r = await request(path, {
+    method,
+    cache: 'no-store',
+    headers: adminHeaders(adminToken),
+    body: body === undefined ? undefined : JSON.stringify(body),
+    signal,
+  });
+  return (await r.json()) as T;
+}
+
+export const fetchSettings = (adminToken?: string, signal?: AbortSignal) =>
+  settingsCall<SettingsResponse>('GET', '/api/settings', adminToken, undefined, signal);
+
+export const patchSettings = (changes: Record<string, string | boolean | null>, adminToken?: string) =>
+  settingsCall<SettingsResponse>('PATCH', '/api/settings', adminToken, { changes });
+
+export const removeOAuthClient = (clientId: string, adminToken?: string) =>
+  settingsCall<{ ok: boolean }>('DELETE', '/api/settings/oauth-clients', adminToken, { client_id: clientId });
+
+export const clearOpenRouterKey = (adminToken?: string) =>
+  settingsCall<{ ok: boolean; still_set: boolean }>('DELETE', '/api/settings/openrouter-key', adminToken);
+
+/** Write-only: the daemon never returns a key. */
+export const replaceOpenRouterKey = (key: string, adminToken?: string) =>
+  settingsCall<{ ok: boolean }>('POST', '/api/openrouter/key', adminToken, { key });
