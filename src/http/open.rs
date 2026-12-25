@@ -87,8 +87,18 @@ fn spawn_os_opener(path: &Path) -> std::io::Result<()> {
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null())
             .spawn()
-            .map(|_| ())
+            .map(|child| {
+                reap(child);
+            })
     }
+}
+
+/// Wait on the opener from its own thread so it never lingers as a zombie.
+#[cfg(unix)]
+fn reap(
+    mut child: std::process::Child,
+) -> std::thread::JoinHandle<std::io::Result<std::process::ExitStatus>> {
+    std::thread::spawn(move || child.wait())
 }
 
 async fn api_open(
@@ -417,6 +427,13 @@ mod tests {
             );
         }
         assert!(f.launched.lock().unwrap().is_empty());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn opener_child_is_waited_on() {
+        let child = std::process::Command::new("true").spawn().unwrap();
+        assert!(reap(child).join().unwrap().unwrap().success());
     }
 
     #[test]
