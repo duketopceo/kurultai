@@ -612,6 +612,7 @@ struct AtomRow {
 
 async fn api_atoms(
     State(state): State<AppState>,
+    principal: MaybeHubPrincipal,
     Query(params): Query<std::collections::HashMap<String, String>>,
 ) -> Result<Json<Vec<AtomRow>>, (StatusCode, Json<serde_json::Value>)> {
     let request_id = Uuid::new_v4().to_string();
@@ -624,7 +625,7 @@ async fn api_atoms(
         .unwrap_or(false);
     state
         .brain
-        .list_atoms_filtered(limit, include_quarantine)
+        .list_atoms_filtered(limit, include_quarantine, principal.team_id())
         .await
         .map(|atoms| {
             Json(

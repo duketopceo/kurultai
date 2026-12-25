@@ -332,17 +332,18 @@ impl BrainService {
 
     /// Return up to `limit` atoms ordered newest-first (dashboard default view).
     pub async fn list_atoms(&self, limit: usize) -> Result<Vec<KnowledgeAtom>> {
-        self.list_atoms_filtered(limit, false).await
+        self.list_atoms_filtered(limit, false, None).await
     }
 
     pub async fn list_atoms_filtered(
         &self,
         limit: usize,
         include_quarantine: bool,
+        hub_team_id: Option<&str>,
     ) -> Result<Vec<KnowledgeAtom>> {
-        self.store
-            .list_atoms(limit, SearchFilter::trusted(!include_quarantine))
-            .await
+        let mut filter = SearchFilter::trusted(!include_quarantine);
+        filter.hub_team_id = hub_team_id.map(str::to_string);
+        self.store.list_atoms(limit, filter).await
     }
 
     /// Explicit promote (never called from remember).

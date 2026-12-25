@@ -232,4 +232,80 @@ mod tests {
         assert!(super::visible_to_team(&a, Some("red")));
         assert!(!super::visible_to_team(&a, Some("blue")));
     }
+
+    /// The list applies the same team rule as search: it runs in the hub store's
+    /// query, so this needs a real Postgres (`KURULTAI_TEST_DATABASE_URL`).
+    #[cfg(feature = "postgres")]
+    #[tokio::test]
+    async fn hub_principal_list_is_scoped_to_its_team() {
+        let url = match std::env::var("KURULTAI_TEST_DATABASE_URL") {
+            Ok(url) if !url.is_empty() => url,
+            _ if std::env::var("CI").is_ok() => {
+                panic!(
+                    "KURULTAI_TEST_DATABASE_URL must be set in CI for --features postgres tests"
+                );
+            }
+            _ => return,
+        };
+        let store: Arc<dyn Store> = Arc::new(
+            crate::store::postgres::PostgresStore::connect(&url, 4)
+                .await
+                .expect("connect postgres"),
+        );
+        // The database is shared across tests: unique ids and teams.
+        let run = uuid::Uuid::new_v4();
+        let (red, blue) = (format!("red-{run}"), format!("blue-{run}"));
+        let scoped = |name: &str, visibility, team: &str| {
+            let mut a = atom(&format!("{name}-{run}"));
+            a.embedding = None;
+            a.visibility = visibility;
+            a.metadata.insert("team_id".into(), team.into());
+            a
+        };
+        for a in [
+            scoped("mine", VisibilityScope::Team, &red),
+            scoped("theirs", VisibilityScope::Team, &blue),
+            scoped("company", VisibilityScope::Company, &blue),
+        ] {
+            store.upsert(&a).await.unwrap();
+        }
+        let embedder: Arc<dyn Embedder> = Arc::new(NullEmbedder::new(4));
+        let brain = BrainService::new(
+            store,
+            embedder,
+            Arc::new(NullReranker::new()),
+            Arc::new(ExtractiveSynthesizer::new()),
+        );
+        let app = router(app_state(
+            Arc::new(brain),
+            Arc::new(DaemonStatus::default()),
+            MetricsRegistry::shared(),
+            HubGate::default(),
+        ));
+
+        for uri in [
+            "/api/atoms?limit=20000",
+            "/api/atoms?limit=20000&include_quarantine=1",
+        ] {
+            let mut req = get(uri);
+            req.extensions_mut().insert(crate::http::HubPrincipal {
+                key_id: 1,
+                agent_id: "agent".into(),
+                team_id: red.clone(),
+                key_prefix: "kt_test".into(),
+            });
+            let (status, body) = send(&app, req).await;
+            assert_eq!(status, StatusCode::OK, "{body}");
+            let ids: Vec<&str> = body
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter_map(|row| row["atom"]["id"].as_str())
+                .filter(|id| id.ends_with(&run.to_string()))
+                .collect();
+            assert!(ids.contains(&format!("mine-{run}").as_str()), "{ids:?}");
+            assert!(ids.contains(&format!("company-{run}").as_str()), "{ids:?}");
+            assert_eq!(ids.len(), 2, "{uri}: {ids:?}");
+        }
+    }
 }
