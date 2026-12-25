@@ -109,6 +109,13 @@ impl PostgresStore {
         .await?;
         exec_ddl(
             conn,
+            "CREATE INDEX IF NOT EXISTS idx_hub_atoms_chunk \
+             ON knowledge_atoms(source, (CAST(metadata_json AS jsonb)->>'rel_path'))",
+            "idx chunk",
+        )
+        .await?;
+        exec_ddl(
+            conn,
             "CREATE INDEX IF NOT EXISTS idx_hub_atoms_visibility ON knowledge_atoms(visibility)",
             "idx visibility",
         )

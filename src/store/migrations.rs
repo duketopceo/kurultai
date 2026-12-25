@@ -610,6 +610,20 @@ pub fn migrate(conn: &Connection) -> Result<()> {
     Ok(())
 }
 
+/// Expression index behind the neighbor-chunk lookup that every search runs
+/// for each markdown hit. Created on open without a schema version bump: it
+/// changes no data and older binaries ignore it.
+pub fn ensure_chunk_index(conn: &Connection) -> Result<()> {
+    conn.execute_batch(
+        "CREATE INDEX IF NOT EXISTS idx_atoms_chunk ON knowledge_atoms(
+             source,
+             json_extract(metadata_json, '$.rel_path'),
+             CAST(json_extract(metadata_json, '$.chunk_index') AS INTEGER)
+         );",
+    )
+    .map_err(|e| KurultaiError::Store(format!("create idx_atoms_chunk: {e}")))
+}
+
 /// Ensure `atoms_vec` exists for `embed_dim`. Refuses mixed dimensions when data exists.
 pub fn ensure_vec_table(conn: &Connection, embed_dim: usize) -> Result<()> {
     if embed_dim == 0 {

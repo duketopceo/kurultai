@@ -1271,8 +1271,58 @@ pub fn remove_wal_sidecars(db: &std::path::Path) -> Result<()> {
     Ok(())
 }
 
+/// Upper bound on read-only connections per store.
+const MAX_READ_CONNS: usize = 8;
+
+/// Open the read-only connections that serve queries beside the writer. Only
+/// WAL lets readers run while the writer holds the database, so any other
+/// journal mode gets none and every call shares the writer.
+fn open_readers(writer: &Connection, path: &std::path::Path) -> Result<Vec<Mutex<Connection>>> {
+    let mode: String = writer
+        .query_row("PRAGMA journal_mode", [], |r| r.get(0))
+        .map_err(|e| KurultaiError::Store(format!("read pragma journal_mode: {e}")))?;
+    if !mode.eq_ignore_ascii_case("wal") {
+        return Ok(Vec::new());
+    }
+    let n = std::thread::available_parallelism()
+        .map_or(2, std::num::NonZeroUsize::get)
+        .clamp(2, MAX_READ_CONNS);
+    (0..n)
+        .map(|_| {
+            let conn = Connection::open(path).map_err(|e| {
+                KurultaiError::Store(format!("failed to open reader {}: {e}", path.display()))
+            })?;
+            conn.pragma_update(None, "busy_timeout", busy_timeout_ms())
+                .map_err(|e| KurultaiError::Store(format!("set reader busy_timeout: {e}")))?;
+            conn.pragma_update(None, "query_only", "ON")
+                .map_err(|e| KurultaiError::Store(format!("set reader query_only: {e}")))?;
+            Ok(Mutex::new(conn))
+        })
+        .collect()
+}
+
+/// Neighbor-chunk lookup. The two `json_extract` expressions must stay
+/// textually equal to `idx_atoms_chunk` (see `migrations::ensure_chunk_index`)
+/// or SQLite scans every atom of the source.
+fn chunk_meta_sql() -> String {
+    format!(
+        "SELECT {} FROM knowledge_atoms
+         WHERE source = ?1
+           AND json_extract(metadata_json, '$.rel_path') = ?2
+           AND CAST(json_extract(metadata_json, '$.chunk_index') AS INTEGER) = ?3
+           AND {}
+         LIMIT 1",
+        ATOM_COLUMNS,
+        sqlite_team_lane_sql(4)
+    )
+}
+
 pub struct SqliteVecStore {
+    /// The only connection that writes.
     conn: Mutex<Connection>,
+    /// Read-only connections; empty outside WAL.
+    readers: Vec<Mutex<Connection>>,
+    next_reader: std::sync::atomic::AtomicUsize,
     path: PathBuf,
     embed_dim: usize,
     atom_epoch: std::sync::atomic::AtomicU64,
@@ -1293,6 +1343,8 @@ impl SqliteVecStore {
 
         migrations::migrate(&conn)?;
         migrations::ensure_vec_table(&conn, embed_dim)?;
+        migrations::ensure_chunk_index(&conn)?;
+        let readers = open_readers(&conn, &path)?;
 
         tracing::debug!(
             path = %path.display(),
@@ -1301,6 +1353,8 @@ impl SqliteVecStore {
         );
         Ok(Self {
             conn: Mutex::new(conn),
+            readers,
+            next_reader: std::sync::atomic::AtomicUsize::new(0),
             path,
             embed_dim,
             atom_epoch: std::sync::atomic::AtomicU64::new(0),
@@ -1343,7 +1397,7 @@ impl SqliteVecStore {
 
     /// Fetch one atom by id (tests + cite path).
     pub fn get_by_id(&self, id: &str) -> Result<Option<KnowledgeAtom>> {
-        let conn = self.lock()?;
+        let conn = self.read()?;
         load_atom_by_id(&conn, id)
     }
 
@@ -1352,7 +1406,7 @@ impl SqliteVecStore {
     /// whitelist — SELECT only, sortable columns whitelisted, `q` always
     /// parameterized, `limit` capped at 500. Unknown tables error.
     pub fn db_page_sync(&self, browse: &DbBrowse) -> Result<(Vec<serde_json::Value>, u64)> {
-        let conn = self.lock()?;
+        let conn = self.read()?;
         let limit = browse.limit.clamp(1, 500);
         match browse.table.as_str() {
             "atoms" => {
@@ -1448,7 +1502,7 @@ impl SqliteVecStore {
 
     /// Distinct atom sources, sorted.
     pub fn db_sources_sync(&self) -> Result<Vec<String>> {
-        let conn = self.lock()?;
+        let conn = self.read()?;
         let err = |e: rusqlite::Error| KurultaiError::Store(format!("db_sources: {e}"));
         let mut stmt = conn
             .prepare("SELECT DISTINCT source FROM knowledge_atoms ORDER BY source")
@@ -1463,7 +1517,7 @@ impl SqliteVecStore {
         limit: usize,
         filter: SearchFilter,
     ) -> Result<Vec<KnowledgeAtom>> {
-        let conn = self.lock()?;
+        let conn = self.read()?;
         let sql = if filter.trusted_only {
             format!(
                 "SELECT {} FROM knowledge_atoms WHERE trust_lane = 'trusted' \
@@ -1499,7 +1553,7 @@ impl SqliteVecStore {
         filter: SearchFilter,
         with_embeddings: bool,
     ) -> Result<Vec<KnowledgeAtom>> {
-        let conn = self.lock()?;
+        let conn = self.read()?;
         let select = if with_embeddings {
             format!(
                 "SELECT {}, atoms_vec.embedding FROM knowledge_atoms \
@@ -1595,7 +1649,7 @@ impl SqliteVecStore {
 
     /// Atom count (sync).
     pub fn count_sync(&self) -> Result<u64> {
-        let conn = self.lock()?;
+        let conn = self.read()?;
         let count: i64 = conn
             .query_row("SELECT COUNT(*) FROM knowledge_atoms", [], |row| row.get(0))
             .map_err(|e| KurultaiError::Store(format!("count failed: {e}")))?;
@@ -1616,6 +1670,26 @@ impl SqliteVecStore {
 
     fn lock(&self) -> Result<std::sync::MutexGuard<'_, Connection>> {
         self.conn
+            .lock()
+            .map_err(|e| KurultaiError::Store(format!("lock poisoned: {e}")))
+    }
+
+    /// A connection for a read that writes nothing: the first idle reader, or
+    /// a wait on the next one in turn. Falls back to the writer without readers.
+    fn read(&self) -> Result<std::sync::MutexGuard<'_, Connection>> {
+        let n = self.readers.len();
+        if n == 0 {
+            return self.lock();
+        }
+        let start = self
+            .next_reader
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        for i in 0..n {
+            if let Ok(conn) = self.readers[start.wrapping_add(i) % n].try_lock() {
+                return Ok(conn);
+            }
+        }
+        self.readers[start % n]
             .lock()
             .map_err(|e| KurultaiError::Store(format!("lock poisoned: {e}")))
     }
@@ -1842,7 +1916,7 @@ impl Store for SqliteVecStore {
             return Ok(vec![]);
         }
 
-        let conn = self.lock()?;
+        let conn = self.read()?;
         // Predicates live in SQL so project scoping happens BEFORE LIMIT — an
         // in-memory retain() after truncation silently drops matching atoms once
         // several sessions share one store.
@@ -1933,7 +2007,7 @@ impl Store for SqliteVecStore {
             k = k.saturating_mul(VECTOR_PROJECT_OVERFETCH).min(VECTOR_K_CAP);
         }
 
-        let conn = self.lock()?;
+        let conn = self.read()?;
         let mut stmt = conn
             .prepare(
                 r#"
@@ -1994,7 +2068,7 @@ impl Store for SqliteVecStore {
         if ids.is_empty() {
             return Ok(vec![]);
         }
-        let conn = self.lock()?;
+        let conn = self.read()?;
         let mut out = Vec::with_capacity(ids.len());
         for id in ids {
             if let Some(atom) = load_atom_by_id(&conn, id)? {
@@ -2057,7 +2131,7 @@ impl Store for SqliteVecStore {
     }
 
     async fn count(&self) -> Result<u64> {
-        let conn = self.lock()?;
+        let conn = self.read()?;
         let count: i64 = conn
             .query_row("SELECT COUNT(*) FROM knowledge_atoms", [], |row| row.get(0))
             .map_err(|e| KurultaiError::Store(format!("count failed: {e}")))?;
@@ -2079,7 +2153,7 @@ impl Store for SqliteVecStore {
         source_id: &str,
         filter: &SearchFilter,
     ) -> Result<Option<KnowledgeAtom>> {
-        let conn = self.lock()?;
+        let conn = self.read()?;
         load_atom_by_source_id(&conn, source, source_id, filter.hub_team_scope())
     }
 
@@ -2100,17 +2174,8 @@ impl Store for SqliteVecStore {
         chunk_index: u32,
         filter: &SearchFilter,
     ) -> Result<Option<KnowledgeAtom>> {
-        let conn = self.lock()?;
-        let sql = format!(
-            "SELECT {} FROM knowledge_atoms
-             WHERE source = ?1
-               AND json_extract(metadata_json, '$.rel_path') = ?2
-               AND CAST(json_extract(metadata_json, '$.chunk_index') AS INTEGER) = ?3
-               AND {}
-             LIMIT 1",
-            ATOM_COLUMNS,
-            sqlite_team_lane_sql(4)
-        );
+        let conn = self.read()?;
+        let sql = chunk_meta_sql();
         conn.query_row(
             &sql,
             params![
@@ -2157,7 +2222,7 @@ impl Store for SqliteVecStore {
         source: &str,
         id_range: Option<(&str, &str)>,
     ) -> Result<Vec<SourceChunk>> {
-        let conn = self.lock()?;
+        let conn = self.read()?;
         let err = |e: rusqlite::Error| KurultaiError::Store(format!("source_chunks: {e}"));
         // A separate clause, not `?2 IS NULL OR ...`, so idx_atoms_source_id
         // can seek to the range.
@@ -2201,7 +2266,7 @@ impl Store for SqliteVecStore {
         if patterns.is_empty() {
             return Ok(Vec::new());
         }
-        let conn = self.lock()?;
+        let conn = self.read()?;
         let placeholders = patterns
             .iter()
             .enumerate()
@@ -2230,7 +2295,7 @@ impl Store for SqliteVecStore {
     }
 
     async fn get(&self, id: &str) -> Result<Option<KnowledgeAtom>> {
-        let conn = self.lock()?;
+        let conn = self.read()?;
         load_atom_by_id(&conn, id)
     }
 
@@ -2320,7 +2385,7 @@ impl Store for SqliteVecStore {
         if ids.is_empty() {
             return Ok(out);
         }
-        let conn = self.lock()?;
+        let conn = self.read()?;
         let exists: bool = conn
             .query_row(
                 "SELECT 1 FROM sqlite_master WHERE type='table' AND name='atoms_multivec'",
@@ -2498,7 +2563,7 @@ impl Store for SqliteVecStore {
     }
 
     async fn count_by_lane(&self, lane: TrustLane) -> Result<u64> {
-        let conn = self.lock()?;
+        let conn = self.read()?;
         let count: i64 = conn
             .query_row(
                 "SELECT COUNT(*) FROM knowledge_atoms WHERE trust_lane = ?1",
@@ -2510,7 +2575,7 @@ impl Store for SqliteVecStore {
     }
 
     async fn find_trusted_by_content_hash(&self, content_hash: &str) -> Result<Option<String>> {
-        let conn = self.lock()?;
+        let conn = self.read()?;
         conn.query_row(
             "SELECT id FROM knowledge_atoms WHERE content_hash = ?1 AND trust_lane = 'trusted' LIMIT 1",
             [content_hash],
@@ -2584,7 +2649,7 @@ impl Store for SqliteVecStore {
     }
 
     async fn count_merge_candidates_pending(&self) -> Result<u64> {
-        let conn = self.lock()?;
+        let conn = self.read()?;
         let count: i64 = conn
             .query_row(
                 "SELECT COUNT(*) FROM merge_candidates WHERE status = 'pending'",
@@ -2635,7 +2700,7 @@ impl Store for SqliteVecStore {
     }
 
     async fn count_by_tier(&self, policy: TierPolicy) -> Result<(u64, u64, u64)> {
-        let conn = self.lock()?;
+        let conn = self.read()?;
         let sql = format!(
             "SELECT {} FROM knowledge_atoms WHERE trust_lane = 'trusted'",
             ATOM_COLUMNS
@@ -2668,7 +2733,7 @@ impl Store for SqliteVecStore {
         filter: SearchFilter,
         policy: TierPolicy,
     ) -> Result<Vec<GraphNode>> {
-        let conn = self.lock()?;
+        let conn = self.read()?;
         let mut conditions: Vec<&str> = Vec::new();
         if filter.trusted_only {
             conditions.push("trust_lane = 'trusted'");
@@ -2789,7 +2854,7 @@ impl Store for SqliteVecStore {
     }
 
     async fn get_collection(&self, slug: &str) -> Result<Option<crate::collections::Collection>> {
-        let conn = self.lock()?;
+        let conn = self.read()?;
         let raw: Option<String> = conn
             .query_row(
                 "SELECT schema_json FROM collections WHERE slug = ?1",
@@ -2807,7 +2872,7 @@ impl Store for SqliteVecStore {
     }
 
     async fn list_collections(&self) -> Result<Vec<crate::collections::Collection>> {
-        let conn = self.lock()?;
+        let conn = self.read()?;
         let mut stmt = conn
             .prepare("SELECT schema_json FROM collections ORDER BY slug ASC")
             .map_err(|e| KurultaiError::Store(format!("list_collections prepare: {e}")))?;
@@ -2840,7 +2905,7 @@ impl Store for SqliteVecStore {
     }
 
     async fn list_atoms_by_source(&self, source: &str, limit: usize) -> Result<Vec<KnowledgeAtom>> {
-        let conn = self.lock()?;
+        let conn = self.read()?;
         let sql = format!(
             "SELECT {} FROM knowledge_atoms WHERE source = ?1 ORDER BY indexed_at DESC LIMIT ?2",
             ATOM_COLUMNS
@@ -2858,7 +2923,7 @@ impl Store for SqliteVecStore {
     }
 
     async fn count_atoms_by_source(&self, source: &str) -> Result<usize> {
-        let conn = self.lock()?;
+        let conn = self.read()?;
         let count: i64 = conn
             .query_row(
                 "SELECT COUNT(*) FROM knowledge_atoms WHERE source = ?1",
@@ -2892,7 +2957,7 @@ impl Store for SqliteVecStore {
     }
 
     async fn get_ontology_entity(&self, id: &str) -> Result<Option<OntologyEntity>> {
-        let conn = self.lock()?;
+        let conn = self.read()?;
         let mut stmt = conn
             .prepare(
                 "SELECT id, kind, name, atom_id, attributes_json FROM ontology_entities WHERE id = ?1",
@@ -2904,7 +2969,7 @@ impl Store for SqliteVecStore {
     }
 
     async fn list_ontology_entities(&self, limit: usize) -> Result<Vec<OntologyEntity>> {
-        let conn = self.lock()?;
+        let conn = self.read()?;
         let mut stmt = conn
             .prepare(
                 "SELECT id, kind, name, atom_id, attributes_json FROM ontology_entities ORDER BY id LIMIT ?1",
@@ -2922,7 +2987,7 @@ impl Store for SqliteVecStore {
         kind: &str,
         limit: usize,
     ) -> Result<Vec<OntologyEntity>> {
-        let conn = self.lock()?;
+        let conn = self.read()?;
         let mut stmt = conn
             .prepare(
                 "SELECT id, kind, name, atom_id, attributes_json FROM ontology_entities \
@@ -2945,7 +3010,7 @@ impl Store for SqliteVecStore {
     async fn ontology_instance_of_counts(
         &self,
     ) -> Result<std::collections::BTreeMap<String, usize>> {
-        let conn = self.lock()?;
+        let conn = self.read()?;
         let mut stmt = conn
             .prepare(
                 "SELECT l.to_id, COUNT(*) AS n FROM ontology_links l \
@@ -2976,7 +3041,7 @@ impl Store for SqliteVecStore {
         class_id: &str,
         limit: usize,
     ) -> Result<Vec<OntologyEntity>> {
-        let conn = self.lock()?;
+        let conn = self.read()?;
         let mut stmt = conn
             .prepare(
                 "SELECT e.id, e.kind, e.name, e.atom_id, e.attributes_json \
@@ -3026,7 +3091,7 @@ impl Store for SqliteVecStore {
     }
 
     async fn list_ontology_links(&self, endpoint: Option<&str>) -> Result<Vec<OntologyLink>> {
-        let conn = self.lock()?;
+        let conn = self.read()?;
         let mut out = Vec::new();
         match endpoint {
             None => {
@@ -4912,6 +4977,57 @@ mod tests {
         let loaded = store.get_by_id("a1").unwrap().unwrap();
         assert_eq!(loaded.title, "V2");
         assert_eq!(loaded.content, "content two");
+    }
+
+    #[test]
+    fn chunk_neighbor_lookup_uses_the_expression_index() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = SqliteVecStore::open(dir.path().join("store.db"), 4).unwrap();
+        let conn = store.read().unwrap();
+        let mut stmt = conn
+            .prepare(&format!("EXPLAIN QUERY PLAN {}", chunk_meta_sql()))
+            .unwrap();
+        let plan: Vec<String> = stmt
+            .query_map(params!["s", "p", 0_i64, None::<String>], |r| r.get(3))
+            .unwrap()
+            .collect::<std::result::Result<_, _>>()
+            .unwrap();
+        let plan = plan.join("\n");
+        assert!(
+            plan.contains("idx_atoms_chunk (source=? AND <expr>=? AND <expr>=?)"),
+            "neighbor lookup scans the whole source: {plan}"
+        );
+    }
+
+    #[test]
+    fn search_reads_do_not_wait_on_the_writer_connection() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Arc::new(SqliteVecStore::open(dir.path().join("store.db"), 4).unwrap());
+        let writer = store.lock().unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let reader = Arc::clone(&store);
+        let thread = std::thread::spawn(move || {
+            let rt = tokio::runtime::Builder::new_current_thread()
+                .build()
+                .unwrap();
+            rt.block_on(async {
+                let filter = SearchFilter::default();
+                reader
+                    .fts_search_ids("deploy", 10, filter.clone())
+                    .await
+                    .unwrap();
+                reader.get_many(&["missing".into()]).await.unwrap();
+                reader
+                    .get_by_chunk_meta_scoped("s", "p", 0, &filter)
+                    .await
+                    .unwrap();
+            });
+            tx.send(()).unwrap();
+        });
+        let finished = rx.recv_timeout(std::time::Duration::from_secs(10));
+        drop(writer);
+        thread.join().unwrap();
+        assert!(finished.is_ok(), "a search read blocked on the writer lock");
     }
 
     #[tokio::test]
