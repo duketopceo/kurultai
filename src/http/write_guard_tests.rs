@@ -610,3 +610,87 @@ async fn preimage_of_a_hex_admin_token_is_refused_everywhere() {
         false
     );
 }
+
+/// Starts a legacy device flow and returns its user code.
+async fn legacy_user_code(f: &Fixture) -> String {
+    let (status, body) = f
+        .send(from_peer(
+            post("/auth/device/code", &[], r#"{"codename":"intruder"}"#),
+            REMOTE,
+        ))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    body["user_code"].as_str().unwrap().to_string()
+}
+
+/// A form approval of `code` on the legacy `/auth/device` page.
+fn legacy_approve(code: &str, headers: &[(&str, &str)]) -> Request<Body> {
+    let mut builder = Request::builder()
+        .method("POST")
+        .uri("/auth/device")
+        .header(header::HOST, HOST)
+        .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+        .header("origin", "https://kt.example.test");
+    for (name, value) in headers {
+        builder = builder.header(*name, *value);
+    }
+    from_peer(
+        builder
+            .body(Body::from(format!("user_code={code}")))
+            .unwrap(),
+        REMOTE,
+    )
+}
+
+/// A forged `cf-access-user-email` header must not approve a device flow: on a
+/// host Access does not front, anyone could otherwise mint an agent token.
+#[tokio::test]
+async fn legacy_device_approval_ignores_a_forged_access_email() {
+    let f = fixture_hub(
+        config(),
+        false,
+        HubGate {
+            auth: HubAuth::ApiKey,
+            api_keys: vec!["hub-key".into()],
+            ..HubGate::default()
+        },
+    );
+    let code = legacy_user_code(&f).await;
+    let resp = f
+        .app
+        .clone()
+        .oneshot(legacy_approve(&code, &[("cf-access-user-email", ADMIN)]))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
+    let flow = f
+        .store
+        .get_device_flow_by_user_code(&code)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_ne!(flow.status, "approved");
+}
+
+/// A verified Access sign-in still approves on the legacy page.
+#[tokio::test]
+async fn legacy_device_approval_accepts_a_verified_access_jwt() {
+    let f = fixture();
+    let code = legacy_user_code(&f).await;
+    let jwt = f.jwt(ADMIN);
+    let resp = f
+        .app
+        .clone()
+        .oneshot(legacy_approve(&code, &[("cf-access-jwt-assertion", &jwt)]))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let flow = f
+        .store
+        .get_device_flow_by_user_code(&code)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(flow.status, "approved");
+    assert_eq!(flow.approved_by.as_deref(), Some(ADMIN));
+}

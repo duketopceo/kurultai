@@ -8,13 +8,14 @@
 use crate::hashutil::sha256_hex;
 use crate::http::AppState;
 use crate::store::DeviceFlow;
-use axum::extract::{Form, Query, State};
+use axum::extract::{ConnectInfo, Form, Query, State};
 use axum::http::StatusCode;
 use axum::response::{Html, IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
+use std::net::SocketAddr;
 
 pub(crate) fn routes(state: AppState) -> Router<AppState> {
     Router::new()
@@ -69,22 +70,6 @@ struct DevicePageForm {
 #[derive(Debug, Deserialize)]
 struct DevicePageQuery {
     user_code: Option<String>,
-}
-
-fn access_user_email(headers: &axum::http::HeaderMap) -> Option<String> {
-    for name in [
-        "cf-access-user-email",
-        "cf-access-user",
-        "CF-Access-User-Email",
-        "CF-Access-User",
-    ] {
-        if let Some(value) = headers.get(name).and_then(|v| v.to_str().ok()) {
-            if !value.is_empty() {
-                return Some(value.to_string());
-            }
-        }
-    }
-    None
 }
 
 fn is_expired(flow: &DeviceFlow) -> bool {
@@ -308,6 +293,7 @@ async fn device_page_get(
 
 async fn device_page_post(
     State(state): State<AppState>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
     headers: axum::http::HeaderMap,
     Form(form): Form<DevicePageForm>,
 ) -> Response {
@@ -320,13 +306,19 @@ async fn device_page_post(
     if !super::device::same_origin_form_post(&headers) {
         return json_error(StatusCode::FORBIDDEN, "cross-origin form post rejected");
     }
-    let Some(approver) = access_user_email(&headers) else {
-        let page = render_approve_page(
-            &form.user_code,
-            Some("Cloudflare Access identity not found."),
-            "",
-        );
-        return (StatusCode::UNAUTHORIZED, Html(page)).into_response();
+    // The approver must come from a verified Access JWT, a hub credential, or a
+    // direct loopback connection, exactly as on `/connect`. A raw
+    // `cf-access-user-email` header is client-controlled and is never trusted.
+    let approver = match super::device::approver_identity(&state, &headers, Some(peer)).await {
+        Ok(approver) => approver,
+        Err(_) => {
+            let page = render_approve_page(
+                &form.user_code,
+                Some("Sign in through Cloudflare Access to approve this device."),
+                "",
+            );
+            return (StatusCode::UNAUTHORIZED, Html(page)).into_response();
+        }
     };
 
     let user_code = form.user_code.trim().to_uppercase();
