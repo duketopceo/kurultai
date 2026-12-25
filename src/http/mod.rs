@@ -2187,6 +2187,135 @@ mod tests {
         assert_eq!(results.len(), 2);
     }
 
+    async fn seed_proposal(brain: &BrainService, id: &str, by: &str, at: &str) {
+        brain
+            .store()
+            .insert_ontology_proposal(&crate::types::OntologyProposal {
+                id: id.into(),
+                kind: crate::ontology::PROPOSAL_PROMOTE_ATOM.into(),
+                payload: serde_json::json!({"atom_id": id, "class_id": "class:note"}),
+                status: crate::ontology::PROPOSAL_PENDING.into(),
+                proposed_by: by.into(),
+                reason: None,
+                created_at: at.into(),
+                decided_by: None,
+                decided_at: None,
+            })
+            .await
+            .unwrap();
+    }
+
+    async fn call_json(
+        app: Router,
+        method: &str,
+        uri: &str,
+        body: &str,
+    ) -> (StatusCode, serde_json::Value) {
+        let resp = app
+            .oneshot(
+                Request::builder()
+                    .method(method)
+                    .uri(uri)
+                    .header("content-type", "application/json")
+                    .body(Body::from(body.to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let status = resp.status();
+        let bytes = axum::body::to_bytes(resp.into_body(), 4 * 1024 * 1024)
+            .await
+            .unwrap();
+        (status, serde_json::from_slice(&bytes).unwrap_or_default())
+    }
+
+    async fn pending_count(brain: &BrainService) -> usize {
+        brain
+            .store()
+            .list_ontology_proposals(Some("pending"), 10_000)
+            .await
+            .unwrap()
+            .len()
+    }
+
+    const BULK_URI: &str = "/api/ontology/proposals/decide-bulk";
+
+    #[tokio::test]
+    async fn ontology_decide_bulk_refuses_unconstrained_requests() {
+        let brain = Arc::new(test_brain());
+        seed_proposal(&brain, "prop:u1", "agent:a", "2026-01-01 00:00:00").await;
+        for body in [
+            r#"{"action":"reject"}"#,
+            r#"{"action":"reject","ids":[]}"#,
+            r#"{"action":"reject","filter":{}}"#,
+            r#"{"action":"reject","filter":{"proposer":"  ","kind":""}}"#,
+            r#"{"action":"reject","filter":{"proposed_by":"nobody"}}"#,
+            r#"{"action":"reject","filter":{"proposer_name":"x","kind":""}}"#,
+            r#"{"action":"reject","filters":{"proposer":"a"}}"#,
+        ] {
+            let (status, v) =
+                call_json(proposal_app(Arc::clone(&brain)), "POST", BULK_URI, body).await;
+            assert_eq!(status, StatusCode::BAD_REQUEST, "{body} -> {v}");
+            assert_eq!(pending_count(&brain).await, 1, "{body}");
+        }
+    }
+
+    #[tokio::test]
+    async fn ontology_decide_bulk_caps_ids() {
+        let brain = Arc::new(test_brain());
+        seed_proposal(&brain, "prop:cap", "agent:a", "2026-01-01 00:00:00").await;
+        let mut ids = vec!["prop:cap".to_string()];
+        ids.extend((0..500).map(|i| format!("prop:x{i}")));
+        let body = serde_json::json!({"action": "reject", "ids": ids}).to_string();
+        let (status, v) =
+            call_json(proposal_app(Arc::clone(&brain)), "POST", BULK_URI, &body).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{v}");
+        assert_eq!(pending_count(&brain).await, 1);
+    }
+
+    #[tokio::test]
+    async fn ontology_proposal_list_filters_before_limit() {
+        let brain = Arc::new(test_brain());
+        seed_proposal(&brain, "prop:old", "agent:rare", "2026-01-01 00:00:00").await;
+        for i in 0..3 {
+            let id = format!("prop:new{i}");
+            seed_proposal(&brain, &id, "agent:common", "2026-02-01 00:00:00").await;
+        }
+        let (status, v) = call_json(
+            proposal_app(Arc::clone(&brain)),
+            "GET",
+            "/api/ontology/proposals?status=pending&proposer=rare&limit=2",
+            "",
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(v["proposals"].as_array().unwrap().len(), 1, "{v}");
+    }
+
+    #[tokio::test]
+    async fn ontology_decide_bulk_filter_reports_truncation() {
+        let brain = Arc::new(test_brain());
+        seed_proposal(&brain, "prop:old", "agent:rare", "2026-01-01 00:00:00").await;
+        for i in 0..501 {
+            let id = format!("prop:c{i:03}");
+            seed_proposal(&brain, &id, "agent:common", "2026-02-01 00:00:00").await;
+        }
+        let run = |filter: &str| {
+            let body = format!(r#"{{"action":"reject","filter":{{"proposer":"{filter}"}}}}"#);
+            let app = proposal_app(Arc::clone(&brain));
+            async move { call_json(app, "POST", BULK_URI, &body).await }
+        };
+        let (status, v) = run("rare").await;
+        assert_eq!(status, StatusCode::OK, "{v}");
+        assert_eq!(v["rejected"], 1);
+        assert_eq!(v["truncated"], false);
+        let (status, v) = run("common").await;
+        assert_eq!(status, StatusCode::OK, "{v}");
+        assert_eq!(v["rejected"], 500);
+        assert_eq!(v["truncated"], true);
+        assert_eq!(pending_count(&brain).await, 1);
+    }
+
     #[tokio::test]
     async fn api_activity_empty_then_after_search() {
         let brain = Arc::new(test_brain());

@@ -548,12 +548,56 @@ pub fn proposal_decide_rank(p: &OntologyProposal) -> u8 {
 }
 
 #[derive(Debug, Clone, Default, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ProposalListFilter {
     pub proposer: Option<String>,
     pub seat: Option<String>,
     pub kind: Option<String>,
     pub created_after: Option<String>,
     pub created_before: Option<String>,
+}
+
+impl ProposalListFilter {
+    /// True when at least one field is non-blank. A filter without one would
+    /// match every proposal, so bulk decide refuses it.
+    pub fn has_criterion(&self) -> bool {
+        [
+            &self.proposer,
+            &self.seat,
+            &self.kind,
+            &self.created_after,
+            &self.created_before,
+        ]
+        .into_iter()
+        .any(|v| v.as_deref().is_some_and(|s| !s.trim().is_empty()))
+    }
+
+    fn is_set(&self) -> bool {
+        self.proposer.is_some()
+            || self.seat.is_some()
+            || self.kind.is_some()
+            || self.created_after.is_some()
+            || self.created_before.is_some()
+    }
+}
+
+/// Proposals matching `filter`, newest first. Filters apply to the whole queue
+/// (not just the newest page), so the SQL limit is only used when unfiltered.
+pub async fn list_proposals_matching(
+    store: &dyn Store,
+    status: Option<&str>,
+    filter: &ProposalListFilter,
+    limit: usize,
+) -> Result<Vec<OntologyProposal>> {
+    let fetch = if filter.is_set() {
+        i64::MAX as usize
+    } else {
+        limit
+    };
+    let mut proposals = store.list_ontology_proposals(status, fetch).await?;
+    proposals.retain(|p| proposal_matches_filter(p, filter));
+    proposals.truncate(limit);
+    Ok(proposals)
 }
 
 pub fn proposal_matches_filter(p: &OntologyProposal, f: &ProposalListFilter) -> bool {

@@ -79,6 +79,7 @@ Live product queue: [`docs/plans/phase-6-next-work-orders.md`](docs/plans/phase-
 
 ## Recent
 
+- 2026-12-25 — ontology bulk decide hardening across `src/` and `website/src/` (#540)
 - 2026-12-25 — #115 review: hub keys refused on activity and note writes, blank teams rejected, `/mcp` 401 on a Postgres hub
 - 2026-12-25 — hub keys are refused on collections routes (#115)
 - 2026-12-25 — #115 hub RBAC review fixes: team-scoped single-row lookups, `viewer` column default, accurate role docs
