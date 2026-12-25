@@ -294,9 +294,12 @@ pub(crate) mod tests {
     /// git and no RSA keygen dependency (cargo-audit flags `rsa`). Both OpenSSL
     /// and LibreSSL provide `genrsa`/`rsa`.
     pub(crate) fn test_gate() -> TestGate {
+        // The counter keeps parallel tests apart when the clock is too coarse to.
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let dir = std::env::temp_dir().join(format!(
-            "kurultai-cf-test-{}-{}",
+            "kurultai-cf-test-{}-{}-{}",
             std::process::id(),
+            NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .unwrap()
