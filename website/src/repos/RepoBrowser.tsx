@@ -3,6 +3,7 @@ import { useCallback, useEffect, useState, type DependencyList, type ReactNode }
 import { fetchRepoFile, fetchRepoTree, fetchRepos, loadErrorText } from '../api';
 import type { Loadable } from '../next/gen/worksurface/worksurface';
 import { breadcrumbs, defaultRepo, listFolder } from '../repoTree';
+import { Empty, ErrorState, Loading, Select } from '../ui';
 
 /** `null` load means nothing is selected yet. */
 function useLoad<T>(load: ((signal: AbortSignal) => Promise<T>) | null, deps: DependencyList) {
@@ -29,14 +30,8 @@ function Loaded<T>({ load, retry, what, children }: {
   what: string;
   children: (data: T) => ReactNode;
 }) {
-  if (load.status === 'loading') return <p className="v2-meta" role="status">loading {what}</p>;
-  if (load.status === 'error') {
-    return (
-      <p className="v2-err" role="alert">
-        Could not load {what}: {load.error} <button type="button" onClick={retry}>retry</button>
-      </p>
-    );
-  }
+  if (load.status === 'loading') return <Loading what={what} />;
+  if (load.status === 'error') return <ErrorState onRetry={retry}>Could not load {what}: {load.error}</ErrorState>;
   return <>{children(load.data)}</>;
 }
 
@@ -65,18 +60,18 @@ export function RepoBrowser({ onOpenAtom }: { onOpenAtom: (id: string, title: st
     <div className="v2-repos" aria-label="Repos">
       <Loaded load={list.state} retry={list.retry} what="repos">
         {(data) => data.repos.length === 0 ? (
-          <p className="v2-meta">No repos indexed. Enable a repo source and run an index.</p>
+          <Empty>No repos indexed. Enable a repo source and run an index.</Empty>
         ) : (
           <>
             <header>
               <strong>Repos</strong>
-              <select
+              <Select
                 aria-label="Repository"
                 value={repo ?? ''}
                 onChange={(e) => { setPicked(e.target.value); openDir(''); }}
               >
                 {data.repos.map((r) => <option key={r.repo} value={r.repo}>{r.repo} ({plural(r.files, 'file')})</option>)}
-              </select>
+              </Select>
               <span className="v2-meta">
                 {plural(data.repos.length, 'repo')} · last indexed {when(data.last_indexed)}
               </span>
@@ -92,7 +87,7 @@ export function RepoBrowser({ onOpenAtom }: { onOpenAtom: (id: string, title: st
                 {(t) => {
                   const listing = listFolder(t, dir);
                   return listing.folders.length + listing.files.length === 0 ? (
-                    <p className="v2-meta">No files here.</p>
+                    <Empty>No files here.</Empty>
                   ) : (
                     <ul className="v2-repo-list" aria-label="Folder contents">
                       {listing.folders.map((f) => (
@@ -122,7 +117,7 @@ export function RepoBrowser({ onOpenAtom }: { onOpenAtom: (id: string, title: st
                   <strong className="v2-wrap">{file}</strong>
                   <Loaded load={chunks.state} retry={chunks.retry} what="chunks">
                     {(f) => f.chunks.length === 0 ? (
-                      <p className="v2-meta">No chunks are indexed for this file.</p>
+                      <Empty>No chunks are indexed for this file.</Empty>
                     ) : (
                       <ul className="v2-repo-list">
                         {f.chunks.map((c) => (

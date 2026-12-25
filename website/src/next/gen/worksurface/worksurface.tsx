@@ -15,6 +15,7 @@ import { UNLOADED_CLASS_INSTANCES } from "../../../ontologyUi";
 import { presenceAge } from "../../../hey";
 import type { Answer } from "../../../types";
 import "./worksurface.css";
+import { ConfirmButton, Empty, ErrorState, Loading } from "../../../ui";
 
 /** How often an open Hey view refreshes. */
 const HEY_POLL_MS = 8_000;
@@ -272,7 +273,7 @@ function Failure({ children }: { children: ReactNode }) {
 }
 
 function Hint({ children }: { children: ReactNode }) {
-  return <p className="ws-hint">{children}</p>;
+  return <Empty className="ws-hint">{children}</Empty>;
 }
 
 function Resource<T>({
@@ -285,22 +286,12 @@ function Resource<T>({
   children: (data: T) => ReactNode;
 }) {
   if (value.status === "loading") {
-    return (
-      <p className="ws-state" role="status">
-        <span className="ws-loading-dot" aria-hidden="true" />
-        Loading…
-      </p>
-    );
+    return <Loading className="ws-state" />;
   }
 
   if (value.status === "error") {
     return (
-      <div className="ws-state">
-        <Failure>{value.error}</Failure>
-        <button type="button" className="ws-link" onClick={onRetry}>
-          Try again ↻
-        </button>
-      </div>
+      <ErrorState onRetry={onRetry} className="ws-state">{value.error}</ErrorState>
     );
   }
 
@@ -712,7 +703,6 @@ function MessageRow({
   onReact: (emoji: string) => Promise<void>;
 }) {
   const [editing, setEditing] = useState(false);
-  const [confirmDelete, setConfirmDelete] = useState(false);
   const [draft, setDraft] = useState(message.body);
   const mutation = useMutation();
 
@@ -801,45 +791,22 @@ function MessageRow({
               onClick={() => {
                 setDraft(message.body);
                 setEditing(true);
-                setConfirmDelete(false);
               }}
             >
               Edit
             </button>
           )}
           {message.canDelete && (
-            <button
-              type="button"
+            <ConfirmButton
               disabled={mutation.pending}
-              onClick={() => setConfirmDelete(true)}
-            >
-              Delete
-            </button>
+              label={mutation.pending ? "Deleting…" : "Delete"}
+              confirmLabel="Confirm delete"
+              onConfirm={() => void mutation.run(onDelete)}
+            />
           )}
         </div>
       )}
 
-      {confirmDelete && (
-        <div className="ws-delete-confirm">
-          <span>Delete this message?</span>
-          <button
-            type="button"
-            className="ws-link ws-danger"
-            disabled={mutation.pending}
-            onClick={() => void mutation.run(onDelete)}
-          >
-            {mutation.pending ? "Deleting…" : "Delete"}
-          </button>
-          <button
-            type="button"
-            className="ws-link"
-            disabled={mutation.pending}
-            onClick={() => setConfirmDelete(false)}
-          >
-            Cancel
-          </button>
-        </div>
-      )}
       {mutation.error && <Failure>{mutation.error}</Failure>}
     </li>
   );

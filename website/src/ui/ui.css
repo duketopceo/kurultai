@@ -1,0 +1,58 @@
+/* Shared primitives. Tokens only: see ../next/tokens.css. */
+button.kt-btn {
+  background: transparent;
+  color: var(--text-2);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-panel);
+  padding: var(--space-2) 10px;
+  font: var(--fw-regular) var(--fs-sm)/16px var(--font-mono);
+  cursor: pointer;
+  transition: var(--transition-color);
+}
+button.kt-btn:hover:not(:disabled) { color: var(--text-1); border-color: var(--text-4); }
+button.kt-btn:disabled { opacity: 0.55; cursor: default; }
+button.kt-btn.kt-btn--primary { color: var(--accent-contrast); background: var(--accent); border-color: var(--accent); }
+button.kt-btn.kt-btn--primary:hover:not(:disabled) { color: var(--accent-contrast); border-color: var(--accent-strong); }
+button.kt-btn.kt-btn--ghost { border-color: transparent; }
+button.kt-btn.kt-btn--danger { color: var(--danger); border-color: var(--danger); }
+button.kt-btn.kt-btn--danger:hover:not(:disabled) { color: var(--danger); border-color: var(--danger); background: var(--danger-bg); }
+
+.kt-input {
+  background: var(--canvas-3);
+  color: var(--text-1);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-panel);
+  padding: 6px 10px;
+  font: inherit;
+  max-width: 100%;
+}
+.kt-input::placeholder { color: var(--text-4); }
+
+.kt-toggle { display: flex; gap: var(--space-3); align-items: center; padding: var(--space-2) 10px; color: var(--text-2); font: var(--fs-sm)/16px var(--font-mono); cursor: pointer; }
+.kt-toggle input { accent-color: var(--accent); }
+
+.kt-card { border-top: 1px solid var(--line); padding: var(--space-5) 0; display: flex; flex-direction: column; gap: var(--space-4); }
+.kt-card > h2 { margin: 0; font: var(--fw-bold) var(--fs-lg)/var(--lh-chrome) var(--font-display); }
+
+.kt-badge { display: inline-block; padding: 1px var(--space-3); border-radius: var(--radius-pill); border: 1px solid var(--border); color: var(--text-2); font: var(--fs-xs)/16px var(--font-mono); }
+.kt-badge--accent { color: var(--accent-strong); border-color: var(--line-accent-strong); }
+.kt-badge--ok { color: var(--ok); border-color: var(--ok-border); background: var(--ok-bg); }
+.kt-badge--warn { color: var(--warn); border-color: var(--warn-border); background: var(--warn-bg); }
+.kt-badge--danger { color: var(--danger); border-color: var(--danger-border); background: var(--danger-bg); }
+
+.kt-toast { position: absolute; left: var(--space-5); bottom: var(--space-5); z-index: var(--z-toast); display: flex; gap: var(--space-4); align-items: center; max-width: min(420px, calc(100% - 32px)); padding: var(--space-3) var(--space-4); background: var(--canvas-3); color: var(--text-1); border: 1px solid var(--line); border-radius: 8px; box-shadow: var(--shadow-2); overflow-wrap: anywhere; }
+.kt-toast--error { color: var(--danger); border-color: var(--danger-border); }
+
+:where(.kt-scrim) { position: fixed; inset: 0; z-index: var(--z-modal); display: flex; justify-content: center; align-items: flex-start; padding-top: 8vh; background: var(--scrim); }
+:where(.kt-dialog) { width: min(720px, calc(100% - 32px)); max-height: 84vh; overflow: auto; color: var(--text-1); }
+
+.kt-meta { color: var(--text-3); font: var(--fs-sm)/16px var(--font-mono); }
+.kt-state { margin: var(--space-3) 0; color: var(--text-3); font: var(--fs-sm)/16px var(--font-mono); }
+.kt-state--error { color: var(--danger); overflow-wrap: anywhere; }
+
+.kt-copy { display: flex; flex-direction: column; gap: var(--space-2); min-width: 0; }
+.kt-copy-head { display: flex; justify-content: space-between; align-items: center; gap: var(--space-3); flex-wrap: wrap; }
+.kt-copy pre { margin: 0; padding: var(--space-3); border: 1px solid var(--line); border-radius: var(--radius-panel); background: var(--canvas-1); color: var(--text-2); font: var(--fs-sm)/var(--lh-chrome) var(--font-mono); white-space: pre-wrap; word-break: break-all; user-select: all; }
+.kt-reveal { border: 1px solid var(--accent-dim); border-radius: 8px; padding: 10px; display: flex; flex-direction: column; gap: var(--space-3); background: var(--surface-inset); }
+.kt-reveal-note { color: var(--accent-strong); font: var(--fs-sm)/16px var(--font-mono); }
+.kt-dialog .k-settings { background: var(--canvas-2); border: 1px solid var(--line); border-radius: 8px; max-width: none; }

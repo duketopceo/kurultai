@@ -12,6 +12,7 @@ import React, {
   useRef,
   useState,
 } from "react";
+import { ErrorState } from "../../../ui";
 import "./inspector.css";
 
 /* ───────────────────────── Types ───────────────────────── */
@@ -329,18 +330,7 @@ export function Inspector({
             <span>loading detail…</span>
           </div>
         ) : detailError ? (
-          <div className="insp-banner insp-banner--error" role="alert">
-            <span>detail failed: {detailError}</span>
-            {onRetryDetail ? (
-              <button
-                type="button"
-                className="insp-textbtn"
-                onClick={onRetryDetail}
-              >
-                retry
-              </button>
-            ) : null}
-          </div>
+          <ErrorState onRetry={onRetryDetail} className="insp-banner insp-banner--error">detail failed: {detailError}</ErrorState>
         ) : null}
 
         {/* Title + summary */}

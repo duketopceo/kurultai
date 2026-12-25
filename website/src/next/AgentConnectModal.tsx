@@ -4,6 +4,7 @@ import { READ_TOKEN, resolveApiOrigin, tokenSnippets, urlSnippets } from '../age
 import type { MintTokenResponse } from '../api';
 import { AgentRoster } from './AgentRoster';
 import { revokes } from '../agentConnect';
+import { Button, CopyBlock, Dialog, ErrorState, Input, Tabs, TokenReveal } from '../ui';
 
 export interface AgentConnectModalProps {
   mcpPath: string;
@@ -30,32 +31,6 @@ export function resolveLaneName(hostname: string, instanceName?: string | null):
   return 'personal';
 }
 
-function CopyBlock({
-  label,
-  value,
-  copyKey,
-  copied,
-  onCopy,
-}: {
-  label: string;
-  value: string;
-  copyKey: string;
-  copied: string | null;
-  onCopy: (key: string, text: string) => void;
-}) {
-  return (
-    <div className="v2-copy-block">
-      <div className="v2-copy-head">
-        <span className="v2-meta">{label}</span>
-        <button type="button" onClick={() => onCopy(copyKey, value)}>
-          {copied === copyKey ? 'copied' : 'copy'}
-        </button>
-      </div>
-      <pre className="v2-meta">{value}</pre>
-    </div>
-  );
-}
-
 export function AgentConnectModal({
   mcpPath,
   mcpEnabled,
@@ -73,7 +48,6 @@ export function AgentConnectModal({
   const [rosterKey, setRosterKey] = useState(0);
   // Server-configured agent URL and whether OAuth is on; `null` while unknown.
   const [server, setServer] = useState<{ apiUrl: string | null; oauth: boolean } | null>(null);
-  const [copied, setCopied] = useState<string | null>(null);
 
   const hostname = typeof window !== 'undefined' ? window.location.hostname : '';
   const origin = typeof window !== 'undefined' ? window.location.origin : '';
@@ -89,16 +63,6 @@ export function AgentConnectModal({
     );
     return () => ac.abort();
   }, []);
-
-  const handleCopy = (key: string, text: string) => {
-    navigator.clipboard?.writeText(text).then(
-      () => {
-        setCopied(key);
-        setTimeout(() => setCopied((cur) => (cur === key ? null : cur)), 1800);
-      },
-      () => setError('Clipboard copy failed — select and copy manually.'),
-    );
-  };
 
   const handleMint = async (e: FormEvent) => {
     e.preventDefault();
@@ -128,50 +92,26 @@ export function AgentConnectModal({
   const shell = minted && tokenSnippets({ lane, codename: minted.codename, seat: minted.instance_id, mcpUrl });
 
   return (
-    <div
-      className="v2-scrim"
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
-    >
-      <div className="v2-palette v2-agent-modal" role="dialog" aria-modal="true" aria-label="Agents & tokens">
+    <Dialog label="Agents & tokens" onClose={onClose} className="v2-palette v2-agent-modal">
         <header className="v2-modal-head">
           <div>
             <strong>Agents &amp; tokens</strong>
             <span className="v2-meta"> · {lane} lane · {apiOrigin}</span>
           </div>
-          <button type="button" onClick={onClose}>close</button>
+          <Button onClick={onClose}>close</Button>
         </header>
 
-        <div className="v2-tabs" role="tablist" aria-label="Agent auth mode">
-          <button
-            type="button"
-            role="tab"
-            aria-selected={tab === 'url'}
-            className={tab === 'url' ? 'on' : ''}
-            onClick={() => setTab('url')}
-          >
-            Connect by URL
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={tab === 'mint'}
-            className={tab === 'mint' ? 'on' : ''}
-            onClick={() => setTab('mint')}
-          >
-            Advanced: mint token
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={tab === 'oauth'}
-            className={tab === 'oauth' ? 'on' : ''}
-            onClick={() => setTab('oauth')}
-          >
-            Device code (/connect)
-          </button>
-        </div>
+        <Tabs
+          label="Agent auth mode"
+          className="v2-tabs"
+          value={tab}
+          onChange={setTab}
+          options={[
+            { key: 'url', label: 'Connect by URL' },
+            { key: 'mint', label: 'Advanced: mint token' },
+            { key: 'oauth', label: 'Device code (/connect)' },
+          ]}
+        />
 
         {mcpError && <p className="v2-meta v2-err" role="alert">Could not check whether MCP HTTP is on: {mcpError}</p>}
         {mcpEnabled === false && (
@@ -191,9 +131,9 @@ export function AgentConnectModal({
                 OAuth is off on this server (set KURULTAI_OAUTH_ISSUER and KURULTAI_PUBLIC_URL). Use a minted token instead.
               </p>
             )}
-            <CopyBlock label="MCP URL" value={mcpUrl} copyKey="url" copied={copied} onCopy={handleCopy} />
-            <CopyBlock label="Claude Code" value={byUrl.claude} copyKey="url-claude" copied={copied} onCopy={handleCopy} />
-            <CopyBlock label="Other MCP clients" value={byUrl.json} copyKey="url-json" copied={copied} onCopy={handleCopy} />
+            <CopyBlock label="MCP URL" value={mcpUrl} />
+            <CopyBlock label="Claude Code" value={byUrl.claude} />
+            <CopyBlock label="Other MCP clients" value={byUrl.json} />
             <AgentRoster reloadKey={rosterKey} onMinted={(m) => { setMinted(m); setTab('mint'); }} onRevoked={(c, seat) => setMinted((m) => (m && revokes(m, c, seat) ? null : m))} />
           </div>
         ) : tab === 'mint' ? (
@@ -214,7 +154,7 @@ export function AgentConnectModal({
               <div className="v2-field-grid">
                 <label>
                   <span className="v2-meta">codename</span>
-                  <input
+                  <Input
                     type="text"
                     value={codename}
                     onChange={(e) => setCodename(e.target.value)}
@@ -225,7 +165,7 @@ export function AgentConnectModal({
                 </label>
                 <label>
                   <span className="v2-meta">seat / instance_id</span>
-                  <input
+                  <Input
                     type="text"
                     value={instanceId}
                     onChange={(e) => setInstanceId(e.target.value)}
@@ -235,40 +175,21 @@ export function AgentConnectModal({
                 </label>
               </div>
               <div className="v2-actions">
-                <button type="submit" className="v2-primary-btn" disabled={minting || !codename.trim()}>
+                <Button type="submit" variant="primary" disabled={minting || !codename.trim()}>
                   {minting ? 'minting...' : 'Mint seat token'}
-                </button>
+                </Button>
               </div>
             </form>
 
-            {error && <p className="v2-meta v2-err" role="alert">{error}</p>}
+            {error && <ErrorState>{error}</ErrorState>}
 
             {minted && (
-              <section className="v2-token-reveal" aria-live="polite">
-                <div className="v2-copy-head">
-                  <strong>
-                    {minted.codename}@{minted.instance_id}
-                  </strong>
-                  <span className="v2-meta v2-warn-text">shown once — save now</span>
-                </div>
-                <CopyBlock
-                  label="Bearer token"
-                  value={minted.token}
-                  copyKey="raw-token"
-                  copied={copied}
-                  onCopy={handleCopy}
-                />
-                <CopyBlock
-                  label="1. In your shell, then paste the token at the silent prompt"
-                  value={READ_TOKEN}
-                  copyKey="read-token"
-                  copied={copied}
-                  onCopy={handleCopy}
-                />
+              <TokenReveal key={minted.token} name={`${minted.codename}@${minted.instance_id}`} token={minted.token}>
+                <CopyBlock label="1. In your shell, then paste the token at the silent prompt" value={READ_TOKEN} />
                 {shell && (
                   <>
-                    <CopyBlock label="Save to OmaSeal" value={shell.omaseal} copyKey="omaseal" copied={copied} onCopy={handleCopy} />
-                    <CopyBlock label="Claude Code MCP" value={shell.claude} copyKey="claude-cmd" copied={copied} onCopy={handleCopy} />
+                    <CopyBlock label="Save to OmaSeal" value={shell.omaseal} />
+                    <CopyBlock label="Claude Code MCP" value={shell.claude} />
                   </>
                 )}
                 <CopyBlock
@@ -284,11 +205,8 @@ export function AgentConnectModal({
                     null,
                     2,
                   )}
-                  copyKey="mcp-json"
-                  copied={copied}
-                  onCopy={handleCopy}
                 />
-              </section>
+              </TokenReveal>
             )}
 
             <AgentRoster
@@ -306,7 +224,7 @@ export function AgentConnectModal({
             <div className="v2-field-grid">
               <label>
                 <span className="v2-meta">codename</span>
-                <input
+                <Input
                   type="text"
                   value={codename}
                   onChange={(e) => setCodename(e.target.value)}
@@ -316,7 +234,7 @@ export function AgentConnectModal({
               </label>
               <label>
                 <span className="v2-meta">seat / instance_id</span>
-                <input
+                <Input
                   type="text"
                   value={instanceId}
                   onChange={(e) => setInstanceId(e.target.value)}
@@ -328,9 +246,6 @@ export function AgentConnectModal({
             <CopyBlock
               label="Run on agent machine"
               value={connectCmd}
-              copyKey="device-cmd"
-              copied={copied}
-              onCopy={handleCopy}
             />
             <div className="v2-actions">
               <a className="v2-link-btn" href="/connect" target="_blank" rel="noreferrer">
@@ -350,7 +265,6 @@ export function AgentConnectModal({
             </p>
           </div>
         )}
-      </div>
-    </div>
+    </Dialog>
   );
 }

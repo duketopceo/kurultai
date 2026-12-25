@@ -4,6 +4,7 @@ import * as api from '../api';
 import { envNote, parseRepoList, revokes } from '../agentConnect';
 import type { SettingRow, SettingsResponse, SettingsSource } from '../types';
 import { AgentRoster } from './AgentRoster';
+import { Button, Card, ConfirmButton, ErrorState, Input, Loading, TokenReveal, Toggle } from '../ui';
 
 type Save = (changes: Record<string, string | boolean | null>) => Promise<void>;
 
@@ -13,15 +14,6 @@ const SOURCE_LABEL: Record<SettingRow['source'], string> = {
   config: 'from config',
   default: 'default',
 };
-
-function Section({ title, children }: { title: string; children: ReactNode }) {
-  return (
-    <section className="v2-settings-section" aria-label={title}>
-      <h2>{title}</h2>
-      {children}
-    </section>
-  );
-}
 
 function SettingLine({ row, save, busy }: { row: SettingRow; save: Save; busy: boolean }) {
   const current = row.value === null ? '' : String(row.value);
@@ -41,18 +33,15 @@ function SettingLine({ row, save, busy }: { row: SettingRow; save: Save; busy: b
         {!row.editable ? (
           <code className="v2-wrap">{current === '' ? '—' : current}</code>
         ) : toggle ? (
-          <label className="v2-switch">
-            <input type="checkbox" checked={row.value === true} disabled={busy || row.env === false} onChange={(e) => void save({ [row.key]: e.target.checked })} />
-            <span>{row.value ? 'on' : 'off'}</span>
-          </label>
+          <Toggle label={row.value ? 'on' : 'off'} aria-label={row.label} checked={row.value === true} disabled={busy || row.env === false} onChange={(e) => void save({ [row.key]: e.target.checked })} />
         ) : (
           <form onSubmit={(e) => { e.preventDefault(); void save({ [row.key]: draft.trim() }); }}>
-            <input aria-label={row.label} value={draft} placeholder="off" maxLength={128} onChange={(e) => setDraft(e.target.value)} />
-            <button type="submit" disabled={busy || draft.trim() === current || !draft.trim()}>save</button>
+            <Input aria-label={row.label} value={draft} placeholder="off" maxLength={128} onChange={(e) => setDraft(e.target.value)} />
+            <Button type="submit" disabled={busy || draft.trim() === current || !draft.trim()}>save</Button>
           </form>
         )}
         {row.editable && (row.source === 'db' || row.stored != null) && (
-          <button type="button" disabled={busy} onClick={() => void save({ [row.key]: null })}>reset</button>
+          <Button disabled={busy} onClick={() => void save({ [row.key]: null })}>reset</Button>
         )}
       </div>
     </div>
@@ -79,9 +68,9 @@ function SourceCard({ source, save, busy }: { source: SettingsSource; save: Save
             <textarea rows={Math.min(10, Math.max(3, (source.repos?.length ?? 0) + 1))} value={draft} onChange={(e) => setDraft(e.target.value)} />
           </label>
           <div className="v2-actions">
-            <button type="submit" disabled={busy || draft === current || parseRepoList(draft).length === 0}>save list</button>
+            <Button type="submit" disabled={busy || draft === current || parseRepoList(draft).length === 0}>save list</Button>
             {source.repos_source === 'db' && (
-              <button type="button" disabled={busy} onClick={() => void save({ [key]: null })}>reset to config</button>
+              <Button disabled={busy} onClick={() => void save({ [key]: null })}>reset to config</Button>
             )}
           </div>
           <p className="v2-meta">Added repos index on the next poll. Removed ones leave at the next full sync.</p>
@@ -95,7 +84,6 @@ function OpenRouterKey({ set, adminToken, reload }: { set: boolean; adminToken: 
   const [key, setKey] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [confirm, setConfirm] = useState(false);
   const run = async (action: () => Promise<unknown>) => {
     setBusy(true);
     setError(null);
@@ -108,7 +96,6 @@ function OpenRouterKey({ set, adminToken, reload }: { set: boolean; adminToken: 
       setError(api.errorText(e));
     } finally {
       setBusy(false);
-      setConfirm(false);
     }
   };
   const submit = (e: FormEvent) => {
@@ -117,12 +104,10 @@ function OpenRouterKey({ set, adminToken, reload }: { set: boolean; adminToken: 
   };
   return (
     <form onSubmit={submit} className="v2-setting-control">
-      <input type="password" autoComplete="off" aria-label="New OpenRouter key" placeholder={set ? 'replace key' : 'set key'} value={key} onChange={(e) => setKey(e.target.value)} />
-      <button type="submit" disabled={busy || !key.trim()}>{set ? 'replace' : 'set'}</button>
+      <Input type="password" autoComplete="off" aria-label="New OpenRouter key" placeholder={set ? 'replace key' : 'set key'} value={key} onChange={(e) => setKey(e.target.value)} />
+      <Button type="submit" disabled={busy || !key.trim()}>{set ? 'replace' : 'set'}</Button>
       {set && (
-        <button type="button" disabled={busy} onClick={() => { if (!confirm) setConfirm(true); else void run(() => api.clearOpenRouterKey(adminToken)); }}>
-          {confirm ? 'confirm disconnect' : 'disconnect'}
-        </button>
+        <ConfirmButton disabled={busy} label="disconnect" confirmLabel="confirm disconnect" onConfirm={() => void run(() => api.clearOpenRouterKey(adminToken))} />
       )}
       {error && <span className="v2-meta v2-err" role="alert">{error}</span>}
     </form>
@@ -136,7 +121,6 @@ export function SettingsScreen() {
   const [busy, setBusy] = useState(false);
   const [adminToken, setAdminToken] = useState('');
   const [tokenDraft, setTokenDraft] = useState('');
-  const [confirmClient, setConfirmClient] = useState<string | null>(null);
   const [regranted, setRegranted] = useState<api.MintTokenResponse | null>(null);
   const [attempt, setAttempt] = useState(0);
 
@@ -164,11 +148,6 @@ export function SettingsScreen() {
   };
 
   const removeClient = async (id: string) => {
-    if (confirmClient !== id) {
-      setConfirmClient(id);
-      return;
-    }
-    setConfirmClient(null);
     setSaveError(null);
     try {
       await api.removeOAuthClient(id, adminToken);
@@ -181,14 +160,14 @@ export function SettingsScreen() {
   if (!data) {
     return (
       <div className="v2-settings">
-        {!loadError && <p className="v2-meta" role="status">loading settings</p>}
+        {!loadError && <Loading what="settings" />}
         {loadError && (
           <>
-            <p className="v2-err" role="alert">{loadError}</p>
+            <ErrorState>{loadError}</ErrorState>
             <form className="v2-setting-control" onSubmit={(e) => { e.preventDefault(); setAdminToken(tokenDraft.trim()); setAttempt((n) => n + 1); }}>
-              <input type="password" autoComplete="off" aria-label="Admin token" placeholder="admin token" value={tokenDraft} onChange={(e) => setTokenDraft(e.target.value)} />
-              <button type="submit" disabled={!tokenDraft.trim()}>unlock</button>
-              <button type="button" onClick={() => void load()}>retry</button>
+              <Input type="password" autoComplete="off" aria-label="Admin token" placeholder="admin token" value={tokenDraft} onChange={(e) => setTokenDraft(e.target.value)} />
+              <Button type="submit" disabled={!tokenDraft.trim()}>unlock</Button>
+              <Button onClick={() => void load()}>retry</Button>
             </form>
             <p className="v2-meta">The token is kept for this page only.</p>
           </>
@@ -208,30 +187,30 @@ export function SettingsScreen() {
     <div className="v2-settings">
       <h1>Settings</h1>
       <p className="v2-meta">Saved values override the environment, which overrides config.toml. A feature switched off in the environment stays off.</p>
-      {saveError && <p className="v2-err" role="alert">{saveError}</p>}
-      {loadError && <p className="v2-err" role="alert">Could not refresh: {loadError}</p>}
+      {saveError && <ErrorState>{saveError}</ErrorState>}
+      {loadError && <ErrorState onRetry={() => void load()}>Could not refresh: {loadError}</ErrorState>}
       {!instance.config_loaded && <p className="v2-meta">This daemon did not share its config, so only live state is shown.</p>}
 
-      <Section title="Instance">
+      <Card label="Instance" title="Instance" className="v2-settings-section">
         {fact('name', instance.name)}
         {fact('version', instance.version)}
         {fact('uptime', `${Math.floor(instance.uptime_secs / 3600)}h ${Math.floor((instance.uptime_secs % 3600) / 60)}m`)}
         {fact('public URL (KURULTAI_PUBLIC_URL)', instance.public_url)}
         {fact('agent URL (KURULTAI_API_URL)', instance.api_url)}
-      </Section>
-      <Section title="Access">
+      </Card>
+      <Card label="Access" title="Access" className="v2-settings-section">
         {fact('sign-in mode', auth.mode)}
         {fact('OAuth for agents', auth.oauth ? 'on' : 'off (set KURULTAI_OAUTH_ISSUER and KURULTAI_PUBLIC_URL)')}
         {fact('write policy', auth.write_policy)}
         {fact('admin emails (KURULTAI_ADMIN_EMAILS)', auth.admin_emails)}
-      </Section>
-      <Section title="Models">{rows('models')}</Section>
-      <Section title="Features">{rows('features')}</Section>
-      <Section title="Sources and repositories">
+      </Card>
+      <Card label="Models" title="Models" className="v2-settings-section">{rows('models')}</Card>
+      <Card label="Features" title="Features" className="v2-settings-section">{rows('features')}</Card>
+      <Card label="Sources and repositories" title="Sources and repositories" className="v2-settings-section">
         {data.sources.length === 0 && <p className="v2-meta">No sources configured.</p>}
         {data.sources.map((s) => <SourceCard key={s.name} source={s} save={save} busy={busy} />)}
-      </Section>
-      <Section title="API keys">
+      </Card>
+      <Card label="API keys" title="API keys" className="v2-settings-section">
         {data.secrets.map((s) => (
           <div key={s.id} className="v2-setting">
             <div>
@@ -242,8 +221,8 @@ export function SettingsScreen() {
             {s.editable && s.id === 'openrouter' && <OpenRouterKey set={s.set} adminToken={adminToken} reload={load} />}
           </div>
         ))}
-      </Section>
-      <Section title="OAuth clients">
+      </Card>
+      <Card label="OAuth clients" title="OAuth clients" className="v2-settings-section">
         {data.oauth_clients.length === 0 && <p className="v2-meta">No clients have registered.</p>}
         {data.oauth_clients.map((c) => (
           <div key={c.client_id} className="v2-setting">
@@ -252,29 +231,21 @@ export function SettingsScreen() {
               <span className="v2-meta"> · {c.kind} · {c.approved_at ? `approved ${c.approved_at.slice(0, 10)}` : 'never approved'}</span>
               <p className="v2-meta v2-wrap">{c.redirect_uris.join(' ')}</p>
             </div>
-            <button type="button" aria-label={`remove ${c.client_name}`} onClick={() => void removeClient(c.client_id)} onBlur={() => setConfirmClient(null)}>
-              {confirmClient === c.client_id ? 'confirm remove' : 'remove'}
-            </button>
+            <ConfirmButton aria-label={`remove ${c.client_name}`} label="remove" confirmLabel="confirm remove" onConfirm={() => void removeClient(c.client_id)} />
           </div>
         ))}
-      </Section>
-      <Section title="Agents and seats">
+      </Card>
+      <Card label="Agents and seats" title="Agents and seats" className="v2-settings-section">
         {regranted && (
-          <div className="v2-token-reveal" aria-live="polite">
-            <strong>{regranted.codename}@{regranted.instance_id}</strong>
-            <span className="v2-meta v2-warn-text"> new token, shown once</span>
-            <pre className="v2-meta v2-wrap">{regranted.token}</pre>
-            <button type="button" onClick={() => void navigator.clipboard?.writeText(regranted.token)}>copy</button>
-            <button type="button" onClick={() => setRegranted(null)}>done</button>
-          </div>
+          <TokenReveal key={regranted.token} name={`${regranted.codename}@${regranted.instance_id}`} token={regranted.token} onDone={() => setRegranted(null)} />
         )}
         <AgentRoster
           adminToken={adminToken}
           onMinted={setRegranted}
           onRevoked={(c, seat) => setRegranted((m) => (m && revokes(m, c, seat) ? null : m))}
         />
-      </Section>
-      <Section title="Config">{rows('config')}</Section>
+      </Card>
+      <Card label="Config" title="Config" className="v2-settings-section">{rows('config')}</Card>
     </div>
   );
 }

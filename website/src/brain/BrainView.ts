@@ -1239,7 +1239,7 @@ export class BrainView {
     const canvas = document.createElement('canvas');
     const ctx = canvas.getContext('2d')!;
     const fontSize = 34;
-    const font = `${fontSize}px "JetBrains Mono", monospace`;
+    const font = `${fontSize}px "IBM Plex Mono", monospace`;
     ctx.font = font;
     const padding = 10;
     const metrics = ctx.measureText(text);

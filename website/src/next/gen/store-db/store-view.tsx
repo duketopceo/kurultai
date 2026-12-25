@@ -7,6 +7,7 @@ import {
   type CSSProperties,
 } from "react";
 import "./store-db.css";
+import { ErrorState, Loading } from "../../../ui";
 import {
   STORE_PAGE,
   SORT_COLUMNS,
@@ -496,12 +497,9 @@ export default function StoreView({
               {selectedCurrent.quarantine_reason && (
                 <p className="store-quarantine">quarantined: {selectedCurrent.quarantine_reason}</p>
               )}
-              {detail?.status === "loading" && <p role="status">loading memory…</p>}
+              {detail?.status === "loading" && <Loading what="memory" />}
               {detail?.status === "error" && (
-                <p className="store-error" role="alert">
-                  Could not load this memory: {detail.error}{" "}
-                  <button type="button" onClick={onRetryDetail}>retry ↻</button>
-                </p>
+                <ErrorState onRetry={onRetryDetail}>Could not load this memory: {detail.error}</ErrorState>
               )}
               {detail?.status === "ready" && (
                 <>

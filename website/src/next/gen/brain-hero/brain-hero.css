@@ -1,23 +1,15 @@
 /* brain-hero.css */
 .brain-hero {
-  --bh-bg: var(--kt-bg-deep, #050507);
-  --bh-accent: var(--kt-accent, #e8a33d);
-  --bh-accent-soft: #f2b95f;
-  --bh-accent-deep: var(--kt-accent-deep, #b87a1f);
-  --bh-ink: var(--kt-ink, #f5f0e8);
-  --bh-ink-dim: rgba(236, 232, 223, 0.66);
-  --bh-ink-faint: rgba(236, 232, 223, 0.42);
-  --bh-hairline: rgba(236, 232, 223, 0.08);
-  --bh-warn: #f0b35a;
-  --bh-mono: var(
-    --kt-mono,
-    'JetBrains Mono',
-    ui-monospace,
-    SFMono-Regular,
-    Menlo,
-    Consolas,
-    monospace
-  );
+
+
+
+
+
+
+
+
+
+
   --bh-inset: 16px;
 
   position: relative;
@@ -25,17 +17,17 @@
   width: 100%;
   height: clamp(360px, 64vh, 780px);
   margin: 0;
-  background: var(--bh-bg);
+  background: var(--canvas-0);
   /* Hairline seams against CommandStrip above and the console below only.
      No side borders, no radius. It is not a card. */
-  border-block: 1px solid var(--bh-hairline);
+  border-block: 1px solid var(--hairline);
   border-inline: 0;
   border-radius: 0;
   overflow: hidden;
   isolation: isolate;
   contain: layout paint;
-  font-family: var(--bh-mono);
-  color: var(--bh-ink-dim);
+  font-family: var(--font-mono);
+  color: var(--text-2);
 }
 
 /* ── Canvas mount ─────────────────────────────────────────── */
@@ -62,10 +54,10 @@
     radial-gradient(ellipse 80% 75% at 50% 50%, transparent 58%, rgba(0, 0, 0, 0.55) 100%),
     linear-gradient(
       to bottom,
-      rgba(5, 5, 7, 0.65) 0%,
+      color-mix(in srgb, var(--canvas-2) 65%, transparent) 0%,
       transparent 14%,
       transparent 84%,
-      rgba(5, 5, 7, 0.75) 100%
+      color-mix(in srgb, var(--canvas-2) 75%, transparent) 100%
     );
 }
 
@@ -94,18 +86,18 @@
   letter-spacing: 0.08em;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
-  color: var(--bh-ink-faint);
-  background: rgba(15, 16, 18, 0.52);
-  border: 1px solid rgba(242, 185, 95, 0.16);
+  color: var(--text-3);
+  background: color-mix(in srgb, var(--canvas-2) 52%, transparent);
+  border: 1px solid color-mix(in srgb, var(--accent) 16%, transparent);
   border-radius: 6px;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.03);
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--text-1) 3%, transparent);
   -webkit-backdrop-filter: blur(10px) saturate(140%);
   backdrop-filter: blur(10px) saturate(140%);
 }
 
 @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
   .brain-hero__chip {
-    background: rgba(15, 16, 18, 0.86);
+    background: color-mix(in srgb, var(--canvas-2) 86%, transparent);
   }
 }
 
@@ -120,7 +112,7 @@
 }
 
 .brain-hero__v {
-  color: var(--bh-ink);
+  color: var(--text-1);
   opacity: 0.9;
 }
 
@@ -132,15 +124,15 @@
 }
 
 .brain-hero__chip[data-fps='low'] .brain-hero__v--fps {
-  color: var(--bh-warn);
+  color: var(--warn);
 }
 
 .brain-hero__chip[data-fps='unknown'] .brain-hero__v--fps {
-  color: var(--bh-ink-faint);
+  color: var(--text-3);
 }
 
 .brain-hero__sep {
-  color: rgba(232, 163, 61, 0.45);
+  color: color-mix(in srgb, var(--accent) 45%, transparent);
 }
 
 /* ── Caption row (bottom-left) ────────────────────────────── */
@@ -165,22 +157,22 @@
   font-size: 11px;
   line-height: 1.4;
   letter-spacing: 0.04em;
-  color: var(--bh-ink-dim);
+  color: var(--text-2);
   font-variant-numeric: tabular-nums;
   text-shadow: 0 0 12px rgba(0, 0, 0, 0.9), 0 1px 2px rgba(0, 0, 0, 0.8);
 }
 
 .brain-hero__caption-count {
-  color: var(--bh-ink);
+  color: var(--text-1);
   opacity: 0.78;
 }
 
 .brain-hero__caption .brain-hero__sep {
-  color: rgba(232, 163, 61, 0.5);
+  color: color-mix(in srgb, var(--accent) 50%, transparent);
 }
 
 .brain-hero__hint {
-  color: var(--bh-ink-faint);
+  color: var(--text-3);
 }
 
 .brain-hero__hint--touch {
@@ -207,9 +199,9 @@
   line-height: 1;
   font-weight: 500;
   letter-spacing: 0.16em;
-  color: var(--bh-accent-soft);
-  background: rgba(184, 122, 31, 0.14);
-  border: 1px solid rgba(232, 163, 61, 0.42);
+  color: var(--accent-strong);
+  background: color-mix(in srgb, var(--accent-dim) 14%, transparent);
+  border: 1px solid color-mix(in srgb, var(--accent) 42%, transparent);
   border-radius: 3px;
 }
 
@@ -226,7 +218,7 @@
   text-align: center;
   background: radial-gradient(
     ellipse 40% 35% at 50% 50%,
-    rgba(184, 122, 31, 0.07),
+    color-mix(in srgb, var(--accent-dim) 7%, transparent),
     transparent 70%
   );
 }
@@ -235,8 +227,8 @@
   width: 6px;
   height: 6px;
   border-radius: 50%;
-  background: rgba(232, 163, 61, 0.35);
-  box-shadow: 0 0 0 4px rgba(232, 163, 61, 0.06);
+  background: color-mix(in srgb, var(--accent) 35%, transparent);
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 6%, transparent);
 }
 
 .brain-hero__empty-text {
@@ -244,17 +236,17 @@
   font-size: 12px;
   line-height: 1.6;
   letter-spacing: 0.03em;
-  color: var(--bh-ink-dim);
+  color: var(--text-2);
 }
 
 .brain-hero__empty-dash {
-  color: var(--bh-ink-faint);
+  color: var(--text-3);
 }
 
 .brain-hero__empty-cmd {
   font-family: inherit;
   font-size: inherit;
-  color: var(--bh-accent-soft);
+  color: var(--accent-strong);
   user-select: all;
 }
 
@@ -264,7 +256,7 @@
   height: 1.05em;
   margin-left: 3px;
   vertical-align: -0.18em;
-  background: rgba(242, 185, 95, 0.7);
+  background: color-mix(in srgb, var(--accent) 70%, transparent);
   animation: brain-hero-blink 1.1s steps(1, end) infinite;
 }
 

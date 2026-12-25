@@ -16,6 +16,7 @@ import { isTextEntry } from '../textEntry';
 import type { Answer, FullAtom } from '../types';
 import { errorText } from '../api';
 import './v2shell.css';
+import { Dialog, Loading, Tabs, Toast as ToastView } from '../ui';
 
 export type PanelTab = 'inspect' | Exclude<SurfaceKey, 'ontology'>;
 /** The full atom behind the current selection. */
@@ -236,13 +237,7 @@ export function V2Shell(p: V2ShellProps) {
             </ul>
           )}
         </div>
-        <div className="v2-seg" role="tablist" aria-label="View">
-          {views.map((v) => (
-            <button key={v.key} type="button" role="tab" aria-selected={view === v.key} className={view === v.key ? 'on' : ''} onClick={() => setView(v.key)}>
-              {v.label}
-            </button>
-          ))}
-        </div>
+        <Tabs label="View" className="v2-seg" value={view} options={views} onChange={setView} />
         <div className="v2-right">
           {p.newBadge}
           <button type="button" className="v2-panel-toggle" aria-pressed={panel !== null} onClick={() => setPanel((t) => (t ? null : sel ? 'inspect' : 'hey'))}>panel</button>
@@ -318,28 +313,19 @@ export function V2Shell(p: V2ShellProps) {
         </div>
       </div>
 
-      {p.toast && (
-        <div className={`v2-toast${p.toast.ok ? '' : ' v2-err'}`} role={p.toast.ok ? 'status' : 'alert'}>
-          <span>{p.toast.text}</span>
-          <button type="button" onClick={p.onDismissToast}>dismiss</button>
-        </div>
-      )}
+      {p.toast && <ToastView toast={p.toast} onDismiss={() => p.onDismissToast?.()} />}
 
       <aside className="v2-panel" style={{ width }} aria-label="Side panel" hidden={!panel}>
         <div className="v2-grip" role="separator" aria-orientation="vertical" aria-label="Resize panel" onPointerDown={startResize} />
         <header className="v2-panel-head">
-          <div className="v2-tabs" role="tablist" aria-label="Panel">
-            {TABS.filter((t) => t !== 'inspect' || sel).map((t) => (
-              <button key={t} type="button" role="tab" aria-selected={panel === t} className={panel === t ? 'on' : ''} onClick={() => setPanel(t)}>{t}</button>
-            ))}
-          </div>
+          <Tabs label="Panel" className="v2-tabs" value={panel} options={TABS.map((t) => ({ key: t, label: t }))} onChange={setPanel} />
           <button type="button" aria-label="Close panel" onClick={() => setPanel(null)}>close</button>
         </header>
         <div className="v2-panel-body">
           {panel === 'inspect' && sel && (
             <div className="v2-inspect">
               <strong>{full?.title || sel.title}</strong>
-              {!full && detail?.status !== 'error' && <p className="v2-meta" role="status">loading memory</p>}
+              {!full && detail?.status !== 'error' && <Loading what="memory" />}
               {detail?.status === 'error' && (
                 <p className="v2-err" role="alert">
                   Could not load this memory: {detail.error}{' '}
@@ -408,8 +394,7 @@ export function V2Shell(p: V2ShellProps) {
       )}
 
       {paletteOpen && (
-        <div className="v2-scrim" onClick={(e) => { if (e.target === e.currentTarget) setPaletteOpen(false); }}>
-          <div className="v2-palette" role="dialog" aria-label="Command palette">
+        <Dialog label="Command palette" onClose={() => setPaletteOpen(false)} scrimClassName="v2-scrim" className="v2-palette">
             <input
               ref={paletteInput}
               aria-label="Command"
@@ -424,8 +409,7 @@ export function V2Shell(p: V2ShellProps) {
               ))}
               {matches.length === 0 && <li className="v2-meta">no match</li>}
             </ul>
-          </div>
-        </div>
+        </Dialog>
       )}
     </div>
   );
