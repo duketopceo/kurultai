@@ -1450,6 +1450,7 @@ header.topbar {
 }
 .proposals-panel .proposals-select-all { display: flex; align-items: center; gap: .35rem; }
 .proposals-panel .proposals-bulk-summary { font-size: .78rem; margin: 0 0 .35rem; opacity: .85; }
+.proposals-panel .proposals-bulk-failures { list-style: none; margin: 0 0 .35rem; padding: 0; max-height: 8rem; overflow: auto; }
 .proposals-panel .proposals-list { list-style: none; margin: 0; padding: 0; max-height: 14rem; overflow: auto; }
 .proposals-panel .proposal {
   display: flex;

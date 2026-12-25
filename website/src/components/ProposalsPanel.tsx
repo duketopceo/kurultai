@@ -1,7 +1,13 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import * as api from '../api';
 import type { OntologyResponse } from '../types';
-import { describeProposal, proposalApplyTier } from '../proposals';
+import {
+  bulkFailures,
+  describeProposal,
+  localDayBoundUtc,
+  proposalApplyTier,
+  selectionAfterBulk,
+} from '../proposals';
 
 /**
  * O3 review queue (#118): agents propose ontology changes; humans approve or
@@ -26,13 +32,11 @@ export function ProposalsPanel({
   const [filterDateTo, setFilterDateTo] = useState('');
 
   const listFilters = useMemo((): api.OntologyProposalListFilters => {
-    const from = filterDateFrom.trim();
-    const to = filterDateTo.trim();
     return {
       proposer: filterProposer.trim() || undefined,
       kind: filterKind.trim() || undefined,
-      createdAfter: from ? `${from} 00:00:00` : undefined,
-      createdBefore: to ? `${to} 23:59:59` : undefined,
+      createdAfter: localDayBoundUtc(filterDateFrom, 'start'),
+      createdBefore: localDayBoundUtc(filterDateTo, 'end'),
     };
   }, [filterProposer, filterKind, filterDateFrom, filterDateTo]);
 
@@ -140,11 +144,11 @@ export function ProposalsPanel({
       try {
         const summary = await api.decideOntologyProposalsBulk({ action, ids });
         setBulkSummary(summary);
+        setSelected((prev) => selectionAfterBulk(prev, summary.results));
         if (action === 'approve' && summary.approved > 0 && onOntologyChanged) {
           const onto = await api.fetchOntology();
           onOntologyChanged(onto);
         }
-        setSelected(new Set());
         refresh();
       } catch (e) {
         setError(e instanceof Error ? e.message : 'bulk decide failed');
@@ -243,7 +247,20 @@ export function ProposalsPanel({
         <p className="proposals-bulk-summary" role="status">
           Bulk: {bulkSummary.approved} approved, {bulkSummary.rejected} rejected,{' '}
           {bulkSummary.failed} failed.
+          {bulkSummary.truncated ? ' Limit reached: more proposals still match.' : ''}
         </p>
+      )}
+      {bulkSummary && bulkSummary.failed > 0 && (
+        <ul className="proposals-bulk-failures" role="alert">
+          {bulkFailures(bulkSummary.results).map((f) => {
+            const p = proposals.find((x) => x.id === f.id);
+            return (
+              <li key={f.id} className="proposals-error">
+                {p ? describeProposal(p) : f.id}: {f.error}
+              </li>
+            );
+          })}
+        </ul>
       )}
       {error && <p className="proposals-error" role="alert">{error}</p>}
       {proposals.length === 0 && (

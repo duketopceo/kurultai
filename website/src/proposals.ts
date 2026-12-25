@@ -51,3 +51,32 @@ export function describeProposal(p: OntologyProposal): string {
       return JSON.stringify(pl).slice(0, 80);
   }
 }
+
+export type BulkDecideResult = { id: string; outcome: string; error?: string | null };
+
+/** Items the server could not decide, with the reason for each. */
+export function bulkFailures(results: BulkDecideResult[]): Array<{ id: string; error: string }> {
+  return results.flatMap((r) => (r.error ? [{ id: r.id, error: r.error }] : []));
+}
+
+/** Drop decided ids from the selection; failed and unsent ones stay selected. */
+export function selectionAfterBulk(
+  selected: ReadonlySet<string>,
+  results: BulkDecideResult[],
+): Set<string> {
+  const next = new Set(selected);
+  for (const r of results) {
+    if (!r.error) next.delete(r.id);
+  }
+  return next;
+}
+
+/**
+ * A date input value is a local day; the server compares `YYYY-MM-DD HH:MM:SS`
+ * UTC strings. Returns the UTC timestamp of that local day's first or last second.
+ */
+export function localDayBoundUtc(day: string, edge: 'start' | 'end'): string | undefined {
+  const at = new Date(`${day.trim()}T${edge === 'start' ? '00:00:00' : '23:59:59'}`);
+  if (Number.isNaN(at.getTime())) return undefined;
+  return at.toISOString().slice(0, 19).replace('T', ' ');
+}

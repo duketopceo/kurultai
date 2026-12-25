@@ -494,6 +494,8 @@ export type BulkDecideSummary = {
   rejected: number;
   failed: number;
   results: Array<{ id: string; outcome: string; error?: string | null }>;
+  /** A filter matched more than one call may decide; run it again for the rest. */
+  truncated?: boolean;
 };
 
 /** Human decision on a pending proposal. Agent keys are refused server-side. */
