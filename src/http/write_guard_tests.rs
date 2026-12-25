@@ -4,7 +4,7 @@
 //! In-crate because `test_gate` / `sign_as` are `#[cfg(test)] pub(crate)`.
 //! Every input is injected through [`WriteAuthConfig`]; no process env writes.
 
-use super::auth::{HubGate, WriteAuthConfig};
+use super::auth::{HubAuth, HubGate, WriteAuthConfig};
 use super::cf_access::tests::{sign_as, test_gate, TestGate, AUD, TEAM};
 use super::{app_state, router};
 use crate::daemon::DaemonStatus;
@@ -45,6 +45,10 @@ fn config() -> WriteAuthConfig {
 }
 
 fn fixture_with(config: WriteAuthConfig, cloudflare: bool) -> Fixture {
+    fixture_hub(config, cloudflare, HubGate::default())
+}
+
+fn fixture_hub(config: WriteAuthConfig, cloudflare: bool, hub: HubGate) -> Fixture {
     let dir = tempfile::tempdir().unwrap();
     let store: Arc<dyn Store> =
         Arc::new(SqliteVecStore::open(dir.path().join("store.db"), 4).unwrap());
@@ -58,7 +62,7 @@ fn fixture_with(config: WriteAuthConfig, cloudflare: bool) -> Fixture {
     let TestGate { cf, enc } = test_gate();
     let hub = HubGate {
         cf_access: cloudflare.then(|| Arc::new(cf)),
-        ..HubGate::default()
+        ..hub
     };
     let app = router(app_state(
         Arc::new(brain),
@@ -408,17 +412,201 @@ async fn status_reports_can_write_per_request() {
     assert_eq!(can_write(&f, &[], peer).await, false);
 }
 
+/// `(can_write, can_post)` from `/api/status`.
+async fn flags(f: &Fixture, headers: &[(&str, &str)], peer: &str) -> (bool, bool) {
+    let (status, body) = f.send(get_from("/api/status", headers, peer)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    (
+        body["can_write"].as_bool().expect("can_write"),
+        body["can_post"].as_bool().expect("can_post"),
+    )
+}
+
+fn solo() -> WriteAuthConfig {
+    WriteAuthConfig {
+        mode: WriteMode::Solo,
+        admin_token: None,
+        admin_emails: vec![],
+        public_url: None,
+    }
+}
+
+/// Solo mode leaves guarded routes open; Hey still has its own rule.
 #[tokio::test]
-async fn status_can_write_on_zero_auth_loopback_only() {
+async fn status_flags_in_solo_zero_auth() {
+    let f = fixture_with(solo(), false);
+    assert_eq!(flags(&f, &[], "127.0.0.1:5000").await, (true, true));
+    assert_eq!(flags(&f, &[], REMOTE).await, (true, false));
+
+    let (status, _) = f.send(from_peer(key_post(&[]), REMOTE)).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "guard lets it through");
+    let (status, _) = f.send(hey_post(&[], REMOTE)).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
+async fn status_flags_for_a_solo_hub_key_user() {
+    let f = fixture_hub(
+        WriteAuthConfig {
+            admin_token: Some(TOKEN.into()),
+            ..solo()
+        },
+        false,
+        HubGate {
+            auth: HubAuth::ApiKey,
+            api_keys: vec!["hub-key".into()],
+            ..HubGate::default()
+        },
+    );
+    let hub = [("authorization", "Bearer hub-key")];
+    assert_eq!(flags(&f, &hub, REMOTE).await, (true, false));
+    let (status, _) = f.send(key_post(&hub)).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let (status, _) = f.send(hey_post(&hub, REMOTE)).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+}
+
+/// Agents propose, humans write: false on every mode, though agents may post.
+#[tokio::test]
+async fn status_flags_for_an_agent_bearer() {
+    for config in [solo(), config()] {
+        let f = fixture_with(config, false);
+        let (_, agent_key) = f.store.register_agent("scout").await.unwrap();
+        let agent = format!("Bearer {agent_key}");
+        let headers = [("authorization", agent.as_str())];
+        assert_eq!(flags(&f, &headers, REMOTE).await, (false, true));
+        let (status, _) = f
+            .send(post(
+                "/api/ontology/entity",
+                &headers,
+                r#"{"kind":"class","name":"Widget"}"#,
+            ))
+            .await;
+        assert!(!status.is_success(), "{status}");
+    }
+}
+
+#[tokio::test]
+async fn shared_write_loopback_without_token_cannot_write() {
     let f = fixture_with(
         WriteAuthConfig {
-            mode: WriteMode::Solo,
-            admin_token: None,
-            admin_emails: vec![],
-            public_url: None,
+            mode: WriteMode::SharedClosed,
+            ..solo()
         },
         false,
     );
-    assert_eq!(can_write(&f, &[], "127.0.0.1:5000").await, true);
-    assert_eq!(can_write(&f, &[], "100.64.0.9:5000").await, false);
+    assert_eq!(flags(&f, &[], "127.0.0.1:5000").await, (false, true));
+    let (status, _) = f.send(key_post(&[same_origin()])).await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+}
+
+#[tokio::test]
+async fn status_flags_for_the_admin_token_and_status_does_not_register_a_writer() {
+    for config in [
+        WriteAuthConfig {
+            admin_token: Some(TOKEN.into()),
+            ..solo()
+        },
+        config(),
+    ] {
+        let f = fixture_with(config, false);
+        let admin = [("authorization", "Bearer operator-token")];
+        assert_eq!(flags(&f, &admin, REMOTE).await, (true, true));
+        assert!(
+            f.store.list_agents().await.unwrap().is_empty(),
+            "a status read must not create the admin agent row"
+        );
+    }
+}
+
+/// Production's work instance has a 64-hex admin token: it is a literal secret,
+/// not the SHA-256 of one, on every admin-token path.
+const HEX_TOKEN: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+
+fn hex_fixture(token: &str) -> Fixture {
+    fixture_with(
+        WriteAuthConfig {
+            admin_token: Some(token.into()),
+            ..config()
+        },
+        false,
+    )
+}
+
+fn get_from(uri: &str, headers: &[(&str, &str)], peer: &str) -> Request<Body> {
+    let mut builder = Request::builder().uri(uri).header(header::HOST, HOST);
+    for (name, value) in headers {
+        builder = builder.header(*name, *value);
+    }
+    from_peer(builder.body(Body::empty()).unwrap(), peer)
+}
+
+/// Not loopback, so no zero-auth arm can stand in for the token.
+const REMOTE: &str = "100.64.0.9:5000";
+
+#[tokio::test]
+async fn hex_admin_token_passes_guarded_write() {
+    let f = hex_fixture(HEX_TOKEN);
+    let bearer = format!("Bearer {HEX_TOKEN}");
+    let (status, body) = f.send(key_post(&[("authorization", &bearer)])).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+}
+
+#[tokio::test]
+async fn hex_admin_token_posts_to_hey() {
+    let f = hex_fixture(HEX_TOKEN);
+    let bearer = format!("Bearer {HEX_TOKEN}");
+    let (status, body) = f
+        .send(hey_post(&[("authorization", &bearer)], REMOTE))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["instance_id"], "admin");
+}
+
+#[tokio::test]
+async fn hex_admin_token_lists_agents() {
+    let f = hex_fixture(HEX_TOKEN);
+    let bearer = format!("Bearer {HEX_TOKEN}");
+    let (status, body) = f
+        .send(get_from(
+            "/api/agents",
+            &[("authorization", &bearer)],
+            REMOTE,
+        ))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+}
+
+#[tokio::test]
+async fn hex_admin_token_reports_can_write() {
+    let f = hex_fixture(HEX_TOKEN);
+    let bearer = format!("Bearer {HEX_TOKEN}");
+    assert_eq!(
+        can_write(&f, &[("authorization", &bearer)], REMOTE).await,
+        true
+    );
+}
+
+/// The guard never hash-compares, so no other admin lane may either.
+#[tokio::test]
+async fn preimage_of_a_hex_admin_token_is_refused_everywhere() {
+    let configured = crate::hashutil::sha256_hex("plain-secret");
+    let f = hex_fixture(&configured);
+    let bearer = "Bearer plain-secret";
+    let (status, _) = f.send(key_post(&[("authorization", bearer)])).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    let (status, _) = f.send(hey_post(&[("authorization", bearer)], REMOTE)).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    let (status, _) = f
+        .send(get_from(
+            "/api/agents",
+            &[("authorization", bearer)],
+            REMOTE,
+        ))
+        .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    assert_eq!(
+        can_write(&f, &[("authorization", bearer)], REMOTE).await,
+        false
+    );
 }

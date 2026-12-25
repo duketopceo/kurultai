@@ -344,8 +344,15 @@ pub fn resolve_admin_token() -> Option<String> {
         .filter(|s| !s.is_empty())
 }
 
-/// Inputs to every human-write check: the write guard, the Hey writer lane and
-/// the `/api/status` `can_write` flag.
+/// Whether `presented` is the operator admin token. The configured value is a
+/// literal secret compared in constant time, even when it looks like a SHA-256
+/// digest. Every admin-token site uses this, so they cannot disagree.
+pub(crate) fn admin_token_matches(expected: &str, presented: &str) -> bool {
+    !expected.is_empty() && secrets_equal(presented, expected)
+}
+
+/// Inputs to every human-write check: the write guard, the Hey writer lane,
+/// the agent-token routes and the `/api/status` write flags.
 ///
 /// Production reads it from the environment on each request. A request
 /// extension of this type wins, so tests inject values without `set_var`;
@@ -463,22 +470,31 @@ pub(crate) fn is_zero_auth_loopback(
         && config.admin_token.is_none()
 }
 
-/// Whether the UI should offer write controls to this caller (`/api/status`).
-/// Same identity checks as the write paths, without the per-request same-origin
-/// evidence, which a browser does not attach to a plain GET.
+/// Whether the UI should offer guarded write controls to this caller
+/// (`can_write` on `/api/status`). Mirrors what [`write_route_guard`] and the
+/// handlers would decide for a request that already passed hub auth, without
+/// the per-request same-origin evidence, which a browser does not attach to a
+/// plain GET. Agents propose and humans write, so an agent is always `false`.
 pub(crate) async fn can_write(
     gate: &HubGate,
     config: &WriteAuthConfig,
     headers: &HeaderMap,
-    peer: Option<SocketAddr>,
+    is_agent: bool,
 ) -> bool {
-    let admin_token_presented = match (&config.admin_token, extract_bearer(headers)) {
-        (Some(expected), Some(token)) => secrets_equal(&token, expected),
-        _ => false,
-    };
-    admin_token_presented
-        || verified_admin_email(gate, config, headers).await.is_some()
-        || is_zero_auth_loopback(gate, config, peer)
+    if is_agent {
+        return false;
+    }
+    match config.mode {
+        // The guard is a no-op.
+        crate::write_policy::WriteMode::Solo => true,
+        crate::write_policy::WriteMode::SharedClosed => {
+            let admin_token_presented = match (&config.admin_token, extract_bearer(headers)) {
+                (Some(expected), Some(token)) => admin_token_matches(expected, &token),
+                _ => false,
+            };
+            admin_token_presented || verified_admin_email(gate, config, headers).await.is_some()
+        }
+    }
 }
 
 /// Fail-closed guard on daemon write routes.
@@ -574,7 +590,7 @@ pub fn write_route_decision(
         return WriteRouteDecision::NoTokenConfigured;
     };
     match bearer {
-        Some(token) if secrets_equal(token, expected) => WriteRouteDecision::Allow,
+        Some(token) if admin_token_matches(expected, token) => WriteRouteDecision::Allow,
         _ => WriteRouteDecision::Unauthorized,
     }
 }

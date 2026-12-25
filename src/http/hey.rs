@@ -2,7 +2,7 @@
 
 use super::auth::{
     extract_bearer, is_zero_auth_loopback, read_only_response, verified_admin_email,
-    WriteAuthConfig,
+    MaybeHubPrincipal, WriteAuthConfig,
 };
 use super::AppState;
 use crate::error::KurultaiError;
@@ -270,52 +270,90 @@ async fn require_writer(
         .map_err(writer_refusal)
 }
 
+/// Which rule admits this request as a board writer.
+enum WriterLane {
+    Agent(Agent),
+    AdminToken,
+    CfAdmin(String),
+    LocalOperator,
+}
+
 /// Agent bearer first; then the human admin lane (CF Access email or the
-/// operator admin token). Returns 401 when neither authenticates.
+/// operator admin token). Returns 401 when neither authenticates. Writes
+/// nothing, so [`can_post`] can ask it.
+async fn writer_lane(
+    state: &AppState,
+    headers: &HeaderMap,
+    peer: Option<SocketAddr>,
+    config: &WriteAuthConfig,
+) -> Result<WriterLane, StatusCode> {
+    if let Some(token) = extract_bearer(headers) {
+        if let Ok(agent) = resolve_agent_token(state, &token).await {
+            return Ok(WriterLane::Agent(agent));
+        }
+        if let Some(admin) = &config.admin_token {
+            if super::auth::admin_token_matches(admin, &token) {
+                return Ok(WriterLane::AdminToken);
+            }
+        }
+    }
+    if let Some(email) = verified_admin_email(&state.hub, config, headers).await {
+        return Ok(WriterLane::CfAdmin(email));
+    }
+    // Zero-friction solo path: with no auth surface at all, the local operator
+    // is the only possible writer, so the UI composer works without a key.
+    if is_zero_auth_loopback(&state.hub, config, peer) {
+        return Ok(WriterLane::LocalOperator);
+    }
+    Err(StatusCode::UNAUTHORIZED)
+}
+
+/// Whether a board write from this request would be admitted (`can_post` on
+/// `/api/status`).
+pub(crate) async fn can_post(
+    state: &AppState,
+    headers: &HeaderMap,
+    peer: Option<SocketAddr>,
+    config: &WriteAuthConfig,
+) -> bool {
+    writer_lane(state, headers, peer, config).await.is_ok()
+}
+
+/// [`writer_lane`] resolved to the agent row the write is recorded under.
 async fn authenticate_writer(
     state: &AppState,
     headers: &HeaderMap,
     peer: SocketAddr,
     config: &WriteAuthConfig,
 ) -> Result<HeyPrincipal, StatusCode> {
-    if let Some(token) = extract_bearer(headers) {
-        if let Ok(agent) = resolve_agent_token(state, &token).await {
+    let human = match writer_lane(state, headers, Some(peer), config).await? {
+        WriterLane::Agent(agent) => {
             return Ok(HeyPrincipal {
                 agent,
                 admin: false,
                 human: None,
-            });
+            })
         }
-        if let Some(admin) = config.admin_token.clone() {
-            if super::auth::token_accepted(&token, &[admin]) {
-                let agent = human_admin_agent(state).await?;
-                return Ok(HeyPrincipal {
-                    agent,
-                    admin: true,
-                    human: Some("admin".into()),
-                });
-            }
-        }
-    }
-    if let Some(email) = verified_admin_email(&state.hub, config, headers).await {
-        let agent = human_admin_agent(state).await?;
-        return Ok(HeyPrincipal {
-            agent,
-            admin: true,
-            human: Some(email),
-        });
-    }
-    // Zero-friction solo path: with no auth surface at all, the local operator
-    // is the only possible writer, so the UI composer works without a key.
-    if is_zero_auth_loopback(&state.hub, config, Some(peer)) {
-        let agent = human_admin_agent(state).await?;
-        return Ok(HeyPrincipal {
-            agent,
-            admin: true,
-            human: Some("local".into()),
-        });
-    }
-    Err(StatusCode::UNAUTHORIZED)
+        WriterLane::AdminToken => "admin".to_string(),
+        WriterLane::CfAdmin(email) => email,
+        WriterLane::LocalOperator => "local".to_string(),
+    };
+    let agent = human_admin_agent(state).await?;
+    Ok(HeyPrincipal {
+        agent,
+        admin: true,
+        human: Some(human),
+    })
+}
+
+/// Whether this caller is an agent (a hub-issued or registered agent key), which
+/// the human-only write lanes refuse.
+pub(crate) async fn is_agent_caller(
+    state: &AppState,
+    principal: &MaybeHubPrincipal,
+    headers: &HeaderMap,
+) -> bool {
+    principal.agent_id().is_some() || require_agent(state, headers).await.is_ok()
 }
 
 fn map_store_err(e: KurultaiError) -> (StatusCode, String) {

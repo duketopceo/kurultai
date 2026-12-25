@@ -491,6 +491,7 @@ async fn api_metrics_client(
 
 async fn api_status(
     State(state): State<AppState>,
+    principal: MaybeHubPrincipal,
     headers: HeaderMap,
     extensions: axum::http::Extensions,
 ) -> Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
@@ -520,15 +521,14 @@ async fn api_status(
                 } else {
                     "open"
                 };
-                let can_write = auth::can_write(
-                    &state.hub,
-                    &auth::WriteAuthConfig::resolve(&extensions),
-                    &headers,
-                    extensions
-                        .get::<ConnectInfo<SocketAddr>>()
-                        .map(|info| info.0),
-                )
-                .await;
+                let write_config = auth::WriteAuthConfig::resolve(&extensions);
+                let peer = extensions
+                    .get::<ConnectInfo<SocketAddr>>()
+                    .map(|info| info.0);
+                let is_agent = hey::is_agent_caller(&state, &principal, &headers).await;
+                let can_write =
+                    auth::can_write(&state.hub, &write_config, &headers, is_agent).await;
+                let can_post = hey::can_post(&state, &headers, peer, &write_config).await;
                 Ok(Json(serde_json::json!({
                     "ok": true,
                     "service": "kurultai",
@@ -540,6 +540,7 @@ async fn api_status(
                     },
                     "atoms": atoms,
                     "can_write": can_write,
+                    "can_post": can_post,
                     "synthesizer": state.brain.synthesizer_name(),
                     "request_id": &request_id,
                     "brain": {

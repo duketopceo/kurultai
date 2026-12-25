@@ -139,7 +139,7 @@ pub(crate) async fn approver_identity(
                     return Ok("hub-api-key".to_string());
                 }
                 if let Some(admin) = super::auth::resolve_admin_token() {
-                    if super::auth::token_accepted(&token, &[admin]) {
+                    if super::auth::admin_token_matches(&admin, &token) {
                         return Ok("admin-token".to_string());
                     }
                 }

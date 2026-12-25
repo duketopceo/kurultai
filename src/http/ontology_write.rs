@@ -6,7 +6,7 @@
 //! agent cannot bypass its own propose-only lane.
 
 use super::auth::MaybeHubPrincipal;
-use super::hey::require_agent;
+use super::hey::is_agent_caller;
 use super::{http_actor, json_error, AppState};
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
@@ -31,7 +31,7 @@ async fn refuse_agents(
     headers: &HeaderMap,
     request_id: &str,
 ) -> Result<(), (StatusCode, Json<serde_json::Value>)> {
-    if principal.agent_id().is_some() || require_agent(state, headers).await.is_ok() {
+    if is_agent_caller(state, principal, headers).await {
         return Err(json_error(
             StatusCode::FORBIDDEN,
             "agents propose; humans write",

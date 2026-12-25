@@ -8,10 +8,11 @@
 //! `KURULTAI_ADMIN_EMAILS` when configured — or `KURULTAI_ADMIN_TOKEN` / hub key /
 //! non-proxied loopback). Agent seat keys are explicitly refused.
 
+use super::auth::WriteAuthConfig;
 use super::AppState;
 use crate::store::{Agent, AgentAccess};
 use axum::extract::{ConnectInfo, State};
-use axum::http::{HeaderMap, StatusCode};
+use axum::http::{Extensions, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Extension, Json, Router};
@@ -92,10 +93,11 @@ async fn require_human_approver(
     state: &AppState,
     headers: &HeaderMap,
     peer: Option<SocketAddr>,
+    config: &WriteAuthConfig,
 ) -> Result<String, (StatusCode, Json<serde_json::Value>)> {
     if let Some(token) = super::auth::extract_bearer(headers) {
-        if let Some(admin) = super::auth::resolve_admin_token() {
-            if super::auth::token_accepted(&token, &[admin]) {
+        if let Some(admin) = &config.admin_token {
+            if super::auth::admin_token_matches(admin, &token) {
                 return Ok("admin-token".to_string());
             }
         }
@@ -104,8 +106,7 @@ async fn require_human_approver(
     // When CF Access and KURULTAI_ADMIN_EMAILS are both configured, restrict
     // token mint/list/revoke to emails on the admin allowlist (matches Hey admin lane).
     if state.hub.cf_access.is_some() {
-        let admins = super::hey::admin_emails_from_env();
-        if !super::approver::admin_permits(&approver, &admins) {
+        if !super::approver::admin_permits(&approver, &config.admin_emails) {
             return Err((
                 StatusCode::FORBIDDEN,
                 Json(serde_json::json!({
@@ -171,9 +172,11 @@ async fn list_agents(
     State(state): State<AppState>,
     peer: Option<Extension<ConnectInfo<SocketAddr>>>,
     headers: HeaderMap,
+    extensions: Extensions,
 ) -> Response {
+    let config = WriteAuthConfig::resolve(&extensions);
     if let Err((st, body)) =
-        require_human_approver(&state, &headers, peer.map(|Extension(c)| c.0)).await
+        require_human_approver(&state, &headers, peer.map(|Extension(c)| c.0), &config).await
     {
         return (st, body).into_response();
     }
@@ -197,16 +200,18 @@ async fn mint_agent_token(
     State(state): State<AppState>,
     peer: Option<Extension<ConnectInfo<SocketAddr>>>,
     headers: HeaderMap,
+    extensions: Extensions,
     Json(body): Json<MintTokenRequest>,
 ) -> Response {
     if !super::device::same_origin_form_post(&headers) {
         return json_error(StatusCode::FORBIDDEN, "cross-origin request rejected");
     }
-    let approver =
-        match require_human_approver(&state, &headers, peer.map(|Extension(c)| c.0)).await {
-            Ok(a) => a,
-            Err((st, body)) => return (st, body).into_response(),
-        };
+    let config = WriteAuthConfig::resolve(&extensions);
+    let peer = peer.map(|Extension(c)| c.0);
+    let approver = match require_human_approver(&state, &headers, peer, &config).await {
+        Ok(a) => a,
+        Err((st, body)) => return (st, body).into_response(),
+    };
     let codename = match validate_codename(&body.codename) {
         Ok(c) => c,
         Err(msg) => return json_error(StatusCode::BAD_REQUEST, msg),
@@ -252,16 +257,18 @@ async fn revoke_agent_token(
     State(state): State<AppState>,
     peer: Option<Extension<ConnectInfo<SocketAddr>>>,
     headers: HeaderMap,
+    extensions: Extensions,
     Json(body): Json<RevokeRequest>,
 ) -> Response {
     if !super::device::same_origin_form_post(&headers) {
         return json_error(StatusCode::FORBIDDEN, "cross-origin request rejected");
     }
-    let approver =
-        match require_human_approver(&state, &headers, peer.map(|Extension(c)| c.0)).await {
-            Ok(a) => a,
-            Err((st, body)) => return (st, body).into_response(),
-        };
+    let config = WriteAuthConfig::resolve(&extensions);
+    let peer = peer.map(|Extension(c)| c.0);
+    let approver = match require_human_approver(&state, &headers, peer, &config).await {
+        Ok(a) => a,
+        Err((st, body)) => return (st, body).into_response(),
+    };
     let codename = match validate_codename(&body.codename) {
         Ok(c) => c,
         Err(msg) => return json_error(StatusCode::BAD_REQUEST, msg),
