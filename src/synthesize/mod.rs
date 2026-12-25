@@ -59,6 +59,8 @@ pub struct OpenRouterSynthesizer {
     key: crate::security::KeyHolder,
     model: String,
     client: reqwest::Client,
+    /// Chat completions endpoint; a field so tests can point it at a fake.
+    url: String,
 }
 
 impl OpenRouterSynthesizer {
@@ -73,7 +75,12 @@ impl OpenRouterSynthesizer {
             .timeout(Duration::from_secs(60))
             .build()
             .unwrap_or_else(|_| reqwest::Client::new());
-        Self { key, model, client }
+        Self {
+            key,
+            model,
+            client,
+            url: OPENROUTER_CHAT_URL.to_string(),
+        }
     }
 }
 
@@ -147,7 +154,7 @@ If excerpts are insufficient, say so briefly. Keep the answer concise.";
 
         let resp = self
             .client
-            .post(OPENROUTER_CHAT_URL)
+            .post(&self.url)
             .header("Authorization", format!("Bearer {}", api_key.expose()))
             .header("Content-Type", "application/json")
             .header("HTTP-Referer", "https://github.com/duketopceo/kurultai")
@@ -195,6 +202,7 @@ If excerpts are insufficient, say so briefly. Keep the answer concise.";
             confidence: confidence_from_hits(hits),
             graph_chain: graph_chain_from_hits(hits),
             gaps: vec![],
+            synthesizer: "openrouter".into(),
         })
     }
 }
@@ -225,6 +233,7 @@ pub fn empty_answer(question: &str) -> Answer {
         confidence: 0.0,
         graph_chain: vec![],
         gaps: vec![],
+        synthesizer: "extractive".into(),
     }
 }
 
@@ -252,6 +261,7 @@ pub fn extractive_answer(question: &str, hits: &[SearchResult]) -> Answer {
         confidence: confidence_from_hits(hits),
         graph_chain: graph_chain_from_hits(hits),
         gaps: vec![],
+        synthesizer: "extractive".into(),
     }
 }
 
@@ -380,6 +390,74 @@ mod tests {
         assert!(a.confidence > 0.0);
     }
 
+    /// Serve one canned chat-completions response on loopback.
+    async fn fake_chat(status: u16, body: &'static str) -> String {
+        let app = axum::Router::new().route(
+            "/chat",
+            axum::routing::post(move || async move {
+                (axum::http::StatusCode::from_u16(status).unwrap(), body)
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(listener, app).await });
+        format!("http://{addr}/chat")
+    }
+
+    fn openrouter_at(url: String) -> OpenRouterSynthesizer {
+        let mut s = OpenRouterSynthesizer::new("sk-or-v1-testkey123".into(), "m".into());
+        s.url = url;
+        s
+    }
+
+    async fn synthesizer_of(s: &dyn Synthesizer, hits: &[SearchResult]) -> serde_json::Value {
+        let answer = s.synthesize("ops?", hits).await.unwrap();
+        serde_json::to_value(answer).unwrap()["synthesizer"].clone()
+    }
+
+    #[tokio::test]
+    async fn answers_name_the_path_that_produced_the_text() {
+        let hits = vec![hit("Deploy", "fixture-ops-runbook checklist", 0.8)];
+        let extractive = ExtractiveSynthesizer::new();
+        assert_eq!(synthesizer_of(&extractive, &hits).await, "extractive");
+        assert_eq!(synthesizer_of(&extractive, &[]).await, "extractive");
+
+        let ok = fake_chat(200, r#"{"choices":[{"message":{"content":"prose"}}]}"#).await;
+        let live = openrouter_at(ok);
+        assert_eq!(synthesizer_of(&live, &hits).await, "openrouter");
+        // No hits means no model call, so no model is credited.
+        assert_eq!(synthesizer_of(&live, &[]).await, "extractive");
+    }
+
+    #[tokio::test]
+    async fn openrouter_fallbacks_report_extractive() {
+        let hits = vec![hit("Deploy", "fixture-ops-runbook checklist", 0.8)];
+        for (status, body) in [
+            (401, r#"{"error":{"message":"bad key"}}"#),
+            (500, "boom"),
+            (200, r#"{"choices":[{"message":{"content":"  "}}]}"#),
+        ] {
+            let s = openrouter_at(fake_chat(status, body).await);
+            assert_eq!(synthesizer_of(&s, &hits).await, "extractive", "{status}");
+        }
+    }
+
+    #[tokio::test]
+    async fn citations_carry_the_atom_id_but_not_for_web_hits() {
+        let mut web = hit("Web", "from the web", 0.5);
+        web.atom.id = "web-0123456789abcdef".into();
+        web.atom.source = "web".into();
+        let hits = vec![hit("Deploy", "checklist", 0.8), web];
+        let answer = ExtractiveSynthesizer::new()
+            .synthesize("q", &hits)
+            .await
+            .unwrap();
+        let v = serde_json::to_value(answer).unwrap();
+        assert_eq!(v["citations"][0]["atom_id"], "Deploy");
+        // Web pseudo-hits are never stored, so there is no atom to open.
+        assert!(v["citations"][1].get("atom_id").is_none());
+    }
+
     #[test]
     fn who_knows_aggregates_sources() {
         let hits = vec![hit("A", "x", 0.5), hit("B", "y", 0.4)];
@@ -446,6 +524,7 @@ mod tests {
                 confidence: confidence_from_hits(hits),
                 graph_chain: graph_chain_from_hits(hits),
                 gaps: vec![],
+                synthesizer: "fixed".into(),
             })
         }
     }

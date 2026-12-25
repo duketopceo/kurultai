@@ -8,6 +8,7 @@
 
 mod agents;
 mod approver;
+mod atoms;
 mod auth;
 pub mod cf_access;
 mod collections;
@@ -299,6 +300,7 @@ fn router(state: AppState) -> Router {
         .route("/api/metrics", get(api_metrics))
         .route("/api/metrics/client", post(api_metrics_client))
         .route("/api/atoms", get(api_atoms))
+        .route("/api/atoms/{id}", get(atoms::get_atom))
         .route("/api/db/{table}", get(api_db_table))
         .route("/api/graph", get(api_graph))
         .route("/api/ontology", get(api_ontology))
@@ -538,6 +540,7 @@ async fn api_status(
                     },
                     "atoms": atoms,
                     "can_write": can_write,
+                    "synthesizer": state.brain.synthesizer_name(),
                     "request_id": &request_id,
                     "brain": {
                         "trusted_count": trusted,

@@ -391,10 +391,16 @@ pub struct Answer {
     /// coverage, quarantine-only, unmatched query terms). Empty = adequate.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub gaps: Vec<String>,
+    /// What produced `answer`: `openrouter`, or `extractive` when no model ran.
+    #[serde(default)]
+    pub synthesizer: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Citation {
+    /// Stored atom behind this citation; empty for web hits, which are not stored.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub atom_id: String,
     pub source: String,
     pub source_id: String,
     pub title: String,
@@ -432,7 +438,13 @@ impl Citation {
             .cloned()
             .or_else(|| section_from_title(&atom.title));
         let (excerpt_start, excerpt_end) = excerpt_range_in_content(&atom.content, &excerpt);
+        let atom_id = if atom.source == "web" {
+            String::new()
+        } else {
+            atom.id.clone()
+        };
         Self {
+            atom_id,
             source: atom.source.clone(),
             source_id: atom.source_id.clone(),
             title: atom.title.clone(),

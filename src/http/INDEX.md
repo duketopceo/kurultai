@@ -21,6 +21,7 @@ version: 13
 |------|------|-------|---------|-------|-----|-----------|
 | [`approver.rs`](approver.rs) | Shared human-approver gate: verified Cloudflare Access JWT or direct loopback, plus admin list | `src/http/cf_access.rs` · `src/http/auth.rs` · `src/http/hey.rs` | `src/http/device.rs` · `src/http/agents.rs` · `src/http/oauth/authorize.rs` | 2026-12-22 | 1 | 2026-12-22 indexed |
 | [`agents.rs`](agents.rs) | Browser/operator endpoints (`GET /api/agents`, `POST /api/agents/token`, `POST /api/agents/revoke`) self-gated by human approver | `src/http/device` · `src/http/auth` · `src/store` | `src/http/mod.rs` | 2026-12-22 | 3 | 2026-12-22 approver checks moved to `approver.rs` · 2026-12-13 added — in-UI seat token minting + revocation |
+| [`atoms.rs`](atoms.rs) | `GET /api/atoms/{id}`: full atom without embedding, with `memory_tier`; hub team visibility | `src/mcp/brain.rs` · `src/store` · `src/http/auth.rs` | `src/http/mod.rs` | 2026-12-25 | 1 | 2026-12-25 added |
 | [`auth.rs`](auth.rs) | Hub API-key / admin token gate + CF Access fallback | `src/hashutil` · `src/hub/keys.rs` · `src/http/cf_access.rs` | `src/daemon/mod.rs` | 2026-12-22 | 11 | 2026-12-22 OAuth discovery, register and token paths exempt from hub auth · 2026-11-07 `/api/openrouter/key` in WRITE_ROUTES · 2026-09-16 exempt `/api/device/*` + `/connect` (self-gated); 401 JSON hint `run kurultai connect` · 2026-12-22 collections routes join write guard |
 | [`cf_access.rs`](cf_access.rs) | Verify Cloudflare Access JWTs (`CF_Authorization` cookie / `Cf-Access-Jwt-Assertion`) for human browser auth | `jsonwebtoken` · `reqwest` | `src/http/auth.rs` | 2026-12-22 | 3 | 2026-12-22 test helper signs for a chosen email · 2026-09-06 added — Google/OTP Access login satisfies `/api/*` auth |
 | [`device.rs`](device.rs) | `kurultai connect` endpoints: `POST /api/device/code`, `/api/device/token`, `GET/POST /connect` approval page (CF Access → hub key → loopback gate) | `src/http` · `src/store` · `src/hashutil` | `src/http/mod.rs` · `src/http/agents.rs` | 2026-12-22 | 4 | 2026-12-22 approver gate moved to `approver.rs` · 2026-12-13 export `approver_identity` for `agents.rs` · 2026-09-16 added — seat-scoped agent keys |
@@ -43,6 +44,7 @@ version: 13
 ## Recent
 
 - 2026-12-25 — `repos.rs`: repo index API; `mod.rs`: `/api/db/atoms` adds `total`, `sources`, `source` filter and memory tier
+- 2026-12-25 — `atoms.rs`: full-atom read route; `/api/status` adds `synthesizer`
 - 2026-12-25 — `auth.rs`: a verified Cloudflare Access admin passes the write guard (same-origin required); refusals return `read_only` JSON (`hey.rs` too); `/api/status` adds `can_write`
 - 2026-12-22 — MCP OAuth server (`feat/mcp-oauth`): per-approver seats, stable grace refresh, DCR cap eviction, Cursor callback
 - 2026-12-22 — `collections.rs`: collection schema CRUD + row upsert/query/delete routes; `auth.rs` write guard; `mod.rs` mount

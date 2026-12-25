@@ -6,7 +6,7 @@ use crate::embed::Embedder;
 use crate::error::{KurultaiError, Result};
 use crate::hashutil::atom_id;
 use crate::mcp::interface::{AgentRead, AgentWrite};
-use crate::memory::{GraphNode, MemoryTier, TierPolicy};
+use crate::memory::{classify_atom, GraphNode, MemoryTier, TierPolicy};
 use crate::project::{normalize_project, resolve_project, PROJECT_METADATA_KEY};
 use crate::quality::{apply_gate, evaluate, promote_atom, PromoteResult};
 use crate::query::{expand_markdown_context, hybrid_search_filtered};
@@ -356,6 +356,16 @@ impl BrainService {
         self.activity
             .record("promote", atom_id, vec![atom_id.to_string()], None);
         Ok(res)
+    }
+
+    /// Which synthesizer an ask would use now (`openrouter` or `extractive`).
+    pub fn synthesizer_name(&self) -> &str {
+        self.synthesizer.name()
+    }
+
+    /// Hot / warm / cold for one atom under the configured [`TierPolicy`].
+    pub fn memory_tier(&self, atom: &KnowledgeAtom) -> MemoryTier {
+        classify_atom(atom, Utc::now(), &self.tier_policy)
     }
 
     pub fn store(&self) -> Arc<dyn Store> {
