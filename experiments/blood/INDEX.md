@@ -34,4 +34,5 @@ version: 1
 
 ## Recent
 
+- 2026-12-25 — oracle `Cargo.lock` refreshed after rebase onto main
 - 2026-12-25 — six Blood slice packages plus oracle compare harness

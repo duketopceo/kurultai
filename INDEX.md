@@ -79,6 +79,7 @@ Live product queue: [`docs/plans/phase-6-next-work-orders.md`](docs/plans/phase-
 
 ## Recent
 
+- 2026-12-25 — `experiments/blood/oracle/Cargo.lock` refreshed after rebase onto main dep bumps
 - 2026-12-25 — `experiments/blood/`: side-by-side Blood ports of six pure slices (RRF ids, metrics, extract parse, dump markdown parse, tier classify, gaps); Rust stays the oracle
 - 2026-12-22 — MCP OAuth server (`feat/mcp-oauth`): per-approver seats, stable grace refresh, DCR cap eviction, Cursor callback
 - 2026-12-22 — typed collections U1: `src/collections.rs` + HTTP routes + MCP tools (`collection_list`, `collection_query`, `row_upsert`) + SQLite schema v20 `collections` table + tests
