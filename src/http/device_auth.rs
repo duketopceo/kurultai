@@ -180,10 +180,7 @@ async fn device_code_post(
         body.codename
     };
     if super::device::is_reserved_codename(&codename) {
-        return json_error(
-            StatusCode::BAD_REQUEST,
-            "codename is reserved for a human admin identity",
-        );
+        return json_error(StatusCode::BAD_REQUEST, "codename is reserved");
     }
 
     let flow = match state

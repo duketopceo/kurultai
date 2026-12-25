@@ -12,10 +12,17 @@
 //! collide with real entities. All writes are upserts — re-index is safe.
 
 use crate::error::Result;
-use crate::ontology::document::{atom_document_title, atom_entity_id, is_code_atom};
+use crate::ontology::classify::CLASSIFIER_ACTOR;
+use crate::ontology::document::{
+    atom_document_title, atom_entity_id, is_code_atom, DOCUMENT_ID_PREFIX,
+};
 use crate::store::Store;
 use crate::types::{KnowledgeAtom, OntologyEntity, OntologyLink, OntologyLinkType};
 use std::collections::BTreeMap;
+
+/// Actor prefix of every link the extractor writes. Cleanup may only remove
+/// links carrying it.
+const EXTRACT_ACTOR_PREFIX: &str = "extract:";
 
 /// Cap on extracted references per atom — a degenerate file can't blow up the graph.
 const MAX_REFS_PER_ATOM: usize = 64;
@@ -331,7 +338,7 @@ pub async fn resolve_supersede_targets(
 /// Materialize extracted references for one atom as entities + `references`
 /// links, from the instance of the atom's document (`anchor` is its first
 /// chunk). Code files are not scanned: `@name` and `[[x]]` there are syntax.
-/// Returns (entities_created, links_upserted).
+/// Existing links are never touched. Returns (entities_created, links_inserted).
 pub async fn apply_extracted_edges(
     store: &dyn Store,
     atom: &KnowledgeAtom,
@@ -370,6 +377,7 @@ pub async fn apply_extracted_edges(
             .await?;
     }
 
+    let actor = format!("{EXTRACT_ACTOR_PREFIX}{actor}");
     let mut entities = 0usize;
     let mut links = 0usize;
     for (slug, name, is_person) in mentions {
@@ -392,29 +400,29 @@ pub async fn apply_extracted_edges(
                 .await?;
             entities += 1;
         }
-        store
-            .upsert_ontology_link(&OntologyLink {
+        let inserted = store
+            .insert_ontology_link_if_absent(&OntologyLink {
                 id: format!("link:{from_id}:references:{to_id}"),
                 from_id: from_id.clone(),
                 to_id: to_id.clone(),
                 rel: OntologyLinkType::References,
                 confidence: 0.9,
                 status: "approved".into(),
-                actor: actor.to_string(),
+                actor: actor.clone(),
             })
             .await?;
-        links += 1;
+        links += usize::from(inserted);
 
         if is_person {
             store
-                .upsert_ontology_link(&OntologyLink {
+                .insert_ontology_link_if_absent(&OntologyLink {
                     id: format!("link:{to_id}:instance_of:{}", super::CLASS_PERSON),
                     from_id: to_id.clone(),
                     to_id: super::CLASS_PERSON.into(),
                     rel: OntologyLinkType::InstanceOf,
                     confidence: 0.7,
                     status: "approved".into(),
-                    actor: actor.to_string(),
+                    actor: actor.clone(),
                 })
                 .await?;
         }
@@ -449,14 +457,15 @@ pub async fn repoint_instance(store: &dyn Store, anchor: &KnowledgeAtom) -> Resu
 }
 
 /// Entity ids that cleanup must keep: anything linked to, the source of a link
-/// the extractor did not write, and anything a pending proposal depends on.
-/// The extractor writes below 1.0; human and approved links are 1.0.
+/// written by anyone but the extractor (or the classifier, for a document's own
+/// class), and anything a pending proposal depends on.
 async fn held_ids(store: &dyn Store) -> Result<std::collections::HashSet<String>> {
     let mut held = std::collections::HashSet::new();
     for l in store.list_ontology_links(None).await? {
-        let own = l.confidence < 1.0
-            && (l.rel == OntologyLinkType::References
-                || (l.rel == OntologyLinkType::InstanceOf && l.to_id == super::CLASS_PERSON));
+        let classification = l.actor == CLASSIFIER_ACTOR
+            && l.rel == OntologyLinkType::InstanceOf
+            && l.from_id.starts_with(DOCUMENT_ID_PREFIX);
+        let own = l.actor.starts_with(EXTRACT_ACTOR_PREFIX) || classification;
         if !own {
             held.insert(l.from_id);
         }
@@ -511,9 +520,10 @@ pub async fn drop_chunk_instances(store: &dyn Store, atoms: &[KnowledgeAtom]) ->
     Ok(removed)
 }
 
-/// Delete extractor entities that have no source document and that nothing
-/// references, such as the Person stubs earlier extraction created from code.
-/// An entity with a link of any other shape, or a pending proposal, is kept.
+/// Delete automatic entities that have no source document and that nothing
+/// else holds: Person stubs earlier extraction created from code, and
+/// classified instances whose document was deleted or renamed. A removed
+/// document's marker goes too, so it is proposed again if it returns.
 pub async fn prune_orphan_stubs(store: &dyn Store) -> Result<usize> {
     let held = held_ids(store).await?;
     let mut removed = 0;
@@ -521,8 +531,14 @@ pub async fn prune_orphan_stubs(store: &dyn Store) -> Result<usize> {
         .list_ontology_entities_by_kind("instance", 100_000)
         .await?
     {
-        if e.atom_id.is_none() && extracted(&e) && !held.contains(&e.id) {
+        let document = e.id.starts_with(DOCUMENT_ID_PREFIX);
+        let classified =
+            document && e.attributes.get("auto").and_then(|v| v.as_str()) == Some("classify");
+        if e.atom_id.is_none() && (extracted(&e) || classified) && !held.contains(&e.id) {
             store.delete_ontology_entity(&e.id).await?;
+            if document {
+                store.delete_ontology_marker(&e.id).await?;
+            }
             removed += 1;
         }
     }

@@ -35,9 +35,11 @@ pub(crate) fn routes(state: AppState) -> Router<AppState> {
 const DEFAULT_CLIENT_ID: &str = "kurultai-cli";
 const DEFAULT_EXPIRES_IN: u64 = 600; // 10 minutes
 const DEFAULT_INTERVAL: u64 = 5;
-/// Codenames reserved for human/admin identities — a device flow must never
-/// mint a seat key that Hey PATCH/DELETE would treat as the admin identity.
-pub(crate) const RESERVED_CODENAMES: &[&str] = &["luke"];
+/// Codenames no agent may hold. `luke` is the admin identity: a device flow must
+/// never mint a seat key that Hey PATCH/DELETE would treat as it.
+/// `auto-classify` is the ontology classifier's proposer name.
+pub(crate) const RESERVED_CODENAMES: &[&str] =
+    &["luke", crate::ontology::classify::CLASSIFIER_ACTOR];
 
 /// Case-insensitive membership in [`RESERVED_CODENAMES`].
 pub(crate) fn is_reserved_codename(codename: &str) -> bool {
@@ -181,10 +183,7 @@ async fn device_code_post(
         body.codename.trim().to_ascii_lowercase()
     };
     if is_reserved_codename(&codename) {
-        return json_error(
-            StatusCode::BAD_REQUEST,
-            "codename is reserved for a human admin identity",
-        );
+        return json_error(StatusCode::BAD_REQUEST, "codename is reserved");
     }
     let client_id = if body.client_id.trim().is_empty() {
         DEFAULT_CLIENT_ID.to_string()

@@ -593,6 +593,28 @@ pub async fn submit_proposal(
     reason: Option<String>,
     proposer_provenance: AtomProvenance,
 ) -> Result<OntologyProposal> {
+    let proposal = draft_proposal(
+        store,
+        kind,
+        payload,
+        proposed_by,
+        reason,
+        proposer_provenance,
+    )
+    .await?;
+    store.insert_ontology_proposal(&proposal).await?;
+    Ok(proposal)
+}
+
+/// [`submit_proposal`] up to the insert: a validated `pending` row, not stored.
+async fn draft_proposal(
+    store: &dyn Store,
+    kind: &str,
+    payload: serde_json::Value,
+    proposed_by: &str,
+    reason: Option<String>,
+    proposer_provenance: AtomProvenance,
+) -> Result<OntologyProposal> {
     if proposed_by.trim().is_empty() {
         return Err(KurultaiError::Store(
             "ontology_propose: proposed_by required".into(),
@@ -620,7 +642,7 @@ pub async fn submit_proposal(
         }
     }
 
-    let proposal = OntologyProposal {
+    Ok(OntologyProposal {
         id: format!("prop:{}", uuid::Uuid::new_v4()),
         kind: kind.to_string(),
         payload: normalized,
@@ -631,9 +653,7 @@ pub async fn submit_proposal(
         decided_by: None,
         decided_at: None,
         proposer_provenance,
-    };
-    store.insert_ontology_proposal(&proposal).await?;
-    Ok(proposal)
+    })
 }
 
 /// Propose a new ontology class (category) — pending until human approve.

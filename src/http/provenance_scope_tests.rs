@@ -667,3 +667,34 @@ async fn seat_promotes_cannot_create_a_blocklisted_entity() {
         .unwrap()
         .is_none());
 }
+
+#[tokio::test]
+async fn relations_cap_counts_only_what_the_seat_can_see() {
+    let _flag = scope_on();
+    let hub = hub().await;
+    hub.seed_ontology().await;
+    let store = hub.store.as_ref();
+    let instance = |id: String, atom: &str| crate::types::OntologyEntity {
+        id,
+        kind: "instance".into(),
+        name: "x".into(),
+        atom_id: Some(atom.into()),
+        attributes: json!({}),
+    };
+    let mut others: Vec<_> = (0..205)
+        .map(|i| instance(format!("ent:b{i:03}"), "bravo-next"))
+        .collect();
+    others.push(instance("ent:zz-visible".into(), "alpha-hit"));
+    for other in &others {
+        store.upsert_ontology_entity(other).await.unwrap();
+        crate::ontology::create_link(store, &other.id, "ent:alpha-hit", "references", "test")
+            .await
+            .unwrap();
+    }
+    let (status, body) = hub.get("/api/ontology/relations?id=ent:alpha-hit").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let v: Value = serde_json::from_str(&body).unwrap();
+    assert!(body.contains("ent:zz-visible"), "{body}");
+    assert!(!body.contains("ent:b0"), "{body}");
+    assert_eq!(v["truncated"], false, "{body}");
+}

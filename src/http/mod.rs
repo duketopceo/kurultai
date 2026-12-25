@@ -938,14 +938,17 @@ async fn api_ontology_relations(
             &request_id,
         ));
     };
-    let mut links = store
+    let links = store
         .list_ontology_links(Some(&entity.id))
         .await
         .map_err(internal)?;
-    let truncated = links.len() > RELATIONS_LIMIT;
-    links.truncate(RELATIONS_LIMIT);
     let mut relations = Vec::new();
-    for link in view.links(links).await.map_err(internal)? {
+    let mut truncated = false;
+    // Scope before the cap: hidden links must not use up the limit.
+    for link in links {
+        let Some(link) = view.links(vec![link]).await.map_err(internal)?.pop() else {
+            continue;
+        };
         let outgoing = link.from_id == entity.id;
         let other_id = if outgoing { &link.to_id } else { &link.from_id };
         let Some(other) = store
@@ -955,6 +958,10 @@ async fn api_ontology_relations(
         else {
             continue;
         };
+        if relations.len() == RELATIONS_LIMIT {
+            truncated = true;
+            break;
+        }
         relations.push(serde_json::json!({
             "id": link.id,
             "rel": link.rel,

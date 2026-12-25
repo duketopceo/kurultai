@@ -5,13 +5,13 @@ use kurultai::connectors::github::GitHubConnector;
 use kurultai::connectors::markdown::MarkdownConnector;
 use kurultai::connectors::Connector;
 use kurultai::embed::{Embedder, NullEmbedder};
-use kurultai::ontology::classify::ClassPicker;
+use kurultai::ontology::classify::{candidates, propose_classes, ClassPicker};
 use kurultai::ontology::document::document_entity_id;
 use kurultai::pipeline::IndexPipeline;
 use kurultai::store::{SqliteVecStore, Store};
 use kurultai::types::{
-    OntologyConfig, OntologyEntity, OntologyLink, OntologyLinkType, OntologyProposal, SourceConfig,
-    SourceKind,
+    KnowledgeAtom, OntologyConfig, OntologyEntity, OntologyLink, OntologyLinkType,
+    OntologyProposal, SourceConfig, SourceKind,
 };
 use std::collections::HashMap;
 use std::path::Path;
@@ -324,7 +324,11 @@ async fn reindex_removes_person_stubs_and_chunk_instances_from_code() {
                 rel,
                 confidence,
                 status: "approved".into(),
-                actor: "repos".into(),
+                actor: if from == "ent:kept" {
+                    "owner".into()
+                } else {
+                    "extract:repos".into()
+                },
             })
             .await
             .unwrap();
@@ -502,4 +506,253 @@ async fn overhead_on_synthetic_corpus() {
             );
         }
     }
+}
+
+/// Removes `a.md` and its instance, so only the stub's own links can keep it.
+async fn forget_mentioning_note(f: &Fixture) {
+    std::fs::remove_file(f.dir.path().join("src/a.md")).unwrap();
+    f.store
+        .delete_ontology_entity(&document_entity_id("notes", "a.md"))
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn approved_agent_link_below_full_confidence_survives_cleanup() {
+    let f = Fixture::new(&[("a.md", &note("Alpha", "See [[Deploy Runbook]]."))]);
+    f.index().await;
+    let proposal = kurultai::ontology::submit_proposal(
+        f.store.as_ref(),
+        "new_link",
+        serde_json::json!({
+            "from_id": "ent:deploy-runbook",
+            "to_id": "class:system",
+            "rel": "references",
+            "confidence": 0.8,
+        }),
+        "scout",
+        None,
+        Default::default(),
+    )
+    .await
+    .unwrap();
+    f.decide(&proposal.id, "approved").await;
+    forget_mentioning_note(&f).await;
+    f.index().await;
+    f.index().await;
+    assert!(f
+        .store
+        .get_ontology_entity("ent:deploy-runbook")
+        .await
+        .unwrap()
+        .is_some());
+    let links = f
+        .store
+        .list_ontology_links(Some("ent:deploy-runbook"))
+        .await
+        .unwrap();
+    assert!(links.iter().any(|l| l.to_id == "class:system"));
+}
+
+#[tokio::test]
+async fn extractor_does_not_overwrite_a_human_link() {
+    let f = Fixture::new(&[("a.md", &note("Alpha", "Nothing linked yet."))]);
+    f.index().await;
+    let id = document_entity_id("notes", "a.md");
+    for (entity, name) in [(id.as_str(), "Alpha"), ("ent:deploy-runbook", "Runbook")] {
+        f.store
+            .upsert_ontology_entity(&OntologyEntity {
+                id: entity.into(),
+                kind: "instance".into(),
+                name: name.into(),
+                atom_id: None,
+                attributes: serde_json::json!({}),
+            })
+            .await
+            .unwrap();
+    }
+    kurultai::ontology::create_link(
+        f.store.as_ref(),
+        &id,
+        "ent:deploy-runbook",
+        "references",
+        "owner",
+    )
+    .await
+    .unwrap();
+    f.write("a.md", &note("Alpha", "See [[Deploy Runbook]]."));
+    f.index().await;
+    let links = f.store.list_ontology_links(Some(&id)).await.unwrap();
+    let link = links
+        .iter()
+        .find(|l| l.to_id == "ent:deploy-runbook")
+        .unwrap();
+    assert_eq!((link.actor.as_str(), link.confidence), ("owner", 1.0));
+}
+
+#[tokio::test]
+async fn pending_proposal_keeps_an_orphan_stub() {
+    let f = Fixture::new(&[("a.md", &note("Alpha", "See [[Deploy Runbook]]."))]);
+    f.index().await;
+    kurultai::ontology::submit_proposal(
+        f.store.as_ref(),
+        "new_link",
+        serde_json::json!({
+            "from_id": "ent:deploy-runbook",
+            "to_id": "class:system",
+            "rel": "instance_of",
+        }),
+        "scout",
+        None,
+        Default::default(),
+    )
+    .await
+    .unwrap();
+    forget_mentioning_note(&f).await;
+    f.index().await;
+    f.index().await;
+    assert!(f
+        .store
+        .get_ontology_entity("ent:deploy-runbook")
+        .await
+        .unwrap()
+        .is_some());
+}
+
+struct RecordingPicker(std::sync::Mutex<Vec<String>>);
+
+#[async_trait::async_trait]
+impl ClassPicker for RecordingPicker {
+    async fn pick(&self, title: &str, _excerpt: &str, _classes: &[String]) -> Option<String> {
+        self.0.lock().unwrap().push(title.into());
+        None
+    }
+}
+
+#[tokio::test]
+async fn private_documents_never_reach_the_model() {
+    let open = Fixture::new(&[("open.md", &note("Open Note", "Public text."))]);
+    let secret = Fixture::new(&[("secret.md", &note("Secret Note", "Private text."))]);
+    let picker = Arc::new(RecordingPicker(Default::default()));
+    for (f, tier) in [(&open, "public"), (&secret, "private")] {
+        let embedder: Arc<dyn Embedder> = Arc::new(NullEmbedder::new(4));
+        let mut pipeline = IndexPipeline::new(Arc::clone(&f.store), embedder);
+        pipeline.with_classification(
+            OntologyConfig {
+                llm: true,
+                ..Default::default()
+            },
+            Some(picker.clone()),
+        );
+        let root = f.dir.path().join("src");
+        let mut config = source("notes", SourceKind::Markdown, &root);
+        config
+            .extra
+            .insert("default_corpus_tier".into(), tier.into());
+        pipeline.register_sources(std::slice::from_ref(&config));
+        let mut connector = MarkdownConnector::new();
+        connector.init(&config).await.unwrap();
+        pipeline
+            .index_connector("notes", &connector, true)
+            .await
+            .unwrap();
+        assert_eq!(f.proposals(None).await.len(), 1);
+    }
+    assert_eq!(*picker.0.lock().unwrap(), ["Open Note"]);
+}
+
+struct SlowPicker;
+
+#[async_trait::async_trait]
+impl ClassPicker for SlowPicker {
+    async fn pick(&self, _title: &str, _excerpt: &str, _classes: &[String]) -> Option<String> {
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        None
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn concurrent_runs_respect_the_cap_without_duplicates() {
+    let f = Fixture::new(&[]);
+    let atoms: Vec<KnowledgeAtom> = (0..30)
+        .map(|i| KnowledgeAtom {
+            id: format!("atom-{i:02}"),
+            source: "notes".into(),
+            source_id: format!("n{i:02}.md"),
+            title: format!("Note {i}"),
+            content: format!("Body {i}."),
+            ..Default::default()
+        })
+        .collect();
+    f.store.upsert_batch(&atoms).await.unwrap();
+    let config = OntologyConfig {
+        llm: true,
+        max_proposals_per_run: 10,
+        max_pending: 10,
+        ..Default::default()
+    };
+    let runs: Vec<_> = (0..4)
+        .map(|_| {
+            let (store, config, documents) =
+                (Arc::clone(&f.store), config.clone(), candidates(&atoms));
+            tokio::spawn(async move {
+                propose_classes(store.as_ref(), &config, Some(&SlowPicker), documents)
+                    .await
+                    .unwrap()
+            })
+        })
+        .collect();
+    let mut submitted = 0;
+    for run in runs {
+        submitted += run.await.unwrap();
+    }
+    let pending = f.proposals(Some("pending")).await;
+    let ids: std::collections::HashSet<&str> =
+        pending.iter().map(|p| payload_str(p, "id")).collect();
+    assert_eq!((pending.len(), ids.len(), submitted), (10, 10, 10));
+}
+
+#[tokio::test]
+async fn renaming_an_approved_document_leaves_one_instance() {
+    let body = note("Alpha", "Text.");
+    let f = Fixture::new(&[("a.md", &body)]);
+    f.index().await;
+    let first = f.proposals(Some("pending")).await;
+    f.decide(&first[0].id, "approved").await;
+    std::fs::rename(f.dir.path().join("src/a.md"), f.dir.path().join("src/b.md")).unwrap();
+    f.index().await;
+    let second = f.proposals(Some("pending")).await;
+    assert_eq!(second.len(), 1);
+    f.decide(&second[0].id, "approved").await;
+    let ids: Vec<String> = f.instances().await.into_iter().map(|e| e.id).collect();
+    assert_eq!(ids, [document_entity_id("notes", "b.md")]);
+}
+
+#[tokio::test]
+async fn pending_proposals_expire_when_their_document_goes() {
+    let f = Fixture::new(&[("a.md", &note("Alpha", "Text."))]);
+    let config = OntologyConfig {
+        max_pending: 1,
+        ..Default::default()
+    };
+    f.index_with(config.clone(), None, SourceKind::Markdown)
+        .await;
+    std::fs::rename(f.dir.path().join("src/a.md"), f.dir.path().join("src/b.md")).unwrap();
+    f.index_with(config.clone(), None, SourceKind::Markdown)
+        .await;
+    let pending = f.proposals(Some("pending")).await;
+    assert_eq!(pending.len(), 1);
+    assert_eq!(
+        payload_str(&pending[0], "id"),
+        document_entity_id("notes", "b.md")
+    );
+    std::fs::remove_file(f.dir.path().join("src/b.md")).unwrap();
+    f.index_with(config.clone(), None, SourceKind::Markdown)
+        .await;
+    assert!(f.proposals(Some("pending")).await.is_empty());
+
+    // A document that comes back is proposed again.
+    f.write("a.md", &note("Alpha", "Text."));
+    f.index_with(config, None, SourceKind::Markdown).await;
+    assert_eq!(f.proposals(Some("pending")).await.len(), 1);
 }

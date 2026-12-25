@@ -8,7 +8,9 @@
 - Code files no longer produce `@mention` or `[[link]]` entities, so annotations and decorators stop appearing as people. Re-indexing removes the stubs earlier versions created.
 - One instance per document, named from front-matter title, first heading, or file name instead of chunk paths.
 - The Ontology view shows an instance's relations (`GET /api/ontology/relations`).
-- Schema v25 adds `ontology_classified`.
+- Extractor links are marked `extract:<source>` and never overwrite an existing link. Cleanup removes only those, plus classified instances whose document was deleted or renamed; pending proposals for such documents are rejected.
+- `auto-classify` is a reserved codename.
+- Schema v25 adds `ontology_classified`, marks earlier extractor links and allows one pending classification per document.
 
 **Settings page and agent access controls:**
 

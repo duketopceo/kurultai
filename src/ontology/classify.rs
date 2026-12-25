@@ -8,9 +8,9 @@ use super::document::{
     is_code_atom,
 };
 use super::{
-    matches_proposal_blocklist, submit_proposal, CLASS_CODE, CLASS_DECISION, CLASS_MEMORY,
-    CLASS_NOTE, CLASS_PERSON, CLASS_SYSTEM, PROPOSAL_NEW_ENTITY, PROPOSAL_NEW_LINK,
-    PROPOSAL_PENDING,
+    draft_proposal, matches_proposal_blocklist, prune_orphan_stubs, CLASS_CODE, CLASS_DECISION,
+    CLASS_MEMORY, CLASS_NOTE, CLASS_PERSON, CLASS_SYSTEM, PROPOSAL_NEW_ENTITY, PROPOSAL_NEW_LINK,
+    PROPOSAL_PENDING, PROPOSAL_REJECTED,
 };
 use crate::error::{KurultaiError, Result};
 use crate::hashutil::sha256_hex;
@@ -24,7 +24,11 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::time::Duration;
 
 /// `proposed_by` of every classifier proposal; bulk decide can filter on it.
+/// The codename is reserved: no agent can register it.
 pub const CLASSIFIER_ACTOR: &str = "auto-classify";
+
+/// `decided_by` of a proposal whose document went away.
+const EXPIRED_BY: &str = "auto-classify:expired";
 
 const OUTCOME_PROPOSED: &str = "proposed";
 const OUTCOME_EXISTING: &str = "existing";
@@ -236,7 +240,7 @@ pub async fn propose_classes(
     picker: Option<&dyn ClassPicker>,
     documents: Vec<Candidate>,
 ) -> Result<usize> {
-    if !config.auto_classify || documents.is_empty() {
+    if !config.auto_classify {
         return Ok(0);
     }
     let markers = match store.ontology_markers().await {
@@ -248,24 +252,27 @@ pub async fn propose_classes(
     };
 
     // Keep each marker pointing at the current first chunk.
+    let mut markers = markers;
     let mut unhandled = Vec::new();
     for doc in documents {
         match markers.get(&doc.entity_id) {
             Some(m) if m.outcome == OUTCOME_PROPOSED || m.content_hash == doc.content_hash => {
                 if m.atom_id != doc.atom_id {
                     mark(store, &doc, &m.outcome).await?;
+                    let atom_id = doc.atom_id.clone();
+                    if let Some(m) = markers.get_mut(&doc.entity_id) {
+                        m.atom_id = atom_id;
+                    }
                 }
             }
             _ => unhandled.push(doc),
         }
     }
 
-    let waiting = store
-        .list_ontology_proposals(Some(PROPOSAL_PENDING), 100_000)
-        .await?
-        .iter()
-        .filter(|p| p.proposed_by == CLASSIFIER_ACTOR)
-        .count();
+    if expire_gone_proposals(store, &markers).await? > 0 {
+        prune_orphan_stubs(store).await?;
+    }
+    let waiting = waiting_count(store).await?;
     let budget = config
         .max_proposals_per_run
         .min(config.max_pending.saturating_sub(waiting));
@@ -359,7 +366,7 @@ pub async fn propose_classes(
         };
         // Marked only after the outcome is known: a store error leaves the
         // document to be retried, and pending dedupe absorbs a repeat.
-        match submit_proposal(
+        match draft_proposal(
             store,
             kind,
             payload,
@@ -369,9 +376,18 @@ pub async fn propose_classes(
         )
         .await
         {
-            Ok(_) => {
+            // The cap and one-per-document rule are enforced by the insert,
+            // so concurrent runs cannot pass them together.
+            Ok(proposal) => {
+                if store
+                    .insert_ontology_proposal_capped(&proposal, config.max_pending)
+                    .await?
+                {
+                    submitted += 1;
+                } else if waiting_count(store).await? >= config.max_pending {
+                    break;
+                }
                 mark(store, doc, OUTCOME_PROPOSED).await?;
-                submitted += 1;
             }
             // Already queued, or refused by proposal rules.
             Err(KurultaiError::Store(msg)) if msg.starts_with("ontology_propose:") => {
@@ -387,6 +403,53 @@ pub async fn propose_classes(
         }
     }
     Ok(submitted)
+}
+
+async fn waiting_count(store: &dyn Store) -> Result<usize> {
+    Ok(store
+        .list_ontology_proposals(Some(PROPOSAL_PENDING), 100_000)
+        .await?
+        .iter()
+        .filter(|p| p.proposed_by == CLASSIFIER_ACTOR)
+        .count())
+}
+
+/// Reject pending classifier proposals whose document was deleted or renamed,
+/// and forget the document so it is proposed again if it returns.
+async fn expire_gone_proposals(
+    store: &dyn Store,
+    markers: &HashMap<String, ClassifiedMarker>,
+) -> Result<usize> {
+    let mut expired = 0;
+    for p in store
+        .list_ontology_proposals(Some(PROPOSAL_PENDING), 100_000)
+        .await?
+    {
+        if p.proposed_by != CLASSIFIER_ACTOR {
+            continue;
+        }
+        let field = |key: &str| p.payload.get(key).and_then(|v| v.as_str());
+        let Some(marker) = field("id")
+            .or_else(|| field("from_id"))
+            .and_then(|id| markers.get(id))
+        else {
+            continue;
+        };
+        let alive = store
+            .get(&marker.atom_id)
+            .await?
+            .is_some_and(|a| atom_entity_id(&a) == marker.entity_id);
+        if alive {
+            continue;
+        }
+        let now = chrono::Utc::now().format("%Y-%m-%d %H:%M:%S").to_string();
+        store
+            .decide_ontology_proposal(&p.id, PROPOSAL_REJECTED, EXPIRED_BY, &now)
+            .await?;
+        store.delete_ontology_marker(&marker.entity_id).await?;
+        expired += 1;
+    }
+    Ok(expired)
 }
 
 async fn mark(store: &dyn Store, doc: &Candidate, outcome: &str) -> Result<()> {

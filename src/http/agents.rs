@@ -68,7 +68,7 @@ pub(crate) fn validate_codename(raw: &str) -> Result<String, &'static str> {
         return Err("codename may only use lowercase letters, digits, '-' and '_'");
     }
     if super::device::is_reserved_codename(&codename) {
-        return Err("codename is reserved for a human admin identity");
+        return Err("codename is reserved");
     }
     Ok(codename)
 }
@@ -472,6 +472,20 @@ mod tests {
                 .unwrap();
             assert_eq!(resp.status(), StatusCode::BAD_REQUEST, "input={bad}");
         }
+    }
+
+    #[tokio::test]
+    async fn classifier_codename_cannot_be_registered() {
+        let (state, _dir) = test_state(HubGate::default());
+        let store = state.brain.store();
+        assert!(store.register_agent("Auto-Classify").await.is_err());
+        assert!(store.issue_agent_token("auto-classify").await.is_err());
+        assert!(store
+            .issue_agent_seat_token("auto-classify", "a", "me")
+            .await
+            .is_err());
+        assert!(validate_codename("Auto-Classify").is_err());
+        assert!(super::super::device::is_reserved_codename("auto-classify"));
     }
 
     async fn listed(state: &AppState, codename: &str) -> serde_json::Value {
