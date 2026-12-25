@@ -69,8 +69,13 @@ Keep the access key. Anything reachable from the internet must stay behind it (o
 ## Connect agents
 
 ```bash
-kurultai connect http://127.0.0.1:8421          # browser-approved device key + MCP wiring
+kurultai connect http://127.0.0.1:8421          # admin-approved device key + MCP wiring
 ```
+
+Only an admin approves `kurultai connect`: an admin Cloudflare Access sign-in, the
+`KURULTAI_ADMIN_TOKEN` bearer, or loopback on an instance with no auth at all. The
+access key does not approve; without Access or an admin token, mint agent keys from
+the UI's Connect an agent panel.
 
 or point an MCP client at `http://<host>/mcp` with `KURULTAI_MCP_HTTP_SECRET` (read-only).
 

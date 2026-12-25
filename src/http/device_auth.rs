@@ -9,7 +9,7 @@ use crate::hashutil::sha256_hex;
 use crate::http::AppState;
 use crate::store::DeviceFlow;
 use axum::extract::{ConnectInfo, Form, Query, State};
-use axum::http::StatusCode;
+use axum::http::{Extensions, StatusCode};
 use axum::response::{Html, IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
@@ -295,6 +295,7 @@ async fn device_page_post(
     State(state): State<AppState>,
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
     headers: axum::http::HeaderMap,
+    extensions: Extensions,
     Form(form): Form<DevicePageForm>,
 ) -> Response {
     if !is_human_ui_host(&headers) {
@@ -306,20 +307,21 @@ async fn device_page_post(
     if !super::device::same_origin_form_post(&headers) {
         return json_error(StatusCode::FORBIDDEN, "cross-origin form post rejected");
     }
-    // The approver must come from a verified Access JWT, a hub credential, or a
-    // direct loopback connection, exactly as on `/connect`. A raw
+    // Only an admin approves, exactly as on `/connect`. A raw
     // `cf-access-user-email` header is client-controlled and is never trusted.
-    let approver = match super::device::approver_identity(&state, &headers, Some(peer)).await {
-        Ok(approver) => approver,
-        Err(_) => {
-            let page = render_approve_page(
-                &form.user_code,
-                Some("Sign in through Cloudflare Access to approve this device."),
-                "",
-            );
-            return (StatusCode::UNAUTHORIZED, Html(page)).into_response();
-        }
-    };
+    let config = super::auth::WriteAuthConfig::resolve(&extensions);
+    let approver =
+        match super::device::approver_identity(&state, &headers, Some(peer), &config).await {
+            Ok(approver) => approver,
+            Err(_) => {
+                let page = render_approve_page(
+                    &form.user_code,
+                    Some("Sign in through Cloudflare Access to approve this device."),
+                    "",
+                );
+                return (StatusCode::UNAUTHORIZED, Html(page)).into_response();
+            }
+        };
 
     let user_code = form.user_code.trim().to_uppercase();
     if user_code.is_empty() {

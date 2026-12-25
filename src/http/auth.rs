@@ -393,7 +393,8 @@ async fn is_agent_key(gate: &HubGate, token: &str) -> Result<bool, StatusCode> {
 
 /// `agent_id` for `POST /api/remember`. A bearer must be a credential this
 /// daemon knows: an unknown one is refused (401), never downgraded to the
-/// self-asserted header, and a failed lookup is an error (500).
+/// self-asserted header, unless an admin Access sign-in accompanies it. A failed
+/// lookup is an error (500).
 pub(crate) async fn remember_agent_id(
     gate: &HubGate,
     config: &WriteAuthConfig,
@@ -410,8 +411,10 @@ pub(crate) async fn remember_agent_id(
                 .is_some_and(|admin| admin_token_matches(admin, &token))
             || token_accepted(&token, &gate.api_keys);
         if !known_non_agent {
-            let agent = registered_agent(gate, &token).await?;
-            registered = Some(agent.ok_or(StatusCode::UNAUTHORIZED)?);
+            registered = registered_agent(gate, &token).await?;
+            if registered.is_none() && verified_admin_email(gate, config, headers).await.is_none() {
+                return Err(StatusCode::UNAUTHORIZED);
+            }
         }
     }
     Ok(resolve_write_agent_id(

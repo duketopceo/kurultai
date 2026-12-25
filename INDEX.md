@@ -2,7 +2,7 @@
 index: kurultai/v1
 folder: .
 updated: 2026-12-25
-version: 31
+version: 32
 ---
 
 # `.`
@@ -79,6 +79,7 @@ Live product queue: [`docs/plans/phase-6-next-work-orders.md`](docs/plans/phase-
 
 ## Recent
 
+- 2026-12-25 — admin-only device approval (`src/http`), Postgres unknown-bearer 401 (`src/store`), docs
 - 2026-12-25 — `docs/deploy.md`: who may `POST /api/remember`
 - 2026-12-25 — `tests/`: `/api/remember` write-route cases
 - 2026-12-25 — `src/http/`: `/api/remember` guarded under SharedClosed: admin or agent key (quarantined), `agent_id` bound to the key, unknown bearer 401

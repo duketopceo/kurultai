@@ -748,12 +748,12 @@ pub trait Store: Send + Sync {
         ))
     }
 
-    /// Resolve an agent by the SHA-256 hash of its plaintext API key.
+    /// Resolve an agent by the SHA-256 hash of its plaintext API key. A store
+    /// with no agent registry knows no keys, so the default is `Ok(None)`;
+    /// `Err` is reserved for a lookup that failed.
     async fn resolve_agent_by_key_hash(&self, key_hash: &str) -> Result<Option<Agent>> {
         let _ = key_hash;
-        Err(KurultaiError::Store(
-            "agent identity not implemented for this store".into(),
-        ))
+        Ok(None)
     }
 
     /// List all registered agents (for admin/CLI review).

@@ -855,3 +855,229 @@ async fn remember_admits_a_hub_issued_agent_key_under_shared_closed() {
     assert_eq!(atom.trust_lane, TrustLane::Quarantine);
     assert_eq!(atom.provenance.agent_id.as_deref(), Some("hub-scout"));
 }
+
+// ── Who may approve a device flow ────────────────────────────────────────────
+
+const LOOPBACK: &str = "127.0.0.1:5000";
+
+fn hub_keys() -> HubGate {
+    HubGate {
+        auth: HubAuth::ApiKey,
+        api_keys: vec!["hub-key".into()],
+        ..HubGate::default()
+    }
+}
+
+/// A pending `kurultai connect` flow for the codename `scout`.
+async fn connect_user_code(f: &Fixture) -> String {
+    let (status, body) = f
+        .send(from_peer(
+            post("/api/device/code", &[], r#"{"codename":"scout"}"#),
+            REMOTE,
+        ))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    body["user_code"].as_str().unwrap().to_string()
+}
+
+fn form_approve(uri: &str, body: String, headers: &[(&str, &str)], peer: &str) -> Request<Body> {
+    let mut builder = Request::builder()
+        .method("POST")
+        .uri(uri)
+        .header(header::HOST, HOST)
+        .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+        .header("origin", "https://kt.example.test");
+    for (name, value) in headers {
+        builder = builder.header(*name, *value);
+    }
+    from_peer(builder.body(Body::from(body)).unwrap(), peer)
+}
+
+async fn flow_status(f: &Fixture, code: &str) -> String {
+    f.store
+        .get_device_flow_by_user_code(code)
+        .await
+        .unwrap()
+        .unwrap()
+        .status
+}
+
+/// Tries to approve a fresh flow on `/connect` and on `/auth/device`, returning
+/// each page's HTTP status and the resulting flow status.
+async fn approve_on_both_pages(
+    f: &Fixture,
+    headers: &[(&str, &str)],
+    peer: &str,
+) -> [(StatusCode, String); 2] {
+    let code = connect_user_code(f).await;
+    let (connect, _) = f
+        .send(form_approve(
+            "/connect",
+            format!("code={code}&action=approve"),
+            headers,
+            peer,
+        ))
+        .await;
+    let connect = (connect, flow_status(f, &code).await);
+
+    let code = legacy_user_code(f).await;
+    let (legacy, _) = f
+        .send(form_approve(
+            "/auth/device",
+            format!("user_code={code}"),
+            headers,
+            peer,
+        ))
+        .await;
+    [connect, (legacy, flow_status(f, &code).await)]
+}
+
+async fn assert_approval_refused(f: &Fixture, headers: &[(&str, &str)], peer: &str) {
+    for (status, flow) in approve_on_both_pages(f, headers, peer).await {
+        assert!(
+            status == StatusCode::UNAUTHORIZED || status == StatusCode::FORBIDDEN,
+            "{status}"
+        );
+        assert_eq!(flow, "pending");
+    }
+}
+
+async fn assert_approval_accepted(f: &Fixture, headers: &[(&str, &str)], peer: &str) {
+    for (status, flow) in approve_on_both_pages(f, headers, peer).await {
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(flow, "approved");
+    }
+}
+
+#[tokio::test]
+async fn device_approval_refuses_a_non_admin_access_sign_in() {
+    let f = fixture();
+    let jwt = f.jwt(VIEWER);
+    assert_approval_refused(&f, &[("cf-access-jwt-assertion", &jwt)], REMOTE).await;
+}
+
+#[tokio::test]
+async fn device_approval_refuses_a_static_hub_key() {
+    let f = fixture_hub(config(), false, hub_keys());
+    assert_approval_refused(&f, &[("authorization", "Bearer hub-key")], REMOTE).await;
+}
+
+#[tokio::test]
+async fn device_approval_refuses_loopback_when_an_admin_token_is_configured() {
+    let f = fixture_with(config(), false);
+    assert_approval_refused(&f, &[], LOOPBACK).await;
+}
+
+#[tokio::test]
+async fn device_approval_accepts_an_admin_access_sign_in() {
+    let f = fixture();
+    let jwt = f.jwt(ADMIN);
+    assert_approval_accepted(&f, &[("cf-access-jwt-assertion", &jwt)], REMOTE).await;
+}
+
+#[tokio::test]
+async fn device_approval_accepts_the_admin_token() {
+    let bearer = format!("Bearer {TOKEN}");
+    let headers = [("authorization", bearer.as_str())];
+    for f in [
+        fixture(),
+        fixture_with(config(), false),
+        fixture_hub(config(), false, hub_keys()),
+    ] {
+        assert_approval_accepted(&f, &headers, REMOTE).await;
+    }
+}
+
+#[tokio::test]
+async fn device_approval_accepts_loopback_only_on_a_zero_auth_instance() {
+    let f = fixture_with(solo(), false);
+    assert_approval_accepted(&f, &[], LOOPBACK).await;
+    assert_approval_refused(&f, &[], REMOTE).await;
+    assert_approval_refused(&f, &[("x-forwarded-for", "203.0.113.9")], LOOPBACK).await;
+}
+
+// ── Bearers the daemon does not know ─────────────────────────────────────────
+
+#[tokio::test]
+async fn remember_refuses_a_static_hub_key_under_shared_closed() {
+    let f = fixture_hub(config(), false, hub_keys());
+    let (status, response) = f
+        .send(remember(&[("authorization", "Bearer hub-key"), FORGED]))
+        .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED, "{response}");
+    assert_eq!(f.store.count().await.unwrap(), 0);
+}
+
+#[tokio::test]
+async fn remember_refuses_a_revoked_seat_key() {
+    for config in [config(), solo()] {
+        let f = fixture_with(config, false);
+        let (_, key) = f
+            .store
+            .issue_agent_seat_token("scout", "laptop", ADMIN)
+            .await
+            .unwrap();
+        f.store.revoke_agent("scout", Some("laptop")).await.unwrap();
+        let bearer = format!("Bearer {key}");
+        let (status, response) = f.send(remember(&[("authorization", &bearer)])).await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED, "{response}");
+    }
+}
+
+#[tokio::test]
+async fn remember_still_admits_an_admin_sign_in_carrying_a_stale_bearer() {
+    for hub in [HubGate::default(), hub_keys()] {
+        let f = fixture_hub(config(), true, hub);
+        let jwt = f.jwt(ADMIN);
+        let (status, response) = f
+            .send(remember(&[
+                ("authorization", "Bearer stale"),
+                ("cf-access-jwt-assertion", &jwt),
+                same_origin(),
+            ]))
+            .await;
+        assert_eq!(status, StatusCode::OK, "{response}");
+    }
+}
+
+/// A brain store with no agent registry (Postgres) knows no agent keys, so an
+/// unknown bearer is refused rather than reported as a server error.
+#[tokio::test]
+async fn store_without_an_agent_registry_refuses_unknown_bearers_with_401() {
+    for hub in [HubGate::default(), hub_keys()] {
+        let TestGate { cf, enc } = test_gate();
+        let brain = BrainService::new(
+            Arc::new(super::tests::FailCountStore),
+            Arc::new(NullEmbedder::new(4)),
+            Arc::new(NullReranker::new()),
+            Arc::new(ExtractiveSynthesizer::new()),
+        );
+        let app = router(app_state(
+            Arc::new(brain),
+            Arc::new(DaemonStatus::default()),
+            MetricsRegistry::shared(),
+            HubGate {
+                cf_access: Some(Arc::new(cf)),
+                ..hub
+            },
+        ))
+        .layer(Extension(config()));
+        let resp = app
+            .clone()
+            .oneshot(remember(&[("authorization", "Bearer unknown")]))
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
+
+        let jwt = sign_as(&enc, AUD, TEAM, ADMIN);
+        let resp = app
+            .oneshot(remember(&[
+                ("authorization", "Bearer stale"),
+                ("cf-access-jwt-assertion", &jwt),
+                same_origin(),
+            ]))
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+    }
+}

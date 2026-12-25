@@ -2659,8 +2659,9 @@ mod tests {
         );
     }
 
-    /// Store stub: only `count` matters (always Err) for `/api/status` failure path.
-    struct FailCountStore;
+    /// Store stub: `count` always fails (the `/api/status` failure path) and it
+    /// keeps the trait's agent methods, like a store with no agent registry.
+    pub(super) struct FailCountStore;
 
     #[async_trait::async_trait]
     impl Store for FailCountStore {
