@@ -3,7 +3,7 @@ index: kurultai/v1
 folder: src
 parent: INDEX.md
 updated: 2026-12-25
-version: 18
+version: 19
 ---
 
 # `src`
@@ -69,6 +69,7 @@ version: 18
 
 ## Recent
 
+- 2026-12-25 — with `provenance_scope` on, by-id reads and writes, neighbor text, ontology listings, collection rows and activity follow the seat scope
 - 2026-12-25 — with `provenance_scope` off, seat writes keep the header device and stored codename
 - 2026-12-25 — #115 review: hub keys refused on activity and note writes, blank teams rejected, `/mcp` 401 on a Postgres hub
 - 2026-12-25 — `http/`: hub keys are refused on collections routes (#115)
@@ -76,7 +77,6 @@ version: 18
 - 2026-12-25 — `http/`, `store/`: admin-only device approval; unknown bearers are 401 on Postgres
 - 2026-12-25 — `http/`: `/api/remember` guarded under SharedClosed: admin or agent key (quarantined), `agent_id` bound to the key, unknown bearer 401
 - 2026-12-25 — `connect.rs`: a Cloudflare Access login redirect fails with a hint to use the API host instead of a JSON parse error (#362)
-- 2026-12-25 — search: degraded arms reported
 
 - 2026-10-02 — U3 zero-LLM edge extraction: `ontology/extract.rs` (`[[links]]`/`@mentions`/frontmatter rels → `references` edges + entity stubs post-upsert); `types.rs`: `OntologyLinkType::References`
 - 2026-10-02 — `types.rs`: `Answer.gaps` (serde skip-if-empty, no wire break); `main.rs`: ask prints gaps
