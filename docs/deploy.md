@@ -39,7 +39,9 @@ this page disagree, the repo wins. Secrets are **server-local** and never in git
   `PERSONAL_PUBLIC_URL`, `WORK_OAUTH_ISSUER` and `WORK_PUBLIC_URL`. The issuer is
   the public API host agents reach without Cloudflare Access; the public URL is
   the human UI host behind Access, where consent happens. Set both to turn OAuth
-  on; leave both empty to keep it off. One without the other fails startup.
+  on; leave both empty to keep it off. An issuer without a public URL fails
+  startup; a public URL alone leaves OAuth off. The public URL also becomes the
+  OpenRouter connect callback base, even with OAuth off.
 - **Repo sync list:** `~/kurultai-repos.list` (or `KURULTAI_REPOS_LIST`), one repo
   name per line. Without it `sync-and-reindex-repos.sh` syncs only `kurultai`.
 - **Actions deploy** needs the production environment secrets
