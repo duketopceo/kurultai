@@ -13,6 +13,7 @@ import {
   type Connection,
 } from '@xyflow/react';
 import '@xyflow/react/style.css';
+import './ontology-board.css';
 import {
   createOntologyEntity,
   createOntologyLink,

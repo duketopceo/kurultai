@@ -2,7 +2,7 @@
 index: kurultai/v1
 folder: .
 updated: 2026-12-25
-version: 25
+version: 26
 ---
 
 # `.`
@@ -79,6 +79,7 @@ Live product queue: [`docs/plans/phase-6-next-work-orders.md`](docs/plans/phase-
 
 ## Recent
 
+- 2026-12-25 — ontology board renders in `/ui/?brain=v1` (#604)
 - 2026-12-25 — `/api/open`: custom header required, HEAD refused, not mounted with OAuth or admin token
 - 2026-12-25 — `.github/workflows/argus-reviewer.yml`: check out PR head for reliable review binding
 - 2026-12-25 — Blood `dump`, `extract` and `gaps` match Rust trim, bracket, quote and lowercase rules; `extract` scans in one pass

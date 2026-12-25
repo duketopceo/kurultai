@@ -3,7 +3,7 @@ index: kurultai/v1
 folder: website
 parent: INDEX.md
 updated: 2026-12-25
-version: 11
+version: 12
 ---
 
 # `website`
@@ -30,6 +30,7 @@ version: 11
 
 ## Recent
 
+- 2026-12-25 — ontology board renders in `/ui/?brain=v1`; `ui/` rebuilt (#604)
 - 2026-12-25 — `/api/open`: custom header required, HEAD refused, not mounted with OAuth or admin token
 - 2026-11-09 — Brain background: monochrome ribbon field (ThreeUI credit in `public/credits.txt`); lane default themes
 - 2026-11-09 — Connect an agent menu panel (MCP endpoint + snippets); no more restart copy after key save
