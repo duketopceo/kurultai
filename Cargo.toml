@@ -31,7 +31,7 @@ rust-embed = { version = "8", features = ["mime-guess"] }
 mime_guess = "2"
 
 # SQLite with vector support (pin 0.1.6 — newer alphas fail to compile)
-rusqlite = { version = "0.31", features = ["bundled", "backup"] }
+rusqlite = { version = "0.43", features = ["bundled", "backup"] }
 tempfile = "3"
 tar = "0.4"
 flate2 = "1"
@@ -52,7 +52,7 @@ anyhow = "1"
 thiserror = "2"
 
 # Config & paths
-toml = "1.1"
+toml = "1.2"
 dirs = "7"
 
 # Date/time
@@ -71,7 +71,7 @@ fastembed = { version = "7", optional = true }
 # Optional hub store (HUB-2). Default builds stay SQLite-only.
 sqlx = { version = "=0.8.6", optional = true, default-features = false, features = ["runtime-tokio-rustls", "postgres"] }
 pgvector = { version = "=0.4.2", optional = true, default-features = false, features = ["sqlx"] }
-jsonwebtoken = { version = "11", features = ["aws_lc_rs"] }
+jsonwebtoken = { version = "12", features = ["aws_lc_rs"] }
 base64 = "0.23.1"
 
 [dev-dependencies]

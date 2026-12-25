@@ -1592,10 +1592,12 @@ impl SqliteVecStore {
     /// Online backup of this store to `dst` (safe while the connection is open).
     pub fn backup_to_path(&self, dst: &std::path::Path) -> Result<()> {
         let src = self.lock()?;
-        src.backup(rusqlite::DatabaseName::Main, dst, None)
-            .map_err(|e| {
-                KurultaiError::Store(format!("sqlite backup to {}: {e}", dst.display()))
-            })?;
+        src.backup(
+            rusqlite::MAIN_DB,
+            dst,
+            None::<fn(rusqlite::backup::Progress)>,
+        )
+        .map_err(|e| KurultaiError::Store(format!("sqlite backup to {}: {e}", dst.display())))?;
         Ok(())
     }
 
