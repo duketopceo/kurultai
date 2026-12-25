@@ -515,6 +515,35 @@ pub trait Store: Send + Sync {
         chunk_index: u32,
     ) -> Result<Option<KnowledgeAtom>>;
 
+    /// [`Store::get_by_source_id`] within a hub caller's lane (#115). Backends
+    /// that can hold several teams' rows override this so the team condition
+    /// picks the row; this default only hides an out-of-lane one.
+    async fn get_by_source_id_scoped(
+        &self,
+        source: &str,
+        source_id: &str,
+        filter: &SearchFilter,
+    ) -> Result<Option<KnowledgeAtom>> {
+        Ok(self
+            .get_by_source_id(source, source_id)
+            .await?
+            .filter(|atom| filter.admits(atom)))
+    }
+
+    /// [`Store::get_by_chunk_meta`] within a hub caller's lane (#115).
+    async fn get_by_chunk_meta_scoped(
+        &self,
+        source: &str,
+        rel_path: &str,
+        chunk_index: u32,
+        filter: &SearchFilter,
+    ) -> Result<Option<KnowledgeAtom>> {
+        Ok(self
+            .get_by_chunk_meta(source, rel_path, chunk_index)
+            .await?
+            .filter(|atom| filter.admits(atom)))
+    }
+
     /// True when atom `id` already has `content_hash` and a stored vector (hash-skip re-embed).
     async fn has_fresh_embedding(&self, id: &str, content_hash: &str) -> Result<bool>;
 
@@ -2041,8 +2070,18 @@ impl Store for SqliteVecStore {
         source: &str,
         source_id: &str,
     ) -> Result<Option<KnowledgeAtom>> {
+        self.get_by_source_id_scoped(source, source_id, &SearchFilter::default())
+            .await
+    }
+
+    async fn get_by_source_id_scoped(
+        &self,
+        source: &str,
+        source_id: &str,
+        filter: &SearchFilter,
+    ) -> Result<Option<KnowledgeAtom>> {
         let conn = self.lock()?;
-        load_atom_by_source_id(&conn, source, source_id)
+        load_atom_by_source_id(&conn, source, source_id, filter.hub_team_scope())
     }
 
     async fn get_by_chunk_meta(
@@ -2051,18 +2090,36 @@ impl Store for SqliteVecStore {
         rel_path: &str,
         chunk_index: u32,
     ) -> Result<Option<KnowledgeAtom>> {
+        self.get_by_chunk_meta_scoped(source, rel_path, chunk_index, &SearchFilter::default())
+            .await
+    }
+
+    async fn get_by_chunk_meta_scoped(
+        &self,
+        source: &str,
+        rel_path: &str,
+        chunk_index: u32,
+        filter: &SearchFilter,
+    ) -> Result<Option<KnowledgeAtom>> {
         let conn = self.lock()?;
         let sql = format!(
             "SELECT {} FROM knowledge_atoms
              WHERE source = ?1
                AND json_extract(metadata_json, '$.rel_path') = ?2
                AND CAST(json_extract(metadata_json, '$.chunk_index') AS INTEGER) = ?3
+               AND {}
              LIMIT 1",
-            ATOM_COLUMNS
+            ATOM_COLUMNS,
+            sqlite_team_lane_sql(4)
         );
         conn.query_row(
             &sql,
-            params![source, rel_path, chunk_index as i64],
+            params![
+                source,
+                rel_path,
+                chunk_index as i64,
+                filter.hub_team_scope()
+            ],
             row_to_atom,
         )
         .optional()
@@ -4163,17 +4220,29 @@ fn load_atom_by_id(conn: &Connection, id: &str) -> Result<Option<KnowledgeAtom>>
     Ok(atom)
 }
 
+/// Hub lane for single-row lookups; parameter `n` is the team id, NULL when
+/// unscoped. Mirrors [`SearchFilter::admits`].
+fn sqlite_team_lane_sql(n: u8) -> String {
+    format!(
+        "(?{n} IS NULL OR visibility = 'company' \
+         OR (visibility = 'team' AND json_extract(metadata_json, '$.team_id') = ?{n}))"
+    )
+}
+
 fn load_atom_by_source_id(
     conn: &Connection,
     source: &str,
     source_id: &str,
+    hub_team_id: Option<&str>,
 ) -> Result<Option<KnowledgeAtom>> {
     let sql = format!(
-        "SELECT {} FROM knowledge_atoms WHERE source = ?1 AND source_id = ?2 LIMIT 1",
-        ATOM_COLUMNS
+        "SELECT {} FROM knowledge_atoms
+         WHERE source = ?1 AND source_id = ?2 AND {} LIMIT 1",
+        ATOM_COLUMNS,
+        sqlite_team_lane_sql(3)
     );
     let mut atom = conn
-        .query_row(&sql, params![source, source_id], row_to_atom)
+        .query_row(&sql, params![source, source_id, hub_team_id], row_to_atom)
         .optional()
         .map_err(|e| KurultaiError::Store(format!("load_atom_by_source_id: {e}")))?;
     if let Some(ref mut a) = atom {

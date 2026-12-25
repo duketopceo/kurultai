@@ -40,7 +40,10 @@ pub async fn expand_markdown_context_scoped(
         parts.push(hit_excerpt(&result.atom));
 
         if idx > 0 {
-            if let Some(prev) = store.get_by_chunk_meta(&source, &rel_path, idx - 1).await? {
+            let prev = store
+                .get_by_chunk_meta_scoped(&source, &rel_path, idx - 1, filter)
+                .await?;
+            if let Some(prev) = prev {
                 if prev.trust_lane == TrustLane::Trusted
                     && !top_ids.contains(&prev.id)
                     && filter.admits(&prev)
@@ -50,7 +53,10 @@ pub async fn expand_markdown_context_scoped(
             }
         }
 
-        if let Some(next) = store.get_by_chunk_meta(&source, &rel_path, idx + 1).await? {
+        let next = store
+            .get_by_chunk_meta_scoped(&source, &rel_path, idx + 1, filter)
+            .await?;
+        if let Some(next) = next {
             if next.trust_lane == TrustLane::Trusted
                 && !top_ids.contains(&next.id)
                 && filter.admits(&next)
@@ -137,7 +143,10 @@ mod tests {
         };
         let hit = chunk("eng-0", "eng", 0);
         store.upsert(&hit).await.unwrap();
-        store.upsert(&chunk("sales-1", "sales", 1)).await.unwrap();
+        // Same `rel_path` and index in two teams. The other team's row sorts and
+        // inserts first, so a lookup with no team condition would pick it.
+        store.upsert(&chunk("a-sales-1", "sales", 1)).await.unwrap();
+        store.upsert(&chunk("b-eng-1", "eng", 1)).await.unwrap();
         let hits = vec![SearchResult {
             atom: hit,
             score: 1.0,
@@ -154,6 +163,11 @@ mod tests {
             .await
             .unwrap();
         assert!(!scoped[0].atom.summary.contains("sales text"));
+        assert!(
+            scoped[0].atom.summary.contains("eng text 1"),
+            "own neighbor survives: {}",
+            scoped[0].atom.summary
+        );
     }
 
     #[test]

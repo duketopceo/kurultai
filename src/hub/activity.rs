@@ -1,6 +1,7 @@
 //! Append-only hub write activity log (HUB-4).
 
 use crate::error::{KurultaiError, Result};
+use crate::hub::keys::tolerate_catalog_race;
 use chrono::Utc;
 use sqlx::{PgPool, Row};
 
@@ -50,6 +51,8 @@ impl HubActivityStore {
         )
         .execute(&mut *conn)
         .await
+        .map(|_| ())
+        .or_else(tolerate_catalog_race)
         .map_err(|e| KurultaiError::Store(format!("hub_activity ddl: {e}")))?;
 
         sqlx::query("DROP INDEX IF EXISTS idx_hub_activity_at")
@@ -61,6 +64,8 @@ impl HubActivityStore {
         )
         .execute(&mut *conn)
         .await
+        .map(|_| ())
+        .or_else(tolerate_catalog_race)
         .map_err(|e| KurultaiError::Store(format!("hub_activity idx: {e}")))?;
 
         Ok(())

@@ -13,9 +13,14 @@ use uuid::Uuid;
 pub(crate) const HUB_KEYS_ADD_ROLE_SQL: &str =
     "ALTER TABLE hub_api_keys ADD COLUMN IF NOT EXISTS role TEXT NOT NULL DEFAULT 'admin'";
 
+/// Runs after [`HUB_KEYS_ADD_ROLE_SQL`] has backfilled: an older binary that
+/// mints a key during a mixed-version window omits `role` and must not get admin.
+pub(crate) const HUB_KEYS_ROLE_DEFAULT_SQL: &str =
+    "ALTER TABLE hub_api_keys ALTER COLUMN role SET DEFAULT 'viewer'";
+
 /// Concurrent first-time DDL (parallel test processes, multiple daemons booting
 /// together) can lose a catalog race that is harmless: the other side created it.
-fn tolerate_catalog_race(err: sqlx::Error) -> std::result::Result<(), sqlx::Error> {
+pub(crate) fn tolerate_catalog_race(err: sqlx::Error) -> std::result::Result<(), sqlx::Error> {
     if crate::store::postgres::is_benign_catalog_race(&err) {
         Ok(())
     } else {
@@ -95,6 +100,10 @@ impl HubKeyStore {
             .map(|_| ())
             .or_else(tolerate_catalog_race)
             .map_err(|e| KurultaiError::Store(format!("hub_api_keys role ddl: {e}")))?;
+        sqlx::query(HUB_KEYS_ROLE_DEFAULT_SQL)
+            .execute(&self.pool)
+            .await
+            .map_err(|e| KurultaiError::Store(format!("hub_api_keys role default: {e}")))?;
 
         sqlx::query("CREATE INDEX IF NOT EXISTS idx_hub_api_keys_hash ON hub_api_keys(key_hash)")
             .execute(&self.pool)
@@ -276,5 +285,25 @@ mod tests {
             .await
             .unwrap());
         assert!(store.resolve_token(&token).await.unwrap().is_none());
+    }
+
+    /// A binary older than roles inserts without naming the column.
+    #[tokio::test]
+    async fn key_minted_without_a_role_is_viewer() {
+        let Some(store) = test_keys().await else {
+            return;
+        };
+        let token = format!("krt_{}", Uuid::new_v4().simple());
+        let id: (i64,) = sqlx::query_as(
+            "INSERT INTO hub_api_keys (key_hash, key_prefix, agent_id, team_id, created_at)
+             VALUES ($1, 'krt_old', 'old', 'eng', 'now') RETURNING id",
+        )
+        .bind(sha256_hex(&token))
+        .fetch_one(store.pool())
+        .await
+        .unwrap();
+        let principal = store.resolve_token(&token).await.unwrap().unwrap();
+        assert_eq!(principal.role, HubRole::Viewer);
+        store.revoke_by_id(id.0).await.unwrap();
     }
 }

@@ -752,9 +752,8 @@ impl BrainService {
         let filter = SearchFilter::default().with_hub_team(hub_team_id);
         let found = self
             .store
-            .get_by_source_id(source, source_id)
-            .await?
-            .filter(|atom| filter.admits(atom));
+            .get_by_source_id_scoped(source, source_id, &filter)
+            .await?;
         let Some(atom) = found else {
             self.activity.record(
                 "cite",

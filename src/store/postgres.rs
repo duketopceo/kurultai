@@ -280,6 +280,12 @@ impl PostgresStore {
         .await?;
         exec_ddl(
             conn,
+            crate::hub::keys::HUB_KEYS_ROLE_DEFAULT_SQL,
+            "hub_api_keys role default",
+        )
+        .await?;
+        exec_ddl(
+            conn,
             "CREATE INDEX IF NOT EXISTS idx_hub_api_keys_hash ON hub_api_keys(key_hash)",
             "idx hub_api_keys hash",
         )
@@ -1008,12 +1014,26 @@ impl Store for PostgresStore {
         source: &str,
         source_id: &str,
     ) -> Result<Option<KnowledgeAtom>> {
+        self.get_by_source_id_scoped(source, source_id, &SearchFilter::default())
+            .await
+    }
+
+    async fn get_by_source_id_scoped(
+        &self,
+        source: &str,
+        source_id: &str,
+        filter: &SearchFilter,
+    ) -> Result<Option<KnowledgeAtom>> {
+        let (vis_sql, vis_binds, _) = Self::hub_visibility_sql(filter, 3);
         let sql = format!(
-            "SELECT {ATOM_SELECT} FROM knowledge_atoms WHERE source = $1 AND source_id = $2 LIMIT 1"
+            "SELECT {ATOM_SELECT} FROM knowledge_atoms
+             WHERE source = $1 AND source_id = $2{vis_sql} LIMIT 1"
         );
-        let row = sqlx::query(&sql)
-            .bind(source)
-            .bind(source_id)
+        let mut query = sqlx::query(&sql).bind(source).bind(source_id);
+        for bind in &vis_binds {
+            query = query.bind(bind);
+        }
+        let row = query
             .fetch_optional(&self.pool)
             .await
             .map_err(|e| KurultaiError::Store(format!("get_by_source_id: {e}")))?;
@@ -1026,17 +1046,33 @@ impl Store for PostgresStore {
         rel_path: &str,
         chunk_index: u32,
     ) -> Result<Option<KnowledgeAtom>> {
+        self.get_by_chunk_meta_scoped(source, rel_path, chunk_index, &SearchFilter::default())
+            .await
+    }
+
+    async fn get_by_chunk_meta_scoped(
+        &self,
+        source: &str,
+        rel_path: &str,
+        chunk_index: u32,
+        filter: &SearchFilter,
+    ) -> Result<Option<KnowledgeAtom>> {
+        let (vis_sql, vis_binds, _) = Self::hub_visibility_sql(filter, 4);
         let sql = format!(
             "SELECT {ATOM_SELECT} FROM knowledge_atoms
              WHERE source = $1
                AND CAST(metadata_json AS jsonb)->>'rel_path' = $2
-               AND (CAST(metadata_json AS jsonb)->>'chunk_index')::int = $3
+               AND (CAST(metadata_json AS jsonb)->>'chunk_index')::int = $3{vis_sql}
              LIMIT 1"
         );
-        let row = sqlx::query(&sql)
+        let mut query = sqlx::query(&sql)
             .bind(source)
             .bind(rel_path)
-            .bind(chunk_index as i32)
+            .bind(chunk_index as i32);
+        for bind in &vis_binds {
+            query = query.bind(bind);
+        }
+        let row = query
             .fetch_optional(&self.pool)
             .await
             .map_err(|e| KurultaiError::Store(format!("get_by_chunk_meta: {e}")))?;
@@ -1710,6 +1746,41 @@ mod tests {
             .unwrap();
         let pending = store.list_pending_ingestion_jobs().await.unwrap();
         assert!(!pending.iter().any(|j| j.id == id));
+    }
+
+    #[tokio::test]
+    async fn scoped_lookups_return_the_callers_row_when_teams_share_keys() {
+        let Some(store) = test_store().await else {
+            return;
+        };
+        let run = uuid::Uuid::new_v4();
+        let shared = format!("shared-{run}/README.md");
+        for team in ["sales", "eng"] {
+            let id = format!("{team}-{run}");
+            let mut atom = sample_scoped(&id, "chunk", VisibilityScope::Team, Some(team));
+            atom.source_id = shared.clone();
+            atom.metadata.insert("rel_path".into(), shared.clone());
+            atom.metadata.insert("chunk_index".into(), "0".into());
+            store.upsert(&atom).await.unwrap();
+        }
+        let source = sample_team("probe", "Probe", "probe", None).source;
+        for team in ["eng", "sales"] {
+            let filter = SearchFilter::default().with_hub_team(Some(team));
+            let want = format!("{team}-{run}");
+            let cited = store
+                .get_by_source_id_scoped(&source, &shared, &filter)
+                .await
+                .unwrap();
+            assert_eq!(cited.map(|a| a.id), Some(want.clone()));
+            let chunk = store
+                .get_by_chunk_meta_scoped(&source, &shared, 0, &filter)
+                .await
+                .unwrap();
+            assert_eq!(chunk.map(|a| a.id), Some(want));
+        }
+        for team in ["eng", "sales"] {
+            store.delete_atom(&format!("{team}-{run}")).await.unwrap();
+        }
     }
 
     #[tokio::test]

@@ -62,6 +62,11 @@ fn atom(
 }
 
 async fn brain() -> BrainService {
+    brain_with(Vec::new()).await
+}
+
+/// The base corpus plus `extra` atoms.
+async fn brain_with(extra: Vec<KnowledgeAtom>) -> BrainService {
     static N: AtomicU64 = AtomicU64::new(0);
     let dir = std::env::temp_dir().join(format!(
         "hub-rbac-{}-{}-{}",
@@ -100,7 +105,10 @@ async fn brain() -> BrainService {
             &["private"],
             "zebrafish private diary entry that must never reach a hub caller",
         ),
-    ] {
+    ]
+    .into_iter()
+    .chain(extra)
+    {
         store.upsert(&a).await.unwrap();
     }
     BrainService::new(
@@ -113,11 +121,11 @@ async fn brain() -> BrainService {
 
 /// Router that behaves as if `hub_api_auth` had resolved `principal`.
 async fn app_as(principal: Option<HubPrincipal>) -> Router {
-    let app = build_app(
-        brain().await,
-        Arc::new(DaemonStatus::default()),
-        HubGate::default(),
-    );
+    app_over(brain().await, principal)
+}
+
+fn app_over(brain: BrainService, principal: Option<HubPrincipal>) -> Router {
+    let app = build_app(brain, Arc::new(DaemonStatus::default()), HubGate::default());
     app.layer(axum::middleware::from_fn(
         move |mut req: Request, next: Next| {
             let principal = principal.clone();
@@ -416,6 +424,123 @@ async fn instance_model_key_is_admin_only_for_hub_keys() {
         let (s, body) = call(&app, Method::POST, uri, Some(r#"{"key":"x"}"#)).await;
         assert_eq!(s, StatusCode::FORBIDDEN, "{uri}: {body}");
         assert!(body.contains("admin"), "{uri}: {body}");
+    }
+}
+
+// ── Neighbor expansion ────────────────────────────────────────────────────────
+
+/// Two teams each index a file at the same `rel_path`. Markdown context
+/// expansion merges neighbor chunks into the hit's summary, where no later
+/// result filter can see them.
+#[tokio::test]
+async fn shared_rel_path_never_leaks_another_teams_chunk() {
+    let chunk = |id: &str, team: &str, idx: u32, body: &str| {
+        let mut a = atom(id, VisibilityScope::Team, Some(team), &[], body);
+        a.metadata.insert("rel_path".into(), "README.md".into());
+        a.metadata.insert("chunk_index".into(), idx.to_string());
+        a.metadata.insert("project_id".into(), "shared".into());
+        a
+    };
+    let corpus = || {
+        vec![
+            chunk("eng-readme", "eng", 0, "quokka setup steps"),
+            chunk("sales-readme", "sales", 1, "SALESNEIGHBOR margin table"),
+        ]
+    };
+    let calls = [
+        (Method::GET, "/api/search?q=quokka", None),
+        (Method::POST, "/ask", Some(r#"{"question":"quokka"}"#)),
+        (
+            Method::POST,
+            "/api/recall",
+            Some(r#"{"query":"quokka","project":"shared","limit":10}"#),
+        ),
+    ];
+
+    // Control: unscoped, every path really does merge the neighbor in.
+    let solo = app_over(brain_with(corpus()).await, None);
+    for (method, uri, body) in calls.clone() {
+        let (s, out) = call(&solo, method, uri, body).await;
+        assert_eq!(s, StatusCode::OK, "{uri}: {out}");
+        assert!(
+            out.contains("SALESNEIGHBOR"),
+            "{uri} fixture must expand: {out}"
+        );
+    }
+
+    let eng = app_over(brain_with(corpus()).await, key("eng", HubRole::Viewer));
+    for (method, uri, body) in calls {
+        let (s, out) = call(&eng, method, uri, body).await;
+        assert_eq!(s, StatusCode::OK, "{uri}: {out}");
+        assert!(out.contains("quokka setup"), "{uri} own hit: {out}");
+        assert!(!out.contains("SALESNEIGHBOR"), "{uri} leaked: {out}");
+    }
+}
+
+/// Two teams hold the same `(source, source_id)`; the citation must be the
+/// caller's own row, not a miss because the other team's row came first.
+#[tokio::test]
+async fn cite_picks_the_callers_row_when_teams_share_a_source_id() {
+    let shared = |id: &str, team: &str| {
+        let mut a = atom(id, VisibilityScope::Team, Some(team), &[], "readme");
+        a.source_id = "README.md".into();
+        a
+    };
+    let brain = brain_with(vec![
+        shared("a-sales-readme", "sales"),
+        shared("b-eng-readme", "eng"),
+    ])
+    .await;
+    let app = app_over(brain, key("eng", HubRole::Viewer));
+    let (s, out) = call(
+        &app,
+        Method::POST,
+        "/cite",
+        Some(r#"{"source":"hubtest","source_id":"README.md"}"#),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    assert!(out.contains("b-eng-readme"), "own row cited: {out}");
+    assert!(!out.contains("a-sales-readme"), "{out}");
+}
+
+/// What the role docs promise for issued keys. Board posts and proposal submit
+/// need an agent key; ontology entity/link writes and decide are human-only.
+#[tokio::test]
+async fn hub_key_roles_do_not_reach_agent_or_human_only_lanes() {
+    let peer = axum::extract::ConnectInfo(std::net::SocketAddr::from(([10, 0, 0, 5], 4000)));
+    let app = app_as(key("eng", HubRole::Admin))
+        .await
+        .layer(axum::Extension(peer));
+    for (uri, body, want) in [
+        (
+            "/api/hey/threads",
+            r#"{"name":"t","turn_cap":10}"#,
+            StatusCode::UNAUTHORIZED,
+        ),
+        (
+            "/api/ontology/proposals",
+            r#"{"kind":"entity","payload":{}}"#,
+            StatusCode::UNAUTHORIZED,
+        ),
+        (
+            "/api/ontology/proposals/p1/decide",
+            r#"{"action":"approve"}"#,
+            StatusCode::FORBIDDEN,
+        ),
+        (
+            "/api/ontology/entity",
+            r#"{"kind":"instance","name":"n"}"#,
+            StatusCode::FORBIDDEN,
+        ),
+        (
+            "/api/ontology/link",
+            r#"{"from_id":"a","to_id":"b","rel":"r"}"#,
+            StatusCode::FORBIDDEN,
+        ),
+    ] {
+        let (s, out) = call(&app, Method::POST, uri, Some(body)).await;
+        assert_eq!(s, want, "{uri}: {out}");
     }
 }
 
