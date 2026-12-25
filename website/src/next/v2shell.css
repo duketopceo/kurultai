@@ -160,7 +160,7 @@
 .v2-setting p { margin: 2px 0 0; }
 .v2-setting--stack { flex-direction: column; align-items: stretch; }
 .v2-setting-control, .v2-setting-control form { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
-.v2-settings textarea { display: block; width: 100%; margin-top: 4px; }
+.v2-settings textarea { display: block; box-sizing: border-box; width: 100%; margin-top: 4px; }
 .v2-settings input:not([type="checkbox"]), .v2-settings textarea { background: transparent; color: var(--text-1); border: 1px solid var(--v2-line); border-radius: 6px; padding: 5px 8px; font: inherit; }
 .v2-store { display: flex; flex-direction: column; height: 100%; min-height: 0; }
 .v2-store > .store-view { flex: 1; }
