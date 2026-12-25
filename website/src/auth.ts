@@ -65,7 +65,8 @@ export async function applyToken(token: string): Promise<void> {
 export function authHeaders(init?: HeadersInit): HeadersInit {
   const token = typeof window !== 'undefined' ? readToken() : '';
   const headers: Record<string, string> = { Accept: 'application/json' };
-  if (token.length > 0) {
+  // A caller's own credential replaces the stored one; merging would send both.
+  if (token.length > 0 && !new Headers(init).has('Authorization')) {
     headers.Authorization = `Bearer ${token}`;
   }
   if (init) {

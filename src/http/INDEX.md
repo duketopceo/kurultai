@@ -3,7 +3,7 @@ index: kurultai/v1
 folder: src/http
 parent: src/INDEX.md
 updated: 2026-12-25
-version: 26
+version: 27
 ---
 
 # `src/http`
@@ -41,7 +41,7 @@ version: 26
 | [`write_guard_tests.rs`](write_guard_tests.rs) | Test-only: admin-write guard, same-origin, `read_only` refusal and `can_write` scenarios | `src/http/auth.rs` · `src/http/cf_access.rs` · `src/http/hey.rs` | `src/http/mod.rs` | 2026-12-25 | 7 | 2026-12-25 bulk decide guarded under SharedClosed (#540) · 2026-12-25 hub keys refused on activity and note writes, admin token unaffected (#115) · 2026-12-25 hub keys refused on collections routes, admin token unaffected (#115) · 2026-12-25 device approval, hub-key, revoked seat and stale bearer cases |
 | [`provenance_scope_tests.rs`](provenance_scope_tests.rs) | Test-only: two-seat `provenance_scope` REST and `/mcp` cases, flag-off seat write contract | `src/http/mod.rs` · `src/store` · `src/collections` | `src/http/mod.rs` | 2026-12-25 | 3 | 2026-12-25 seat ontology promotes honour the proposal blocklist · 2026-12-25 proposer provenance takes the header device unless `provenance_scope` is on · 2026-12-25 added |
 | [`ui.rs`](ui.rs) | Embedded ui/ static; `/ui/` serves ui-next (new surface), `brain.html` still reachable | — | `src/daemon/mod.rs` | 2026-09-30 | 2 | 2026-09-30 default route → ui-next.html · 2026-08-16 indexed (v1 seed) |
-| [`openrouter.rs`](openrouter.rs) | `POST /api/openrouter/connect` + `GET /api/openrouter/callback` — hosted OpenRouter PKCE connect | `src/openrouter_connect` · `src/http/device_auth.rs` | `src/http/mod.rs` | 2026-11-09 | 3 | 2026-11-09 `set_key` swaps live holder, `restart_required:false` · 2026-11-07 add `POST /api/openrouter/key` (browser SDK flow hands over key; restart required) · 2026-11-07 added |
+| [`openrouter.rs`](openrouter.rs) | `POST /api/openrouter/connect` + `GET /api/openrouter/callback` — hosted OpenRouter PKCE connect | `src/openrouter_connect` · `src/http/device_auth.rs` | `src/http/mod.rs` | 2026-12-25 | 4 | 2026-12-25 share key shape check · 2026-11-09 `set_key` swaps live holder, `restart_required:false` · 2026-11-07 add `POST /api/openrouter/key` (browser SDK flow hands over key; restart required) |
 | [`settings.rs`](settings.rs) | `GET`/`PATCH /api/settings`, OAuth client removal, OpenRouter disconnect; admin only | `src/settings.rs` · `src/store` | `src/http/mod.rs` | 2026-12-25 | 1 | 2026-12-25 added |
 | [`settings_tests.rs`](settings_tests.rs) | Settings gate, secret non-disclosure, revoke and re-grant tests | `src/http/settings.rs` | — | 2026-12-25 | 1 | 2026-12-25 added |
 
@@ -49,6 +49,7 @@ version: 26
 
 - 2026-12-25 — with `provenance_scope` on, by-id reads and writes, neighbor text, ontology listings, collection rows and activity follow the seat scope
 - 2026-12-25 — with `provenance_scope` off, seat writes keep the header device and stored codename
+- 2026-12-25 — `openrouter.rs`: share key shape check
 - 2026-12-25 — bulk decide: unconstrained requests 400, ids capped, `truncated` flag; list filters before limit (#540)
 - 2026-12-25 — `agents.rs`: list returns seats; `auth.rs`: settings write routes, self-gated; cross-origin check; `mod.rs`: mount settings; uptime, api_url, source stats; `settings.rs` added; `settings_tests.rs` added
 - 2026-12-25 — `cf_access.rs`: test helper temp dirs no longer collide

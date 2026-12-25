@@ -1,15 +1,17 @@
 /** Registered agents with their seats: per-seat revoke, revoke all, and re-grant. */
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import * as api from '../api';
 import { agentSummary } from '../agents';
 import type { MintTokenResponse, RegisteredAgent } from '../api';
 
-export function AgentRoster({ reloadKey, onMinted, onRevoked }: {
+export function AgentRoster({ reloadKey, adminToken, onMinted, onRevoked }: {
   /** Changes when something outside the list changed it. */
   reloadKey?: unknown;
+  adminToken?: string;
   /** A re-granted seat's new token, shown once by the caller. */
   onMinted: (minted: MintTokenResponse) => void;
-  onRevoked?: (codename: string) => void;
+  /** `seat` is absent when every seat was revoked. */
+  onRevoked?: (codename: string, seat?: string) => void;
 }) {
   // `null` until a load succeeds.
   const [agents, setAgents] = useState<RegisteredAgent[] | null>(null);
@@ -18,14 +20,18 @@ export function AgentRoster({ reloadKey, onMinted, onRevoked }: {
   const [confirm, setConfirm] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
 
+  const latest = useRef(0);
   const load = useCallback(async () => {
+    // An older response must not overwrite a newer one.
+    const seq = ++latest.current;
     try {
       setLoadError(null);
-      setAgents(await api.fetchAgents());
+      const list = await api.fetchAgents(undefined, adminToken);
+      if (seq === latest.current) setAgents(list);
     } catch (e) {
-      setLoadError(api.loadErrorText(e, 'The agent list'));
+      if (seq === latest.current) setLoadError(api.loadErrorText(e, 'The agent list'));
     }
-  }, []);
+  }, [adminToken]);
   useEffect(() => { void load(); }, [load, reloadKey]);
 
   const run = async (id: string, action: () => Promise<void>) => {
@@ -50,13 +56,13 @@ export function AgentRoster({ reloadKey, onMinted, onRevoked }: {
     }
     setConfirm(null);
     void run(id, async () => {
-      await api.revokeAgentToken(codename, seat, seat === undefined);
-      onRevoked?.(codename);
+      await api.revokeAgentToken(codename, seat, seat === undefined, adminToken);
+      onRevoked?.(codename, seat);
     });
   };
 
   const regrant = (codename: string, seat: string) =>
-    void run(`${codename}/${seat}`, async () => onMinted(await api.mintAgentToken(codename, seat)));
+    void run(`${codename}/${seat}`, async () => onMinted(await api.mintAgentToken(codename, seat, adminToken)));
 
   const label = (id: string, idle: string) => (busy === id ? 'working...' : confirm === id ? `confirm ${idle}` : idle);
 

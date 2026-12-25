@@ -783,6 +783,56 @@ pub async fn write_route_guard(State(gate): State<HubGate>, req: Request, next: 
     )
 }
 
+/// The older Connect routes also set the model key, and the write guard is a
+/// no-op for them without `shared_write`. Refuse the callers who must never
+/// choose where prompts are billed: agent keys, non-admin Access sign-ins,
+/// other origins, and a rebound hostname on the zero-auth loopback daemon.
+pub async fn model_key_guard(State(gate): State<HubGate>, req: Request, next: Next) -> Response {
+    if req.method() != axum::http::Method::POST
+        || !matches!(
+            req.uri().path(),
+            "/api/openrouter/key" | "/api/openrouter/connect"
+        )
+    {
+        return next.run(req).await;
+    }
+    let config = WriteAuthConfig::resolve(req.extensions());
+    let headers = req.headers();
+    let refuse = || {
+        read_only_response(
+            StatusCode::FORBIDDEN,
+            "only an admin may connect or change the model key",
+        )
+    };
+    if is_cross_origin(headers, req.uri(), config.public_url.as_deref()) {
+        return refuse();
+    }
+    if let Some(token) = extract_bearer(headers) {
+        match is_agent_key(&gate, &token).await {
+            Ok(false) => {}
+            Ok(true) => return refuse(),
+            Err(status) => return status.into_response(),
+        }
+    } else if let Some(cf) = &gate.cf_access {
+        if let Some(identity) = cf.verify_headers(headers).await {
+            let who = identity.email.unwrap_or_default();
+            if !super::approver::admin_permits(&who, &config.admin_emails) {
+                return refuse();
+            }
+        }
+    }
+    let peer = req
+        .extensions()
+        .get::<axum::extract::ConnectInfo<SocketAddr>>()
+        .map(|info| info.0);
+    if is_zero_auth_loopback(&gate, &config, peer)
+        && !super::settings::loopback_host(headers, req.uri())
+    {
+        return refuse();
+    }
+    next.run(req).await
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WriteRouteDecision {
     Allow,

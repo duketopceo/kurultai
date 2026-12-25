@@ -3,7 +3,7 @@ index: kurultai/v1
 folder: src
 parent: INDEX.md
 updated: 2026-12-25
-version: 21
+version: 22
 ---
 
 # `src`
@@ -72,6 +72,7 @@ version: 21
 
 - 2026-12-25 — with `provenance_scope` on, by-id reads and writes, neighbor text, ontology listings, collection rows and activity follow the seat scope
 - 2026-12-25 — with `provenance_scope` off, seat writes keep the header device and stored codename
+- 2026-12-25 — settings review fixes (PR2)
 - 2026-12-25 — `features.rs`: stored web_search override; `lib.rs`: add settings module; `main.rs`: live judge and web search gate; `settings.rs` added
 - 2026-12-25 — #115 review: hub keys refused on activity and note writes, blank teams rejected, `/mcp` 401 on a Postgres hub
 - 2026-12-25 — `http/`: hub keys are refused on collections routes (#115)

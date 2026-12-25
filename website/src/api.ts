@@ -122,7 +122,9 @@ async function request(path: string, init: RequestInit = {}): Promise<Response> 
   if (!r.ok) {
     const error = await toApiError(path, r);
     dbg('failed', path, r.status, error.code);
-    if (r.status === 401 && (error.code === undefined || error.code === 'unauthorized')) {
+    // A refused caller-supplied token says nothing about the stored one.
+    const ownToken = new Headers(init.headers).has('Authorization');
+    if (!ownToken && r.status === 401 && (error.code === undefined || error.code === 'unauthorized')) {
       emitTokenInvalid('unauthorized');
     }
     throw error;
@@ -615,29 +617,6 @@ export type RevokeAgentResponse = {
   revoked: number;
 };
 
-export async function fetchAgents(signal?: AbortSignal): Promise<RegisteredAgent[]> {
-  const data = await getJson<{ agents?: RegisteredAgent[] }>('/api/agents', signal);
-  return expectArray<RegisteredAgent>(data.agents, '/api/agents');
-}
-
-export async function mintAgentToken(
-  codename: string,
-  instanceId: string,
-  signal?: AbortSignal,
-): Promise<MintTokenResponse> {
-  return sendJson<MintTokenResponse>('POST', '/api/agents/token', { codename, instance_id: instanceId }, signal);
-}
-
-export async function revokeAgentToken(
-  codename: string,
-  instanceId?: string,
-  allSeats = false,
-  signal?: AbortSignal,
-): Promise<RevokeAgentResponse> {
-  const body = { codename, instance_id: instanceId || undefined, all_seats: allSeats };
-  return sendJson<RevokeAgentResponse>('POST', '/api/agents/revoke', body, signal);
-}
-
 /** A typed admin token is sent for this call only; it is never stored. */
 const adminHeaders = (token?: string): HeadersInit | undefined =>
   token ? { Authorization: `Bearer ${token}` } : undefined;
@@ -667,4 +646,27 @@ export const clearOpenRouterKey = (adminToken?: string) =>
 
 /** Write-only: the daemon never returns a key. */
 export const replaceOpenRouterKey = (key: string, adminToken?: string) =>
-  settingsCall<{ ok: boolean }>('POST', '/api/openrouter/key', adminToken, { key });
+  settingsCall<{ ok: boolean }>('POST', '/api/settings/openrouter-key', adminToken, { key });
+export async function fetchAgents(signal?: AbortSignal, adminToken?: string): Promise<RegisteredAgent[]> {
+  const data = await settingsCall<{ agents?: RegisteredAgent[] }>('GET', '/api/agents', adminToken, undefined, signal);
+  return expectArray<RegisteredAgent>(data.agents, '/api/agents');
+}
+
+export async function mintAgentToken(
+  codename: string,
+  instanceId: string,
+  adminToken?: string,
+): Promise<MintTokenResponse> {
+  return settingsCall<MintTokenResponse>('POST', '/api/agents/token', adminToken, { codename, instance_id: instanceId });
+}
+
+export async function revokeAgentToken(
+  codename: string,
+  instanceId?: string,
+  allSeats = false,
+  adminToken?: string,
+): Promise<RevokeAgentResponse> {
+  const body = { codename, instance_id: instanceId || undefined, all_seats: allSeats };
+  return settingsCall<RevokeAgentResponse>('POST', '/api/agents/revoke', adminToken, body);
+}
+

@@ -3,7 +3,7 @@ index: kurultai/v1
 folder: website
 parent: INDEX.md
 updated: 2026-12-25
-version: 13
+version: 14
 ---
 
 # `website`
@@ -30,6 +30,7 @@ version: 13
 
 ## Recent
 
+- 2026-12-25 — settings review fixes (PR2)
 - 2026-12-25 — settings page, settings API, agent access controls (PR2)
 - 2026-12-25 — ontology board renders in `/ui/?brain=v1`; `ui/` rebuilt (#604)
 - 2026-12-25 — `/api/open`: custom header required, HEAD refused, not mounted with OAuth or admin token

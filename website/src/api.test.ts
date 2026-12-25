@@ -1,7 +1,7 @@
 import { beforeEach, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import * as api from './api.ts';
-import { applyToken, TOKEN_INVALID_EVENT, TOKEN_KEY } from './auth.ts';
+import { applyToken, authHeaders, TOKEN_INVALID_EVENT, TOKEN_KEY } from './auth.ts';
 
 const storage = new Map<string, string>();
 let invalidEvents = 0;
@@ -203,5 +203,14 @@ describe('request headers', () => {
     await api.askBrain('q');
     assert.equal(sent().get('content-type'), 'application/json');
     assert.equal(sent().get('x-kurultai-open'), null);
+  });
+});
+
+describe('a caller-supplied token', () => {
+  it('replaces the stored one', () => {
+    storage.set(TOKEN_KEY, 'stored');
+    const sent = new Headers(authHeaders({ Authorization: 'Bearer admin' }));
+    assert.equal(sent.get('Authorization'), 'Bearer admin');
+    storage.clear();
   });
 });

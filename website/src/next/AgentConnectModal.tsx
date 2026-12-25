@@ -3,6 +3,7 @@ import * as api from '../api';
 import { READ_TOKEN, resolveApiOrigin, tokenSnippets, urlSnippets } from '../agentConnect';
 import type { MintTokenResponse } from '../api';
 import { AgentRoster } from './AgentRoster';
+import { revokes } from '../agentConnect';
 
 export interface AgentConnectModalProps {
   mcpPath: string;
@@ -193,7 +194,7 @@ export function AgentConnectModal({
             <CopyBlock label="MCP URL" value={mcpUrl} copyKey="url" copied={copied} onCopy={handleCopy} />
             <CopyBlock label="Claude Code" value={byUrl.claude} copyKey="url-claude" copied={copied} onCopy={handleCopy} />
             <CopyBlock label="Other MCP clients" value={byUrl.json} copyKey="url-json" copied={copied} onCopy={handleCopy} />
-            <AgentRoster reloadKey={rosterKey} onMinted={(m) => { setMinted(m); setTab('mint'); }} onRevoked={() => setMinted(null)} />
+            <AgentRoster reloadKey={rosterKey} onMinted={(m) => { setMinted(m); setTab('mint'); }} onRevoked={(c, seat) => setMinted((m) => (m && revokes(m, c, seat) ? null : m))} />
           </div>
         ) : tab === 'mint' ? (
           <div className="v2-modal-body">
@@ -293,7 +294,7 @@ export function AgentConnectModal({
             <AgentRoster
               reloadKey={rosterKey}
               onMinted={setMinted}
-              onRevoked={(c) => { if (minted?.codename === c) setMinted(null); }}
+              onRevoked={(c, seat) => setMinted((m) => (m && revokes(m, c, seat) ? null : m))}
             />
           </div>
         ) : (

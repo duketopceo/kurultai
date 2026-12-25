@@ -3,7 +3,7 @@ index: kurultai/v1
 folder: website/src
 parent: website/INDEX.md
 updated: 2026-12-25
-version: 17
+version: 18
 ---
 
 # `website/src`
@@ -25,7 +25,7 @@ version: 17
 |------|------|-------|---------|-------|-----|-----------|
 | [`App.tsx`](App.tsx) | Brain dashboard shell: top pill, brain, floating inspector, right Command rail, bottom Mission Control | `website/src/state` · `website/src/api` · `website/src/perf` · `website/src/components/TopBar` · `website/src/components/BrainStage` · `website/src/components/CommandStrip` · `website/src/components/CommandRail` · `website/src/components/MissionControl` | — | 2026-09-20 | 6 | 2026-09-20 perf wiring: `initPerf`, `setPerfTier`, `tier_load_ms` sample per fetch (#102) · 2026-09-14 pass `onOntologyChanged` to BrainStage board (#316) · 2026-09-13 v2 chrome layout 2026-09-13 v2 chrome layout · 2026-09-11 mount ProposalsPanel (#118) · 2026-09-05 fetchGraph limit by load tier · 2026-09-04 token prompt + logout wiring · 2026-08-16 indexed (v1 seed) |
 | [`api.ts`](api.ts) | Fetch wrappers for daemon /api/* | `website/src/types` · `website/src/auth` · `website/src/proposals` | — | 2026-12-25 | 11 | 2026-12-25 settings calls, seats, source stats · 2026-12-25 `BulkDecideSummary.truncated` (#540) · 2026-12-25 `request` keeps caller headers; `openFile` sends `X-Kurultai-Open` · 2026-12-17 ontology `class_counts` + class instances endpoint (#564) · 2026-09-14 `createOntologyEntity`/`createOntologyLink` human-lane fns (#316) |
-| [`auth.ts`](auth.ts) | Human token storage, probe open/locked, auth events | — | `website/src/main.tsx` · `website/src/api.ts` | 2026-09-04 | 1 | 2026-09-04 human access probe + settings events |
+| [`auth.ts`](auth.ts) | Human token storage, probe open/locked, auth events | — | `website/src/main.tsx` · `website/src/api.ts` | 2026-12-25 | 2 | 2026-12-25 caller Authorization replaces the stored token · 2026-09-04 human access probe + settings events |
 | [`openrouterConnect.ts`](openrouterConnect.ts) | Connect OpenRouter: SDK PKCE (dynamic import), posts key to daemon | `website/src/auth` | `website/src/next/App.tsx` | 2026-12-25 | 3 | 2026-12-25 one `fetchConnectInfo` onboarding read · 2026-11-09 `fetchMcpInfo`; no restart copy · 2026-11-07 added |
 | [`assets.d.ts`](assets.d.ts) | Asset module declarations | — | — | 2026-08-12 | 1 | 2026-08-16 indexed (v1 seed) |
 | [`main.tsx`](main.tsx) | Vite entry; probe auth; human gate only when locked | `website/src/App` · `website/src/auth` · `website/src/components/HumanAccess` | — | 2026-09-04 | 3 | 2026-09-04 probe open vs locked; HumanLoginGate · 2026-08-16 indexed (v1 seed) |
@@ -59,6 +59,7 @@ version: 17
 
 ## Recent
 
+- 2026-12-25 — `auth.ts`: caller Authorization replaces the stored token
 - 2026-12-25 — `agents.ts`: roster shows revoked agents; `api.ts`: settings calls, seats, source stats; `settings.test.ts`: drop hidden-roster test; `types.ts`: settings types; `agentConnect.ts` added; `agentConnect.test.ts` added
 - 2026-12-25 — bulk decide keeps failed items selected and lists errors; date filters send UTC bounds (#540)
 - 2026-12-25 — ontology board styles moved to `components/ontology-board.css` (#604)

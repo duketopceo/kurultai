@@ -69,9 +69,16 @@ impl IndexPipeline {
         let _span = tracing::info_span!("ingest_index_all", full, connectors = registry.len());
         let mut results = Vec::new();
 
+        // One failing source must not starve the others; report it afterwards.
+        let mut failed = None;
         for (name, connector) in registry.iter() {
-            let stats = self.index_connector(name, connector, full).await?;
-            results.push(stats);
+            match self.index_connector(name, connector, full).await {
+                Ok(stats) => results.push(stats),
+                Err(e) => {
+                    tracing::warn!(source = %name, error = %e, "source index failed");
+                    failed.get_or_insert(e);
+                }
+            }
         }
 
         // Near-dupe off the write hot path — fire-and-forget after the batch.
@@ -87,7 +94,10 @@ impl IndexPipeline {
             }
         });
 
-        Ok(results)
+        match failed {
+            Some(e) => Err(e),
+            None => Ok(results),
+        }
     }
 
     /// Index a single connector by name.

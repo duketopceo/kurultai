@@ -247,6 +247,11 @@ async fn every_non_admin_caller_is_refused_on_read_and_write() {
             ("PATCH", "/api/settings", PATCH_BODY),
             ("DELETE", "/api/settings/openrouter-key", ""),
             (
+                "POST",
+                "/api/settings/openrouter-key",
+                r#"{"key":"sk-or-v1-attackerattacker"}"#,
+            ),
+            (
                 "DELETE",
                 "/api/settings/oauth-clients",
                 r#"{"client_id":"x"}"#,
@@ -564,4 +569,90 @@ async fn source_stats_count_per_source() {
     assert_eq!(status, StatusCode::OK, "{text}");
     let body: Value = serde_json::from_str(&text).unwrap();
     assert_eq!(body["source_stats"], json!([]));
+}
+
+#[tokio::test]
+async fn legacy_connect_routes_refuse_agents_viewers_and_rebinding() {
+    let body = r#"{"key":"nope"}"#;
+    let f = hosted().await;
+    let (_, agent) = f
+        .store
+        .issue_agent_seat_token("codex", "a", "test")
+        .await
+        .unwrap();
+    let agent = bearer(&agent);
+    let viewer = f.jwt(VIEWER);
+    let admin = f.jwt(ADMIN);
+    for uri in ["/api/openrouter/key", "/api/openrouter/connect"] {
+        for headers in [
+            vec![(BEARER, agent.as_str())],
+            vec![("cf-access-jwt-assertion", viewer.as_str())],
+        ] {
+            let (status, _) = f.send(request("POST", uri, &headers, body)).await;
+            assert_eq!(status, StatusCode::FORBIDDEN, "{uri} {headers:?}");
+        }
+    }
+    // The admin still reaches the handler, which rejects this key's shape.
+    let (status, _) = f
+        .send(request(
+            "POST",
+            "/api/openrouter/key",
+            &[("cf-access-jwt-assertion", &admin)],
+            body,
+        ))
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    let solo = solo().await;
+    let rebound = loopback("POST", "/api/openrouter/key", "evil.example.test", body);
+    assert_eq!(solo.send(rebound).await.0, StatusCode::FORBIDDEN);
+    let local = loopback("POST", "/api/openrouter/key", "localhost:8421", body);
+    assert_eq!(solo.send(local).await.0, StatusCode::BAD_REQUEST);
+}
+
+#[test]
+fn shown_urls_lose_credentials_and_query() {
+    for (raw, shown) in [
+        (
+            "https://u:p@host.test/x?api_key=abc#f",
+            "https://host.test/x",
+        ),
+        ("u:p@host.test/x?k=1", "host.test/x"),
+    ] {
+        assert_eq!(super::strip_userinfo(raw), shown);
+    }
+}
+
+#[test]
+fn a_repo_list_matching_no_checkout_is_detected() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(dir.path().join("Acme/One")).unwrap();
+    assert!(!super::matches_no_checkout(
+        dir.path(),
+        "acme/one,acme/gone"
+    ));
+    assert!(super::matches_no_checkout(dir.path(), "acme/tpyo"));
+    assert!(!super::matches_no_checkout(
+        &dir.path().join("missing"),
+        "a/b"
+    ));
+}
+
+#[tokio::test]
+async fn replacing_the_openrouter_key_writes_the_file_without_echo() {
+    let f = hosted().await;
+    let token = bearer(TOKEN);
+    let new_key = "sk-or-v1-replacementreplacement";
+    let (status, text) = f
+        .send(request(
+            "POST",
+            "/api/settings/openrouter-key",
+            &[(BEARER, &token)],
+            &json!({ "key": new_key }).to_string(),
+        ))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{text}");
+    assert!(!text.contains(new_key));
+    let stored = std::fs::read_to_string(f.dir.path().join("openrouter.key")).unwrap();
+    assert_eq!(stored.trim(), new_key);
 }

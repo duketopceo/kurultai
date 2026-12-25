@@ -1,7 +1,7 @@
 /** Full-canvas Settings: everything the instance runs with, and the safe edits. */
 import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import * as api from '../api';
-import { parseRepoList } from '../agentConnect';
+import { parseRepoList, revokes } from '../agentConnect';
 import type { SettingRow, SettingsResponse, SettingsSource } from '../types';
 import { AgentRoster } from './AgentRoster';
 
@@ -98,9 +98,10 @@ function OpenRouterKey({ set, adminToken, reload }: { set: boolean; adminToken: 
     setBusy(true);
     setError(null);
     try {
-      await action();
+      const result = await action();
       setKey('');
       await reload();
+      if ((result as { still_set?: boolean }).still_set) setError('Key file removed. An environment key is still active.');
     } catch (e) {
       setError(api.errorText(e));
     } finally {
@@ -135,17 +136,18 @@ export function SettingsScreen() {
   const [tokenDraft, setTokenDraft] = useState('');
   const [confirmClient, setConfirmClient] = useState<string | null>(null);
   const [regranted, setRegranted] = useState<api.MintTokenResponse | null>(null);
+  const [attempt, setAttempt] = useState(0);
 
   const load = useCallback(async () => {
     try {
       setData(await api.fetchSettings(adminToken));
       setLoadError(null);
     } catch (e) {
-      setData(null);
+      // Keep what is on screen: drafts and a once-shown token live in it.
       setLoadError(api.loadErrorText(e, 'Settings'));
     }
   }, [adminToken]);
-  useEffect(() => { void load(); }, [load]);
+  useEffect(() => { void load(); }, [load, attempt]);
 
   const save: Save = async (changes) => {
     setBusy(true);
@@ -181,7 +183,7 @@ export function SettingsScreen() {
         {loadError && (
           <>
             <p className="v2-err" role="alert">{loadError}</p>
-            <form className="v2-setting-control" onSubmit={(e) => { e.preventDefault(); setAdminToken(tokenDraft.trim()); }}>
+            <form className="v2-setting-control" onSubmit={(e) => { e.preventDefault(); setAdminToken(tokenDraft.trim()); setAttempt((n) => n + 1); }}>
               <input type="password" autoComplete="off" aria-label="Admin token" placeholder="admin token" value={tokenDraft} onChange={(e) => setTokenDraft(e.target.value)} />
               <button type="submit" disabled={!tokenDraft.trim()}>unlock</button>
               <button type="button" onClick={() => void load()}>retry</button>
@@ -205,6 +207,7 @@ export function SettingsScreen() {
       <h1>Settings</h1>
       <p className="v2-meta">Saved values override the environment, which overrides config.toml.</p>
       {saveError && <p className="v2-err" role="alert">{saveError}</p>}
+      {loadError && <p className="v2-err" role="alert">Could not refresh: {loadError}</p>}
       {!instance.config_loaded && <p className="v2-meta">This daemon did not share its config, so only live state is shown.</p>}
 
       <Section title="Instance">
@@ -247,7 +250,7 @@ export function SettingsScreen() {
               <span className="v2-meta"> · {c.kind} · {c.approved_at ? `approved ${c.approved_at.slice(0, 10)}` : 'never approved'}</span>
               <p className="v2-meta v2-wrap">{c.redirect_uris.join(' ')}</p>
             </div>
-            <button type="button" onClick={() => void removeClient(c.client_id)}>
+            <button type="button" aria-label={`remove ${c.client_name}`} onClick={() => void removeClient(c.client_id)} onBlur={() => setConfirmClient(null)}>
               {confirmClient === c.client_id ? 'confirm remove' : 'remove'}
             </button>
           </div>
@@ -259,10 +262,15 @@ export function SettingsScreen() {
             <strong>{regranted.codename}@{regranted.instance_id}</strong>
             <span className="v2-meta v2-warn-text"> new token, shown once</span>
             <pre className="v2-meta v2-wrap">{regranted.token}</pre>
+            <button type="button" onClick={() => void navigator.clipboard?.writeText(regranted.token)}>copy</button>
             <button type="button" onClick={() => setRegranted(null)}>done</button>
           </div>
         )}
-        <AgentRoster onMinted={setRegranted} onRevoked={() => setRegranted(null)} />
+        <AgentRoster
+          adminToken={adminToken}
+          onMinted={setRegranted}
+          onRevoked={(c, seat) => setRegranted((m) => (m && revokes(m, c, seat) ? null : m))}
+        />
       </Section>
       <Section title="Config">{rows('config')}</Section>
     </div>

@@ -183,15 +183,10 @@ impl GitHubConnector {
         }
     }
 
-    fn repos_changed(&self) -> Result<bool> {
-        let now = self.effective_repos()?;
-        let mut applied = self
-            .applied_repos
+    fn applied(&self) -> Result<std::sync::MutexGuard<'_, Option<Option<HashSet<String>>>>> {
+        self.applied_repos
             .lock()
-            .map_err(|e| KurultaiError::connector("github", format!("lock: {e}")))?;
-        let changed = applied.as_ref().is_some_and(|prev| *prev != now);
-        *applied = Some(now);
-        Ok(changed)
+            .map_err(|e| KurultaiError::connector("github", format!("lock: {e}")))
     }
 
     async fn sync_atoms(
@@ -268,8 +263,13 @@ impl Connector for GitHubConnector {
             .lock()
             .map_err(|e| KurultaiError::connector("github", format!("lock: {e}")))?;
         // A changed sync list needs one pass over unchanged files too.
-        let since = if self.repos_changed()? { None } else { since };
-        self.sync_atoms(since, false).await
+        let repos = self.effective_repos()?;
+        let changed = self.applied()?.as_ref().is_some_and(|prev| *prev != repos);
+        let since = if changed { None } else { since };
+        let atoms = self.sync_atoms(since, false).await?;
+        // Only a successful pass counts, so a failed one is retried in full.
+        *self.applied()? = Some(repos);
+        Ok(atoms)
     }
 
     async fn full_sync(&self) -> Result<Vec<KnowledgeAtom>> {

@@ -363,6 +363,10 @@ fn router(state: AppState) -> Router {
             state.hub.clone(),
             hub_api_auth,
         ))
+        .layer(middleware::from_fn_with_state(
+            state.hub.clone(),
+            auth::model_key_guard,
+        ))
         // Outermost of the two: runs before hub auth, and fails closed on write
         // routes regardless of `HubAuth` (which is `None` by default).
         .layer(middleware::from_fn_with_state(

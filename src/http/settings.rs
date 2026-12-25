@@ -12,14 +12,14 @@ use super::auth::{
     read_only_response, verified_admin_email, WriteAuthConfig,
 };
 use super::AppState;
-use crate::openrouter_connect::FileKeyStore;
+use crate::openrouter_connect::{FileKeyStore, KeyStore};
 use crate::security::KeyHolder;
 use crate::settings::{self, Overrides};
 use crate::types::{Config, SourceConfig, SourceKind};
 use axum::extract::{ConnectInfo, State};
 use axum::http::{Extensions, HeaderMap, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{delete, get};
+use axum::routing::{delete, get, post};
 use axum::{Json, Router};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
@@ -55,7 +55,10 @@ pub(crate) fn routes() -> Router<AppState> {
     Router::new()
         .route("/api/settings", get(read).patch(update))
         .route("/api/settings/oauth-clients", delete(delete_client))
-        .route("/api/settings/openrouter-key", delete(clear_openrouter_key))
+        .route(
+            "/api/settings/openrouter-key",
+            post(replace_openrouter_key).delete(clear_openrouter_key),
+        )
 }
 
 /// Seconds since the first caller asked; the daemon calls this at startup.
@@ -78,18 +81,19 @@ pub(crate) fn agent_api_url(state: &AppState) -> Option<String> {
         .map(|url| strip_userinfo(&url))
 }
 
-/// Drop `user:password@` from a URL before it is shown.
+/// Drop `user:password@`, the query and the fragment before a URL is shown.
 fn strip_userinfo(url: &str) -> String {
+    let url = url.split(['?', '#']).next().unwrap_or("");
     let Some((scheme, rest)) = url.split_once("://") else {
-        return url.to_string();
+        return url.rsplit('@').next().unwrap_or(url).to_string();
     };
-    let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+    let end = rest.find('/').unwrap_or(rest.len());
     let (authority, tail) = rest.split_at(end);
     let host = authority.rsplit('@').next().unwrap_or(authority);
     format!("{scheme}://{host}{tail}")
 }
 
-fn loopback_host(headers: &HeaderMap, uri: &Uri) -> bool {
+pub(crate) fn loopback_host(headers: &HeaderMap, uri: &Uri) -> bool {
     let host = headers
         .get(axum::http::header::HOST)
         .and_then(|v| v.to_str().ok())
@@ -253,7 +257,7 @@ fn model_rows(config: &Config, o: &Overrides) -> Vec<Row> {
         "models",
         settings::RERANKER_MODEL,
         text_or_default(config.reranker_model.as_deref(), ""),
-        "Reorders search results. Empty means off.",
+        "Reorders search results. Off unless a model is set here or in config.",
     );
     if config.embed_late.backend != "off" {
         rerank.editable = false;
@@ -580,9 +584,45 @@ fn checked(config: Option<&Config>, key: &str, value: &Value) -> Result<Option<S
         Value::String(s) => s.clone(),
         _ => return Err(format!("{key} takes a string, boolean or null")),
     };
-    settings::normalize(key, &raw)
-        .map(Some)
-        .map_err(|e| e.to_string())
+    let value = settings::normalize(key, &raw).map_err(|e| e.to_string())?;
+    if let Some(source) = key.strip_prefix(settings::REPOS_PREFIX) {
+        let root = config
+            .and_then(|c| c.sources.iter().find(|s| s.name == source))
+            .and_then(|s| s.extra.get("root_path"))
+            .and_then(|p| crate::config::expand_path(p).ok());
+        if root.is_some_and(|root| matches_no_checkout(&root, &value)) {
+            return Err("none of those repositories is checked out under this source".into());
+        }
+    }
+    Ok(Some(value))
+}
+
+/// True only when `root` is readable and holds none of the listed `owner/repo`
+/// directories: such a list would make every full sync of the source fail.
+fn matches_no_checkout(root: &std::path::Path, list: &str) -> bool {
+    let children = |dir: &std::path::Path| -> Option<Vec<(String, PathBuf)>> {
+        let entries = std::fs::read_dir(dir).ok()?;
+        Some(
+            entries
+                .flatten()
+                .map(|e| {
+                    let name = e.file_name().to_string_lossy().to_ascii_lowercase();
+                    (name, e.path())
+                })
+                .collect(),
+        )
+    };
+    let Some(owners) = children(root) else {
+        return false;
+    };
+    !list.split(',').any(|entry| {
+        entry.split_once('/').is_some_and(|(owner, repo)| {
+            owners
+                .iter()
+                .filter(|(name, _)| name == owner)
+                .any(|(_, path)| children(path).is_some_and(|r| r.iter().any(|(n, _)| n == repo)))
+        })
+    })
 }
 
 async fn update(
@@ -668,6 +708,43 @@ async fn delete_client(
         Ok(false) => error(StatusCode::NOT_FOUND, "no such client"),
         Err(e) => store_error("oauth_delete_client", e),
     }
+}
+
+#[derive(serde::Deserialize)]
+struct KeyRequest {
+    key: String,
+}
+
+/// Set or replace the key file. The value is never echoed or logged.
+async fn replace_openrouter_key(
+    State(state): State<AppState>,
+    uri: Uri,
+    headers: HeaderMap,
+    extensions: Extensions,
+    body: Result<Json<KeyRequest>, axum::extract::rejection::JsonRejection>,
+) -> Response {
+    let actor = match require_admin(&state, &headers, &uri, &extensions, true).await {
+        Ok(actor) => actor,
+        Err(refusal) => return *refusal,
+    };
+    let Some(key) = body
+        .ok()
+        .map(|Json(b)| b.key.trim().to_string())
+        .filter(|k| super::openrouter::valid_key_shape(k))
+    else {
+        return error(StatusCode::BAD_REQUEST, "not an OpenRouter key");
+    };
+    let deps = SettingsDeps::resolve(&extensions);
+    let Some(path) = deps.key_file.clone() else {
+        return error(StatusCode::INTERNAL_SERVER_ERROR, "no key file location");
+    };
+    if let Err(e) = FileKeyStore::new(path).store(&key) {
+        tracing::warn!(error = %e, "OpenRouter key store failed");
+        return error(StatusCode::INTERNAL_SERVER_ERROR, "could not store key");
+    }
+    deps.key.set_file_key(&key);
+    tracing::info!(%actor, "OpenRouter key replaced");
+    Json(json!({ "ok": true })).into_response()
 }
 
 async fn clear_openrouter_key(

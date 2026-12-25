@@ -28,3 +28,8 @@ export function tokenSnippets(opts: { lane: string; codename: string; seat: stri
 export function parseRepoList(raw: string): string[] {
   return raw.split(/[\n,]/).map((s) => s.trim()).filter(Boolean);
 }
+
+/** Whether revoking `codename` (one `seat`, or all) kills this freshly minted token. */
+export function revokes(minted: { codename: string; instance_id: string }, codename: string, seat?: string): boolean {
+  return minted.codename === codename && (seat === undefined || minted.instance_id === seat);
+}

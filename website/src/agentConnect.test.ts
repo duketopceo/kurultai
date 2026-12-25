@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { parseRepoList, resolveApiOrigin, tokenSnippets, urlSnippets } from './agentConnect.ts';
+import { parseRepoList, resolveApiOrigin, revokes, tokenSnippets, urlSnippets } from './agentConnect.ts';
 
 test('the configured agent URL wins over the page origin', () => {
   assert.equal(resolveApiOrigin('https://api.example.test/', 'https://ui.example.test'), 'https://api.example.test');
@@ -20,4 +20,12 @@ test('shell snippets read the token from the environment', () => {
 
 test('repo lists split on lines and commas', () => {
   assert.deepEqual(parseRepoList(' a/b,\n c/d\n\n'), ['a/b', 'c/d']);
+});
+
+test('only the revoked seat loses its shown token', () => {
+  const minted = { codename: 'codex', instance_id: 'a' };
+  assert.equal(revokes(minted, 'codex', 'a'), true);
+  assert.equal(revokes(minted, 'codex'), true);
+  assert.equal(revokes(minted, 'codex', 'b'), false);
+  assert.equal(revokes(minted, 'devin'), false);
 });
