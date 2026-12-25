@@ -2,8 +2,8 @@
 index: kurultai/v1
 folder: .github
 parent: INDEX.md
-updated: 2026-12-24
-version: 3
+updated: 2026-12-25
+version: 4
 ---
 
 # `.github`
@@ -26,9 +26,9 @@ version: 3
 
 ## Recent
 
+- 2026-12-25 — `workflows/argus-reviewer.yml`: bind reviews to the checked-out PR head
 - 2026-12-24 — grouped Dependabot updates and `workflows/dependabot-automerge.yml`
 - 2026-09-18 — `workflows/argus-reviewer.yml` new: Argus review-only PR lane (needs `OPENROUTER_API_KEY` secret)
 - 2026-08-31 — `CODEOWNERS`: require @duketopceo approval for all changes
 - 2026-08-16 — `workflows/ci.yml`: Agent index audit job
 - 2026-08-16 — indexed this folder (v1 seed)
-

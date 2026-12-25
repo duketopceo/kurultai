@@ -2,8 +2,8 @@
 index: kurultai/v1
 folder: .github/workflows
 parent: .github/INDEX.md
-updated: 2026-12-24
-version: 7
+updated: 2026-12-25
+version: 8
 ---
 
 # `.github/workflows`
@@ -19,7 +19,7 @@ _None._
 
 | File | Does | Needs | Touches | Stamp | Ver | Changelog |
 |------|------|-------|---------|-------|-----|-----------|
-| [`argus-reviewer.yml`](argus-reviewer.yml) | Argus reviewer on PRs — code-review-only (`run: 'false'`), SHA-pinned `duketopceo/Argus/action@75492b8a` (v0.2.0) | `secrets.OPENROUTER_API_KEY` · `argus-reviewer.config.ts` · `package.json` | `argus-reviewer-report/` artifact · `argus-reviewer` commit status | 2026-09-21 | 2 | 2026-09-21 SHA pin + npm 0.2.0 · 2026-09-18 Argus PR review wiring |
+| [`argus-reviewer.yml`](argus-reviewer.yml) | Argus reviewer on PRs — checks out PR head; code-review-only (`run: 'false'`), SHA-pinned `duketopceo/Argus/action@435d061e` | `secrets.OPENROUTER_API_KEY` · `argus-reviewer.config.ts` · `package.json` | `argus-reviewer-report/` artifact · `argus-reviewer` commit status | 2026-12-25 | 3 | 2026-12-25 checkout PR head for report binding · 2026-09-21 SHA pin + npm 0.2.0 · 2026-09-18 Argus PR review wiring |
 | [`ci.yml`](ci.yml) | CI: fmt/clippy/nextest, Brain UI, macOS smoke, cargo-audit, postgres, agent-index | `.github/workflows/ci.yml` | `scripts/audit-agent-index.py` · `website/package.json` | 2026-09-13 | 4 | 2026-09-13 run `npm ci` in `website/` before tests so `three` resolves · 2026-09-11 website unit tests step covers all src/**/*.test.ts · 2026-08-16 added Agent index job · 2026-08-16 indexed (v1 seed) |
 | [`dependabot-automerge.yml`](dependabot-automerge.yml) | Enable auto-merge on Dependabot minor and patch PRs; required checks and review still apply | repo "Allow auto-merge" setting | Dependabot PRs | 2026-12-24 | 1 | 2026-12-24 added |
 | [`deploy-server-001.yml`](deploy-server-001.yml) | Deploy knowledge.shippedit.dev + work.shippedit.dev on server-001: main push → SSH redeploy + reindex; `repository_dispatch` reindex-only | `secrets.KURULTAI_DEPLOY_HOST` · `secrets.KURULTAI_DEPLOY_SSH_KEY` · host `.env` in `deploy/server-001/` | `deploy/server-001/` scripts · server-001 containers | 2026-09-29 | 1 | 2026-09-29 ported from archived kurultai-private |
@@ -30,6 +30,7 @@ _None._
 
 ## Recent
 
+- 2026-12-25 — `argus-reviewer.yml`: check out PR head instead of synthetic merge commit
 - 2026-12-24 — `dependabot-automerge.yml` new: auto-merge for Dependabot minor and patch PRs
 - 2026-09-29 — `deploy-server-001.yml` new: server-001 deploy ported from archived kurultai-private (action SHA-pinned, production environment)
 - 2026-09-21 — `argus-reviewer.yml` re-pinned `@v0.2.0` tag → full SHA `75492b8a` (mutable-tag-under-secrets finding from a live 0.2.0 dogfood review)
@@ -38,4 +39,3 @@ _None._
 - 2026-09-11 — `ci.yml`: layout-only test step → all website unit tests (labels, chatboard, repoLattice)
 - 2026-08-16 — `ci.yml`: Agent index job runs `scripts/audit-agent-index.py`
 - 2026-08-16 — indexed this folder (v1 seed)
-
