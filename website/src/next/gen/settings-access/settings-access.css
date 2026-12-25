@@ -260,7 +260,7 @@
   font: 12px/1.5 var(--font-prose);
   color: var(--text-2);
 }
-.k-hint--warn { color: color-mix(in srgb, var(--accent) 85%, transparent); }
+.k-hint--warn { color: var(--warn); }
 
 .k-sect__drawer[hidden] { display: none; }
 
