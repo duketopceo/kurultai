@@ -9,10 +9,10 @@ import {
   type Node,
   type Edge,
   type NodeProps,
-  type NodeChange,
+  type NodeChangeset,
   type Connection,
 } from '@xyflow/react';
-import '@xyflow/react/dist/style.css';
+import '@xyflow/react/style.css';
 import {
   createOntologyEntity,
   createOntologyLink,
@@ -121,7 +121,7 @@ export function OntologyBoard({ ontology, atoms, onSelect, onOntologyChanged }: 
     } catch { /* ignore */ }
   }, [onOntologyChanged]);
 
-  const onNodesChange = useCallback((changes: NodeChange<OntoNode>[]) => {
+  const onNodesChange = useCallback((changes: NodeChangeset<OntoNode>) => {
     for (const c of changes) {
       if (c.type === 'position' && c.position) {
         const pos = c.position;
@@ -259,7 +259,7 @@ export function OntologyBoard({ ontology, atoms, onSelect, onOntologyChanged }: 
           fitView
           minZoom={0.2}
           proOptions={{ hideAttribution: true }}
-          colorMode="dark"
+          forceColorMode="dark"
         >
           <Background gap={24} size={1} color="rgba(232, 163, 61, 0.12)" />
           <Controls showInteractive={false} position="bottom-right" />
