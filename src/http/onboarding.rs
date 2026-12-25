@@ -79,7 +79,7 @@ async fn api_onboarding(State(state): State<AppState>) -> Json<serde_json::Value
         "local_embed_available": cfg!(feature = "local-embed"),
         "openrouter_key_present": openrouter_key_present(),
         // Whether hosted MCP is on, and where. The secret is never returned.
-        "mcp_http_enabled": super::mcp::mcp_http_enabled(),
+        "mcp_http_enabled": state.oauth.is_some() || super::mcp::mcp_http_enabled(),
         "mcp_path": "/mcp",
     }))
 }
@@ -139,6 +139,10 @@ mod tests {
     use tower::ServiceExt;
 
     fn app() -> (Router, tempfile::TempDir) {
+        app_with_oauth(None)
+    }
+
+    fn app_with_oauth(oauth: Option<crate::http::OAuthConfig>) -> (Router, tempfile::TempDir) {
         let dir = tempfile::tempdir().unwrap();
         let store = Arc::new(SqliteVecStore::open(dir.path().join("store.db"), 4).unwrap());
         let embedder: Arc<dyn Embedder> = Arc::new(NullEmbedder::new(4));
@@ -151,7 +155,7 @@ mod tests {
             #[cfg(feature = "postgres")]
             hub_activity: None,
             graph_cache: Arc::new(std::sync::Mutex::new(std::collections::HashMap::new())),
-            oauth: None,
+            oauth: oauth.map(Arc::new),
             hub: HubGate::default(),
         };
         (routes().with_state(state), dir)
@@ -273,5 +277,16 @@ mod tests {
         let (_, v) = onboarding_json(&app).await;
         assert_eq!(v["mcp_http_enabled"], false);
         assert_eq!(v["mcp_path"], "/mcp");
+    }
+
+    #[tokio::test]
+    async fn mcp_enabled_with_oauth_and_no_shared_secret() {
+        let _env = crate::testutil::EnvGuard::apply(&[("KURULTAI_MCP_HTTP_SECRET", None)]);
+        let (app, _d) = app_with_oauth(Some(crate::http::OAuthConfig {
+            issuer: "https://api.example".into(),
+            public_url: "https://ui.example".into(),
+        }));
+        let (_, v) = onboarding_json(&app).await;
+        assert_eq!(v["mcp_http_enabled"], true);
     }
 }

@@ -2374,6 +2374,36 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn new_reads_answer_501_on_a_store_without_them() {
+        let brain = BrainService::new(
+            Arc::new(FailCountStore),
+            Arc::new(NullEmbedder::new(4)),
+            Arc::new(NullReranker::new()),
+            Arc::new(ExtractiveSynthesizer::new()),
+        );
+        let app = router(app_state(
+            Arc::new(brain),
+            Arc::new(crate::daemon::DaemonStatus::default()),
+            MetricsRegistry::shared(),
+            HubGate::default(),
+        ));
+        for uri in [
+            "/api/db/atoms",
+            "/api/repos",
+            "/api/repos/tree?repo=o/r",
+            "/api/repos/file?path=o/r/a",
+            "/api/agents",
+        ] {
+            let mut req = Request::builder().uri(uri).body(Body::empty()).unwrap();
+            let addr: std::net::SocketAddr = "127.0.0.1:41234".parse().unwrap();
+            req.extensions_mut()
+                .insert(axum::extract::ConnectInfo(addr));
+            let resp = app.clone().oneshot(req).await.unwrap();
+            assert_eq!(resp.status(), StatusCode::NOT_IMPLEMENTED, "{uri}");
+        }
+    }
+
+    #[tokio::test]
     async fn api_atoms_lists_and_limits_atoms() {
         let (app, _db_dir) = fixture_brain_app().await;
 

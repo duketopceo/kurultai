@@ -24,6 +24,19 @@ use zerocopy::AsBytes;
 /// Norm below this is treated as a zero / stub vector — never written to `atoms_vec`.
 pub(crate) const MIN_EMBEDDING_NORM: f32 = 1e-6;
 
+/// What still lets a codename sign in, per agent row.
+#[derive(Debug, Clone)]
+pub struct AgentAccess {
+    pub agent_id: String,
+    /// False once revoked, and for agents that only ever held seat keys.
+    pub has_primary_key: bool,
+    pub live_seats: u64,
+    /// OAuth token families that can still be refreshed.
+    pub live_grants: u64,
+    /// When the codename last received an OAuth token pair.
+    pub last_refresh: Option<String>,
+}
+
 /// Persistent agent / codename identity for the multi-agent message board.
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct Agent {
@@ -748,6 +761,14 @@ pub trait Store: Send + Sync {
     async fn list_agents(&self) -> Result<Vec<Agent>> {
         Err(KurultaiError::Store(
             "agent identity not implemented for this store".into(),
+        ))
+    }
+
+    /// Live credential summary for every registered agent as of `now`.
+    async fn agent_access(&self, now: DateTime<Utc>) -> Result<Vec<AgentAccess>> {
+        let _ = now;
+        Err(KurultaiError::Unsupported(
+            "agent access summary not supported on this store".into(),
         ))
     }
 
@@ -3247,6 +3268,42 @@ impl Store for SqliteVecStore {
         Ok(agents)
     }
 
+    async fn agent_access(&self, now: DateTime<Utc>) -> Result<Vec<AgentAccess>> {
+        let conn = self.lock()?;
+        let err = |e: rusqlite::Error| KurultaiError::Store(format!("agent_access: {e}"));
+        // A grant is live while its unrotated refresh token is unrevoked, within
+        // the idle window, and bound to a seat that is not revoked.
+        let mut stmt = conn
+            .prepare(
+                "SELECT a.id, \
+                    a.key_hash NOT LIKE 'revoked:%' AND a.key_hash NOT LIKE 'unissued:%', \
+                    (SELECT COUNT(*) FROM agent_seats s \
+                      WHERE s.agent_id = a.id AND s.revoked_at IS NULL), \
+                    (SELECT COUNT(DISTINCT t.family_id) FROM oauth_tokens t \
+                      JOIN agent_seats s \
+                        ON s.agent_id = t.agent_id AND s.instance_id = t.instance_id \
+                      WHERE t.agent_id = a.id AND t.revoked_at IS NULL \
+                        AND t.rotated_at IS NULL AND t.created_at > ?1 \
+                        AND s.revoked_at IS NULL), \
+                    (SELECT MAX(t.created_at) FROM oauth_tokens t WHERE t.agent_id = a.id) \
+                 FROM agents a",
+            )
+            .map_err(err)?;
+        let idle_cutoff = oauth::oauth_ts(now - oauth::REFRESH_IDLE_TTL);
+        let rows = stmt
+            .query_map(params![idle_cutoff], |r| {
+                Ok(AgentAccess {
+                    agent_id: r.get(0)?,
+                    has_primary_key: r.get(1)?,
+                    live_seats: r.get::<_, i64>(2)?.max(0) as u64,
+                    live_grants: r.get::<_, i64>(3)?.max(0) as u64,
+                    last_refresh: r.get(4)?,
+                })
+            })
+            .map_err(err)?;
+        rows.collect::<rusqlite::Result<Vec<_>>>().map_err(err)
+    }
+
     async fn issue_agent_token(&self, codename: &str) -> Result<(Agent, String)> {
         let conn = self.lock()?;
         let token = format!(
@@ -3306,8 +3363,9 @@ impl Store for SqliteVecStore {
         };
         let now = Utc::now().to_rfc3339();
 
-        // One agents row per codename — find or create. Fresh rows get a random
-        // unissued key_hash placeholder; real credentials live per-seat.
+        // One agents row per codename — find or create. Fresh rows get an
+        // `unissued:` key_hash placeholder that no token hashes to; real
+        // credentials live per-seat.
         let mut stmt = conn
             .prepare("SELECT id, created_at FROM agents WHERE codename = ?1 COLLATE NOCASE")
             .map_err(|e| {
@@ -3325,7 +3383,7 @@ impl Store for SqliteVecStore {
             Some(pair) => pair,
             None => {
                 let id = uuid::Uuid::new_v4().to_string();
-                let placeholder = sha256_hex(&uuid::Uuid::new_v4().to_string());
+                let placeholder = format!("unissued:{id}");
                 conn.execute(
                     "INSERT INTO agents (id, codename, key_hash, created_at) VALUES (?1, ?2, ?3, ?4)",
                     params![&id, &codename, &placeholder, &now],

@@ -9,12 +9,13 @@
 //! non-proxied loopback). Agent seat keys are explicitly refused.
 
 use super::AppState;
+use crate::store::{Agent, AgentAccess};
 use axum::extract::{ConnectInfo, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Extension, Json, Router};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::net::SocketAddr;
 
 pub(crate) fn routes(state: AppState) -> Router<AppState> {
@@ -120,6 +121,57 @@ async fn require_human_approver(
     Ok(approver)
 }
 
+/// An agent row plus what still lets it sign in.
+#[derive(Debug, Serialize)]
+struct AgentSummary {
+    #[serde(flatten)]
+    agent: Agent,
+    /// No live primary key, seat or OAuth grant remains.
+    revoked: bool,
+    /// Human admin identity: never offered for revoke.
+    reserved: bool,
+    seat_count: u64,
+    grant_count: u64,
+    last_refresh: Option<String>,
+}
+
+impl AgentSummary {
+    fn new(agent: Agent, access: Option<&AgentAccess>) -> Self {
+        let reserved = super::device::RESERVED_CODENAMES
+            .iter()
+            .any(|r| agent.codename.eq_ignore_ascii_case(r));
+        Self {
+            reserved,
+            // A row with no summary was registered between the two reads.
+            revoked: access
+                .is_some_and(|a| !a.has_primary_key && a.live_seats == 0 && a.live_grants == 0),
+            seat_count: access.map_or(0, |a| a.live_seats),
+            grant_count: access.map_or(0, |a| a.live_grants),
+            last_refresh: access.and_then(|a| a.last_refresh.clone()),
+            agent,
+        }
+    }
+}
+
+async fn agent_summaries(state: &AppState) -> crate::Result<Vec<AgentSummary>> {
+    let store = state.brain.store();
+    let access: std::collections::HashMap<String, AgentAccess> = store
+        .agent_access(chrono::Utc::now())
+        .await?
+        .into_iter()
+        .map(|a| (a.agent_id.clone(), a))
+        .collect();
+    Ok(store
+        .list_agents()
+        .await?
+        .into_iter()
+        .map(|agent| {
+            let found = access.get(&agent.id);
+            AgentSummary::new(agent, found)
+        })
+        .collect())
+}
+
 async fn list_agents(
     State(state): State<AppState>,
     peer: Option<Extension<ConnectInfo<SocketAddr>>>,
@@ -130,12 +182,15 @@ async fn list_agents(
     {
         return (st, body).into_response();
     }
-    match state.brain.store().list_agents().await {
+    match agent_summaries(&state).await {
         Ok(agents) => Json(serde_json::json!({
             "ok": true,
             "agents": agents,
         }))
         .into_response(),
+        Err(crate::KurultaiError::Unsupported(msg)) => {
+            json_error(StatusCode::NOT_IMPLEMENTED, &msg)
+        }
         Err(e) => {
             tracing::warn!(error = %e, "list_agents failed");
             json_error(StatusCode::INTERNAL_SERVER_ERROR, "failed to list agents")
@@ -415,6 +470,116 @@ mod tests {
                 .unwrap();
             assert_eq!(resp.status(), StatusCode::BAD_REQUEST, "input={bad}");
         }
+    }
+
+    async fn listed(state: &AppState, codename: &str) -> serde_json::Value {
+        let app = routes(state.clone()).with_state(state.clone());
+        let resp = app.oneshot(loopback_get("/api/agents")).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        let bytes = axum::body::to_bytes(resp.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let body: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        body["agents"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|a| a["codename"] == codename)
+            .unwrap_or_else(|| panic!("{codename} missing from {body}"))
+            .clone()
+    }
+
+    async fn issue_oauth(store: &dyn Store, agent_id: &str, instance_id: &str, tag: &str) {
+        let tokens = crate::store::NewOAuthTokens {
+            client_id: "client-a".into(),
+            agent_id: agent_id.into(),
+            instance_id: instance_id.into(),
+            resource: "https://api.example/mcp".into(),
+            access_hash: sha256_hex(&format!("access-{tag}")),
+            refresh_hash: sha256_hex(&format!("refresh-{tag}")),
+        };
+        store
+            .oauth_issue_tokens(&tokens, chrono::Utc::now())
+            .await
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn list_marks_live_and_revoked_seats_and_counts_them() {
+        let (state, _dir) = test_state(HubGate::default());
+        let store = state.brain.store();
+        let (agent, _) = store
+            .issue_agent_seat_token("devin", "a", "me")
+            .await
+            .unwrap();
+        store
+            .issue_agent_seat_token("devin", "b", "me")
+            .await
+            .unwrap();
+        issue_oauth(store.as_ref(), &agent.id, "a", "1").await;
+
+        let row = listed(&state, "devin").await;
+        assert_eq!(row["id"], agent.id.as_str());
+        assert!(row["created_at"].is_string());
+        assert_eq!(row["revoked"], false);
+        assert_eq!(row["reserved"], false);
+        assert_eq!(row["seat_count"], 2);
+        assert_eq!(row["grant_count"], 1);
+        assert!(row["last_refresh"].is_string());
+
+        store.revoke_agent("devin", Some("a")).await.unwrap();
+        let row = listed(&state, "devin").await;
+        assert_eq!(row["revoked"], false);
+        assert_eq!(row["seat_count"], 1);
+        assert_eq!(row["grant_count"], 0);
+
+        // Seat by seat leaves nothing live: seat-only agents have no primary key.
+        store.revoke_agent("devin", Some("b")).await.unwrap();
+        let row = listed(&state, "devin").await;
+        assert_eq!(row["revoked"], true);
+        assert_eq!(row["seat_count"], 0);
+    }
+
+    #[tokio::test]
+    async fn list_keeps_primary_key_agents_live_until_codename_revoke() {
+        let (state, _dir) = test_state(HubGate::default());
+        let store = state.brain.store();
+        store.issue_agent_token("kimi").await.unwrap();
+        store
+            .issue_agent_seat_token("kimi", "a", "me")
+            .await
+            .unwrap();
+        store.revoke_agent("kimi", Some("a")).await.unwrap();
+        let row = listed(&state, "kimi").await;
+        assert_eq!(row["revoked"], false);
+        assert!(row["last_refresh"].is_null());
+
+        store.revoke_agent("kimi", None).await.unwrap();
+        assert_eq!(listed(&state, "kimi").await["revoked"], true);
+    }
+
+    #[tokio::test]
+    async fn list_revoked_primary_key_with_live_oauth_token_is_not_revoked() {
+        let (state, _dir) = test_state(HubGate::default());
+        let store = state.brain.store();
+        store.issue_agent_token("codex").await.unwrap();
+        store.revoke_agent("codex", None).await.unwrap();
+        let (agent, _) = store
+            .issue_agent_seat_token("codex", "a", "me")
+            .await
+            .unwrap();
+        issue_oauth(store.as_ref(), &agent.id, "a", "2").await;
+
+        let row = listed(&state, "codex").await;
+        assert_eq!(row["revoked"], false);
+        assert_eq!(row["grant_count"], 1);
+    }
+
+    #[tokio::test]
+    async fn list_marks_reserved_human_codename() {
+        let (state, _dir) = test_state(HubGate::default());
+        state.brain.store().issue_agent_token("Luke").await.unwrap();
+        assert_eq!(listed(&state, "Luke").await["reserved"], true);
     }
 
     #[tokio::test]
