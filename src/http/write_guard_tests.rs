@@ -694,3 +694,35 @@ async fn legacy_device_approval_accepts_a_verified_access_jwt() {
     assert_eq!(flow.status, "approved");
     assert_eq!(flow.approved_by.as_deref(), Some(ADMIN));
 }
+
+#[tokio::test]
+async fn remember_refuses_remote_non_admin_and_agent_bearer_under_shared_closed() {
+    let f = fixture();
+    let (_, agent_key) = f.store.register_agent("scout").await.unwrap();
+    let agent = format!("Bearer {agent_key}");
+    let viewer = f.jwt(VIEWER);
+    let body = r#"{"title":"Guarded","summary":"remember guard check","tags":["security"]}"#;
+    let forged = ("x-kurultai-agent-id", "forged");
+    let cases: [&[(&str, &str)]; 4] = [
+        &[forged],
+        &[("authorization", "Bearer wrong"), forged],
+        &[("authorization", &agent), forged],
+        &[("cf-access-jwt-assertion", &viewer), same_origin(), forged],
+    ];
+    for headers in cases {
+        let req = from_peer(post("/api/remember", headers, body), REMOTE);
+        let (status, response) = f.send(req).await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED, "{headers:?}");
+        assert_eq!(response["error"], "read_only", "{headers:?}");
+    }
+    assert_eq!(f.store.count().await.unwrap(), 0);
+
+    let admin = format!("Bearer {TOKEN}");
+    let req = from_peer(
+        post("/api/remember", &[("authorization", &admin)], body),
+        REMOTE,
+    );
+    let (status, response) = f.send(req).await;
+    assert_eq!(status, StatusCode::OK, "{response}");
+    assert_eq!(f.store.count().await.unwrap(), 1);
+}
