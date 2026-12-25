@@ -269,12 +269,9 @@ fn matches_proposal_blocklist(id: &str, name: &str) -> bool {
 }
 
 async fn require_existing_class(store: &dyn Store, class_id: &str) -> Result<()> {
-    let class = store
-        .get_ontology_entity(class_id)
-        .await?
-        .ok_or_else(|| {
-            KurultaiError::Store(format!("ontology_propose: class {class_id} not found"))
-        })?;
+    let class = store.get_ontology_entity(class_id).await?.ok_or_else(|| {
+        KurultaiError::Store(format!("ontology_propose: class {class_id} not found"))
+    })?;
     if class.kind != "class" {
         return Err(KurultaiError::Store(format!(
             "ontology_propose: {class_id} is kind={}, expected class",
@@ -343,6 +340,7 @@ async fn validate_proposal(
     store: &dyn Store,
     kind: &str,
     payload: &serde_json::Value,
+    require_instance_class: bool,
 ) -> Result<serde_json::Value> {
     match kind {
         PROPOSAL_PROMOTE_ATOM => {
@@ -435,7 +433,9 @@ async fn validate_proposal(
                 }
             }
             let mut class_id: Option<&str> = None;
-            if kind_field == "instance" {
+            if kind_field == "instance"
+                && (require_instance_class || payload.get("class_id").is_some())
+            {
                 let cid = payload_str(payload, "class_id")?;
                 require_existing_class(store, cid).await?;
                 class_id = Some(cid);
@@ -556,7 +556,7 @@ pub async fn submit_proposal(
             ));
         }
     }
-    let normalized = validate_proposal(store, kind, &payload).await?;
+    let normalized = validate_proposal(store, kind, &payload, true).await?;
 
     // Cheap spam guard: an identical pending proposal is a no-op submit.
     for p in store
@@ -1056,7 +1056,9 @@ pub async fn create_entity(
         "atom_id": atom_id,
         "attributes": attributes.unwrap_or_else(|| serde_json::json!({})),
     });
-    let normalized = validate_proposal(store, PROPOSAL_NEW_ENTITY, &payload).await?;
+    // The class requirement governs agent proposals; human direct writes
+    // (`/api/ontology/entity`) have no class field.
+    let normalized = validate_proposal(store, PROPOSAL_NEW_ENTITY, &payload, false).await?;
     let entity = OntologyEntity {
         id: payload_str(&normalized, "id")?.to_string(),
         kind: payload_str(&normalized, "entity_kind")?.to_string(),
@@ -1089,7 +1091,7 @@ pub async fn create_link(
         "rel": rel,
         "confidence": 1.0,
     });
-    let normalized = validate_proposal(store, PROPOSAL_NEW_LINK, &payload).await?;
+    let normalized = validate_proposal(store, PROPOSAL_NEW_LINK, &payload, true).await?;
     let rel_str = payload_str(&normalized, "rel")?;
     let rel = OntologyLinkType::parse(rel_str)
         .ok_or_else(|| KurultaiError::Store(format!("ontology_link: unknown rel {rel_str}")))?;
@@ -1888,9 +1890,9 @@ mod tests {
             .list_ontology_links(Some("ent:skill-yam"))
             .await
             .unwrap();
-        assert!(links.iter().any(|l| {
-            l.rel == OntologyLinkType::InstanceOf && l.to_id == CLASS_SYSTEM
-        }));
+        assert!(links
+            .iter()
+            .any(|l| { l.rel == OntologyLinkType::InstanceOf && l.to_id == CLASS_SYSTEM }));
     }
 
     #[tokio::test]
@@ -1911,10 +1913,8 @@ mod tests {
     #[tokio::test]
     async fn blocklisted_entity_id_rejected() {
         let store = temp_store();
-        let _guard = crate::testutil::EnvGuard::set(
-            PROPOSAL_ID_BLOCKLIST_ENV,
-            "ent:ba-skill-,ba-skill-",
-        );
+        let _guard =
+            crate::testutil::EnvGuard::set(PROPOSAL_ID_BLOCKLIST_ENV, "ent:ba-skill-,ba-skill-");
         let err = submit_proposal(
             &store,
             PROPOSAL_NEW_ENTITY,
@@ -2000,6 +2000,8 @@ mod tests {
         )
         .await
         .unwrap_err();
-        assert!(err2.to_string().contains("already exists") || err2.to_string().contains("pending"));
+        assert!(
+            err2.to_string().contains("already exists") || err2.to_string().contains("pending")
+        );
     }
 }
