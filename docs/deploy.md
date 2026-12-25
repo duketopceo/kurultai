@@ -35,6 +35,10 @@ this page disagree, the repo wins. Secrets are **server-local** and never in git
   `CF_ACCESS_TEAM`, `PERSONAL_CF_ACCESS_AUDS`, `WORK_CF_ACCESS_AUDS`,
   `PERSONAL_ADMIN_EMAILS`, `WORK_ADMIN_EMAILS` (comma-separated, no spaces) and
   `KURULTAI_REPOS_DIR` (absolute path of the repo checkouts).
+- **Browser writes:** a Cloudflare Access sign-in whose email is in the instance's
+  admin list may use write routes from the UI (Hey, proposal decisions, Connect
+  OpenRouter), provided the request is same-origin. Other viewers are read-only and
+  `/api/status` reports `can_write: false` for them. An empty admin list admits nobody.
 - **MCP OAuth** (optional, per instance): `PERSONAL_OAUTH_ISSUER` and
   `PERSONAL_PUBLIC_URL`, `WORK_OAUTH_ISSUER` and `WORK_PUBLIC_URL`. The issuer is
   the public API host agents reach without Cloudflare Access; the public URL is
