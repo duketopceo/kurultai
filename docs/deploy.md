@@ -35,6 +35,11 @@ this page disagree, the repo wins. Secrets are **server-local** and never in git
   `CF_ACCESS_TEAM`, `PERSONAL_CF_ACCESS_AUDS`, `WORK_CF_ACCESS_AUDS`,
   `PERSONAL_ADMIN_EMAILS`, `WORK_ADMIN_EMAILS` (comma-separated, no spaces) and
   `KURULTAI_REPOS_DIR` (absolute path of the repo checkouts).
+- **MCP OAuth** (optional, per instance): `PERSONAL_OAUTH_ISSUER` and
+  `PERSONAL_PUBLIC_URL`, `WORK_OAUTH_ISSUER` and `WORK_PUBLIC_URL`. The issuer is
+  the public API host agents reach without Cloudflare Access; the public URL is
+  the human UI host behind Access, where consent happens. Set both to turn OAuth
+  on; leave both empty to keep it off. One without the other fails startup.
 - **Repo sync list:** `~/kurultai-repos.list` (or `KURULTAI_REPOS_LIST`), one repo
   name per line. Without it `sync-and-reindex-repos.sh` syncs only `kurultai`.
 - **Actions deploy** needs the production environment secrets

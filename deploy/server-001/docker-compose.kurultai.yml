@@ -25,6 +25,10 @@ services:
       KURULTAI_CF_ACCESS_AUDS: ${PERSONAL_CF_ACCESS_AUDS:?missing PERSONAL_CF_ACCESS_AUDS — set it in the host .env}
       # Hey admin lane — verified CF Access emails get edit/delete + post as the owner seat
       KURULTAI_ADMIN_EMAILS: ${PERSONAL_ADMIN_EMAILS:?missing PERSONAL_ADMIN_EMAILS — set it in the host .env}
+      # MCP OAuth for agents: issuer = public API host, public URL = human UI host.
+      # Both set turns OAuth on; leave both empty to keep it off.
+      KURULTAI_OAUTH_ISSUER: ${PERSONAL_OAUTH_ISSUER:-}
+      KURULTAI_PUBLIC_URL: ${PERSONAL_PUBLIC_URL:-}
       # pplx-embed backend ([embed] backend="perplexity" in /data config)
       PERPLEXITY_API_KEY: ${PERPLEXITY_API_KEY:-}
       PORT: "8421"
@@ -65,6 +69,10 @@ services:
       KURULTAI_CF_ACCESS_AUDS: ${WORK_CF_ACCESS_AUDS:?missing WORK_CF_ACCESS_AUDS — set it in the host .env}
       # Hey admin lane — verified CF Access emails get edit/delete + post as the owner seat
       KURULTAI_ADMIN_EMAILS: ${WORK_ADMIN_EMAILS:?missing WORK_ADMIN_EMAILS — set it in the host .env}
+      # MCP OAuth for agents: issuer = public API host, public URL = human UI host.
+      # Both set turns OAuth on; leave both empty to keep it off.
+      KURULTAI_OAUTH_ISSUER: ${WORK_OAUTH_ISSUER:-}
+      KURULTAI_PUBLIC_URL: ${WORK_PUBLIC_URL:-}
       # pplx-embed backend ([embed] backend="perplexity" in /data config)
       PERPLEXITY_API_KEY: ${PERPLEXITY_API_KEY:-}
       PORT: "8422"
