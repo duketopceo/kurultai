@@ -125,9 +125,10 @@ export function InspectorPanel({ atom, allAtoms, onOntologyChanged }: Props) {
     setPromoMsg(null);
     setPromoErr(null);
     if (!atom.lean) return;
-    touchAtom(atom.id).then((full) => {
-      if (full) setEnriched(full);
-    });
+    touchAtom(atom.id).then(
+      (full) => setEnriched(full),
+      (e) => setPromoErr(e instanceof Error ? e.message : String(e)),
+    );
   }, [atom]);
 
   useEffect(() => {

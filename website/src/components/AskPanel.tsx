@@ -17,7 +17,7 @@ export function AskPanel() {
     setAnswer('Thinking…');
     try {
       const result = await askBrain(question.trim(), ac.signal);
-      setAnswer(result);
+      setAnswer(result.answer);
     } catch (err) {
       if ((err as Error).name !== 'AbortError') {
         setAnswer('The daemon could not answer that question.');

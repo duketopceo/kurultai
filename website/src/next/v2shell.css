@@ -137,3 +137,18 @@
 .v2-link-btn { display: inline-flex; align-items: center; gap: 6px; padding: 5px 10px; border: 1px solid var(--v2-line); border-radius: 6px; color: var(--text-1); text-decoration: none; font: 12px/16px ui-monospace, "JetBrains Mono", monospace; }
 .v2-link-btn:hover { border-color: var(--v2-hi); }
 @media (max-width: 640px) { .v2-field-grid { grid-template-columns: 1fr; } .v2-agent-modal { max-height: 86vh; } }
+.v2-panel[hidden], .v2-surface[hidden] { display: none; }
+.v2-surface { height: 100%; }
+.v2-wrap { overflow-wrap: anywhere; }
+.v2-content { max-height: 40vh; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; border: 1px solid var(--v2-line); padding: 8px; }
+/* The panel is narrow on wide screens, so Hey stacks on its own width, not the viewport's. */
+.v2-surface { container-type: inline-size; }
+@container (max-width: 560px) {
+  .ws .ws-chat-layout { display: block; }
+  .ws .ws-chat-layout .ws-conversation { display: none; }
+  .ws .ws-chat-layout.has-selection .ws-threads { display: none; }
+  .ws .ws-chat-layout.has-selection .ws-conversation { display: flex; }
+  .ws .ws-threads { border-right: 0; }
+  .ws .ws-back { display: inline-flex; flex-shrink: 0; }
+  .ws .ws-thread-heading { flex-wrap: wrap; gap: 4px 12px; }
+}

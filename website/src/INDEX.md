@@ -2,8 +2,8 @@
 index: kurultai/v1
 folder: website/src
 parent: website/INDEX.md
-updated: 2026-12-17
-version: 13
+updated: 2026-12-25
+version: 14
 ---
 
 # `website/src`
@@ -40,9 +40,20 @@ version: 13
 | [`ontologyUi.ts`](ontologyUi.ts) | Class tree from API `classes` + `class_counts` | `website/src/types` · `website/src/next/gen/worksurface/worksurface` | `website/src/next/App.tsx` · `website/src/ontologyUi.test.ts` | 2026-12-17 | 1 | 2026-12-17 added for ui-next ontology tab (#564) |
 | [`ontologyUi.test.ts`](ontologyUi.test.ts) | buildClassTree unit tests | `website/src/ontologyUi` | — | 2026-12-17 | 1 | 2026-12-17 added (#564) |
 | [`version.ts`](version.ts) | UI version string | — | — | 2026-10-19 | 3 | 2026-10-19 bump to 0.7.0 · 2026-09-11 bump to 0.6.0 · 2026-08-16 indexed (v1 seed) |
+| [`activity.ts`](activity.ts) | Pulse activity cursor and server-count mapping (pure) | `website/src/types` | `website/src/next/App.tsx` | 2026-12-25 | 1 | 2026-12-25 added |
+| [`activity.test.ts`](activity.test.ts) | Activity cursor and Pulse count tests | `website/src/activity` | — | 2026-12-25 | 1 | 2026-12-25 added |
+| [`hey.ts`](hey.ts) | Hey ordering, reaction grouping, presence age (pure) | — | `website/src/next/App.tsx` · `website/src/next/gen/worksurface/worksurface.tsx` | 2026-12-25 | 1 | 2026-12-25 added |
+| [`hey.test.ts`](hey.test.ts) | Hey helper tests | `website/src/hey` | — | 2026-12-25 | 1 | 2026-12-25 added |
+| [`api.test.ts`](api.test.ts) | Client response shapes, rejections and read-only refusals | `website/src/api` · `website/src/auth` | — | 2026-12-25 | 1 | 2026-12-25 added |
+| [`answer.ts`](answer.ts) | Citation link target and confidence label (pure) | `website/src/types` | `website/src/next/AnswerView.tsx` | 2026-12-25 | 1 | 2026-12-25 added |
+| [`memoryTier.ts`](memoryTier.ts) | Memory tier label (pure) | — | — | 2026-12-25 | 1 | 2026-12-25 added |
+| [`repoTree.ts`](repoTree.ts) | Folder listing and breadcrumbs over flat repo tree lists (pure) | `website/src/types` | — | 2026-12-25 | 1 | 2026-12-25 added |
+| [`textEntry.ts`](textEntry.ts) | Whether Escape belongs to the focused field (pure) | — | `website/src/next/V2Shell.tsx` | 2026-12-25 | 1 | 2026-12-25 added |
+| [`ui.test.ts`](ui.test.ts) | Tests for answer, memoryTier, repoTree and textEntry | `website/src/answer` · `website/src/memoryTier` · `website/src/repoTree` · `website/src/textEntry` | — | 2026-12-25 | 1 | 2026-12-25 added |
 
 ## Recent
 
+- 2026-12-25 — `api.ts` matches the daemon's response shapes and rejects on failure; `read_only` refusals keep the token; new pure helpers for activity, Hey, answers and repo trees
 - 2026-12-17 — Ontology tab: `ontologyUi.ts`, API class counts, pending-only proposal queue (#564)
 - 2026-11-09 — `brain/v2/`: ribbon-field background, lane default themes
 - 2026-11-09 — `next/`: Connect an agent panel

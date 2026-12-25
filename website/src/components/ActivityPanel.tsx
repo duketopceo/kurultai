@@ -1,6 +1,6 @@
 import { useEffect, useState, useRef } from 'react';
 import { fetchActivity } from '../api';
-import type { ActivityItem } from '../types';
+import type { ActivityEvent } from '../types';
 
 interface Props {
   live: boolean;
@@ -8,7 +8,8 @@ interface Props {
 }
 
 export function ActivityPanel({ live, onLiveToggle }: Props) {
-  const [items, setItems] = useState<ActivityItem[]>([]);
+  const [items, setItems] = useState<ActivityEvent[]>([]);
+  const [error, setError] = useState<string | null>(null);
   const abortRef = useRef<AbortController | null>(null);
 
   useEffect(() => {
@@ -20,9 +21,14 @@ export function ActivityPanel({ live, onLiveToggle }: Props) {
           abortRef.current?.abort();
           const ac = new AbortController();
           abortRef.current = ac;
-          const data = await fetchActivity(ac.signal);
-          if (alive) setItems(data.slice(0, 30));
-        } catch { /* ignore */ }
+          const page = await fetchActivity(0, ac.signal);
+          if (alive) {
+            setItems(page.events.slice(-30).reverse());
+            setError(null);
+          }
+        } catch (e) {
+          if (alive) setError(e instanceof Error ? e.message : String(e));
+        }
         await new Promise((r) => setTimeout(r, 4000));
       }
     };
@@ -46,14 +52,14 @@ export function ActivityPanel({ live, onLiveToggle }: Props) {
         </button>
       </div>
       <div id="activity-stream" className="activity-stream" aria-live="polite">
-        {items.length === 0 ? (
+        {error && <p className="empty-state" role="alert">Activity failed: {error}</p>}
+        {items.length === 0 && !error ? (
           <p className="empty-state">Listening for activity…</p>
         ) : (
           items.map((item) => (
-            <div key={item.id} className="activity-item">
-              <span className="activity-event">{item.event}</span>
-              {item.title && <span className="activity-title">{item.title}</span>}
-              {item.source && <span className="activity-source">{item.source}</span>}
+            <div key={item.seq} className="activity-item">
+              <span className="activity-event">{item.tool}</span>
+              {item.query && <span className="activity-title">{item.query}</span>}
             </div>
           ))
         )}

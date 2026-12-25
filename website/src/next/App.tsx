@@ -19,7 +19,9 @@ import {
 import { UI_VERSION } from '../version';
 import { brainVersion } from '../brain/v2/flag';
 import { describeChain, type ChainStep } from '../brain/v2/why';
-import { V2Shell } from './V2Shell';
+import { V2Shell, type AtomDetail } from './V2Shell';
+import { EMPTY_FEED, applyActivityPage, pulseStats, type ActivityFeed } from '../activity';
+import { HUMAN_CODENAME, buildTranscript } from '../hey';
 import { connectStartRequested, fetchKeyPresent, fetchMcpInfo, type McpInfo, finishConnectIfReturning, startConnect } from '../openrouterConnect';
 import { computeWhatsNew, readLastVisit, safeLocalStorage, writeLastVisit } from '../brain/v2/whatsNew';
 import { RepoFloorplan } from '../repos/RepoFloorplan';
@@ -31,8 +33,8 @@ import { BrainHero } from './gen/brain-hero/brain-hero';
 import { Inspector, type Atom as InspectorAtom, type OntologyClass as InspectorClass } from './gen/inspector/inspector';
 import WorkSurface, {
   type Loadable,
-  type MemoryEvent,
-  type PulseSnapshot,
+  type HeyPresenceClaim,
+  type PulseProps,
   type OntologyClassTree,
   type Task,
   type TaskStatus,
@@ -61,6 +63,14 @@ const LANE_TO_STATUS: Record<string, TaskStatus> = {
   doing: 'doing',
   done: 'done',
 };
+/** How often the Pulse view polls status and activity. */
+const PULSE_POLL_MS = 5_000;
+
+const errorText = (e: unknown): string => (e instanceof Error ? e.message : String(e));
+
+/** A selection for an atom the loaded graph does not hold; Inspect fetches the rest. */
+const stubAtom = (id: string, title: string): Atom => api.normalizeGraphNode({ id, title });
+
 const STATUS_TO_LANE: Record<TaskStatus, string> = {
   queued: 'todo',
   doing: 'doing',
@@ -91,6 +101,9 @@ export function NextApp() {
   const [panelInset, setPanelInset] = useState(0);
   const [reduceFx, setReduceFx] = useReduceEffects();
   const brainRef = useRef<BrainStageHandle | null>(null);
+  // `null` until the first status answer; write controls stay hidden meanwhile.
+  const [canWrite, setCanWrite] = useState<boolean | null>(null);
+  const [synthesizer, setSynthesizer] = useState<string | null>(null);
   // ── v2: trace-to-another-node state ───────────────────────────────
   const [tracing, setTracing] = useState(false);
   // What's new since the last visit (marker is read once, written on load + pagehide).
@@ -113,7 +126,13 @@ export function NextApp() {
   const tracingFrom = useRef<Atom | null>(null);
   const selectRef = useRef<(a: Atom) => void>(() => undefined);
   selectRef.current = (a: Atom) => {
-    const from = tracingFrom.current;
+    let from = tracingFrom.current;
+    if (from && !atoms.some((x) => x.id === a.id)) {
+      // Not on the map, so there is no path to trace to it.
+      tracingFrom.current = null;
+      setTracing(false);
+      from = null;
+    }
     if (from && from.id !== a.id) {
       const path = brainRef.current?.findPath(from.id, a.id) ?? null;
       tracingFrom.current = null;
@@ -137,20 +156,50 @@ export function NextApp() {
   };
   const graphAbort = useRef<AbortController | null>(null);
 
+  // ── full atom for the selection ───────────────────────────────────
+  const [detail, setDetail] = useState<AtomDetail | null>(null);
+  const [detailAttempt, setDetailAttempt] = useState(0);
+  const [inspectRequest, setInspectRequest] = useState(0);
+  const selectedId = selected?.id ?? null;
+  useEffect(() => {
+    if (!selectedId) { setDetail(null); return; }
+    const ac = new AbortController();
+    setDetail({ id: selectedId, status: 'loading' });
+    api.fetchAtom(selectedId, ac.signal).then(
+      (atom) => { if (!ac.signal.aborted) setDetail({ id: selectedId, status: 'ready', atom }); },
+      (e) => { if (!ac.signal.aborted) setDetail({ id: selectedId, status: 'error', error: errorText(e) }); },
+    );
+    return () => ac.abort();
+  }, [selectedId, detailAttempt]);
+  const retryDetail = useCallback(() => setDetailAttempt((n) => n + 1), []);
+
+  /** Open any atom in Inspect, whether or not the graph holds it. */
+  const openAtom = useCallback((id: string, title: string) => {
+    const loaded = atoms.find((a) => a.id === id);
+    const hit = searchHits.current.find((a) => a.id === id);
+    selectRef.current(loaded ?? hit ?? stubAtom(id, title));
+    if (loaded) brainRef.current?.focusAtom(loaded);
+    setInspectRequest((n) => n + 1);
+  }, [atoms]);
+
   // ── search state ──────────────────────────────────────────────────
   const [query, setQuery] = useState('');
   const [results, setResults] = useState<SearchResult[] | null>(null);
   const [searchState, setSearchState] = useState<SearchState>('idle');
   const searchAbort = useRef<AbortController | null>(null);
+  const [searchError, setSearchError] = useState<string | null>(null);
+  const searchHits = useRef<readonly Atom[]>([]);
   const proposalsAbort = useRef<AbortController | null>(null);
 
   // ── worksurface slices ────────────────────────────────────────────
   const [threads, setThreads] = useState<L<readonly import('./gen/worksurface/worksurface').Thread[]>>(loading);
   const [conversations, setConversations] = useState<Record<string, L<readonly import('./gen/worksurface/worksurface').Message[]> | undefined>>({});
   const [activeThread, setActiveThread] = useState<string | null>(null);
-  const [presence, setPresence] = useState<import('./gen/worksurface/worksurface').HeyProps['presence']>(null);
+  const [presence, setPresence] = useState<L<HeyPresenceClaim | null>>(loading);
+  const [heyErrors, setHeyErrors] = useState<Record<string, string | undefined>>({});
+  const messageRequest = useRef<Record<string, number>>({});
   const [presenceSeats, setPresenceSeats] = useState<PresenceSeat[] | null>(null);
-  const [pulse, setPulse] = useState<L<PulseSnapshot>>(loading);
+  const pulseFeed = useRef<ActivityFeed>(EMPTY_FEED);
   const [classes, setClasses] = useState<L<OntologyClassTree>>(loading);
   const [proposalHistory, setProposalHistory] = useState(false);
   const [proposals, setProposals] = useState<L<readonly { id: string; description: string; status: 'pending' | 'approved' | 'rejected' }[]>>(loading);
@@ -195,6 +244,8 @@ export function NextApp() {
         authMode: s.auth?.mode ?? null,
         cfAccess: s.auth?.cf_access ?? false,
       });
+      setCanWrite(s.can_write === true);
+      setSynthesizer(s.synthesizer ?? null);
     } catch {
       setDaemon({ status: 'offline' });
     }
@@ -207,17 +258,23 @@ export function NextApp() {
     const cap = LOAD_TIER_CAPS[t];
     try {
       const t0 = performance.now();
+      // A failed ontology read keeps the last edges; its own tab shows the error.
       const [graphAtoms, onto] = await Promise.all([
         api.fetchGraph({ limit: cap, excludeSource: 'repos' }, ac.signal),
-        api.fetchOntology(ac.signal).catch(() => ({ ok: true, entities: [], links: [] })),
+        api.fetchOntology(ac.signal).catch(() => null),
       ]);
       if (ac.signal.aborted) return;
       reportPerf('tier_load_ms', performance.now() - t0, perfTierOf(t));
       setAtoms(graphAtoms.slice(0, cap));
       setAtomTotal(graphAtoms.length);
-      setOntology(onto);
+      if (onto) setOntology(onto);
       setGraphLoaded(true);
     } catch { /* abort or offline — status poll reports it */ }
+  }, []);
+
+  /** A failed refresh keeps the last good data and says so. */
+  const noteHey = useCallback((part: string, error: string | undefined) => {
+    setHeyErrors((cur) => (cur[part] === error ? cur : { ...cur, [part]: error }));
   }, []);
 
   const loadThreads = useCallback(async () => {
@@ -230,16 +287,24 @@ export function NextApp() {
         lastActiveAt: t.updated_at ?? t.created_at ?? new Date(0).toISOString(),
       }))));
       setActiveThread((cur) => cur ?? list.find((t) => t.name === 'hey.md')?.id ?? list[0]?.id ?? null);
-    } catch (e) { setThreads(failed(e)); }
-  }, []);
+      noteHey('threads', undefined);
+    } catch (e) {
+      setThreads((cur) => (cur.status === 'ready' ? cur : failed(e)));
+      noteHey('threads', errorText(e));
+    }
+  }, [noteHey]);
 
   const loadMessages = useCallback(async (threadId: string) => {
-    setConversations((c) => ({ ...c, [threadId]: loading }));
+    const request = (messageRequest.current[threadId] ?? 0) + 1;
+    messageRequest.current[threadId] = request;
+    setConversations((c) => (c[threadId]?.status === 'ready' ? c : { ...c, [threadId]: loading }));
     try {
-      const msgs = await api.fetchHeyMessages(threadId, 60);
+      // Reactions share the limit with messages.
+      const rows = await api.fetchHeyMessages(threadId, 200);
+      if (messageRequest.current[threadId] !== request) return;
       setConversations((c) => ({
         ...c,
-        [threadId]: ready(msgs.filter((m) => m.kind !== 'reaction').map((m) => ({
+        [threadId]: ready(buildTranscript(rows, HUMAN_CODENAME).map(({ message: m, reactions }) => ({
           id: m.id,
           codename: m.agent_codename ?? m.agent_id,
           instanceId: m.instance_id ?? '',
@@ -248,12 +313,16 @@ export function NextApp() {
           replyToId: m.parent_id ?? undefined,
           canEdit: true,
           canDelete: true,
+          reactions,
         }))),
       }));
+      noteHey('messages', undefined);
     } catch (e) {
-      setConversations((c) => ({ ...c, [threadId]: failed(e) }));
+      if (messageRequest.current[threadId] !== request) return;
+      setConversations((c) => (c[threadId]?.status === 'ready' ? c : { ...c, [threadId]: failed(e) }));
+      noteHey('messages', errorText(e));
     }
-  }, []);
+  }, [noteHey]);
 
   const loadPresence = useCallback(async () => {
     try {
@@ -275,39 +344,53 @@ export function NextApp() {
       }
       setPresenceSeats([...bySeat.values()]);
       const latest = seats[0];
-      setPresence(latest ? {
+      setPresence(ready(latest ? {
         codename: latest.agent_codename,
         instanceId: latest.instance_id ?? '',
-        status: 'online',
         workspace: latest.repo,
-      } : null);
-    } catch {
-      setPresence(null);
+        lastSeen: latest.created_at,
+      } : null));
+    } catch (e) {
+      setPresence(failed(e));
       setPresenceSeats(null);
     }
   }, []);
 
-  const loadPulse = useCallback(async () => {
-    try {
-      const [s, activity] = await Promise.all([
-        api.fetchStatus(),
-        api.fetchActivity().catch(() => [] as import('../types').ActivityItem[]),
-      ]);
-      const events: MemoryEvent[] = activity.map((a) => ({
-        id: a.id, event: a.event, title: a.title ?? '', source: a.source ?? '',
-      }));
-      setPulse(ready({
-        stats: {
-          loaded: atoms.length, total: atomTotal || s.atom_count || 0,
-          hot: atoms.filter((a) => a.tier === 'hot').length,
-          warm: atoms.filter((a) => a.tier === 'warm').length,
-          cold: atoms.filter((a) => a.tier === 'cold').length,
-          trusted: atoms.length,
-        },
-        events,
-      }));
-    } catch (e) { setPulse(failed(e)); }
-  }, [atoms, atomTotal]);
+  const subscribePulse = useCallback<PulseProps['subscribe']>((onSnapshot, onError) => {
+    let stopped = false;
+    let busy = false;
+    const tick = async () => {
+      if (busy) return;
+      busy = true;
+      try {
+        const status = await api.fetchStatus();
+        let next = applyActivityPage(pulseFeed.current, await api.fetchActivity(pulseFeed.current.cursor));
+        if (next.restarted) next = applyActivityPage(next.feed, await api.fetchActivity(next.feed.cursor));
+        if (stopped) return;
+        pulseFeed.current = next.feed;
+        onSnapshot({
+          stats: pulseStats(status),
+          events: next.feed.events.map((e) => ({
+            id: `${e.seq}`,
+            event: e.tool,
+            title: e.query,
+            hits: e.atom_ids.length,
+            at: new Date(e.ts_unix * 1000).toISOString(),
+          })),
+        });
+      } catch (e) {
+        if (!stopped) onError(e instanceof Error ? e : new Error(String(e)));
+      } finally {
+        busy = false;
+      }
+    };
+    void tick();
+    const timer = setInterval(() => void tick(), PULSE_POLL_MS);
+    return () => {
+      stopped = true;
+      clearInterval(timer);
+    };
+  }, []);
 
   const loadOntologyClasses = useCallback(async () => {
     try {
@@ -386,14 +469,13 @@ export function NextApp() {
     void loadProposals();
   }, [loadProposals]);
 
-  useEffect(() => { void loadPulse(); }, [loadPulse]);
-
   useEffect(() => {
     if (activeThread) void loadMessages(activeThread);
   }, [activeThread, loadMessages]);
 
   // ── search ────────────────────────────────────────────────────────
   useEffect(() => {
+    setSearchError(null);
     if (!query.trim()) { setResults(null); setSearchState('idle'); return; }
     setSearchState('loading');
     searchAbort.current?.abort();
@@ -403,10 +485,16 @@ export function NextApp() {
       try {
         const hits = await api.searchAtoms(query, ac.signal);
         if (!ac.signal.aborted) {
+          searchHits.current = hits;
           setResults(hits.map((a) => ({ id: a.id, title: a.title, summary: a.summary })));
           setSearchState('idle');
         }
-      } catch { if (!ac.signal.aborted) setSearchState('error'); }
+      } catch (e) {
+        if (ac.signal.aborted) return;
+        setResults(null);
+        setSearchState('error');
+        setSearchError(errorText(e));
+      }
     }, 250);
     return () => clearTimeout(id);
   }, [query]);
@@ -417,33 +505,43 @@ export function NextApp() {
     void loadThreads();
   }, [loadMessages, loadThreads]);
 
+  const activeConversation = activeThread ? conversations[activeThread] : undefined;
+  const board: L<readonly Task[]> = activeConversation?.status === 'ready'
+    ? ready(activeConversation.data.map((m) => ({
+        id: m.id,
+        title: laneBody(m.body).slice(0, 120),
+        status: LANE_TO_STATUS[laneOf(m.body)] ?? 'queued',
+        assignee: m.codename,
+      })))
+    : activeConversation ?? (activeThread ? loading
+      : threads.status === 'ready' ? ready([]) : threads);
+
   const heyProps = {
     presence,
+    canWrite,
+    refreshError: Object.values(heyErrors).find(Boolean) ?? null,
+    onPoll: () => {
+      void loadThreads();
+      void loadPresence();
+      if (activeThread) void loadMessages(activeThread);
+    },
     threads,
     conversations,
-    board: activeThread && conversations[activeThread]?.status === 'ready'
-      ? ready((conversations[activeThread]!.data ?? [])
-          .filter((m) => true)
-          .map((m) => {
-            const lane = laneOf(m.body);
-            return {
-              id: m.id,
-              title: laneBody(m.body).slice(0, 120),
-              status: LANE_TO_STATUS[lane] ?? 'queued',
-              assignee: m.codename,
-            } satisfies Task;
-          }))
-      : loading as L<readonly Task[]>,
+    board,
     onSelectThread: (id: string) => setActiveThread(id),
     onCreateThread: async () => {
-      const name = `thread-${Date.now().toString(36)}`;
-      await api.postHeyMessage(name, '[inbox] thread opened', { thread_name: name });
-      await loadThreads();
+      const t = await api.createHeyThread(`thread-${Date.now().toString(36)}`);
+      const row = { id: t.id, name: t.name, unread: false, lastActiveAt: t.updated_at ?? new Date().toISOString() };
+      setThreads((cur) => ready([row, ...(cur.status === 'ready' ? cur.data.filter((x) => x.id !== t.id) : [])]));
+      setActiveThread(t.id);
+      void loadThreads();
+      return t.id;
     },
-    onCreateTask: async () => {
-      if (!activeThread) return;
-      await api.postHeyMessage(activeThread, '[todo] new task');
-      mutateThread(activeThread);
+    onCreateTask: async (title: string) => {
+      // `hey.md` is created by the daemon on first post.
+      const msg = await api.postHeyMessage(activeThread ?? 'hey.md', `[todo] ${title}`);
+      setActiveThread(msg.thread_id);
+      mutateThread(msg.thread_id);
     },
     onRetry: (section: string, threadId?: string) => {
       if (section === 'threads') void loadThreads();
@@ -475,6 +573,7 @@ export function NextApp() {
   };
 
   const ontologyProps = {
+    canWrite,
     classes,
     proposals,
     showProposalHistory: proposalHistory,
@@ -494,16 +593,17 @@ export function NextApp() {
   };
 
   // ── inspector adapter ─────────────────────────────────────────────
+  const fullAtom = detail?.status === 'ready' && detail.id === selected?.id ? detail.atom : null;
   const inspectorAtom: InspectorAtom | null = selected ? {
     id: selected.id,
-    title: selected.title,
-    summary: selected.summary,
-    tier: selected.tier,
+    title: fullAtom?.title ?? selected.title,
+    summary: fullAtom?.content ?? selected.summary,
+    tier: fullAtom?.memory_tier ?? selected.tier,
     score: selected.score,
-    source: selected.source,
+    source: fullAtom?.source ?? selected.source,
     sourceUrl: selected.file || null,
-    tags: selected.tags,
-    indexedAt: selected.indexed_at,
+    tags: fullAtom?.tags ?? selected.tags,
+    indexedAt: fullAtom?.indexed_at ?? selected.indexed_at,
     links: null,
   } : null;
   const inspectorClasses: InspectorClass[] = ontology.entities
@@ -511,25 +611,24 @@ export function NextApp() {
     .map((e) => ({ id: e.id, label: e.name }));
 
   const whatsNew = useMemo(() => computeWhatsNew(atoms, lastVisit), [atoms, lastVisit]);
-  const workSurface = (tab: 'hey' | 'pulse' | 'ontology' | 'ask' | 'store') => (
-            <WorkSurface
-              hey={heyProps}
-              pulse={{
-                data: pulse,
-                onRetry: () => void loadPulse(),
-                subscribe: (onSnapshot) => {
-                  const id = setInterval(() => void loadPulse().then(() => {
-                    setPulse((cur) => { if (cur.status === 'ready') onSnapshot(cur.data); return cur; });
-                  }), 10_000);
-                  return () => clearInterval(id);
-                },
-              }}
-              ontology={ontologyProps}
-              ask={{ onAsk: (q, signal) => api.askBrain(q, signal) }}
-              store={storeProps}
-              defaultTab={tab}
-            />
-          );
+  const askProps = {
+    onAsk: (q: string, signal: AbortSignal) => api.askBrain(q, signal),
+    configured: synthesizer,
+    canWrite,
+    onOpenAtom: openAtom,
+    onConnectOpenRouter: connectOpenRouter,
+  };
+  const workSurface = (tab: 'hey' | 'pulse' | 'ontology' | 'ask' | 'store', visible = true) => (
+    <WorkSurface
+      hey={heyProps}
+      pulse={{ subscribe: subscribePulse }}
+      ontology={ontologyProps}
+      ask={askProps}
+      store={storeProps}
+      tab={tab}
+      visible={visible}
+    />
+  );
 
   if (brainVersion() === 'v2') {
     return (
@@ -545,10 +644,8 @@ export function NextApp() {
           onQueryChange={setQuery}
           results={results}
           searchState={searchState}
-          onSelectResult={(r) => {
-            const atom = atoms.find((a) => a.id === r.id);
-            if (atom) { setSelected(atom); brainRef.current?.focusAtom(atom); }
-          }}
+          searchError={searchError}
+          onSelectResult={(r) => openAtom(r.id, r.title)}
           onReset={() => {
             setQuery(''); setResults(null); setSearchState('idle');
             setSelected(null); setChain(null); setChainMissing(false); setTracing(false);
@@ -574,16 +671,20 @@ export function NextApp() {
                 <div className="v2-menu-pop v2-new-list" role="list" aria-label="New since your last visit">
                   {whatsNew.newSources.length > 0 && <span className="v2-meta">new sources: {whatsNew.newSources.join(', ')}</span>}
                   {whatsNew.items.slice(0, 30).map((i) => (
-                    <button key={i.id} type="button" role="listitem" onClick={() => {
-                      const atom = atoms.find((a) => a.id === i.id);
-                      if (atom) { setSelected(atom); brainRef.current?.focusAtom(atom); }
-                    }}>{i.title}</button>
+                    <button key={i.id} type="button" role="listitem" onClick={() => openAtom(i.id, i.title)}>{i.title}</button>
                   ))}
                 </div>
               )}
             </>
           ) : undefined}
           selected={selected}
+          detail={detail}
+          onRetryDetail={retryDetail}
+          inspectRequest={inspectRequest}
+          selectedInGraph={selected !== null && atoms.some((a) => a.id === selected.id)}
+          onOpenAtom={openAtom}
+          canWrite={canWrite}
+          synthesizer={synthesizer}
           onCloseSelected={() => { setSelected(null); setChain(null); setChainMissing(false); brainRef.current?.setPath([]); }}
           tracing={tracing}
           onStartTrace={() => { tracingFrom.current = selected; setTracing(true); setChain(null); setChainMissing(false); }}
@@ -665,10 +766,7 @@ export function NextApp() {
         onQueryChange={setQuery}
         results={results}
         searchState={searchState}
-        onSelectResult={(r) => {
-          const atom = atoms.find((a) => a.id === r.id);
-          if (atom) { setSelected(atom); brainRef.current?.focusAtom(atom); }
-        }}
+        onSelectResult={(r) => openAtom(r.id, r.title)}
         onResetSearch={() => { setQuery(''); setResults(null); setSearchState('idle'); }}
         tier={perfTierOf(tier)}
         onTierChange={setTier}
@@ -703,21 +801,9 @@ export function NextApp() {
         <section className="next-worksurface">
           <WorkSurface
             hey={heyProps}
-            pulse={{
-              data: pulse,
-              onRetry: () => void loadPulse(),
-              subscribe: (onSnapshot) => {
-                const id = setInterval(() => void loadPulse().then(() => {
-                  // push latest ready snapshot into subscriber
-                  setPulse((cur) => { if (cur.status === 'ready') onSnapshot(cur.data); return cur; });
-                }), 10_000);
-                return () => clearInterval(id);
-              },
-            }}
+            pulse={{ subscribe: subscribePulse }}
             ontology={ontologyProps}
-            ask={{
-              onAsk: (q, signal) => api.askBrain(q, signal),
-            }}
+            ask={askProps}
             store={storeProps}
           />
         </section>
@@ -725,6 +811,9 @@ export function NextApp() {
       <div className="next-inspector">
         <Inspector
           atom={inspectorAtom}
+          detailLoading={detail?.status === 'loading'}
+          detailError={detail?.status === 'error' ? detail.error : null}
+          onRetryDetail={retryDetail}
           mode={selected ? 'pinned' : 'preview'}
           classes={inspectorClasses}
           onPromote={async (atomId, classId) => {
