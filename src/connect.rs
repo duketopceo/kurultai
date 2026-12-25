@@ -131,6 +131,51 @@ fn binary_available(name: &str) -> bool {
         .is_ok()
 }
 
+/// True for a Cloudflare Access login URL (team domain or `/cdn-cgi/access/login`).
+fn is_access_login(url: &reqwest::Url) -> bool {
+    url.host_str()
+        .is_some_and(|h| h.ends_with(".cloudflareaccess.com"))
+        || url.path().contains("/cdn-cgi/access/login")
+}
+
+/// HTTP client for the device flow. Redirects behave as usual, except that an
+/// Access login redirect is returned as-is so the caller can name the problem.
+fn device_flow_client() -> Result<reqwest::Client> {
+    let policy = reqwest::redirect::Policy::custom(|attempt| {
+        if is_access_login(attempt.url()) {
+            attempt.stop()
+        } else {
+            reqwest::redirect::Policy::default().redirect(attempt)
+        }
+    });
+    reqwest::Client::builder()
+        .redirect(policy)
+        .build()
+        .map_err(|e| KurultaiError::Other(anyhow::anyhow!("HTTP client setup failed: {e}")))
+}
+
+/// Error out when `res` is a redirect to a Cloudflare Access login.
+fn reject_access_redirect(base: &str, res: &reqwest::Response) -> Result<()> {
+    let to_access = res.status().is_redirection()
+        && res
+            .headers()
+            .get(reqwest::header::LOCATION)
+            .and_then(|v| v.to_str().ok())
+            .and_then(|v| res.url().join(v).ok())
+            .is_some_and(|u| is_access_login(&u));
+    if to_access {
+        return Err(KurultaiError::Other(anyhow::anyhow!(
+            "{base} is behind Cloudflare Access: {} redirected to a login page. \
+             Run `kurultai connect` against the API host instead (the direct host \
+             without Access, often an `api-` hostname). Access service \
+             tokens only help clients that send CF-Access-Client-Id/Secret headers; \
+             `connect` does not.",
+            res.url().path()
+        )));
+    }
+    Ok(())
+}
+
 /// Store the minted agent key: `omaseal` when on PATH, else a 0600 key file.
 /// Returns a one-line, secret-free description of where it landed.
 fn store_agent_key(name: &str, key: &str) -> Result<String> {
@@ -157,7 +202,7 @@ fn store_agent_key(name: &str, key: &str) -> Result<String> {
 }
 
 pub async fn run(opts: ConnectOptions) -> Result<()> {
-    let client = reqwest::Client::new();
+    let client = device_flow_client()?;
     let base = opts.url.trim_end_matches('/').to_string();
     let instance_id = opts.instance_id.clone().unwrap_or_else(default_instance_id);
 
@@ -173,6 +218,7 @@ pub async fn run(opts: ConnectOptions) -> Result<()> {
         .map_err(|e| {
             KurultaiError::Other(anyhow::anyhow!("device code request to {base} failed: {e}"))
         })?;
+    reject_access_redirect(&base, &code_resp)?;
     if !code_resp.status().is_success() {
         let status = code_resp.status();
         let text = code_resp.text().await.unwrap_or_default();
@@ -204,6 +250,8 @@ pub async fn run(opts: ConnectOptions) -> Result<()> {
             .send()
             .await
             .map_err(|e| KurultaiError::Other(anyhow::anyhow!("token poll failed: {e}")))?;
+
+        reject_access_redirect(&base, &res)?;
 
         match res.status().as_u16() {
             200 => {
@@ -293,6 +341,91 @@ mod tests {
         assert_eq!(a, b);
         assert!(!a.is_empty());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Serve `router` on an ephemeral loopback port; returns its base URL.
+    async fn serve(router: axum::Router) -> String {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(listener, router).await });
+        format!("http://{addr}")
+    }
+
+    async fn connect_error(base: String) -> String {
+        run(ConnectOptions {
+            url: base,
+            codename: Some("test".into()),
+            instance_id: Some("test-seat".into()),
+            agent: AgentTarget::None,
+            no_open: true,
+            lane: "dev".into(),
+        })
+        .await
+        .expect_err("connect must fail")
+        .to_string()
+    }
+
+    fn redirect(status: u16, to: &'static str) -> axum::routing::MethodRouter {
+        axum::routing::any(move || async move {
+            (
+                axum::http::StatusCode::from_u16(status).unwrap(),
+                [(axum::http::header::LOCATION, to)],
+            )
+        })
+    }
+
+    const LOGIN: &str = "/cdn-cgi/access/login/knowledge.example";
+
+    #[tokio::test]
+    async fn access_redirect_on_device_code_names_the_problem() {
+        for status in [302, 303] {
+            let router = axum::Router::new()
+                .route("/api/device/code", redirect(status, LOGIN))
+                .route(LOGIN, axum::routing::any(|| async { "<html>login</html>" }));
+            let err = connect_error(serve(router).await).await;
+            assert!(err.contains("behind Cloudflare Access"), "{err}");
+            assert!(err.contains("API host"), "{err}");
+            assert!(err.contains("service tokens"), "{err}");
+        }
+    }
+
+    #[tokio::test]
+    async fn access_redirect_on_token_poll_names_the_problem() {
+        let router = axum::Router::new()
+            .route(
+                "/api/device/code",
+                axum::routing::post(|| async {
+                    axum::Json(serde_json::json!({
+                        "code": "c", "user_code": "u", "verify_url": "http://localhost/v",
+                        "expires_in": 30, "interval": 2
+                    }))
+                }),
+            )
+            .route("/api/device/token", redirect(302, LOGIN))
+            .route(LOGIN, axum::routing::any(|| async { "<html>login</html>" }));
+        let err = connect_error(serve(router).await).await;
+        assert!(err.contains("behind Cloudflare Access"), "{err}");
+    }
+
+    #[tokio::test]
+    async fn other_redirects_are_still_followed() {
+        let router = axum::Router::new()
+            .route("/api/device/code", redirect(307, "/moved"))
+            .route(
+                "/moved",
+                axum::routing::post(|| async { (axum::http::StatusCode::IM_A_TEAPOT, "moved") }),
+            );
+        let err = connect_error(serve(router).await).await;
+        assert!(err.contains("418"), "{err}");
+    }
+
+    #[test]
+    fn access_login_urls_are_recognised() {
+        let is = |u: &str| is_access_login(&reqwest::Url::parse(u).unwrap());
+        assert!(is("https://team.cloudflareaccess.com/anything"));
+        assert!(is("https://app.example.com/cdn-cgi/access/login/app"));
+        assert!(!is("https://evilcloudflareaccess.com/"));
+        assert!(!is("https://app.example.com/login"));
     }
 
     #[test]

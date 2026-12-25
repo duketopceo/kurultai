@@ -2,7 +2,7 @@
 index: kurultai/v1
 folder: .
 updated: 2026-12-25
-version: 27
+version: 28
 ---
 
 # `.`
@@ -79,6 +79,7 @@ Live product queue: [`docs/plans/phase-6-next-work-orders.md`](docs/plans/phase-
 
 ## Recent
 
+- 2026-12-25 — `kurultai connect` names a Cloudflare Access login redirect instead of failing to parse HTML (#362)
 - 2026-12-25 — ontology board renders in `/ui/?brain=v1` (#604)
 - 2026-12-25 — `src/`: search degraded arms reported
 - 2026-12-25 — `/api/open`: custom header required, HEAD refused, not mounted with OAuth or admin token
