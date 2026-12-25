@@ -517,10 +517,10 @@ export async function decideOntologyProposalsBulk(
   },
   signal?: AbortSignal,
 ): Promise<BulkDecideSummary> {
-  const r = await fetch('/api/ontology/proposals/decide-bulk', {
-    method: 'POST',
-    headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
-    body: JSON.stringify({
+  return sendJson<BulkDecideSummary>(
+    'POST',
+    '/api/ontology/proposals/decide-bulk',
+    {
       action: input.action,
       ids: input.ids ?? [],
       filter:
@@ -534,15 +534,9 @@ export async function decideOntologyProposalsBulk(
             }
           : undefined,
       note: input.note,
-    }),
+    },
     signal,
-  });
-  if (!r.ok) {
-    maybeUnauthorized(r.status);
-    const detail = await r.text().catch(() => '');
-    throw new Error(detail || `proposal bulk decide failed (${r.status})`);
-  }
-  return (await r.json()) as BulkDecideSummary;
+  );
 }
 
 // ── #316: human-lane board writes (agents are refused server-side) ────────────
