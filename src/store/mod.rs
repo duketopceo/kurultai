@@ -1620,7 +1620,10 @@ impl SqliteVecStore {
         Ok(atoms)
     }
 
-    /// Keyset page until `limit` atoms satisfy [`SearchFilter::atom_visible`].
+    /// Up to `limit` atoms satisfying [`SearchFilter::atom_visible`], newest first.
+    ///
+    /// Same query and order as [`Self::list_atoms_sync`]. The fetch window doubles
+    /// until `limit` visible atoms are found or the table is exhausted.
     pub fn list_atoms_visible_sync(
         &self,
         limit: usize,
@@ -1629,30 +1632,17 @@ impl SqliteVecStore {
         if limit == 0 {
             return Ok(vec![]);
         }
-        let batch = limit.saturating_mul(8).min(2_000).max(limit.min(2_000));
-        let mut out = Vec::with_capacity(limit.min(batch));
-        let mut after: Option<String> = None;
+        let mut fetch = limit;
         loop {
-            let page = self.list_atoms_page_sync(after.as_deref(), batch, filter.clone(), false)?;
-            if page.is_empty() {
-                break;
+            let mut atoms = self.list_atoms_sync(fetch, filter.clone())?;
+            let page_len = atoms.len();
+            atoms.retain(|a| filter.atom_visible(a));
+            if atoms.len() >= limit || page_len < fetch {
+                atoms.truncate(limit);
+                return Ok(atoms);
             }
-            let last_id = page.last().map(|a| a.id.clone());
-            let page_len = page.len();
-            for atom in page {
-                if filter.atom_visible(&atom) {
-                    out.push(atom);
-                    if out.len() >= limit {
-                        return Ok(out);
-                    }
-                }
-            }
-            if page_len < batch {
-                break;
-            }
-            after = last_id;
+            fetch = fetch.saturating_mul(2);
         }
-        Ok(out)
     }
 
     /// Keyset-paginated atom list with optional embeddings (`ORDER BY id`, `id > after_id`).
@@ -5028,6 +5018,59 @@ mod tests {
         assert!(visible
             .iter()
             .all(|a| a.provenance.agent_id.as_deref() == Some("cursor")));
+    }
+
+    #[tokio::test]
+    async fn list_atoms_visible_returns_newest_first_not_id_order() {
+        let store = temp_store(4);
+        let base = chrono::Utc::now();
+        // id order (a, b, c, d) is the reverse of age: `d` is the newest.
+        for (age_hours, id) in [(4, "a"), (3, "b"), (2, "c"), (1, "d")] {
+            let mut atom = sample_atom(id, "t", "c", None);
+            atom.indexed_at = base - chrono::Duration::hours(age_hours);
+            store.upsert(&atom).await.unwrap();
+        }
+
+        let visible = store
+            .list_atoms_visible(2, SearchFilter::default())
+            .await
+            .unwrap();
+
+        let ids: Vec<&str> = visible.iter().map(|a| a.id.as_str()).collect();
+        assert_eq!(ids, ["d", "c"]);
+    }
+
+    #[tokio::test]
+    async fn list_atoms_visible_keeps_newest_first_across_scope_refetch() {
+        let store = temp_store(4);
+        let base = chrono::Utc::now();
+        // Newest rows belong to another agent, so the first fetch cannot fill `limit`.
+        for (age_hours, id, agent) in [
+            (6, "a", "cursor"),
+            (5, "b", "cursor"),
+            (4, "c", "cursor"),
+            (3, "d", "other"),
+            (2, "e", "other"),
+            (1, "f", "other"),
+        ] {
+            let mut atom = sample_atom(id, "t", "c", None);
+            atom.indexed_at = base - chrono::Duration::hours(age_hours);
+            atom.provenance.agent_id = Some(agent.into());
+            store.upsert(&atom).await.unwrap();
+        }
+        let _guard = crate::testutil::EnvGuard::set("KURULTAI_FEATURE_PROVENANCE_SCOPE", "1");
+        let filter = SearchFilter::default().with_provenance_caller(
+            Some(&crate::provenance::ProvenanceScope {
+                agent_id: Some("cursor".into()),
+                device_id: None,
+            }),
+            None,
+        );
+
+        let visible = store.list_atoms_visible(2, filter).await.unwrap();
+
+        let ids: Vec<&str> = visible.iter().map(|a| a.id.as_str()).collect();
+        assert_eq!(ids, ["c", "b"]);
     }
 
     #[test]
