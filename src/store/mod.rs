@@ -7,8 +7,8 @@ use crate::error::{KurultaiError, Result};
 use crate::hashutil::sha256_hex;
 use crate::memory::{classify_atom, GraphNode, MemoryTier, TierPolicy};
 use crate::types::{
-    normalize_soft_labels, CorpusTier, KnowledgeAtom, OntologyEntity, OntologyLink,
-    OntologyLinkType, OntologyProposal, SoftLabel, TrustLane, VisibilityScope,
+    normalize_soft_labels, ClassifiedMarker, CorpusTier, KnowledgeAtom, OntologyEntity,
+    OntologyLink, OntologyLinkType, OntologyProposal, SoftLabel, TrustLane, VisibilityScope,
 };
 use chrono::{DateTime, Utc};
 pub use oauth::{
@@ -863,6 +863,20 @@ pub trait Store: Send + Sync {
     /// Insert or update a typed ontology link. Duplicate `(from,to,rel)` updates confidence/actor.
     async fn upsert_ontology_link(&self, l: &OntologyLink) -> Result<()>;
 
+    /// Insert a link unless its `(from,to,rel)` triple exists. Returns whether
+    /// it was inserted.
+    async fn insert_ontology_link_if_absent(&self, l: &OntologyLink) -> Result<bool> {
+        let exists = self
+            .list_ontology_links(Some(&l.from_id))
+            .await?
+            .iter()
+            .any(|x| x.from_id == l.from_id && x.to_id == l.to_id && x.rel == l.rel);
+        if !exists {
+            self.upsert_ontology_link(l).await?;
+        }
+        Ok(!exists)
+    }
+
     /// All links, or those incident on an entity id / atom id.
     async fn list_ontology_links(&self, endpoint: Option<&str>) -> Result<Vec<OntologyLink>>;
 
@@ -872,6 +886,41 @@ pub trait Store: Send + Sync {
 
     /// Board v2 (#320): delete a link by id. Missing id is an error.
     async fn delete_ontology_link(&self, id: &str) -> Result<()>;
+
+    /// Per-document auto-classification markers, keyed by document instance id.
+    /// Stores without them skip auto-classification.
+    async fn ontology_markers(&self) -> Result<HashMap<String, ClassifiedMarker>> {
+        Err(KurultaiError::Store(
+            "ontology_markers: not supported by this store".into(),
+        ))
+    }
+
+    /// Insert or replace one auto-classification marker.
+    async fn put_ontology_marker(&self, _m: &ClassifiedMarker) -> Result<()> {
+        Err(KurultaiError::Store(
+            "put_ontology_marker: not supported by this store".into(),
+        ))
+    }
+
+    /// Forget what the classifier did with a document.
+    async fn delete_ontology_marker(&self, _entity_id: &str) -> Result<()> {
+        Err(KurultaiError::Store(
+            "delete_ontology_marker: not supported by this store".into(),
+        ))
+    }
+
+    /// Insert a pending proposal only while its proposer has fewer than
+    /// `max_pending` waiting and none for the same document. The check and the
+    /// insert are one statement. Returns whether it was inserted.
+    async fn insert_ontology_proposal_capped(
+        &self,
+        _p: &OntologyProposal,
+        _max_pending: usize,
+    ) -> Result<bool> {
+        Err(KurultaiError::Store(
+            "insert_ontology_proposal_capped: not supported by this store".into(),
+        ))
+    }
 
     /// O3: queue an ontology mutation proposal for human review (#118).
     async fn insert_ontology_proposal(&self, p: &OntologyProposal) -> Result<()>;
@@ -2108,6 +2157,64 @@ impl SqliteVecStore {
         }
 
         Ok(())
+    }
+}
+
+/// The classifier's proposer name must stay unclaimable by any agent.
+fn refuse_reserved_codename(codename: &str) -> Result<()> {
+    if codename
+        .trim()
+        .eq_ignore_ascii_case(crate::ontology::classify::CLASSIFIER_ACTOR)
+    {
+        return Err(KurultaiError::Store(format!(
+            "agent codename '{}' is reserved",
+            crate::ontology::classify::CLASSIFIER_ACTOR
+        )));
+    }
+    Ok(())
+}
+
+impl SqliteVecStore {
+    fn insert_proposal(&self, p: &OntologyProposal, max_pending: Option<usize>) -> Result<bool> {
+        let conn = self.lock()?;
+        let payload_json = serde_json::to_string(&p.payload)
+            .map_err(|e| KurultaiError::Store(format!("proposal payload serialize: {e}")))?;
+        let prov_json = serde_json::to_string(&p.proposer_provenance)
+            .map_err(|e| KurultaiError::Store(format!("proposal provenance serialize: {e}")))?;
+        // A negative LIMIT-style cap means "no cap".
+        let cap = max_pending.map_or(-1, |max| i64::try_from(max).unwrap_or(i64::MAX));
+        let conflict = if max_pending.is_some() {
+            "ON CONFLICT DO NOTHING"
+        } else {
+            ""
+        };
+        let sql = format!(
+            "INSERT INTO ontology_proposals
+                (id, kind, payload_json, status, proposed_by, reason, created_at, decided_by, decided_at, provenance_json)
+             SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10
+             WHERE ?11 < 0 OR (SELECT COUNT(*) FROM ontology_proposals
+                               WHERE status = 'pending' AND proposed_by = ?5) < ?11
+             {conflict}"
+        );
+        let inserted = conn
+            .execute(
+                &sql,
+                params![
+                    p.id,
+                    p.kind,
+                    payload_json,
+                    p.status,
+                    p.proposed_by,
+                    p.reason,
+                    p.created_at,
+                    p.decided_by,
+                    p.decided_at,
+                    prov_json,
+                    cap,
+                ],
+            )
+            .map_err(|e| KurultaiError::Store(format!("insert_ontology_proposal: {e}")))?;
+        Ok(inserted == 1)
     }
 }
 
@@ -3371,6 +3478,26 @@ impl Store for SqliteVecStore {
         Ok(())
     }
 
+    async fn insert_ontology_link_if_absent(&self, l: &OntologyLink) -> Result<bool> {
+        let inserted = self
+            .lock()?
+            .execute(
+                "INSERT INTO ontology_links (id, from_id, to_id, rel, confidence, status, actor)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7) ON CONFLICT DO NOTHING",
+                params![
+                    l.id,
+                    l.from_id,
+                    l.to_id,
+                    l.rel.as_str(),
+                    l.confidence as f64,
+                    l.status,
+                    l.actor
+                ],
+            )
+            .map_err(|e| KurultaiError::Store(format!("insert_ontology_link_if_absent: {e}")))?;
+        Ok(inserted == 1)
+    }
+
     async fn list_ontology_links(&self, endpoint: Option<&str>) -> Result<Vec<OntologyLink>> {
         let conn = self.read()?;
         let mut out = Vec::new();
@@ -3467,31 +3594,61 @@ impl Store for SqliteVecStore {
 
     // ── O3: ontology proposals (#118) ─────────────────────────────────────────
 
-    async fn insert_ontology_proposal(&self, p: &OntologyProposal) -> Result<()> {
+    async fn ontology_markers(&self) -> Result<HashMap<String, ClassifiedMarker>> {
         let conn = self.lock()?;
-        let payload_json = serde_json::to_string(&p.payload)
-            .map_err(|e| KurultaiError::Store(format!("proposal payload serialize: {e}")))?;
-        let prov_json = serde_json::to_string(&p.proposer_provenance)
-            .map_err(|e| KurultaiError::Store(format!("proposal provenance serialize: {e}")))?;
+        let mut stmt = conn
+            .prepare("SELECT entity_id, content_hash, outcome, atom_id FROM ontology_classified")
+            .map_err(|e| KurultaiError::Store(format!("ontology_markers prepare: {e}")))?;
+        let rows = stmt
+            .query_map([], |r| {
+                Ok(ClassifiedMarker {
+                    entity_id: r.get(0)?,
+                    content_hash: r.get(1)?,
+                    outcome: r.get(2)?,
+                    atom_id: r.get(3)?,
+                })
+            })
+            .map_err(|e| KurultaiError::Store(format!("ontology_markers query: {e}")))?;
+        rows.map(|m| m.map(|m| (m.entity_id.clone(), m)))
+            .collect::<std::result::Result<_, _>>()
+            .map_err(|e| KurultaiError::Store(format!("ontology_markers collect: {e}")))
+    }
+
+    async fn put_ontology_marker(&self, m: &ClassifiedMarker) -> Result<()> {
+        let conn = self.lock()?;
         conn.execute(
-            "INSERT INTO ontology_proposals
-                (id, kind, payload_json, status, proposed_by, reason, created_at, decided_by, decided_at, provenance_json)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
-            params![
-                p.id,
-                p.kind,
-                payload_json,
-                p.status,
-                p.proposed_by,
-                p.reason,
-                p.created_at,
-                p.decided_by,
-                p.decided_at,
-                prov_json,
-            ],
+            "INSERT INTO ontology_classified (entity_id, content_hash, outcome, atom_id)
+             VALUES (?1, ?2, ?3, ?4)
+             ON CONFLICT(entity_id) DO UPDATE SET
+                content_hash = excluded.content_hash,
+                outcome = excluded.outcome,
+                atom_id = excluded.atom_id",
+            params![m.entity_id, m.content_hash, m.outcome, m.atom_id],
         )
-        .map_err(|e| KurultaiError::Store(format!("insert_ontology_proposal: {e}")))?;
+        .map_err(|e| KurultaiError::Store(format!("put_ontology_marker: {e}")))?;
         Ok(())
+    }
+
+    async fn delete_ontology_marker(&self, entity_id: &str) -> Result<()> {
+        self.lock()?
+            .execute(
+                "DELETE FROM ontology_classified WHERE entity_id = ?1",
+                params![entity_id],
+            )
+            .map_err(|e| KurultaiError::Store(format!("delete_ontology_marker: {e}")))?;
+        Ok(())
+    }
+
+    async fn insert_ontology_proposal(&self, p: &OntologyProposal) -> Result<()> {
+        self.insert_proposal(p, None).map(drop)
+    }
+
+    async fn insert_ontology_proposal_capped(
+        &self,
+        p: &OntologyProposal,
+        max_pending: usize,
+    ) -> Result<bool> {
+        self.insert_proposal(p, Some(max_pending))
     }
 
     async fn get_ontology_proposal(&self, id: &str) -> Result<Option<OntologyProposal>> {
@@ -3613,6 +3770,7 @@ impl Store for SqliteVecStore {
     // ── Agent identity (multi-agent message board) ────────────────────────────
 
     async fn register_agent(&self, codename: &str) -> Result<(String, String)> {
+        refuse_reserved_codename(codename)?;
         let conn = self.lock()?;
         let id = uuid::Uuid::new_v4().to_string();
         let plaintext = uuid::Uuid::new_v4().to_string();
@@ -3876,6 +4034,7 @@ impl Store for SqliteVecStore {
     }
 
     async fn issue_agent_token(&self, codename: &str) -> Result<(Agent, String)> {
+        refuse_reserved_codename(codename)?;
         let conn = self.lock()?;
         let token = format!(
             "{}{}",
@@ -3926,6 +4085,7 @@ impl Store for SqliteVecStore {
         instance_id: &str,
         approved_by: &str,
     ) -> Result<(Agent, String)> {
+        refuse_reserved_codename(codename)?;
         let conn = self.lock()?;
         let instance_id = if instance_id.trim().is_empty() {
             "default"

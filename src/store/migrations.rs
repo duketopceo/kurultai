@@ -2,7 +2,7 @@ use crate::error::{KurultaiError, Result};
 use rusqlite::Connection;
 
 /// Bump when schema changes. Migrations run in order on store open.
-pub const CURRENT_SCHEMA_VERSION: i32 = 24;
+pub const CURRENT_SCHEMA_VERSION: i32 = 25;
 
 const MIGRATION_001: &str = r#"
 CREATE TABLE IF NOT EXISTS knowledge_atoms (
@@ -305,6 +305,34 @@ CREATE TABLE IF NOT EXISTS oauth_tokens (
 
 CREATE INDEX IF NOT EXISTS idx_oauth_tokens_family ON oauth_tokens(family_id);
 CREATE INDEX IF NOT EXISTS idx_oauth_tokens_seat ON oauth_tokens(agent_id, instance_id);
+"#;
+
+/// Which documents auto-classification has already handled. No foreign key:
+/// rows survive the delete-then-insert of a full sync.
+const MIGRATION_025: &str = r#"
+CREATE TABLE IF NOT EXISTS ontology_classified (
+    entity_id TEXT PRIMARY KEY,
+    content_hash TEXT NOT NULL,
+    outcome TEXT NOT NULL,
+    atom_id TEXT NOT NULL
+);
+-- Extractor links are told apart by actor. Earlier ones carry the bare source
+-- name; approved proposals carry their proposer and stay as they are.
+UPDATE ontology_links SET actor = 'extract:' || actor
+ WHERE ((rel = 'references' AND ABS(confidence - 0.9) < 0.000001)
+     OR (rel = 'instance_of' AND to_id = 'class:person' AND ABS(confidence - 0.7) < 0.000001))
+   AND actor NOT LIKE 'extract:%'
+   AND actor NOT IN (SELECT proposed_by FROM ontology_proposals WHERE status = 'approved');
+-- One pending classification per document, across processes.
+UPDATE ontology_proposals SET status = 'rejected', decided_by = 'auto-classify:expired'
+ WHERE status = 'pending' AND proposed_by = 'auto-classify' AND rowid NOT IN (
+       SELECT MIN(rowid) FROM ontology_proposals
+        WHERE status = 'pending' AND proposed_by = 'auto-classify'
+        GROUP BY COALESCE(json_extract(payload_json, '$.id'), json_extract(payload_json, '$.from_id')));
+CREATE UNIQUE INDEX IF NOT EXISTS idx_ontology_proposals_classified
+    ON ontology_proposals(
+       COALESCE(json_extract(payload_json, '$.id'), json_extract(payload_json, '$.from_id')))
+ WHERE status = 'pending' AND proposed_by = 'auto-classify';
 "#;
 
 fn column_exists(conn: &Connection, table: &str, column: &str) -> Result<bool> {
@@ -646,6 +674,13 @@ pub fn migrate(conn: &Connection) -> Result<()> {
             .map_err(|e| KurultaiError::Store(format!("migration 024 record failed: {e}")))?;
     }
 
+    if current < 25 {
+        conn.execute_batch(MIGRATION_025)
+            .map_err(|e| KurultaiError::Store(format!("migration 025 failed: {e}")))?;
+        conn.execute("INSERT INTO schema_migrations (version) VALUES (?1)", [25])
+            .map_err(|e| KurultaiError::Store(format!("migration 025 record failed: {e}")))?;
+    }
+
     tracing::info!(version = CURRENT_SCHEMA_VERSION, "migrations complete");
     Ok(())
 }
@@ -765,8 +800,15 @@ mod tests {
 
     /// Put a current database back to how `version` left it.
     fn rewind(conn: &Connection, version: i32) {
-        conn.execute_batch("DROP TABLE settings_overrides;")
-            .unwrap();
+        conn.execute_batch(
+            "DROP TABLE ontology_classified;
+             DROP INDEX idx_ontology_proposals_classified;",
+        )
+        .unwrap();
+        if version < 24 {
+            conn.execute_batch("DROP TABLE settings_overrides;")
+                .unwrap();
+        }
         if version < 23 {
             conn.execute_batch(
                 "ALTER TABLE ontology_proposals DROP COLUMN provenance_json;
@@ -783,9 +825,9 @@ mod tests {
     }
 
     #[test]
-    fn v22_to_v24_apply_on_fresh_v21_and_v23_databases() {
+    fn v22_to_v25_apply_on_fresh_v21_v23_and_v24_databases() {
         crate::store::register_sqlite_vec();
-        for from in [None, Some(21), Some(23)] {
+        for from in [None, Some(21), Some(23), Some(24)] {
             let conn = Connection::open_in_memory().unwrap();
             migrate(&conn).unwrap();
             if let Some(version) = from {
@@ -800,7 +842,9 @@ mod tests {
                 .unwrap()
                 .collect::<std::result::Result<_, _>>()
                 .unwrap();
-            assert_eq!(applied, [22, 23, 24], "from {from:?}");
+            assert_eq!(applied, [22, 23, 24, 25], "from {from:?}");
+            conn.prepare("SELECT entity_id, atom_id FROM ontology_classified")
+                .unwrap();
             conn.prepare("SELECT scope_device_id, scope_agent_id FROM agent_seats")
                 .unwrap();
             conn.prepare("SELECT provenance_json FROM ontology_proposals")
@@ -808,5 +852,32 @@ mod tests {
             conn.prepare("SELECT key, value, updated_at, updated_by FROM settings_overrides")
                 .unwrap();
         }
+    }
+
+    #[test]
+    fn v25_marks_only_earlier_extractor_links() {
+        crate::store::register_sqlite_vec();
+        let conn = Connection::open_in_memory().unwrap();
+        migrate(&conn).unwrap();
+        rewind(&conn, 24);
+        conn.execute_batch(
+            "INSERT INTO ontology_links (id, from_id, to_id, rel, confidence, status, actor) VALUES
+               ('a', 'ent:a', 'ent:b', 'references', 0.9, 'approved', 'notes'),
+               ('b', 'ent:b', 'class:person', 'instance_of', 0.7, 'approved', 'repos'),
+               ('c', 'ent:c', 'ent:d', 'references', 0.9, 'approved', 'scout'),
+               ('d', 'ent:d', 'ent:e', 'references', 1.0, 'approved', 'owner');
+             INSERT INTO ontology_proposals (id, kind, payload_json, status, proposed_by)
+               VALUES ('p', 'new_link', '{}', 'approved', 'scout');",
+        )
+        .unwrap();
+        migrate(&conn).unwrap();
+        let actors: Vec<String> = conn
+            .prepare("SELECT actor FROM ontology_links WHERE id IN ('a','b','c','d') ORDER BY id")
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .collect::<std::result::Result<_, _>>()
+            .unwrap();
+        assert_eq!(actors, ["extract:notes", "extract:repos", "scout", "owner"]);
     }
 }

@@ -869,6 +869,18 @@
   background: var(--ws-inset);
 }
 
+.ws-relations {
+  margin: 8px 0;
+  padding: 8px 0;
+  border-block: 1px solid var(--ws-muted);
+}
+
+.ws-relations ul {
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
 .ws-class-toggle {
   display: flex;
   align-items: center;

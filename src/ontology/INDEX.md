@@ -3,7 +3,8 @@ index: kurultai/v1
 folder: src/ontology
 parent: src/INDEX.md
 updated: 2026-12-25
-version: 12
+updated: 2026-12-25
+version: 15
 ---
 
 # `src/ontology`
@@ -19,11 +20,17 @@ _None._
 
 | File | Does | Needs | Touches | Stamp | Ver | Changelog |
 |------|------|-------|---------|-------|-----|-----------|
-| [`mod.rs`](mod.rs) | Entity/Link helpers + O3 proposal queue (submit/decide/bulk) + human-lane direct writes + re-exports `extract` | `src/error` · `src/store` · `src/types` · `src/ontology/extract.rs` | `src/mcp/server.rs` · `src/http/proposals.rs` · `src/http/ontology_write.rs` · `src/pipeline/mod.rs` | 2026-12-25 | 17 | 2026-12-25 schema v24 · 2026-12-25 schema 22 assertion · 2026-12-25 schema 24 assertion · 2026-12-25 governance fixes: no orphan instances, deleted links can return, blocklist and pending dedupe bind agents only · 2026-12-25 approval refuses a taken entity id; category and memory-link drafts get class and link tiers · 2026-12-25 `ScopedView` filters rows by seat scope · 2026-12-25 `list_proposals_matching` filters before the limit; `ProposalListFilter` denies unknown fields (#540) · 2026-12-22 test expects schema v20 · 2026-12-17 instance `class_id` + blocklist + link-triple dedupe (#565) · 2026-12-03 `decide_proposals_bulk` ordered class→entity→link · 2026-10-03 `extract_supersedes`/`resolve_supersede_targets` re-exports · `extract_supersedes`/`resolve_supersede_targets` re-exports |
-| [`extract.rs`](extract.rs) | Zero-LLM edge extraction: `[[wiki-links]]`, `@mentions`, frontmatter `related:`/`depends_on:` → `references` links + entity stubs at index time | `src/error` · `src/store` · `src/types` | `src/pipeline/mod.rs` | 2026-10-03 | 2 | U4: `extract_supersedes` (fm_supersedes metadata + raw-fm fallback) + `resolve_supersede_targets`; fm_* metadata rels merged into mentions ·2026-10-02 indexed (U3 zero-LLM edge extraction) |
+| [`document.rs`](document.rs) | Document identity, code detection, readable titles | `src/hashutil` · `src/types` | `src/ontology/extract.rs` · `src/connectors/github.rs` · `src/ingest/dump.rs` | 2026-12-25 | 1 | 2026-12-25 added |
+| [`classify.rs`](classify.rs) | Classifies indexed documents and queues agent-lane proposals, capped and marked per document | `src/security` · `src/store` · `src/types` · `src/ontology/mod.rs` | `src/pipeline/mod.rs` · `src/app/context.rs` | 2026-12-25 | 2 | 2026-12-25 atomic cap, expiry of proposals for gone documents · 2026-12-25 added |
+| [`mod.rs`](mod.rs) | Entity/Link helpers + O3 proposal queue (submit/decide/bulk) + human-lane direct writes + re-exports `extract` | `src/error` · `src/store` · `src/types` · `src/ontology/extract.rs` | `src/mcp/server.rs` · `src/http/proposals.rs` · `src/http/ontology_write.rs` · `src/pipeline/mod.rs` | 2026-12-25 | 19 | 2026-12-25 `draft_proposal` split from submit · 2026-12-25 document instances hidden without a live atom; approval resolves edited documents · 2026-12-25 schema v24 · 2026-12-25 schema 22 assertion · 2026-12-25 schema 24 assertion · 2026-12-25 governance fixes: no orphan instances, deleted links can return, blocklist and pending dedupe bind agents only · 2026-12-25 approval refuses a taken entity id; category and memory-link drafts get class and link tiers · 2026-12-25 `ScopedView` filters rows by seat scope · 2026-12-25 `list_proposals_matching` filters before the limit; `ProposalListFilter` denies unknown fields (#540) · 2026-12-22 test expects schema v20 · 2026-12-17 instance `class_id` + blocklist + link-triple dedupe (#565) · 2026-12-03 `decide_proposals_bulk` ordered class→entity→link · 2026-10-03 `extract_supersedes`/`resolve_supersede_targets` re-exports · `extract_supersedes`/`resolve_supersede_targets` re-exports |
+| [`extract.rs`](extract.rs) | Zero-LLM edge extraction: `[[wiki-links]]`, `@mentions`, frontmatter `related:`/`depends_on:` → `references` links + entity stubs at index time | `src/error` · `src/store` · `src/types` | `src/pipeline/mod.rs` | 2026-12-25 | 5 | 2026-12-25 links marked `extract:`, insert-only; sourceless instances pruned · 2026-12-25 no mentions from code; document instances; upkeep and stub pruning · U4: `extract_supersedes` (fm_supersedes metadata + raw-fm fallback) + `resolve_supersede_targets`; fm_* metadata rels merged into mentions · 2026-10-02 indexed (U3 zero-LLM edge extraction) |
 
 ## Recent
 
+- 2026-12-25 — `mod.rs`: `draft_proposal` split from submit
+- 2026-12-25 — `extract.rs`: links marked `extract:`, insert-only; sourceless instances pruned
+- 2026-12-25 — `classify.rs`: atomic cap, expiry of proposals for gone documents
+- 2026-12-25 — ontology auto-classification at index time (agent-lane proposals), no entities from code, one instance per document
 - 2026-12-25 — with `provenance_scope` on, by-id reads and writes, neighbor text, ontology listings, collection rows and activity follow the seat scope
 - 2026-12-25 — `mod.rs`: schema 24 assertion
 - 2026-12-25 — `mod.rs`: proposal filters run over the whole queue (#540)

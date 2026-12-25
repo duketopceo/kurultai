@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { buildClassTree, entitiesToClassInstances } from './ontologyUi.ts';
+import { buildClassTree, entitiesToClassInstances, relationRows } from './ontologyUi.ts';
 import type { OntologyResponse } from './types.ts';
 
 test('buildClassTree uses class_counts and lists every API class by id', () => {
@@ -35,4 +35,25 @@ test('instances keep their backing atom; entities without one have none', () => 
       { id: 'ent:x', label: 'ent:x', atomId: null },
     ],
   );
+});
+
+test('relations are worded from the focused instance and name the other end', () => {
+  const rows = relationRows([
+    {
+      id: 'l1',
+      rel: 'instance_of',
+      outgoing: true,
+      entity: { id: 'class:note', kind: 'class', name: 'Note' },
+    },
+    {
+      id: 'l2',
+      rel: 'references',
+      outgoing: false,
+      entity: { id: 'ent:doc-1', kind: 'instance', name: 'Cutover Plan', atom_id: 'a1' },
+    },
+  ]);
+  assert.deepEqual(rows, [
+    { key: 'l1', label: 'instance of', target: { id: 'class:note', label: 'Note', atomId: null } },
+    { key: 'l2', label: 'referenced by', target: { id: 'ent:doc-1', label: 'Cutover Plan', atomId: 'a1' } },
+  ]);
 });

@@ -5,6 +5,7 @@
 
 use crate::error::{KurultaiError, Result};
 use crate::hashutil::{atom_id_from_hash, sha256_hex};
+use crate::ontology::document::{document_title, record_document};
 use crate::types::KnowledgeAtom;
 use chrono::{DateTime, Utc};
 use serde_json::Value;
@@ -125,6 +126,17 @@ pub fn atomize_bytes(
 // ── Markdown ─────────────────────────────────────────────────────────────────
 
 fn atomize_markdown(
+    source: &str,
+    rel_path: &str,
+    text: &str,
+    source_updated_at: DateTime<Utc>,
+) -> Vec<KnowledgeAtom> {
+    let mut atoms = atomize_markdown_chunks(source, rel_path, text, source_updated_at);
+    record_document(&mut atoms, rel_path, text);
+    atoms
+}
+
+fn atomize_markdown_chunks(
     source: &str,
     rel_path: &str,
     text: &str,
@@ -529,7 +541,10 @@ fn atomize_plain(
         return vec![];
     }
     let title = title_from_path(rel_path);
-    let metadata = HashMap::from([("rel_path".into(), rel_path.to_string())]);
+    let metadata = HashMap::from([
+        ("rel_path".into(), rel_path.to_string()),
+        ("doc_title".into(), document_title(rel_path, content)),
+    ]);
     // Plain dumps have no tags — gate will quarantine as untagged unless caller adds tags.
     vec![finish_atom(
         source,

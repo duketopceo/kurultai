@@ -137,6 +137,19 @@ export interface ClassInstance {
   atomId: string | null;
 }
 
+export interface InstanceRelation {
+  key: string;
+  /** How the focused instance relates to `target`. */
+  label: string;
+  target: ClassInstance;
+}
+
+export interface InstanceRelations {
+  rows: readonly InstanceRelation[];
+  /** True when the server cut the list short. */
+  truncated: boolean;
+}
+
 export interface OntologyClass {
   id: string;
   name: string;
@@ -167,6 +180,7 @@ export interface OntologyProps {
   onOpen: () => void;
   onOpenAtom: (atomId: string, title: string) => void;
   onExpandClass: (classId: string) => void;
+  onLoadRelations: (entityId: string) => Promise<InstanceRelations>;
   onRetryClass: (classId: string) => void;
   onRetry: (section: "classes" | "proposals") => void;
   onDecide: (
@@ -1082,8 +1096,13 @@ function Ontology(props: OntologyProps & { visible: boolean }) {
   const { visible } = props;
   const reload = useRef(props.onOpen);
   reload.current = props.onOpen;
+  const [focused, setFocused] = useState<ClassInstance | null>(null);
+  // Bumped when links may have changed, so an open panel reloads.
+  const [revision, setRevision] = useState(0);
   useEffect(() => {
-    if (visible) reload.current();
+    if (!visible) return;
+    reload.current();
+    setRevision((n) => n + 1);
   }, [visible]);
 
   return (
@@ -1091,6 +1110,17 @@ function Ontology(props: OntologyProps & { visible: boolean }) {
       <aside className="ws-class-pane" aria-label="Ontology classes">
         <div className="ws-section-heading"><h2>Class tree</h2></div>
         <Hint>Instances come from approved proposals, board edits and names extracted from indexed text.</Hint>
+        {focused && (
+          <RelationsPanel
+            key={focused.id}
+            revision={revision}
+            instance={focused}
+            onLoad={props.onLoadRelations}
+            onFocus={setFocused}
+            onOpenAtom={props.onOpenAtom}
+            onClose={() => setFocused(null)}
+          />
+        )}
         <Resource value={props.classes} onRetry={() => props.onRetry("classes")}>
           {(classes) => classes.length === 0 ? <Hint>No ontology classes yet.</Hint> : (
             <ul className="ws-class-tree">
@@ -1101,6 +1131,7 @@ function Ontology(props: OntologyProps & { visible: boolean }) {
                   onExpand={() => props.onExpandClass(item.id)}
                   onRetry={() => props.onRetryClass(item.id)}
                   onOpenAtom={props.onOpenAtom}
+                  onFocus={setFocused}
                 />
               ))}
             </ul>
@@ -1127,8 +1158,8 @@ function Ontology(props: OntologyProps & { visible: boolean }) {
           {(proposals) =>
             proposals.length === 0 ? (
               <Hint>
-                {props.showProposalHistory ? "No proposals yet." : "No pending proposals."} Indexing does not
-                create them: agents propose changes and the owner decides.
+                {props.showProposalHistory ? "No proposals yet." : "No pending proposals."} Indexing and
+                agents propose changes; the owner decides.
               </Hint>
             ) : (
               <ul className="ws-proposal-list">
@@ -1137,7 +1168,10 @@ function Ontology(props: OntologyProps & { visible: boolean }) {
                     key={proposal.id}
                     proposal={proposal}
                     canWrite={props.canWrite === true}
-                    onDecide={(decision) => props.onDecide(proposal.id, decision)}
+                    onDecide={async (decision) => {
+                      await props.onDecide(proposal.id, decision);
+                      setRevision((n) => n + 1);
+                    }}
                   />
                 ))}
               </ul>
@@ -1154,11 +1188,13 @@ function ClassRow({
   onExpand,
   onRetry,
   onOpenAtom,
+  onFocus,
 }: {
   item: OntologyClass;
   onExpand: () => void;
   onRetry: () => void;
   onOpenAtom: (atomId: string, title: string) => void;
+  onFocus: (instance: ClassInstance) => void;
 }) {
   const [expanded, setExpanded] = useState(false);
   const id = useId();
@@ -1204,7 +1240,15 @@ function ClassRow({
                         </button>
                       ) : (
                         <>{instance.label} <span className="ws-muted">no source document</span></>
-                      )}
+                      )}{" "}
+                      <button
+                        type="button"
+                        className="ws-link ws-muted"
+                        aria-label={`Relations of ${instance.label}`}
+                        onClick={() => onFocus(instance)}
+                      >
+                        relations
+                      </button>
                     </li>
                   ))}
                 </ul>
@@ -1214,6 +1258,91 @@ function ClassRow({
         )}
       </div>
     </li>
+  );
+}
+
+function RelationsPanel({
+  instance,
+  revision,
+  onLoad,
+  onFocus,
+  onOpenAtom,
+  onClose,
+}: {
+  instance: ClassInstance;
+  revision: number;
+  onLoad: OntologyProps["onLoadRelations"];
+  onFocus: (instance: ClassInstance) => void;
+  onOpenAtom: (atomId: string, title: string) => void;
+  onClose: () => void;
+}) {
+  const [value, setValue] = useState<Loadable<InstanceRelations>>({ status: "loading" });
+  const [attempt, setAttempt] = useState(0);
+  const load = useRef(onLoad);
+  load.current = onLoad;
+  const panel = useRef<HTMLElement>(null);
+
+  // The panel sits above the tree: bring it, and keyboard focus, to the reader.
+  useEffect(() => {
+    panel.current?.focus();
+    panel.current?.scrollIntoView({ block: "nearest" });
+  }, []);
+
+  useEffect(() => {
+    let current = true;
+    load.current(instance.id).then(
+      (data) => current && setValue({ status: "ready", data }),
+      (error: unknown) =>
+        current &&
+        setValue({ status: "error", error: error instanceof Error ? error.message : String(error) }),
+    );
+    return () => {
+      current = false;
+    };
+  }, [instance.id, revision, attempt]);
+
+  return (
+    <section
+      ref={panel}
+      tabIndex={-1}
+      className="ws-relations"
+      aria-label={`Relations of ${instance.label}`}
+    >
+      <div className="ws-proposal-top">
+        <strong>{instance.label}</strong>
+        <button type="button" className="ws-link" onClick={onClose}>Close</button>
+      </div>
+      {instance.atomId && (
+        <button
+          type="button"
+          className="ws-link"
+          onClick={() => onOpenAtom(instance.atomId as string, instance.label)}
+        >
+          Open source in Inspect
+        </button>
+      )}
+      <Resource value={value} onRetry={() => setAttempt((n) => n + 1)}>
+        {({ rows, truncated }) =>
+          rows.length === 0 ? (
+            <Hint>No relations yet.</Hint>
+          ) : (
+            <>
+              <ul>
+                {rows.map((relation) => (
+                  <li key={relation.key}>
+                    <span className="ws-muted">{relation.label}</span>{" "}
+                    <button type="button" className="ws-link" onClick={() => onFocus(relation.target)}>
+                      {relation.target.label}
+                    </button>
+                  </li>
+                ))}
+              </ul>
+              {truncated && <Hint>Showing the first {rows.length} relations.</Hint>}
+            </>
+          )
+        }
+      </Resource>
+    </section>
   );
 }
 

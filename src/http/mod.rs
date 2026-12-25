@@ -331,6 +331,7 @@ fn router(state: AppState) -> Router {
             "/api/ontology/class/{class_id}/instances",
             get(api_ontology_class_instances),
         )
+        .route("/api/ontology/relations", get(api_ontology_relations))
         .route("/api/ontology/promote", post(api_ontology_promote))
         .route("/api/touch", post(api_touch))
         .route("/api/activity", get(api_activity))
@@ -891,6 +892,89 @@ async fn api_ontology_class_instances(
         "request_id": &request_id,
         "class_id": class_id,
         "instances": instances,
+    })))
+}
+
+#[derive(Debug, Deserialize)]
+struct RelationsQuery {
+    id: String,
+}
+
+/// Most relations returned for one entity; a class can have thousands.
+const RELATIONS_LIMIT: usize = 200;
+
+/// One entity with its approved links in both directions. An entity outside the
+/// caller's scope is reported like a missing one.
+async fn api_ontology_relations(
+    State(state): State<AppState>,
+    principal: MaybeHubPrincipal,
+    HubCallerContext(caller_ctx): HubCallerContext,
+    axum::extract::Query(q): axum::extract::Query<RelationsQuery>,
+) -> Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
+    let request_id = Uuid::new_v4().to_string();
+    let _span = tracing::info_span!("api_ontology_relations", request_id=%request_id);
+    state.status.touch_client_activity();
+    // Scoped views do not filter by team, so issued keys are refused.
+    refuse_hub_key_unscoped(&principal, "ontology relations", &request_id)?;
+    let internal = |e: KurultaiError| {
+        json_error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            e.to_string(),
+            &request_id,
+        )
+    };
+    let store = state.brain.store();
+    let view = scoped_ontology(&state, &principal, &caller_ctx);
+    let found = store.get_ontology_entity(&q.id).await.map_err(internal)?;
+    let entity = view
+        .entities(found.into_iter().collect())
+        .await
+        .map_err(internal)?
+        .pop();
+    let Some(entity) = entity else {
+        return Err(json_error(
+            StatusCode::NOT_FOUND,
+            "entity not found",
+            &request_id,
+        ));
+    };
+    let links = store
+        .list_ontology_links(Some(&entity.id))
+        .await
+        .map_err(internal)?;
+    let mut relations = Vec::new();
+    let mut truncated = false;
+    // Scope before the cap: hidden links must not use up the limit.
+    for link in links {
+        let Some(link) = view.links(vec![link]).await.map_err(internal)?.pop() else {
+            continue;
+        };
+        let outgoing = link.from_id == entity.id;
+        let other_id = if outgoing { &link.to_id } else { &link.from_id };
+        let Some(other) = store
+            .get_ontology_entity(other_id)
+            .await
+            .map_err(internal)?
+        else {
+            continue;
+        };
+        if relations.len() == RELATIONS_LIMIT {
+            truncated = true;
+            break;
+        }
+        relations.push(serde_json::json!({
+            "id": link.id,
+            "rel": link.rel,
+            "outgoing": outgoing,
+            "entity": other,
+        }));
+    }
+    Ok(Json(serde_json::json!({
+        "ok": true,
+        "request_id": &request_id,
+        "entity": entity,
+        "relations": relations,
+        "truncated": truncated,
     })))
 }
 
@@ -1969,6 +2053,85 @@ mod tests {
             Some("real-agent"),
             "forged x-kurultai-agent-id must not override registered bearer"
         );
+    }
+
+    #[tokio::test]
+    async fn classifier_proposal_needs_a_human_and_shows_relations() {
+        let brain = Arc::new(test_brain());
+        seed_atom(&brain, "auto-atom").await;
+        let atom = brain.store().get("auto-atom").await.unwrap().unwrap();
+        let queued = crate::ontology::classify::propose_classes(
+            brain.store().as_ref(),
+            &crate::types::OntologyConfig::default(),
+            None,
+            crate::ontology::classify::candidates(&[atom]),
+        )
+        .await
+        .unwrap();
+        assert_eq!(queued, 1);
+        let proposal = brain
+            .store()
+            .list_ontology_proposals(Some("pending"), 10)
+            .await
+            .unwrap()
+            .remove(0);
+        assert_eq!(proposal.proposed_by, "auto-classify");
+        let entity_id = proposal.payload["id"].as_str().unwrap().to_string();
+
+        let (_agent_id, key) = brain.store().register_agent("proposer").await.unwrap();
+        let app = proposal_app(Arc::clone(&brain));
+        let decide = |auth: Option<String>| {
+            let mut request = Request::builder()
+                .method("POST")
+                .uri(format!("/api/ontology/proposals/{}/decide", proposal.id))
+                .header("content-type", "application/json");
+            if let Some(key) = auth {
+                request = request.header("authorization", format!("Bearer {key}"));
+            }
+            request.body(Body::from(r#"{"action":"approve"}"#)).unwrap()
+        };
+        let refused = app.clone().oneshot(decide(Some(key))).await.unwrap();
+        assert!(refused.status().is_client_error(), "{}", refused.status());
+        assert!(brain
+            .store()
+            .get_ontology_entity(&entity_id)
+            .await
+            .unwrap()
+            .is_none());
+
+        let approved = app.clone().oneshot(decide(None)).await.unwrap();
+        assert_eq!(approved.status(), StatusCode::OK);
+
+        let relations = |id: &str| {
+            Request::builder()
+                .uri(format!("/api/ontology/relations?id={id}"))
+                .body(Body::empty())
+                .unwrap()
+        };
+        let resp = app.clone().oneshot(relations(&entity_id)).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        let bytes = axum::body::to_bytes(resp.into_body(), 1024 * 1024)
+            .await
+            .unwrap();
+        let v: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(v["entity"]["atom_id"], "auto-atom");
+        assert_eq!(v["relations"][0]["rel"], "instance_of");
+        assert_eq!(v["relations"][0]["outgoing"], true);
+        assert_eq!(v["relations"][0]["entity"]["id"], "class:note");
+
+        let back = app.clone().oneshot(relations("class:note")).await.unwrap();
+        let bytes = axum::body::to_bytes(back.into_body(), 1024 * 1024)
+            .await
+            .unwrap();
+        let v: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert!(v["relations"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|r| r["outgoing"] == false && r["entity"]["id"] == entity_id.as_str()));
+
+        let missing = app.oneshot(relations("ent:nope")).await.unwrap();
+        assert_eq!(missing.status(), StatusCode::NOT_FOUND);
     }
 
     #[tokio::test]

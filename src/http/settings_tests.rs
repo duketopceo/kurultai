@@ -47,6 +47,7 @@ fn config() -> Config {
         ("api_token", SOURCE_SECRET),
     ];
     Config {
+        ontology: Default::default(),
         environment: crate::environment::Environment::Dev,
         sources: vec![SourceConfig {
             name: "code".into(),

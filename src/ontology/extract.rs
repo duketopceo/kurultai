@@ -12,12 +12,69 @@
 //! collide with real entities. All writes are upserts — re-index is safe.
 
 use crate::error::Result;
+use crate::ontology::classify::CLASSIFIER_ACTOR;
+use crate::ontology::document::{
+    atom_document_title, atom_entity_id, is_code_atom, DOCUMENT_ID_PREFIX,
+};
 use crate::store::Store;
 use crate::types::{KnowledgeAtom, OntologyEntity, OntologyLink, OntologyLinkType};
 use std::collections::BTreeMap;
 
+/// Actor prefix of every link the extractor writes. Cleanup may only remove
+/// links carrying it.
+const EXTRACT_ACTOR_PREFIX: &str = "extract:";
+
 /// Cap on extracted references per atom — a degenerate file can't blow up the graph.
 const MAX_REFS_PER_ATOM: usize = 64;
+
+/// `@words` that are annotations, at-rules or doc tags rather than people.
+const NOT_PEOPLE: &[&str] = &[
+    "apply",
+    "author",
+    "autowired",
+    "charset",
+    "classmethod",
+    "component",
+    "dataclass",
+    "deprecated",
+    "entity",
+    "example",
+    "extend",
+    "font-face",
+    "forward",
+    "import",
+    "include",
+    "inheritdoc",
+    "injectable",
+    "input",
+    "keyframes",
+    "layer",
+    "link",
+    "media",
+    "mixin",
+    "namespace",
+    "output",
+    "override",
+    "page",
+    "param",
+    "property",
+    "pytest",
+    "return",
+    "returns",
+    "see",
+    "since",
+    "staticmethod",
+    "supports",
+    "tailwind",
+    "test",
+    "throws",
+    "todo",
+    "ts-expect-error",
+    "ts-ignore",
+    "type",
+    "types",
+    "use",
+];
 
 /// Frontmatter keys whose comma/`[list]` values are entity references.
 const REF_KEYS: &[&str] = &["related", "depends_on", "references", "links"];
@@ -43,6 +100,58 @@ fn slugify(name: &str) -> String {
         }
     }
     out.trim_matches('-').to_string()
+}
+
+/// `@types/node`, `@pytest.fixture`, `@Component(`, `@media`: code, not a person.
+fn is_code_token(name: &str, after: &str) -> bool {
+    let mut next = after.chars();
+    match next.next() {
+        Some('/' | '(') => true,
+        Some('.') if next.next().is_some_and(char::is_alphanumeric) => true,
+        _ => NOT_PEOPLE.contains(&name.to_ascii_lowercase().as_str()),
+    }
+}
+
+/// Drop fenced blocks and inline code spans from prose before scanning it.
+fn without_code_spans(content: &str) -> String {
+    let mut tilde_fenced = false;
+    let mut unfenced = String::with_capacity(content.len());
+    for line in content.split_inclusive('\n') {
+        if line.trim_start().starts_with("~~~") {
+            tilde_fenced = !tilde_fenced;
+        } else if !tilde_fenced {
+            unfenced.push_str(line);
+        }
+    }
+    let bytes = unfenced.as_bytes();
+    let run = |from: usize| bytes[from..].iter().take_while(|b| **b == b'`').count();
+    let mut out = String::with_capacity(unfenced.len());
+    let (mut copied, mut at) = (0, 0);
+    while at < bytes.len() {
+        if bytes[at] != b'`' {
+            at += 1;
+            continue;
+        }
+        let open = run(at);
+        let mut close = at + open;
+        while close < bytes.len() {
+            let len = run(close);
+            if len == open {
+                break;
+            }
+            close += len.max(1);
+        }
+        if close < bytes.len() {
+            out.push_str(&unfenced[copied..at]);
+            out.push(' ');
+            copied = close + open;
+            at = copied;
+        } else {
+            at += open;
+        }
+    }
+    out.push_str(&unfenced[copied..]);
+    out
 }
 
 /// Scan atom content for `[[...]]`, `@name`, and frontmatter ref keys.
@@ -91,7 +200,7 @@ pub fn extract_references(content: &str) -> Vec<(String, String, bool)> {
                 .chars()
                 .take_while(|c| c.is_alphanumeric() || *c == '-' || *c == '_')
                 .collect();
-            if name.len() >= 2 {
+            if name.len() >= 2 && !is_code_token(&name, &tail[name.len()..]) {
                 let slug = slugify(&name);
                 if !slug.is_empty() {
                     add(Mention {
@@ -227,14 +336,20 @@ pub async fn resolve_supersede_targets(
 }
 
 /// Materialize extracted references for one atom as entities + `references`
-/// links. Creates the atom's own `ent:{atom_id}` instance lazily and target
-/// stubs `ent:<slug>` as needed. Returns (entities_created, links_upserted).
+/// links, from the instance of the atom's document (`anchor` is its first
+/// chunk). Code files are not scanned: `@name` and `[[x]]` there are syntax.
+/// Existing links are never touched. Returns (entities_created, links_inserted).
 pub async fn apply_extracted_edges(
     store: &dyn Store,
     atom: &KnowledgeAtom,
+    anchor: &KnowledgeAtom,
     actor: &str,
 ) -> Result<(usize, usize)> {
-    let mut mentions = extract_references(&atom.content);
+    let mut mentions = if is_code_atom(atom) {
+        Vec::new()
+    } else {
+        extract_references(&without_code_spans(&atom.content))
+    };
     // Frontmatter rels survive ingest as fm_<key> metadata (the `---` block
     // is stripped from `content`) — merge them, deduped by slug.
     for key in REF_KEYS {
@@ -249,19 +364,20 @@ pub async fn apply_extracted_edges(
         return Ok((0, 0));
     }
 
-    let from_id = format!("ent:{}", atom.id);
+    let from_id = atom_entity_id(atom);
     if store.get_ontology_entity(&from_id).await?.is_none() {
         store
             .upsert_ontology_entity(&OntologyEntity {
                 id: from_id.clone(),
                 kind: "instance".into(),
-                name: atom.title.clone(),
-                atom_id: Some(atom.id.clone()),
+                name: atom_document_title(anchor),
+                atom_id: Some(anchor.id.clone()),
                 attributes: serde_json::json!({"auto": "extract"}),
             })
             .await?;
     }
 
+    let actor = format!("{EXTRACT_ACTOR_PREFIX}{actor}");
     let mut entities = 0usize;
     let mut links = 0usize;
     for (slug, name, is_person) in mentions {
@@ -284,34 +400,149 @@ pub async fn apply_extracted_edges(
                 .await?;
             entities += 1;
         }
-        store
-            .upsert_ontology_link(&OntologyLink {
+        let inserted = store
+            .insert_ontology_link_if_absent(&OntologyLink {
                 id: format!("link:{from_id}:references:{to_id}"),
                 from_id: from_id.clone(),
                 to_id: to_id.clone(),
                 rel: OntologyLinkType::References,
                 confidence: 0.9,
                 status: "approved".into(),
-                actor: actor.to_string(),
+                actor: actor.clone(),
             })
             .await?;
-        links += 1;
+        links += usize::from(inserted);
 
         if is_person {
             store
-                .upsert_ontology_link(&OntologyLink {
+                .insert_ontology_link_if_absent(&OntologyLink {
                     id: format!("link:{to_id}:instance_of:{}", super::CLASS_PERSON),
                     from_id: to_id.clone(),
                     to_id: super::CLASS_PERSON.into(),
                     rel: OntologyLinkType::InstanceOf,
                     confidence: 0.7,
                     status: "approved".into(),
-                    actor: actor.to_string(),
+                    actor: actor.clone(),
                 })
                 .await?;
         }
     }
     Ok((entities, links))
+}
+
+pub(super) fn extracted(entity: &OntologyEntity) -> bool {
+    entity.attributes.get("auto").and_then(|v| v.as_str()) == Some("extract")
+}
+
+/// Point a document's instance at its current first chunk. A full sync deletes
+/// atoms first, which nulls `atom_id` through the foreign key.
+pub async fn repoint_instance(store: &dyn Store, anchor: &KnowledgeAtom) -> Result<()> {
+    let id = atom_entity_id(anchor);
+    let Some(mut entity) = store.get_ontology_entity(&id).await? else {
+        return Ok(());
+    };
+    // An incremental poll keeps the old atoms, so compare rather than probe.
+    let moved = entity.atom_id.as_deref() != Some(anchor.id.as_str());
+    // An approved name stays; an extractor name follows the document.
+    let title = atom_document_title(anchor);
+    let renamed = extracted(&entity) && entity.name != title;
+    if moved || renamed {
+        entity.atom_id = Some(anchor.id.clone());
+        if renamed {
+            entity.name = title;
+        }
+        store.upsert_ontology_entity(&entity).await?;
+    }
+    Ok(())
+}
+
+/// Entity ids that cleanup must keep: anything linked to, the source of a link
+/// written by anyone but the extractor (or the classifier, for a document's own
+/// class), and anything a pending proposal depends on.
+async fn held_ids(store: &dyn Store) -> Result<std::collections::HashSet<String>> {
+    let mut held = std::collections::HashSet::new();
+    for l in store.list_ontology_links(None).await? {
+        let classification = l.actor == CLASSIFIER_ACTOR
+            && l.rel == OntologyLinkType::InstanceOf
+            && l.from_id.starts_with(DOCUMENT_ID_PREFIX);
+        let own = l.actor.starts_with(EXTRACT_ACTOR_PREFIX) || classification;
+        if !own {
+            held.insert(l.from_id);
+        }
+        held.insert(l.to_id);
+    }
+    for p in store
+        .list_ontology_proposals(Some(super::PROPOSAL_PENDING), 100_000)
+        .await?
+    {
+        let field = |key: &str| p.payload.get(key).and_then(|v| v.as_str());
+        held.extend(
+            ["from_id", "to_id"]
+                .into_iter()
+                .filter_map(field)
+                .map(str::to_string),
+        );
+        held.extend(
+            ["from_atom_id", "to_atom_id"]
+                .into_iter()
+                .filter_map(field)
+                .map(|id| format!("ent:{id}")),
+        );
+    }
+    Ok(held)
+}
+
+/// Delete the per-chunk `ent:<atom_id>` instances earlier extraction created,
+/// when nothing but the extractor's own outgoing links touch them.
+pub async fn drop_chunk_instances(store: &dyn Store, atoms: &[KnowledgeAtom]) -> Result<usize> {
+    let mut found = Vec::new();
+    for atom in atoms {
+        let id = format!("ent:{}", atom.id);
+        if store
+            .get_ontology_entity(&id)
+            .await?
+            .is_some_and(|e| extracted(&e))
+        {
+            found.push(id);
+        }
+    }
+    if found.is_empty() {
+        return Ok(0);
+    }
+    let held = held_ids(store).await?;
+    let mut removed = 0;
+    for id in found {
+        if !held.contains(&id) {
+            store.delete_ontology_entity(&id).await?;
+            removed += 1;
+        }
+    }
+    Ok(removed)
+}
+
+/// Delete automatic entities that have no source document and that nothing
+/// else holds: Person stubs earlier extraction created from code, and
+/// classified instances whose document was deleted or renamed. A removed
+/// document's marker goes too, so it is proposed again if it returns.
+pub async fn prune_orphan_stubs(store: &dyn Store) -> Result<usize> {
+    let held = held_ids(store).await?;
+    let mut removed = 0;
+    for e in store
+        .list_ontology_entities_by_kind("instance", 100_000)
+        .await?
+    {
+        let document = e.id.starts_with(DOCUMENT_ID_PREFIX);
+        let classified =
+            document && e.attributes.get("auto").and_then(|v| v.as_str()) == Some("classify");
+        if e.atom_id.is_none() && (extracted(&e) || classified) && !held.contains(&e.id) {
+            store.delete_ontology_entity(&e.id).await?;
+            if document {
+                store.delete_ontology_marker(&e.id).await?;
+            }
+            removed += 1;
+        }
+    }
+    Ok(removed)
 }
 
 #[cfg(test)]
@@ -363,6 +594,31 @@ mod tests {
         atom.metadata
             .insert("fm_supersedes".into(), "[a1, b2]".into());
         assert_eq!(extract_supersedes(&atom), vec!["a1", "b2"]);
+    }
+
+    #[test]
+    fn code_tokens_are_not_people() {
+        for code in [
+            "@Override public String toString()",
+            "@pytest.fixture def db():",
+            "@Component({ selector: 'x' })",
+            "import t from '@types/node';",
+            "@media (max-width: 600px) {}",
+            "* @param name the name",
+        ] {
+            assert!(extract_references(code).is_empty(), "{code}");
+        }
+        assert_eq!(extract_references("thanks @alice.")[0].0, "alice");
+    }
+
+    #[test]
+    fn code_spans_are_removed_from_prose() {
+        let prose =
+            "ask @bob\n```java\n@Entity class A {}\n```\nrun `@carol` and ``` [[bin]] ``` now";
+        let refs = extract_references(&without_code_spans(prose));
+        assert_eq!(refs, vec![("bob".into(), "bob".into(), true)]);
+        assert_eq!(without_code_spans("a ` lone tick"), "a ` lone tick");
+        assert_eq!(without_code_spans("x\n~~~\n@d\n~~~\ny"), "x\ny");
     }
 
     #[test]

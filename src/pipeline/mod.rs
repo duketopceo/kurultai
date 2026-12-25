@@ -2,9 +2,11 @@ use crate::connectors::ConnectorRegistry;
 use crate::embed::{Embedder, MultiVectorEmbedder};
 use crate::error::{KurultaiError, Result};
 use crate::hashutil::sha256_hex;
+use crate::ontology::classify::{candidates, propose_classes, Candidate, ClassPicker};
+use crate::ontology::document::{atom_entity_id, chunk_order};
 use crate::quality::{apply_gate, evaluate};
 use crate::store::Store;
-use crate::types::{CorpusTier, SourceConfig, VisibilityScope};
+use crate::types::{CorpusTier, KnowledgeAtom, OntologyConfig, SourceConfig, VisibilityScope};
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Instant;
@@ -54,6 +56,9 @@ pub struct IndexPipeline {
     /// Resolved source configs keyed by connector name, used to apply
     /// `default_corpus_tier` / `default_visibility_labels` / `default_visibility_scope` at ingest time.
     sources: HashMap<String, SourceConfig>,
+    /// Classification into ontology classes; off unless configured.
+    ontology: Option<OntologyConfig>,
+    class_picker: Option<Arc<dyn ClassPicker>>,
 }
 
 impl IndexPipeline {
@@ -63,7 +68,21 @@ impl IndexPipeline {
             embedder,
             late_embedder: Arc::new(crate::embed::NullMultiVectorEmbedder::new()),
             sources: HashMap::new(),
+            ontology: None,
+            class_picker: None,
         }
+    }
+
+    /// Propose ontology classes for indexed documents. `picker` is consulted
+    /// only when `config.llm` is set.
+    pub fn with_classification(
+        &mut self,
+        config: OntologyConfig,
+        picker: Option<Arc<dyn ClassPicker>>,
+    ) -> &mut Self {
+        self.ontology = Some(config);
+        self.class_picker = picker;
+        self
     }
 
     /// Attach a late-interaction embedder (multi-vector rerank lane).
@@ -100,8 +119,12 @@ impl IndexPipeline {
         let _span = tracing::info_span!("ingest_index_all", full, connectors = registry.len());
         let mut report = IndexReport::default();
 
+        let mut documents = Vec::new();
         for (name, connector) in registry.iter() {
-            match self.index_connector(name, connector, full).await {
+            match self
+                .index_source(name, connector, full, &mut documents)
+                .await
+            {
                 Ok(stats) => report.stats.push(stats),
                 Err(e) => {
                     tracing::warn!(source = %name, error = %e, "source index failed");
@@ -109,6 +132,8 @@ impl IndexPipeline {
                 }
             }
         }
+        // One pass for the whole run: the cap and class ordering span sources.
+        self.classify(documents).await;
 
         // Near-dupe off the write hot path — fire-and-forget after the batch.
         let store = Arc::clone(&self.store);
@@ -132,6 +157,67 @@ impl IndexPipeline {
         source_name: &str,
         connector: &dyn crate::connectors::Connector,
         full: bool,
+    ) -> Result<IndexStats> {
+        let mut documents = Vec::new();
+        let stats = self
+            .index_source(source_name, connector, full, &mut documents)
+            .await?;
+        self.classify(documents).await;
+        Ok(stats)
+    }
+
+    /// Queue class proposals. A failure never fails the index run.
+    async fn classify(&self, documents: Vec<Candidate>) {
+        let Some(config) = &self.ontology else {
+            return;
+        };
+        match propose_classes(
+            self.store.as_ref(),
+            config,
+            self.class_picker.as_deref(),
+            documents,
+        )
+        .await
+        {
+            Ok(0) => {}
+            Ok(n) => tracing::info!(proposals = n, "auto-classify queued proposals"),
+            Err(e) => tracing::warn!(error = %e, "auto-classify failed"),
+        }
+    }
+
+    /// One instance per document: drop per-chunk extractor instances and point
+    /// each document instance at its current first chunk.
+    async fn maintain_instances<'a>(
+        &self,
+        atoms: &'a [KnowledgeAtom],
+    ) -> HashMap<String, &'a KnowledgeAtom> {
+        let mut anchors: HashMap<String, &KnowledgeAtom> = HashMap::new();
+        for atom in atoms {
+            let anchor = anchors.entry(atom_entity_id(atom)).or_insert(atom);
+            if chunk_order(atom) < chunk_order(anchor) {
+                *anchor = atom;
+            }
+        }
+        let store = self.store.as_ref();
+        let upkeep = async {
+            crate::ontology::drop_chunk_instances(store, atoms).await?;
+            for anchor in anchors.values() {
+                crate::ontology::repoint_instance(store, anchor).await?;
+            }
+            Result::Ok(())
+        };
+        if let Err(e) = upkeep.await {
+            tracing::warn!(error = %e, "ontology instance upkeep failed");
+        }
+        anchors
+    }
+
+    async fn index_source(
+        &self,
+        source_name: &str,
+        connector: &dyn crate::connectors::Connector,
+        full: bool,
+        documents: &mut Vec<Candidate>,
     ) -> Result<IndexStats> {
         let started = Instant::now();
         tracing::info!(source = %source_name, full, "index started");
@@ -310,11 +396,18 @@ impl IndexPipeline {
             // Zero-LLM graph edges: [[wiki-links]], @mentions, frontmatter
             // rels → references links (competitive-sweep U3). Extraction
             // failure must not fail the index.
+            let anchors = self.maintain_instances(&enriched).await;
             let mut edge_atoms = 0usize;
             let mut edge_links = 0usize;
             for atom in &enriched {
-                match crate::ontology::apply_extracted_edges(self.store.as_ref(), atom, source_name)
-                    .await
+                let anchor = anchors.get(&atom_entity_id(atom)).copied().unwrap_or(atom);
+                match crate::ontology::apply_extracted_edges(
+                    self.store.as_ref(),
+                    atom,
+                    anchor,
+                    source_name,
+                )
+                .await
                 {
                     Ok((_, l)) => {
                         if l > 0 {
@@ -372,6 +465,15 @@ impl IndexPipeline {
                     "applied supersede marks"
                 );
             }
+        }
+
+        if full {
+            if let Err(e) = crate::ontology::prune_orphan_stubs(self.store.as_ref()).await {
+                tracing::warn!(error = %e, "ontology stub prune failed");
+            }
+        }
+        if self.ontology.is_some() {
+            documents.extend(candidates(&enriched));
         }
 
         // Inbox tray finalization (trusted → processed/, quarantine → failed/).

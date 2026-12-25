@@ -36,6 +36,10 @@ pub struct FileConfig {
     /// `[broker]` — local device broker (`kurultai broker`).
     #[serde(default)]
     pub broker: FileBrokerConfig,
+
+    /// `[ontology]` — classification at index time.
+    #[serde(default)]
+    pub ontology: crate::types::OntologyConfig,
 }
 
 /// `[tiers]` — thresholds override the `TierPolicy` defaults; `[[tiers.rule]]`

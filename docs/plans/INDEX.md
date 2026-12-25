@@ -23,6 +23,7 @@ _None._
 | [`2026-12-22-001-feat-notion-appflowy-into-kurultai-plan.md`](2026-12-22-001-feat-notion-appflowy-into-kurultai-plan.md) | Notion/AppFlowy features into typed kurultai collections, then deprecate both silos (U1 typed collections core shipped in #576) | Notion + AppFlowy exports (U2) | src/store · src/http · src/mcp · website/src | 2026-12-22 | 1 | 2026-12-22 add |
 | [`2026-12-22-002-feat-mcp-oauth-plan.md`](2026-12-22-002-feat-mcp-oauth-plan.md) | OAuth 2.1 sign-in for MCP agents: no manual token minting (U1-U6 first PR) | MCP authorization spec | src/http/oauth · src/store · src/http/mcp.rs | 2026-12-22 | 1 | 2026-12-22 indexed |
 | [`2026-12-23-001-chore-scrub-personal-data-plan.md`](2026-12-23-001-chore-scrub-personal-data-plan.md) | Scrub personal and infra identifiers from the public tree; deploy IDs move to host `.env` | — | `deploy/server-001` · docs · tests | 2026-12-23 | 1 | 2026-12-23 add |
+| [`2026-12-25-001-feat-ontology-auto-classify-plan.md`](2026-12-25-001-feat-ontology-auto-classify-plan.md) | PR3 of 4: ontology auto-classification at index time, instance names and relations | — | `src/ontology` · `src/pipeline` · `website/src` · `ui/` | 2026-12-25 | 1 | 2026-12-25 add |
 | [`2026-12-24-2358-fix-ui-pages-work-plan.md`](2026-12-24-2358-fix-ui-pages-work-plan.md) | PR1 of 4: make every non-brain UI page work on real data; CF admin writes; repo allowlist | — | `src/http` · `src/store` · `website/src` · `ui/` | 2026-12-24 | 1 | 2026-12-24 add |
 | [`2026-12-16-001-feat-foundry-inspired-governance-provenance-plan.md`](2026-12-16-001-feat-foundry-inspired-governance-provenance-plan.md) | Foundry-inspired (no dep): provenance v18/19, remember lineage, device+agent scope flag, `propose_memory_link` | Luke decisions 2026-12-16 · O3 | `src/provenance` · `src/ontology` · `src/http` · `src/mcp` | 2026-12-16 | 2 | 2026-12-16 owner decisions + ship 2 slices |
 | [`2026-10-07-001-feat-multi-vector-late-interaction-embed-plan.md`](2026-10-07-001-feat-multi-vector-late-interaction-embed-plan.md) | Late-interaction rerank lane for `pplx-embed-v2-late` (ColBERT, 128-dim/token, MaxSim): `MultiVectorEmbedder` trait, `atoms_multivec` sidecar table (schema v18), fastembed/`http` backends, dense+late blend rerank — dense v1 primary untouched | #424 | src/embed · src/store · src/search · evals | 2026-10-07 | 1 | HF pplx-embed-v2 drop → plan |
@@ -120,6 +121,7 @@ _None._
 
 ## Recent
 
+- 2026-12-25 — ontology auto-classify plan
 - 2026-12-25 — `2026-12-25-001-feat-settings-page-plan.md` added
 - 2026-12-22 — `2026-12-22-001`: Notion/AppFlowy into kurultai typed collections plan indexed (U1 shipped in #576)
 - 2026-12-22 — MCP OAuth server (`feat/mcp-oauth`): per-approver seats, stable grace refresh, DCR cap eviction, Cursor callback

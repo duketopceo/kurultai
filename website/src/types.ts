@@ -85,6 +85,14 @@ export interface OntologyLink {
   actor?: string;
 }
 
+export interface OntologyRelation {
+  id: string;
+  rel: string;
+  /** True when the entity asked about is the link's source. */
+  outgoing: boolean;
+  entity: OntologyEntity;
+}
+
 export interface OntologyResponse {
   ok: boolean;
   entities: OntologyEntity[];

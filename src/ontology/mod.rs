@@ -11,9 +11,12 @@ use crate::types::{
 };
 use unicode_normalization::UnicodeNormalization;
 
-pub mod extract;
+pub mod classify;
+pub mod document;
+mod extract;
 pub use extract::{
-    apply_extracted_edges, extract_references, extract_supersedes, resolve_supersede_targets,
+    apply_extracted_edges, drop_chunk_instances, extract_references, extract_supersedes,
+    prune_orphan_stubs, repoint_instance, resolve_supersede_targets,
 };
 
 pub const CLASS_MEMORY: &str = "class:memory";
@@ -156,8 +159,12 @@ impl<'a> ScopedView<'a> {
         if let Some(entity) = self.store.get_ontology_entity(entity_id).await? {
             return match entity.atom_id {
                 Some(atom_id) => self.atom_hidden(&atom_id).await,
-                None => Ok(false),
+                None => Ok(entity_id.starts_with(document::DOCUMENT_ID_PREFIX)),
             };
+        }
+        // A queued document instance is judged by the payload's `atom_id`.
+        if entity_id.starts_with(document::DOCUMENT_ID_PREFIX) {
+            return Ok(false);
         }
         // No entity row yet: `ent:{atom_id}` still names an atom.
         let Some(atom_id) = entity_id.strip_prefix("ent:") else {
@@ -204,7 +211,7 @@ impl<'a> ScopedView<'a> {
         for row in rows {
             let hidden = match &row.atom_id {
                 Some(atom_id) => self.atom_hidden(atom_id).await?,
-                None => false,
+                None => row.id.starts_with(document::DOCUMENT_ID_PREFIX),
             };
             if !hidden {
                 kept.push(row);
@@ -296,7 +303,7 @@ fn blocklist_form(raw: &str) -> String {
     out
 }
 
-fn matches_proposal_blocklist(id: &str, name: &str) -> bool {
+pub(crate) fn matches_proposal_blocklist(id: &str, name: &str) -> bool {
     let id = blocklist_form(id);
     let names = [blocklist_form(name), slugify(name)];
     proposal_id_blocklist_prefixes().iter().any(|prefix| {
@@ -586,6 +593,28 @@ pub async fn submit_proposal(
     reason: Option<String>,
     proposer_provenance: AtomProvenance,
 ) -> Result<OntologyProposal> {
+    let proposal = draft_proposal(
+        store,
+        kind,
+        payload,
+        proposed_by,
+        reason,
+        proposer_provenance,
+    )
+    .await?;
+    store.insert_ontology_proposal(&proposal).await?;
+    Ok(proposal)
+}
+
+/// [`submit_proposal`] up to the insert: a validated `pending` row, not stored.
+async fn draft_proposal(
+    store: &dyn Store,
+    kind: &str,
+    payload: serde_json::Value,
+    proposed_by: &str,
+    reason: Option<String>,
+    proposer_provenance: AtomProvenance,
+) -> Result<OntologyProposal> {
     if proposed_by.trim().is_empty() {
         return Err(KurultaiError::Store(
             "ontology_propose: proposed_by required".into(),
@@ -613,7 +642,7 @@ pub async fn submit_proposal(
         }
     }
 
-    let proposal = OntologyProposal {
+    Ok(OntologyProposal {
         id: format!("prop:{}", uuid::Uuid::new_v4()),
         kind: kind.to_string(),
         payload: normalized,
@@ -624,9 +653,7 @@ pub async fn submit_proposal(
         decided_by: None,
         decided_at: None,
         proposer_provenance,
-    };
-    store.insert_ontology_proposal(&proposal).await?;
-    Ok(proposal)
+    })
 }
 
 /// Propose a new ontology class (category) — pending until human approve.
@@ -768,7 +795,22 @@ async fn apply_proposal(store: &dyn Store, p: &OntologyProposal) -> Result<()> {
                 .get("atom_id")
                 .and_then(|v| v.as_str())
                 .map(str::to_string);
-            ensure_entity_id_free(store, &entity_id).await?;
+            // Extraction may have created the same document instance while the
+            // proposal waited; approval then names and classes it.
+            match store.get_ontology_entity(&entity_id).await? {
+                Some(e)
+                    if entity_id.starts_with(document::DOCUMENT_ID_PREFIX)
+                        && extract::extracted(&e) => {}
+                _ => ensure_entity_id_free(store, &entity_id).await?,
+            }
+            // An edited document has new atom ids; use its current first chunk.
+            let atom_id = match classify::current_atom_of(store, &entity_id).await? {
+                Some(current) if atom_id.is_some() => Some(current),
+                _ => match atom_id {
+                    Some(id) if store.get(&id).await?.is_some() => Some(id),
+                    _ => None,
+                },
+            };
             // Every check runs before the first write: no instance without a class.
             let class_id = match entity_kind {
                 "instance" => {
@@ -1330,7 +1372,7 @@ mod tests {
     #[tokio::test]
     async fn seed_classes_and_is_a_links() {
         let store = temp_store();
-        assert_eq!(migrations::CURRENT_SCHEMA_VERSION, 24);
+        assert_eq!(migrations::CURRENT_SCHEMA_VERSION, 25);
 
         let entities = store.list_ontology_entities(50).await.unwrap();
         let ids: Vec<&str> = entities.iter().map(|e| e.id.as_str()).collect();

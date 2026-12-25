@@ -142,6 +142,56 @@ pub struct OntologyLink {
     pub actor: String,
 }
 
+/// What auto-classification last did with one document.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ClassifiedMarker {
+    pub entity_id: String,
+    /// Hash over the document's chunk contents when it was evaluated.
+    pub content_hash: String,
+    /// `proposed` is final; `existing` / `refused` are re-read after an edit.
+    pub outcome: String,
+    /// Current first chunk of the document.
+    pub atom_id: String,
+}
+
+/// `[ontology]` settings for classification at index time.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct OntologyConfig {
+    #[serde(default = "default_true")]
+    pub auto_classify: bool,
+    /// Proposals one index run may submit.
+    #[serde(default = "default_max_per_run")]
+    pub max_proposals_per_run: usize,
+    /// Submission stops while this many classifier proposals are pending.
+    #[serde(default = "default_max_pending")]
+    pub max_pending: usize,
+    /// Ask the synthesis model to pick the class. Off by default.
+    #[serde(default)]
+    pub llm: bool,
+    #[serde(default)]
+    pub llm_model: Option<String>,
+}
+
+fn default_max_per_run() -> usize {
+    50
+}
+
+fn default_max_pending() -> usize {
+    200
+}
+
+impl Default for OntologyConfig {
+    fn default() -> Self {
+        Self {
+            auto_classify: true,
+            max_proposals_per_run: default_max_per_run(),
+            max_pending: default_max_pending(),
+            llm: false,
+            llm_model: None,
+        }
+    }
+}
+
 /// O3: a proposed ontology mutation awaiting human review (#118).
 ///
 /// Proposals are drafts — they never mutate entities/links until a human
@@ -658,6 +708,9 @@ pub struct Config {
     /// `[embed.late]` — late-interaction rerank lane.
     #[serde(default)]
     pub embed_late: LateEmbedConfig,
+    /// `[ontology]` — classification at index time.
+    #[serde(default)]
+    pub ontology: OntologyConfig,
 }
 
 /// Runtime `[embed.late]` config (resolved from `FileLateEmbedConfig`).

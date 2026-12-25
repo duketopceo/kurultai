@@ -7,7 +7,7 @@ import * as api from '../api';
 import { applyToken, useAuthMode } from '../auth';
 import { SettingsDialog } from './SettingsDialog';
 import { describeProposal } from '../proposals';
-import { buildClassTree, entitiesToClassInstances, mergeClassInstances } from '../ontologyUi';
+import { buildClassTree, entitiesToClassInstances, mergeClassInstances, relationRows } from '../ontologyUi';
 import { BrainStage, type BrainStageHandle } from '../components/BrainStage';
 import { laneBody, laneOf, withLane } from '../components/hey-kanban/kanbanMapping';
 import { initPerf, perfTierOf, reportPerf, setPerfTier } from '../perf';
@@ -626,6 +626,10 @@ export function NextApp() {
     onToggleProposalHistory: () => setProposalHistory((v) => !v),
     onExpandClass: (classId: string) => void loadClassInstances(classId),
     onRetryClass: (classId: string) => void loadClassInstances(classId),
+    onLoadRelations: async (id: string) => {
+      const { relations, truncated } = await api.fetchOntologyRelations(id);
+      return { rows: relationRows(relations), truncated };
+    },
     onRetry: () => { void loadOntologyClasses(); void loadProposals(); },
     onDecide: async (proposalId: string, decision: 'approved' | 'rejected') => {
       await api.decideOntologyProposal(proposalId, decision === 'approved' ? 'approve' : 'reject');

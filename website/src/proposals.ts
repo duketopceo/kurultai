@@ -39,10 +39,17 @@ export function describeProposal(p: OntologyProposal): string {
   switch (p.kind) {
     case 'promote_atom':
       return `${pl.atom_id ?? '?'} → ${pl.class_id ?? '?'}`;
-    case 'new_link':
+    case 'new_link': {
+      // Document ids are hashes; the classifier quotes the title in `reason`.
+      // Only the classifier's own reason is trusted for this.
+      const title = p.proposed_by === 'auto-classify' && String(pl.from_id ?? '').startsWith('ent:doc-')
+        ? /“(.*)”/.exec(p.reason ?? '')?.[1]
+        : undefined;
+      if (title) return `“${title}” —${pl.rel ?? '?'}→ ${pl.to_id ?? '?'}`;
       return `${pl.from_id ?? '?'} —${pl.rel ?? '?'}→ ${pl.to_id ?? '?'}`;
+    }
     case 'new_entity':
-      return `${pl.entity_kind ?? 'entity'} “${pl.name ?? pl.id ?? '?'}”`;
+      return `${pl.entity_kind ?? 'entity'} “${pl.name ?? pl.id ?? '?'}”${pl.class_id ? ` → ${pl.class_id}` : ''}`;
     case 'propose_memory_link': {
       const rel = pl.rel ?? 'associates_with';
       return `${pl.from_atom_id ?? '?'} —${rel}→ ${pl.to_atom_id ?? '?'}`;
