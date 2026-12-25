@@ -60,13 +60,13 @@ kurultai hub key list                                                 # shows ro
 |------|-----|
 | `viewer` | search, ask, who_knows, recall, cite, list atoms |
 | `contributor` | viewer + durable writes: message board, touch, ontology proposal submit |
-| `admin` | contributor + `POST /api/promote`, ontology human-lane writes (`entity`, `link`, `promote`), proposal decide, `GET /api/hub/activity` |
+| `admin` | contributor + `/api/openrouter/*` (instance model key), `POST /api/promote`, ontology human-lane writes (`entity`, `link`, `promote`), proposal decide, `GET /api/hub/activity` |
 
 Keys issued before roles existed keep their old all-access behavior (migrated as `admin`); new keys default to `contributor`. Unknown stored roles resolve to `viewer`. Any new mutating route defaults to `contributor`.
 
-**Lane scoping.** A key's reads are limited to `company` atoms plus `team` atoms whose `team_id` matches the key's team; `personal` atoms are never returned. This is enforced in SQL (Postgres) **and** re-checked in Rust on every hit, including ask's multi-hop second pass, list, recall, cite and who_knows. By-id mutations (`touch`, `promote`, `ontology/promote`) treat out-of-lane ids as `404`. `/api/graph` and `/api/db/*` are not team-aware yet and return `403` for issued keys. `/api/hub/activity` shows only the caller's team.
+**Lane scoping.** A key's reads are limited to `company` atoms plus `team` atoms whose `team_id` matches the key's team; `personal` atoms are never returned. This is enforced in SQL (Postgres) **and** re-checked in Rust on every hit, including ask's multi-hop second pass, list, recall, cite and who_knows. By-id mutations (`touch`, `promote`, `ontology/promote`) treat out-of-lane ids as `404`. `/api/graph`, `/api/db/*` and `/api/repos*` are not team-aware yet and return `403` for issued keys. `/api/hub/activity` shows only the caller's team.
 
-**Not yet (tracked on #115):** personal→shared promote API with actor audit, company-tier org boundaries, `/mcp` scoping for hub keys, team-aware graph/db browse, ontology read scoping.
+**Not yet (tracked on #115):** personal→shared promote API with actor audit, company-tier org boundaries, `/mcp` scoping for hub keys, team-aware graph/db/repo browse, and scoping for ontology and proposal reads, `/api/activity`, the message board and `/api/status` counts, which today show every team.
 
 ## Three layers
 

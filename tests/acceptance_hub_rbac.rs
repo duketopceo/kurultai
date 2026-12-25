@@ -393,6 +393,32 @@ async fn graph_and_db_browse_fail_closed_for_hub_keys() {
     }
 }
 
+#[tokio::test]
+async fn repo_index_fails_closed_for_hub_keys() {
+    let app = app_as(key("eng", HubRole::Admin)).await;
+    for uri in [
+        "/api/repos",
+        "/api/repos/tree?repo=acme/app",
+        "/api/repos/file?path=acme/app/main.rs",
+    ] {
+        let (s, body) = call(&app, Method::GET, uri, None).await;
+        assert_eq!(s, StatusCode::FORBIDDEN, "{uri}: {body}");
+    }
+    let solo = app_as(None).await;
+    let (s, body) = call(&solo, Method::GET, "/api/repos", None).await;
+    assert_eq!(s, StatusCode::OK, "solo repo index unchanged: {body}");
+}
+
+#[tokio::test]
+async fn instance_model_key_is_admin_only_for_hub_keys() {
+    let app = app_as(key("eng", HubRole::Contributor)).await;
+    for uri in ["/api/openrouter/key", "/api/openrouter/connect"] {
+        let (s, body) = call(&app, Method::POST, uri, Some(r#"{"key":"x"}"#)).await;
+        assert_eq!(s, StatusCode::FORBIDDEN, "{uri}: {body}");
+        assert!(body.contains("admin"), "{uri}: {body}");
+    }
+}
+
 // ── Solo path unchanged (AE1) ─────────────────────────────────────────────────
 
 #[tokio::test]

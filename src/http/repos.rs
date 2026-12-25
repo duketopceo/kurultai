@@ -8,7 +8,8 @@
 //! - `GET /api/repos/tree?repo=owner/name` — that repo's folders and files.
 //! - `GET /api/repos/file?path=owner/name/dir/file` — chunks in chunk order.
 
-use super::{json_error, AppState};
+use super::auth::MaybeHubPrincipal;
+use super::{json_error, refuse_hub_key_unscoped, AppState};
 use crate::store::SourceChunk;
 use crate::types::TrustLane;
 use crate::KurultaiError;
@@ -133,8 +134,9 @@ async fn repo_chunks(
         })
 }
 
-async fn list(State(state): State<AppState>) -> ApiResult {
+async fn list(State(state): State<AppState>, principal: MaybeHubPrincipal) -> ApiResult {
     let request_id = Uuid::new_v4().to_string();
+    refuse_hub_key_unscoped(&principal, "repo index", &request_id)?;
     let chunks = repo_chunks(&state, None, &request_id).await?;
 
     #[derive(Default)]
@@ -181,8 +183,13 @@ struct TreeQuery {
     repo: String,
 }
 
-async fn tree(State(state): State<AppState>, Query(q): Query<TreeQuery>) -> ApiResult {
+async fn tree(
+    State(state): State<AppState>,
+    principal: MaybeHubPrincipal,
+    Query(q): Query<TreeQuery>,
+) -> ApiResult {
     let request_id = Uuid::new_v4().to_string();
+    refuse_hub_key_unscoped(&principal, "repo index", &request_id)?;
     if q.repo.is_empty() {
         return Err(json_error(
             StatusCode::BAD_REQUEST,
@@ -242,8 +249,13 @@ struct FileQuery {
     path: String,
 }
 
-async fn file(State(state): State<AppState>, Query(q): Query<FileQuery>) -> ApiResult {
+async fn file(
+    State(state): State<AppState>,
+    principal: MaybeHubPrincipal,
+    Query(q): Query<FileQuery>,
+) -> ApiResult {
     let request_id = Uuid::new_v4().to_string();
+    refuse_hub_key_unscoped(&principal, "repo index", &request_id)?;
     if q.path.is_empty() {
         return Err(json_error(
             StatusCode::BAD_REQUEST,

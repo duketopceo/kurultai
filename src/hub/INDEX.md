@@ -21,7 +21,7 @@ _None._
 |------|------|-------|---------|-------|-----|-----------|
 | [`activity.rs`](activity.rs) | Append-only `hub_activity` log | `sqlx` postgres feature | `src/http/mod.rs` · `src/main.rs` · `src/store/postgres.rs` | 2026-10-27 | 3 | 2026-10-27 `list_scoped(team, limit)` for per-team activity (#115) · 2026-08-31 order by at DESC, id DESC; migrate_conn for shared DDL · 2026-08-31 HUB-4 write log |
 | [`keys.rs`](keys.rs) | Issued API keys + principal resolution | `src/hashutil` · `src/hub/activity.rs` | `src/http/auth.rs` | 2026-10-27 | 4 | 2026-10-27 `role` column (legacy keys backfill admin), `issue(.., role)`, `HubPrincipal.role` (#115) · 2026-08-31 revoke_by_prefix targets one key via id · 2026-08-31 ensure hub_activity table migrates on connect · 2026-08-31 HUB-4 issued keys |
-| [`role.rs`](role.rs) | `HubRole` viewer<contributor<admin + pure `required_role(method, path)` route policy (#115) | `axum` | `src/hub/keys.rs` · `src/http/auth.rs` · `src/main.rs` | 2026-10-27 | 1 | 2026-10-27 added (#115) |
+| [`role.rs`](role.rs) | `HubRole` viewer<contributor<admin + pure `required_role(method, path)` route policy (#115) | `axum` | `src/hub/keys.rs` · `src/http/auth.rs` · `src/main.rs` | 2026-12-25 | 2 | 2026-12-25 `/api/openrouter/*` admin-only · 2026-10-27 added (#115) |
 | [`mod.rs`](mod.rs) | Hub admin module gate | — | `src/lib.rs` | 2026-08-31 | 1 | 2026-08-31 HUB-4 module |
 
 ## Recent

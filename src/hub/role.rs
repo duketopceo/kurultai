@@ -15,7 +15,7 @@ pub enum HubRole {
     /// Viewer + durable writes (message board, touch, proposal submit).
     Contributor,
     /// Contributor + promote, ontology human-lane writes, proposal decide,
-    /// hub activity log.
+    /// hub activity log, instance model key.
     Admin,
 }
 
@@ -68,6 +68,7 @@ const READ_ONLY_POSTS: &[&str] = &[
 fn is_admin_route(path: &str) -> bool {
     path == "/api/hub/activity"
         || path == "/api/promote"
+        || path.starts_with("/api/openrouter/")
         || path == "/api/ontology/promote"
         || path == "/api/ontology/entity"
         || path == "/api/ontology/link"
@@ -159,6 +160,8 @@ mod tests {
     fn promote_ontology_writes_decide_and_activity_need_admin() {
         for (m, p) in [
             (Method::POST, "/api/promote"),
+            (Method::POST, "/api/openrouter/key"),
+            (Method::POST, "/api/openrouter/connect"),
             (Method::POST, "/api/ontology/promote"),
             (Method::POST, "/api/ontology/entity"),
             (Method::POST, "/api/ontology/link"),
