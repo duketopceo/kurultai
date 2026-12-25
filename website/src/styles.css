@@ -346,7 +346,7 @@ button, input, textarea { font: inherit; }
   box-shadow: var(--shadow), inset 0 0 70px rgba(0, 0, 0, .5);
   outline: none;
 }
-.brain-stage:focus-visible { outline: 2px solid var(--focus-ring-color); outline-offset: 4px; }
+.brain-stage:focus-visible { outline: 2px solid var(--focus-ring-color); outline-offset: -3px; }
 .brain-stage canvas { position: absolute; inset: 0; width: 100%; height: 100%; z-index: 2; }
 
 /* ── SVG/Canvas fallback ─────────────────────────────────────── */

@@ -186,6 +186,8 @@
   --z-tooltip:  500;
 }
 .theme-dark { color: var(--text-1); }
+/* The ring is drawn inside, on the dark canvas, not on the light page around it. */
+.theme-dark .brain-stage:focus-visible { outline-offset: -3px; }
 
 /* ---- Light theme: same roles, ink on paper. --accent stays the fill colour;
    --accent-strong darkens so accent text and the focus ring stay readable. */
