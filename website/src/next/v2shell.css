@@ -9,8 +9,8 @@
 .v2-search { position: relative; display: flex; gap: 8px; align-items: center; }
 .v2-search input, .v2-palette input { background: var(--canvas-3); color: var(--text-1); border: 1px solid var(--v2-line); border-radius: 6px; padding: 6px 10px; min-width: 220px; font: inherit; }
 .v2-search input:focus-visible, .v2-palette input:focus-visible, .v2-app button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-.v2-app button:where(:not(.ws button)) { background: transparent; color: var(--text-2); border: 1px solid var(--v2-line); border-radius: 6px; padding: 4px 10px; font: 12px/16px ui-monospace, "JetBrains Mono", monospace; cursor: pointer; }
-.v2-app button:where(:not(.ws button)):hover { color: var(--text-1); border-color: var(--text-4); }
+.v2-app button:where(:not(.ws button, .store-view button)) { background: transparent; color: var(--text-2); border: 1px solid var(--v2-line); border-radius: 6px; padding: 4px 10px; font: 12px/16px ui-monospace, "JetBrains Mono", monospace; cursor: pointer; }
+.v2-app button:where(:not(.ws button, .store-view button)):hover { color: var(--text-1); border-color: var(--text-4); }
 .v2-results { position: absolute; top: 36px; left: 0; width: 100%; margin: 0; padding: 4px; list-style: none; background: var(--canvas-3); border: 1px solid var(--v2-line); border-radius: 8px; z-index: 5; }
 .v2-results button { width: 100%; text-align: left; border: 0; font: inherit; color: var(--text-1); }
 .v2-right { position: relative; display: flex; gap: 10px; align-items: center; }
@@ -40,15 +40,18 @@
 .v2-palette li button { width: 100%; display: flex; justify-content: space-between; border: 0; font: 14px/20px ui-sans-serif, system-ui, sans-serif; }
 @media (prefers-reduced-motion: reduce) { .v2-app * { transition: none !important; animation: none !important; } }
 
-/* Repos floorplan (separate from the brain) */
-.v2-repos { position: absolute; inset: 0; z-index: 40; background: var(--canvas-1); padding: 12px 16px; overflow: auto; }
-.v2-repos header { display: flex; gap: 12px; align-items: center; margin-bottom: 8px; }
-.v2-repos select { background: var(--canvas-3); color: var(--text-1); border: 1px solid #262932; border-radius: 6px; padding: 4px 8px; }
-.v2-repos svg { width: 100%; max-height: calc(100vh - 80px); }
-.fp-room { fill: none; stroke: #262932; stroke-width: 1; }
-.fp-label { fill: var(--text-3); font: 10px ui-monospace, monospace; }
-.fp-tile { fill: #ededed; stroke: #15171d; stroke-width: 0.5; }
-.fp-tile:hover { fill-opacity: 1 !important; fill: var(--text-1); }
+/* Repos browser */
+.v2-repos { padding: 12px 16px; min-height: 100%; box-sizing: border-box; }
+.v2-repos header { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; margin-bottom: 8px; }
+.v2-repos select { background: var(--canvas-3); color: var(--text-1); border: 1px solid var(--v2-line); border-radius: 6px; padding: 4px 8px; max-width: 100%; }
+.v2-crumbs { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 8px; }
+.v2-repo-columns { display: flex; flex-wrap: wrap; gap: 16px; align-items: flex-start; }
+.v2-repo-columns > * { flex: 1 1 320px; min-width: 0; }
+.v2-repo-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+.v2-app .v2-repo-list button { width: 100%; display: flex; justify-content: space-between; gap: 12px; text-align: left; overflow-wrap: anywhere; }
+.v2-app .v2-repo-list button[aria-pressed="true"] { border-color: var(--v2-hi); background: var(--v2-sel); }
+/* Stays in view while a long folder scrolls. */
+.v2-repo-file { display: flex; flex-direction: column; gap: 6px; position: sticky; top: 0; max-height: calc(100vh - 80px); overflow: auto; }
 
 .v2-new-list { top: 32px; right: 90px; max-height: 50vh; overflow: auto; min-width: 220px; }
 @media (max-width: 640px) { .v2-search input { min-width: 140px; } .v2-panel { top: auto !important; height: 55%; width: 100% !important; max-width: 100%; } .v2-seg button { padding: 4px 6px; } }
@@ -90,9 +93,6 @@
 :root[data-mode="32bit"] .v2-app *, :root[data-mode="32bit"] .v2-panel { animation-timing-function: steps(4) !important; }
 :root[data-mode="32bit"] .v2-brain canvas { image-rendering: pixelated; }
 
-/* Repos floorplan lives inside the unified shell's canvas view, under the single top bar */
-.v2-view .v2-repos { position: static; inset: auto; z-index: auto; min-height: 100%; box-sizing: border-box; }
-.v2-view .v2-repos header button { display: none; }
 /* monochrome themes: ink on paper (light) / white on black (dark); ember stays the only accent */
 .v2-app { --v2-bg: #030303; --v2-line: #2a2a2a; --v2-hi: #ededed; --v2-sel: #1a1a1a; --v2-px: #8a8a8a; --v2-pxs: #000; --v2-grip: #ffffff40; color-scheme: dark; }
 :root[data-theme="light"] .v2-app {
@@ -106,15 +106,12 @@
   --border: rgba(10,10,10,.14); --border-subtle: rgba(10,10,10,.07); --border-hover: rgba(154,91,0,.45); --border-strong: rgba(154,91,0,.6);
   --ok: #1f7a4d; --danger: #b3263f;
 }
-:root[data-theme="light"] .v2-app .fp-tile { fill: #0a0a0a; stroke: #f5f5f3; }
-:root[data-theme="light"] .v2-app .fp-room { stroke: #bdbdb7; }
-.v2-app .fp-tile { fill: #ededed; }
 .v2-themes { display: flex; gap: 2px; padding: 4px 6px; }
 .v2-themes button { flex: 1; text-transform: capitalize; }
 .v2-themes button.on { color: var(--text-1); border-color: var(--v2-hi); }
 .v2-app, .v2-app .v2-panel, .v2-app .v2-palette, .v2-app .v2-menu-pop { color: var(--text-1); }
 /* light: the generated worksurface components hard-code a dark skin; invert them (hue-rotate keeps the ember amber) */
-:root[data-theme="light"] .v2-app .ws, :root[data-theme="light"] .v2-app .v2-view .ws { filter: invert(0.92) hue-rotate(180deg); }
+:root[data-theme="light"] .v2-app .ws, :root[data-theme="light"] .v2-app .v2-view .ws, :root[data-theme="light"] .v2-app .store-view { filter: invert(0.92) hue-rotate(180deg); }
 
 /* Agents & tokens modal */
 .v2-agent-modal { width: min(620px, calc(100% - 32px)); max-height: 78vh; display: flex; flex-direction: column; gap: 10px; padding: 14px; overflow: hidden; }
@@ -137,3 +134,21 @@
 .v2-link-btn { display: inline-flex; align-items: center; gap: 6px; padding: 5px 10px; border: 1px solid var(--v2-line); border-radius: 6px; color: var(--text-1); text-decoration: none; font: 12px/16px ui-monospace, "JetBrains Mono", monospace; }
 .v2-link-btn:hover { border-color: var(--v2-hi); }
 @media (max-width: 640px) { .v2-field-grid { grid-template-columns: 1fr; } .v2-agent-modal { max-height: 86vh; } }
+.v2-panel[hidden], .v2-surface[hidden] { display: none; }
+.v2-surface { height: 100%; }
+.v2-wrap { overflow-wrap: anywhere; }
+.v2-content { max-height: 40vh; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; border: 1px solid var(--v2-line); padding: 8px; }
+/* The panel is narrow on wide screens, so Hey stacks on its own width, not the viewport's. */
+.v2-surface { container-type: inline-size; }
+@container (max-width: 560px) {
+  .ws .ws-chat-layout { display: block; }
+  .ws .ws-chat-layout .ws-conversation { display: none; }
+  .ws .ws-chat-layout.has-selection .ws-threads { display: none; }
+  .ws .ws-chat-layout.has-selection .ws-conversation { display: flex; }
+  .ws .ws-threads { border-right: 0; }
+  .ws .ws-back { display: inline-flex; flex-shrink: 0; }
+  .ws .ws-thread-heading { flex-wrap: wrap; gap: 4px 12px; }
+}
+/* Store fills the canvas under the top bar, not the whole viewport. */
+.v2-view .store-view { height: 100%; min-height: 0; }
+.v2-toast { position: absolute; left: 16px; bottom: 16px; z-index: 50; display: flex; gap: 12px; align-items: center; max-width: min(420px, calc(100% - 32px)); padding: 8px 12px; background: var(--canvas-3); border: 1px solid var(--v2-line); border-radius: 8px; box-shadow: 0 12px 32px rgba(0, 0, 0, 0.35); }

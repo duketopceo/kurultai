@@ -123,3 +123,65 @@ async fn phase4_github_index_searchable() {
         .iter()
         .any(|h| h.atom.content.contains("SHOULD_NOT_INDEX_NODE_MODULES")));
 }
+
+#[tokio::test]
+async fn repo_allowlist_full_reindex_prunes_excluded_and_bad_list_keeps_atoms() {
+    use kurultai::connectors::github::GitHubConnector;
+
+    let root = tempfile::tempdir().unwrap();
+    for repo in ["o/kept", "o/stale"] {
+        let dir = root.path().join(repo);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("notes.md"),
+            format!(
+                "# {repo}\n\nPROSE_ALLOWLIST_MARKER this checkout describes {repo}\n\
+                 with enough detail to pass the quality gate.\n"
+            ),
+        )
+        .unwrap();
+    }
+
+    let store_dir = tempfile::tempdir().unwrap();
+    let store = Arc::new(SqliteVecStore::open(store_dir.path().join("store.db"), 4).unwrap());
+    let embedder: Arc<dyn Embedder> = Arc::new(NullEmbedder::new(4));
+    let pipeline = IndexPipeline::new(Arc::clone(&store) as Arc<dyn Store>, embedder);
+
+    let index = |repos: Option<&'static str>| {
+        let mut extra = HashMap::new();
+        extra.insert(
+            "root_path".into(),
+            root.path().to_string_lossy().into_owned(),
+        );
+        if let Some(repos) = repos {
+            extra.insert("repos".to_string(), repos.to_string());
+        }
+        let config = SourceConfig {
+            name: "repos".into(),
+            kind: SourceKind::GitHub,
+            enabled: true,
+            poll_interval_secs: 60,
+            extra,
+        };
+        let pipeline = &pipeline;
+        async move {
+            let mut connector = GitHubConnector::new();
+            connector.init(&config).await?;
+            pipeline.index_connector("repos", &connector, true).await
+        }
+    };
+
+    index(None).await.unwrap();
+    assert_eq!(store.count().await.unwrap(), 2);
+
+    index(Some("o/kept")).await.unwrap();
+    assert_eq!(store.count().await.unwrap(), 1);
+
+    let err = index(Some("o/typo")).await.unwrap_err();
+    assert!(err.to_string().contains("matches no directory"), "{err}");
+    assert_eq!(
+        store.count().await.unwrap(),
+        1,
+        "refusal must delete nothing"
+    );
+}

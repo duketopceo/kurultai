@@ -8,6 +8,7 @@
 
 mod agents;
 mod approver;
+mod atoms;
 mod auth;
 pub mod cf_access;
 mod collections;
@@ -19,9 +20,13 @@ mod mcp;
 mod oauth;
 mod onboarding;
 mod ontology_write;
+mod open;
 mod openrouter;
 mod proposals;
+mod repos;
 mod ui;
+#[cfg(test)]
+mod write_guard_tests;
 
 #[cfg(feature = "postgres")]
 pub use auth::HubPrincipal;
@@ -46,7 +51,7 @@ use crate::metrics::{MetricOp, MetricsRegistry, TimedObserve};
 use crate::synthesize::WhoKnowsEntry;
 use crate::types::{Answer, Citation, SearchResult};
 use auth::hub_api_auth;
-use axum::extract::{Path, Query, Request, State};
+use axum::extract::{ConnectInfo, Path, Query, Request, State};
 use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
@@ -131,6 +136,8 @@ pub struct ServeOptions {
     /// `daemon --bind` override — wins over env when set.
     pub bind: Option<String>,
     pub hub: HubGate,
+    /// Indexed source roots `GET /api/open` may reveal (solo loopback only).
+    pub open_roots: Vec<std::path::PathBuf>,
 }
 
 fn json_error(
@@ -159,6 +166,7 @@ pub async fn serve(brain: BrainService, status: Arc<DaemonStatus>, port: u16) ->
             bind_all: false,
             bind: None,
             hub: HubGate::default(),
+            open_roots: Vec::new(),
         },
     )
     .await
@@ -219,7 +227,22 @@ pub async fn serve_with(
         state.hub_activity = hub_activity;
         state
     };
-    let app = router(state);
+    let mut app = router(state);
+    // `/api/open` launches an OS opener on this host: solo, loopback-bound,
+    // unauthenticated daemons only — never hub mode, never behind CF Access,
+    // OAuth or an admin token.
+    if open::may_mount(
+        &hub,
+        &auth::WriteAuthConfig::resolve(&axum::http::Extensions::new()),
+        addr,
+        oauth.is_some(),
+        crate::features::enabled("hub"),
+    ) {
+        let open_routes = open::routes(open::OpenState::new(opts.open_roots));
+        app = app.merge(open_routes.layer(middleware::from_fn(no_store_api)));
+    } else {
+        tracing::info!("/api/open disabled (hub mode, configured auth, or non-loopback bind)");
+    }
     let mcp_secret = mcp::resolve_mcp_http_secret(opts.mcp_http_secret.as_deref());
     if mcp_secret.is_some() || oauth.is_some() {
         mcp::mark_mounted();
@@ -296,6 +319,7 @@ fn router(state: AppState) -> Router {
         .route("/api/metrics", get(api_metrics))
         .route("/api/metrics/client", post(api_metrics_client))
         .route("/api/atoms", get(api_atoms))
+        .route("/api/atoms/{id}", get(atoms::get_atom))
         .route("/api/db/{table}", get(api_db_table))
         .route("/api/graph", get(api_graph))
         .route("/api/ontology", get(api_ontology))
@@ -312,7 +336,6 @@ fn router(state: AppState) -> Router {
         .route("/api/search", get(search_get).post(search_post))
         .route("/api/recall", post(recall_post))
         .route("/api/ask", get(ask_get).post(ask_post))
-        .route("/api/open", get(api_open))
         .route("/search", get(search_get).post(search_post))
         .route("/ask", get(ask_get).post(ask_post))
         .route("/cite", post(cite_post))
@@ -321,6 +344,7 @@ fn router(state: AppState) -> Router {
         .merge(proposals::routes())
         .merge(ontology_write::routes())
         .merge(collections::routes())
+        .merge(repos::routes())
         .merge(onboarding::routes())
         .merge(ui::routes())
         .merge(openrouter::routes())
@@ -334,7 +358,10 @@ fn router(state: AppState) -> Router {
         ))
         // Outermost of the two: runs before hub auth, and fails closed on write
         // routes regardless of `HubAuth` (which is `None` by default).
-        .layer(middleware::from_fn(auth::write_route_guard))
+        .layer(middleware::from_fn_with_state(
+            state.hub.clone(),
+            auth::write_route_guard,
+        ))
         .layer(middleware::from_fn(no_store_api))
         .layer(TraceLayer::new_for_http())
         .with_state(state)
@@ -482,6 +509,9 @@ async fn api_metrics_client(
 
 async fn api_status(
     State(state): State<AppState>,
+    principal: MaybeHubPrincipal,
+    headers: HeaderMap,
+    extensions: axum::http::Extensions,
 ) -> Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
     let request_id = Uuid::new_v4().to_string();
     let _span = tracing::info_span!("api_status", request_id=%request_id);
@@ -509,6 +539,14 @@ async fn api_status(
                 } else {
                     "open"
                 };
+                let write_config = auth::WriteAuthConfig::resolve(&extensions);
+                let peer = extensions
+                    .get::<ConnectInfo<SocketAddr>>()
+                    .map(|info| info.0);
+                let is_agent = hey::is_agent_caller(&state, &principal, &headers).await;
+                let can_write =
+                    auth::can_write(&state.hub, &write_config, &headers, is_agent).await;
+                let can_post = hey::can_post(&state, &headers, peer, &write_config).await;
                 Ok(Json(serde_json::json!({
                     "ok": true,
                     "service": "kurultai",
@@ -519,6 +557,9 @@ async fn api_status(
                         "cf_access": cf_access,
                     },
                     "atoms": atoms,
+                    "can_write": can_write,
+                    "can_post": can_post,
+                    "synthesizer": state.brain.synthesizer_name(),
                     "request_id": &request_id,
                     "brain": {
                         "trusted_count": trusted,
@@ -579,10 +620,19 @@ fn parse_graph_limit(raw: Option<&str>) -> usize {
     }
 }
 
+/// One `/api/atoms` row: the search-result shape plus the atom's memory tier.
+#[derive(serde::Serialize)]
+struct AtomRow {
+    #[serde(flatten)]
+    result: crate::types::SearchResult,
+    memory_tier: crate::memory::MemoryTier,
+}
+
 async fn api_atoms(
     State(state): State<AppState>,
+    principal: MaybeHubPrincipal,
     Query(params): Query<std::collections::HashMap<String, String>>,
-) -> Result<Json<Vec<crate::types::SearchResult>>, (StatusCode, Json<serde_json::Value>)> {
+) -> Result<Json<Vec<AtomRow>>, (StatusCode, Json<serde_json::Value>)> {
     let request_id = Uuid::new_v4().to_string();
     let _span = tracing::info_span!("api_atoms", request_id=%request_id);
     state.status.touch_client_activity();
@@ -593,18 +643,21 @@ async fn api_atoms(
         .unwrap_or(false);
     state
         .brain
-        .list_atoms_filtered(limit, include_quarantine)
+        .list_atoms_filtered(limit, include_quarantine, principal.team_id())
         .await
         .map(|atoms| {
             Json(
                 atoms
                     .into_iter()
                     .enumerate()
-                    .map(|(i, atom)| crate::types::SearchResult {
-                        atom,
-                        score: 1.0,
-                        rank: i,
-                        matched_by: vec!["list".to_string()],
+                    .map(|(i, atom)| AtomRow {
+                        memory_tier: state.brain.memory_tier(&atom),
+                        result: crate::types::SearchResult {
+                            atom,
+                            score: 1.0,
+                            rank: i,
+                            matched_by: vec!["list".to_string()],
+                        },
                     })
                     .collect(),
             )
@@ -619,7 +672,7 @@ async fn api_atoms(
 }
 
 /// Read-only browse for the `/ui/db` table view — SELECT-only whitelist in
-/// `store.db_rows_sync`; there is no write path behind this endpoint.
+/// `store.db_page_sync`; there is no write path behind this endpoint.
 async fn api_db_table(
     State(state): State<AppState>,
     Path(table): Path<String>,
@@ -637,6 +690,8 @@ async fn api_db_table(
         q: params.get("q").cloned(),
         lane: params.get("lane").cloned(),
         tier: params.get("tier").cloned(),
+        source: params.get("source").cloned(),
+        policy: state.brain.tier_policy(),
         limit: params
             .get("limit")
             .and_then(|s| s.parse::<usize>().ok())
@@ -646,19 +701,29 @@ async fn api_db_table(
             .and_then(|s| s.parse::<usize>().ok())
             .unwrap_or(0),
     };
-    match state.brain.store().db_rows(&browse).await {
-        Ok(rows) => Ok(Json(serde_json::json!({
+    let store = state.brain.store();
+    let page = async {
+        let (rows, total) = store.db_page(&browse).await?;
+        let sources = store.db_sources().await?;
+        Ok::<_, crate::KurultaiError>((rows, total, sources))
+    };
+    match page.await {
+        Ok((rows, total, sources)) => Ok(Json(serde_json::json!({
             "ok": true,
             "request_id": &request_id,
             "table": table,
             "count": rows.len(),
+            "total": total,
+            "sources": sources,
             "rows": rows,
         }))),
-        Err(e) => Err(json_error(
-            StatusCode::BAD_REQUEST,
-            e.to_string(),
-            &request_id,
-        )),
+        Err(e) => {
+            let status = match e {
+                crate::KurultaiError::Unsupported(_) => StatusCode::NOT_IMPLEMENTED,
+                _ => StatusCode::BAD_REQUEST,
+            };
+            Err(json_error(status, e.to_string(), &request_id))
+        }
     }
 }
 
@@ -1511,17 +1576,6 @@ async fn who_knows_post(
     }
 }
 
-async fn api_open(
-    Query(params): Query<std::collections::HashMap<String, String>>,
-) -> impl IntoResponse {
-    if let Some(file) = params.get("file") {
-        if let Ok(path) = crate::security::resolve_allowed_path(file) {
-            let _ = std::process::Command::new("open").arg(&path).status();
-        }
-    }
-    StatusCode::OK
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2182,6 +2236,227 @@ mod tests {
             .unwrap();
         let body: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
         assert!(body["error"].as_str().unwrap().contains("unknown db table"));
+    }
+
+    fn browse_atom(
+        id: &str,
+        source: &str,
+        indexed_days: i64,
+        accessed_days: i64,
+    ) -> crate::types::KnowledgeAtom {
+        let now = chrono::Utc::now();
+        crate::types::KnowledgeAtom {
+            id: id.into(),
+            source: source.into(),
+            source_id: format!("{id}.md"),
+            title: format!("title {id}"),
+            content: format!("content {id}"),
+            source_updated_at: now,
+            indexed_at: now - chrono::Duration::days(indexed_days),
+            last_accessed_at: now - chrono::Duration::days(accessed_days),
+            ..Default::default()
+        }
+    }
+
+    async fn browse_app(
+        atoms: &[crate::types::KnowledgeAtom],
+        policy: crate::memory::TierPolicy,
+    ) -> (Router, Arc<BrainService>, tempfile::TempDir) {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Arc::new(SqliteVecStore::open(dir.path().join("store.db"), 4).unwrap());
+        store.upsert_batch(atoms).await.unwrap();
+        let brain = Arc::new(
+            BrainService::new(
+                store,
+                Arc::new(NullEmbedder::new(4)),
+                Arc::new(NullReranker::new()),
+                Arc::new(ExtractiveSynthesizer::new()),
+            )
+            .with_tier_policy(policy),
+        );
+        let app = router(app_state(
+            Arc::clone(&brain),
+            Arc::new(crate::daemon::DaemonStatus::default()),
+            MetricsRegistry::shared(),
+            HubGate::default(),
+        ));
+        (app, brain, dir)
+    }
+
+    async fn browse_json(app: &Router, uri: &str) -> serde_json::Value {
+        let resp = app
+            .clone()
+            .oneshot(Request::builder().uri(uri).body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK, "{uri}");
+        let bytes = axum::body::to_bytes(resp.into_body(), 4 * 1024 * 1024)
+            .await
+            .unwrap();
+        serde_json::from_slice(&bytes).unwrap()
+    }
+
+    fn row_ids(body: &serde_json::Value) -> Vec<String> {
+        body["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|r| r["id"].as_str().unwrap().to_string())
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn api_db_atoms_pages_with_total_and_filters_source() {
+        let atoms: Vec<_> = (0..120)
+            .map(|i| {
+                let source = if i < 30 { "repos" } else { "notes" };
+                browse_atom(&format!("a{i:03}"), source, 1, 1)
+            })
+            .collect();
+        let (app, _, _dir) = browse_app(&atoms, Default::default()).await;
+
+        let body = browse_json(&app, "/api/db/atoms?limit=50&offset=50").await;
+        assert_eq!(body["rows"].as_array().unwrap().len(), 50);
+        assert_eq!(body["count"], 50);
+        assert_eq!(body["total"], 120);
+        assert_eq!(body["sources"], serde_json::json!(["notes", "repos"]));
+
+        let body = browse_json(&app, "/api/db/atoms?source=repos&limit=10").await;
+        assert_eq!(body["total"], 30);
+        assert_eq!(body["rows"].as_array().unwrap().len(), 10);
+        assert!(body["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|r| r["source"] == "repos"));
+        assert_eq!(body["sources"], serde_json::json!(["notes", "repos"]));
+
+        // Equal sort keys must not repeat or drop rows across pages.
+        let mut seen = std::collections::HashSet::new();
+        for offset in (0..120).step_by(50) {
+            let uri = format!("/api/db/atoms?sort=source&limit=50&offset={offset}");
+            seen.extend(row_ids(&browse_json(&app, &uri).await));
+        }
+        assert_eq!(seen.len(), 120);
+
+        let body = browse_json(&app, "/api/db/atoms?source=none").await;
+        assert_eq!(body["total"], 0);
+        assert!(body["rows"].as_array().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn api_db_atoms_memory_tier_matches_count_by_tier() {
+        let atoms = vec![
+            browse_atom("accessed", "notes", 400, 1),
+            browse_atom("fresh", "notes", 1, 400),
+            browse_atom("warm", "notes", 30, 30),
+            browse_atom("cold", "notes", 400, 400),
+            browse_atom("capped", "pond", 1, 1),
+        ];
+        let policy = crate::memory::TierPolicy {
+            rules: vec![crate::memory::TierRule {
+                source: Some("pond".into()),
+                tag: None,
+                trust_lane: None,
+                cap: crate::memory::MemoryTier::Cold,
+            }],
+            ..Default::default()
+        };
+        let (app, brain, _dir) = browse_app(&atoms, policy).await;
+        let (hot, warm, cold) = brain.tier_counts().await.unwrap();
+        assert_eq!((hot, warm, cold), (2, 1, 2));
+
+        for (tier, expected) in [("hot", hot), ("warm", warm), ("cold", cold)] {
+            let body = browse_json(&app, &format!("/api/db/atoms?tier={tier}")).await;
+            assert_eq!(body["total"], expected, "{tier}");
+            assert_eq!(body["rows"].as_array().unwrap().len() as u64, expected);
+            assert!(body["rows"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|r| r["memory_tier"] == tier));
+        }
+
+        let body = browse_json(
+            &app,
+            "/api/db/atoms?tier=hot&sort=id&dir=asc&limit=1&offset=1",
+        )
+        .await;
+        assert_eq!(row_ids(&body), ["fresh"]);
+        assert_eq!(body["total"], 2);
+        assert!(body["rows"][0]["corpus_tier"].is_string());
+
+        let body = browse_json(&app, "/api/db/atoms?tier=hot&source=pond").await;
+        assert_eq!(body["total"], 0);
+    }
+
+    #[tokio::test]
+    async fn api_atoms_rows_carry_memory_tier() {
+        let atoms = [
+            browse_atom("hot", "notes", 1, 1),
+            browse_atom("cold", "notes", 400, 400),
+        ];
+        let (app, _, _dir) = browse_app(&atoms, Default::default()).await;
+
+        let body = browse_json(&app, "/api/atoms?limit=10").await;
+        let rows = body.as_array().unwrap();
+        assert_eq!(rows.len(), 2);
+        for row in rows {
+            assert_eq!(row["memory_tier"], row["atom"]["id"], "{row}");
+            assert_eq!(row["matched_by"], serde_json::json!(["list"]));
+        }
+    }
+
+    #[tokio::test]
+    async fn api_db_atoms_quarantine_row_carries_reason_and_links_have_total() {
+        let mut bad = browse_atom("bad", "notes", 1, 1);
+        bad.trust_lane = crate::types::TrustLane::Quarantine;
+        bad.quarantine_reason = Some("duplicate".into());
+        let mut a = browse_atom("a", "notes", 1, 1);
+        let mut b = browse_atom("b", "notes", 1, 1);
+        let mut c = browse_atom("c", "notes", 1, 1);
+        for atom in [&mut a, &mut b, &mut c] {
+            atom.tags = vec!["shared".into()];
+        }
+        let (app, _, _dir) = browse_app(&[bad, a, b, c], Default::default()).await;
+
+        let body = browse_json(&app, "/api/db/atoms?lane=quarantine").await;
+        assert_eq!(body["total"], 1);
+        assert_eq!(body["rows"][0]["quarantine_reason"], "duplicate");
+
+        let body = browse_json(&app, "/api/db/links?limit=2").await;
+        assert_eq!(body["total"], 3);
+        assert_eq!(body["rows"].as_array().unwrap().len(), 2);
+    }
+
+    #[tokio::test]
+    async fn new_reads_answer_501_on_a_store_without_them() {
+        let brain = BrainService::new(
+            Arc::new(FailCountStore),
+            Arc::new(NullEmbedder::new(4)),
+            Arc::new(NullReranker::new()),
+            Arc::new(ExtractiveSynthesizer::new()),
+        );
+        let app = router(app_state(
+            Arc::new(brain),
+            Arc::new(crate::daemon::DaemonStatus::default()),
+            MetricsRegistry::shared(),
+            HubGate::default(),
+        ));
+        for uri in [
+            "/api/db/atoms",
+            "/api/repos",
+            "/api/repos/tree?repo=o/r",
+            "/api/repos/file?path=o/r/a",
+            "/api/agents",
+        ] {
+            let mut req = Request::builder().uri(uri).body(Body::empty()).unwrap();
+            let addr: std::net::SocketAddr = "127.0.0.1:41234".parse().unwrap();
+            req.extensions_mut()
+                .insert(axum::extract::ConnectInfo(addr));
+            let resp = app.clone().oneshot(req).await.unwrap();
+            assert_eq!(resp.status(), StatusCode::NOT_IMPLEMENTED, "{uri}");
+        }
     }
 
     #[tokio::test]

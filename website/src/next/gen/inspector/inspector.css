@@ -287,6 +287,16 @@
   border: 1px solid #999489;
 }
 
+.insp-tier--unknown {
+  color: #a9a49b;
+  background: transparent;
+  border: 1px dotted rgba(139, 120, 170, 0.5);
+}
+.insp-tier--unknown .insp-tier__dot {
+  background: transparent;
+  border: 1px dotted #999489;
+}
+
 /* ── Chips ── */
 
 .insp-chips {

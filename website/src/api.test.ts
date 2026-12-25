@@ -1,0 +1,207 @@
+import { beforeEach, describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import * as api from './api.ts';
+import { applyToken, TOKEN_INVALID_EVENT, TOKEN_KEY } from './auth.ts';
+
+const storage = new Map<string, string>();
+let invalidEvents = 0;
+const windowStub = new EventTarget();
+windowStub.addEventListener(TOKEN_INVALID_EVENT, () => { invalidEvents += 1; });
+Object.assign(globalThis, {
+  window: windowStub,
+  localStorage: {
+    getItem: (k: string) => storage.get(k) ?? null,
+    setItem: (k: string, v: string) => { storage.set(k, v); },
+    removeItem: (k: string) => { storage.delete(k); },
+  },
+});
+console.debug = () => undefined;
+
+let calls: { url: string; init?: RequestInit }[] = [];
+function reply(status: number, body: unknown): void {
+  globalThis.fetch = (async (url: string, init?: RequestInit) => {
+    calls.push({ url: String(url), init });
+    return new Response(typeof body === 'string' ? body : JSON.stringify(body), { status });
+  }) as typeof fetch;
+}
+
+beforeEach(() => {
+  calls = [];
+  invalidEvents = 0;
+  storage.set(TOKEN_KEY, 'stored-token');
+});
+
+describe('response shapes', () => {
+  it('reads activity as {next_seq, events} from a cursor', async () => {
+    const event = { seq: 4, ts_unix: 1, tool: 'search', query: 'q', atom_ids: ['a'] };
+    reply(200, { next_seq: 5, events: [event] });
+    const page = await api.fetchActivity(4);
+    assert.deepEqual(page, { next_seq: 5, events: [event] });
+    assert.equal(calls[0].url, '/api/activity?since=4');
+  });
+
+  it('returns the whole answer object from ask', async () => {
+    const answer = { question: 'q', answer: 'text', citations: [], confidence: 0.4, synthesizer: 'extractive' };
+    reply(200, answer);
+    assert.deepEqual(await api.askBrain('q'), answer);
+  });
+
+  it('reads one full atom by encoded id', async () => {
+    reply(200, { id: 'a/b', content: 'body', memory_tier: 'hot' });
+    assert.equal((await api.fetchAtom('a/b')).content, 'body');
+    assert.equal(calls[0].url, '/api/atoms/a%2Fb');
+  });
+
+  it('asks the repo endpoints with encoded parameters', async () => {
+    reply(200, { repos: [], last_indexed: null });
+    await api.fetchRepos();
+    reply(200, { repo: 'o/n', folders: [], files: [] });
+    await api.fetchRepoTree('o/n');
+    reply(200, { repo: 'o/n', path: 'o/n/a b', chunks: [] });
+    await api.fetchRepoFile('o/n/a b');
+    assert.deepEqual(calls.map((c) => c.url), ['/api/repos', '/api/repos/tree?repo=o%2Fn', '/api/repos/file?path=o%2Fn%2Fa+b']);
+  });
+
+  it('keeps each listed atom memory tier, and leaves it unset when absent', async () => {
+    reply(200, [{ atom: { id: 'a' }, memory_tier: 'cold' }, { atom: { id: 'b' } }]);
+    const atoms = await api.fetchAtoms(2);
+    assert.deepEqual(atoms.map((a) => a.memory_tier), ['cold', undefined]);
+  });
+
+  it('passes the source filter to the store browse', async () => {
+    reply(200, { ok: true, table: 'atoms', count: 0, total: 9, sources: ['repos'], rows: [] });
+    const page = await api.fetchDbTable('atoms', { source: 'repos', tier: 'hot' });
+    assert.equal(page.total, 9);
+    assert.match(calls[0].url, /source=repos/);
+    assert.match(calls[0].url, /tier=hot/);
+  });
+});
+
+describe('failures reject', () => {
+  it('never resolves a non-OK response to an empty list', async () => {
+    reply(500, { ok: false, error: 'boom' });
+    for (const call of [
+      () => api.fetchAtoms(5),
+      () => api.searchAtoms('q'),
+      () => api.fetchHeyThreads(),
+      () => api.fetchHeyMessages('t'),
+      () => api.fetchHeyPresence(),
+      () => api.fetchAgents(),
+      () => api.fetchOntologyProposals(),
+      () => api.fetchRepos(),
+    ]) await assert.rejects(call, /boom/);
+  });
+
+  it('rejects an OK response with the wrong shape instead of coercing it', async () => {
+    reply(200, { unexpected: true });
+    for (const call of [
+      () => api.fetchAtoms(5),
+      () => api.searchAtoms('q'),
+      () => api.fetchHeyThreads(),
+      () => api.fetchHeyMessages('t'),
+      () => api.fetchHeyPresence(),
+      () => api.fetchAgents(),
+      () => api.fetchActivity(),
+      () => api.fetchRepos(),
+      () => api.fetchOntology(),
+      () => api.fetchGraph(),
+    ]) await assert.rejects(call, /unexpected response/);
+  });
+
+  it('keeps the status code so a page can show "unsupported on this hub"', async () => {
+    reply(501, { ok: false, error: 'repo index not supported on this store' });
+    await assert.rejects(api.fetchRepos(), (e: { status?: number }) => e.status === 501);
+  });
+});
+
+describe('auth refusals', () => {
+  for (const status of [401, 403, 503]) {
+    it(`leaves the stored token on a read_only ${status}`, async () => {
+      reply(status, { ok: false, error: 'read_only', message: 'read-only: admin sign-in needed' });
+      await assert.rejects(api.postHeyMessage('t', 'hi'), /admin sign-in needed/);
+      assert.equal(storage.get(TOKEN_KEY), 'stored-token');
+      assert.equal(invalidEvents, 0);
+    });
+  }
+
+  it('leaves the stored token on a 403 that is not about the token', async () => {
+    reply(403, 'not the message author');
+    await assert.rejects(api.updateHeyMessage('m', 'x'), /not the message author/);
+    assert.equal(storage.get(TOKEN_KEY), 'stored-token');
+  });
+
+  it('clears the token on a 401 unauthorized', async () => {
+    reply(401, { ok: false, error: 'unauthorized' });
+    await assert.rejects(api.fetchStatus());
+    assert.equal(storage.get(TOKEN_KEY), undefined);
+    assert.equal(invalidEvents, 1);
+  });
+
+  it('creates a thread through the threads endpoint', async () => {
+    reply(200, { id: 'th1', name: 'n' });
+    assert.equal((await api.createHeyThread('n')).id, 'th1');
+    assert.equal(calls[0].url, '/api/hey/threads');
+    assert.equal(calls[0].init?.method, 'POST');
+  });
+});
+
+describe('write access', () => {
+  it('takes can_post and can_write separately', () => {
+    assert.deepEqual(api.writeAccess({ ok: true, can_write: false, can_post: true }), { canWrite: false, canPost: true });
+    assert.deepEqual(api.writeAccess({ ok: true, can_write: true, can_post: false }), { canWrite: true, canPost: false });
+  });
+
+  it('treats a missing can_post as can_write, and a missing can_write as no', () => {
+    assert.deepEqual(api.writeAccess({ ok: true, can_write: true }), { canWrite: true, canPost: true });
+    assert.deepEqual(api.writeAccess({ ok: true }), { canWrite: false, canPost: false });
+  });
+});
+
+describe('applyToken', () => {
+  it('keeps an accepted token', async () => {
+    reply(200, { ok: true });
+    await applyToken('new-token');
+    assert.equal(storage.get(TOKEN_KEY), 'new-token');
+  });
+
+  for (const status of [401, 403, 500]) {
+    it(`restores the previous token when the check answers ${status}`, async () => {
+      reply(status, { ok: false });
+      await assert.rejects(applyToken('bad-token'));
+      assert.equal(storage.get(TOKEN_KEY), 'stored-token');
+    });
+  }
+
+  it('restores the previous token on a network error', async () => {
+    globalThis.fetch = (async () => { throw new TypeError('fetch failed'); }) as typeof fetch;
+    await assert.rejects(applyToken('bad-token'), /fetch failed/);
+    assert.equal(storage.get(TOKEN_KEY), 'stored-token');
+  });
+
+  it('leaves no token behind when there was none before', async () => {
+    storage.delete(TOKEN_KEY);
+    reply(401, { ok: false });
+    await assert.rejects(applyToken('bad-token'), /token rejected/);
+    assert.equal(storage.get(TOKEN_KEY), undefined);
+  });
+});
+
+describe('request headers', () => {
+  const sent = () => new Headers(calls[0].init?.headers);
+
+  it('openFile sends the open header alongside auth', async () => {
+    reply(200, { ok: true });
+    await api.openFile('/notes/a b.md');
+    assert.equal(calls[0].url, '/api/open?file=%2Fnotes%2Fa%20b.md');
+    assert.equal(sent().get('x-kurultai-open'), '1');
+    assert.equal(sent().get('authorization'), 'Bearer stored-token');
+    assert.equal(sent().get('accept'), 'application/json');
+  });
+
+  it('keeps the JSON content type on writes and adds no open header', async () => {
+    reply(200, { question: 'q', answer: 'a', citations: [], confidence: 0, synthesizer: 'x' });
+    await api.askBrain('q');
+    assert.equal(sent().get('content-type'), 'application/json');
+    assert.equal(sent().get('x-kurultai-open'), null);
+  });
+});

@@ -11,17 +11,17 @@
     "qc": "bash scripts/qc.sh"
   },
   "dependencies": {
-    "@react-three/fiber": "^9.8.1",
+    "@react-three/fiber": "^9.8.2",
     "@remotion/cli": "4.0.551",
     "@remotion/three": "4.0.551",
-    "@types/three": "^0.186.0",
-    "react": "19.0.0",
-    "react-dom": "19.0.0",
+    "@types/three": "^0.188.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
     "remotion": "4.0.551",
-    "three": "^0.186.1"
+    "three": "^0.188.0"
   },
   "devDependencies": {
-    "@types/react": "19.0.0",
-    "typescript": "5.8.3"
+    "@types/react": "19.3.4",
+    "typescript": "7.1.2"
   }
 }

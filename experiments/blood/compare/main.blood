@@ -1,0 +1,368 @@
+namespace compare
+
+fn yn(v: bool) -> str {
+    if v { "true" } else { "false" }
+}
+
+fn join_tags(tags: Vec<str>) -> str {
+    std.text.join(tags, ",")
+}
+
+fn refs_debug(refs: Vec<(str, str, bool)>) -> str {
+    let out: str = "["
+    for i in 0..refs.len() {
+        if i > 0 {
+            out.push(", ")
+        }
+        let slug: str = refs[i].0.clone()
+        let name: str = refs[i].1.clone()
+        let person: str = yn(refs[i].2)
+        out.push("(\"$slug\", \"$name\", $person)")
+    }
+    out.push("]")
+    out
+}
+
+fn strs_debug(xs: Vec<str>) -> str {
+    let out: str = "["
+    for i in 0..xs.len() {
+        if i > 0 {
+            out.push(", ")
+        }
+        let x: str = xs[i].clone()
+        out.push("\"$x\"")
+    }
+    out.push("]")
+    out
+}
+
+fn emit_metrics(move out: str) -> str {
+    let flags: [bool] = [true, false, true, false]
+    out.push("metrics.recall.k10.rel2=${metrics.recall_at_k(flags, 2, 10)}\n")
+    out.push("metrics.recall.k1.rel2=${metrics.recall_at_k(flags, 2, 1)}\n")
+    out.push("metrics.recall.k10.rel4=${metrics.recall_at_k(flags, 4, 10)}\n")
+    out.push("metrics.recall.empty=${metrics.recall_at_k(flags, 0, 10)}\n")
+    out.push("metrics.precision.k4=${metrics.precision_at_k(flags, 4)}\n")
+    out.push("metrics.precision.k2=${metrics.precision_at_k(flags, 2)}\n")
+    out.push("metrics.precision.k0=${metrics.precision_at_k(flags, 0)}\n")
+    out.push("metrics.mrr.first=${metrics.mrr([true])}\n")
+    out.push("metrics.mrr.third=${metrics.mrr([false, false, true])}\n")
+    out.push("metrics.mrr.none=${metrics.mrr([false, false])}\n")
+    let gains: [f64] = [3.0, 2.0, 1.0, 0.0]
+    out.push("metrics.ndcg.perfect=${metrics.ndcg_at_k(gains, gains, 4)}\n")
+    let shuffled: [f64] = [1.0, 3.0, 2.0, 0.0]
+    out.push("metrics.ndcg.shuffled=${metrics.ndcg_at_k(shuffled, gains, 4)}\n")
+    let zeros: [f64] = [0.0, 0.0]
+    out.push("metrics.ndcg.zero=${metrics.ndcg_at_k(zeros, zeros, 2)}\n")
+    let empty: [f64] = []
+    out.push("metrics.mean.empty=${metrics.mean(empty)}\n")
+    out.push("metrics.mean.pair=${metrics.mean([1.0, 3.0])}\n")
+    out
+}
+
+fn emit_rrf(move out: str) -> str {
+    out.push("rrf.candidate_limit.1=${rrf.candidate_limit(1)}\n")
+    out.push("rrf.candidate_limit.10=${rrf.candidate_limit(10)}\n")
+    out.push("rrf.candidate_limit.50=${rrf.candidate_limit(50)}\n")
+    let fused = rrf.fuse_rrf_ids(
+        [
+            rrf.RankedList { items: [("shared", 0.9), ("fts-only", 0.8)], method: "fts" },
+            rrf.RankedList { items: [("shared", 0.5), ("vec-only", 0.4)], method: "vector" },
+        ],
+        rrf.RRF_K,
+    )
+    for i in 0..fused.len() {
+        let id: str = fused[i].id.clone()
+        let score: f64 = fused[i].score
+        let methods: str = std.text.join(fused[i].matched_by, "+")
+        out.push("rrf.shared.$i=$id,$score,$methods\n")
+    }
+    let ties = rrf.fuse_rrf_ids(
+        [
+            rrf.RankedList { items: [("aaa", 1.0)], method: "fts" },
+            rrf.RankedList { items: [("bbb", 1.0)], method: "vector" },
+        ],
+        rrf.RRF_K,
+    )
+    out.push("rrf.tie.0=${ties[0].id}\n")
+    out.push("rrf.tie.1=${ties[1].id}\n")
+    let dup = rrf.fuse_rrf_ids(
+        [rrf.RankedList { items: [("dup", 1.0), ("dup", 0.1), ("other", 0.0)], method: "fts" }],
+        rrf.RRF_K,
+    )
+    for i in 0..dup.len() {
+        let id: str = dup[i].id.clone()
+        let score: f64 = dup[i].score
+        let methods: str = std.text.join(dup[i].matched_by, "+")
+        out.push("rrf.dup_in_list.$i=$id,$score,$methods\n")
+    }
+    out
+}
+
+fn emit_extract(move out: str) -> str {
+    out.push("extract.wiki=${refs_debug(extract.extract_references("See [[Vector Search]] and [[vector-search|the same thing]]."))}\n")
+    out.push("extract.mentions=${refs_debug(extract.extract_references("ping @alice or mail bob@example.com"))}\n")
+    out.push("extract.frontmatter=${refs_debug(extract.extract_references("---\ntitle: X\nrelated: [Device Auth, Lumen Api]\ndepends_on: Embed Pipeline\n---\nbody"))}\n")
+    out.push("extract.section=${refs_debug(extract.extract_references("[[Deploy Runbook#Rollback|rollback]]"))}\n")
+    out.push("extract.utf8=${refs_debug(extract.extract_references("Café note [[Vector Search]] ping @álîce"))}\n")
+    let atom = extract.AtomStub { content: "---\nsupersedes: abc123\n---\nbody", fm_supersedes: .None }
+    out.push("extract.supersedes.plain=${strs_debug(extract.extract_supersedes(atom))}\n")
+    atom.content = "---\nsupersedes: [old-note, [[Deploy Runbook]]]\n---\nx"
+    out.push("extract.supersedes.list=${strs_debug(extract.extract_supersedes(atom))}\n")
+    atom.content = "no frontmatter"
+    out.push("extract.supersedes.none=${strs_debug(extract.extract_supersedes(atom))}\n")
+    atom.fm_supersedes = .Some("[a1, b2]")
+    out.push("extract.supersedes.meta=${strs_debug(extract.extract_supersedes(atom))}\n")
+    out
+}
+
+fn emit_dump_parse(move out: str, label: str, parsed: dump.MarkdownParse) -> str {
+    out.push("$label.count=${parsed.titles.len()}\n")
+    for i in 0..parsed.titles.len() {
+        let title: str = parsed.titles[i].clone()
+        let tags: str = join_tags(parsed.tags)
+        let heading: str = ""
+        if i < parsed.chunks.len() {
+            heading = parsed.chunks[i].heading.clone()
+        }
+        let content: str = parsed.contents[i].replace("\n", "\\n")
+        let quality: f32 = parsed.quality_scores[i]
+        out.push("$label.$i.title=$title\n")
+        out.push("$label.$i.tags=$tags\n")
+        out.push("$label.$i.heading=$heading\n")
+        out.push("$label.$i.content=$content\n")
+        out.push("$label.$i.quality=$quality\n")
+    }
+    out
+}
+
+fn emit_dump(move out: str) -> str {
+    out.push("dump.quality.short=${dump.compute_quality_score("short")}\n")
+    out.push("dump.quality.long=${dump.compute_quality_score("This is a longer piece of knowledge content with many distinct words about deployments, migrations, and rollback procedures for the cluster.")}\n")
+    let yaml = dump.parse_markdown(
+        "---\ntitle: Deploy Guide\ntags: [ops, k8s]\n---\nIntro paragraph with enough content to be useful for operators.\n\n## Database migration\nRun the database migration scripts carefully and verify checksums.\n",
+        "ops/deploy.md",
+    )
+    out = emit_dump_parse(move out, "dump.yaml", yaml)
+    let tags = dump.parse_markdown(
+        "# IT Doc\n\n#ops #deploy\n\nRun the migration scripts before cutover with full detail.\n",
+        "itdoc.md",
+    )
+    out = emit_dump_parse(move out, "dump.hashtag", tags)
+    out
+}
+
+fn emit_tier(move out: str) -> str {
+    let now: i64 = 1700000000000
+    let policy = tier.default_policy()
+    out.push("tier.recent_access=${tier_name(tier.classify(now - 30 * tier.DAY_MS, now - 1 * tier.DAY_MS, now, policy))}\n")
+    out.push("tier.fresh_index=${tier_name(tier.classify(now - 12 * tier.HOUR_MS, now - 30 * tier.DAY_MS, now, policy))}\n")
+    out.push("tier.mid_age=${tier_name(tier.classify(now - 30 * tier.DAY_MS, now - 30 * tier.DAY_MS, now, policy))}\n")
+    out.push("tier.ancient=${tier_name(tier.classify(now - 200 * tier.DAY_MS, now - 200 * tier.DAY_MS, now, policy))}\n")
+
+    let pond = tier.AtomStub {
+        source: "pond",
+        tags: [],
+        trust_lane: .Trusted,
+        indexed_at: now,
+        last_accessed_at: now,
+    }
+    let cap_cold = tier.TierPolicy {
+        hot_access_days: 7,
+        hot_index_hours: 48,
+        cold_days: 180,
+        rules: [tier.TierRule { source: .Some("pond"), tag: .None, trust_lane: .None, cap: .Cold }],
+    }
+    out.push("tier.rule_caps=${tier_name(tier.classify_atom(pond, now, cap_cold))}\n")
+    pond.source = "markdown"
+    out.push("tier.unmatched=${tier_name(tier.classify_atom(pond, now, cap_cold))}\n")
+    pond.source = "pond"
+    pond.indexed_at = now - 200 * tier.DAY_MS
+    pond.last_accessed_at = now - 200 * tier.DAY_MS
+    let cap_warm = tier.TierPolicy {
+        hot_access_days: 7,
+        hot_index_hours: 48,
+        cold_days: 180,
+        rules: [tier.TierRule { source: .Some("pond"), tag: .None, trust_lane: .None, cap: .Warm }],
+    }
+    out.push("tier.never_promote=${tier_name(tier.classify_atom(pond, now, cap_warm))}\n")
+    pond.indexed_at = now
+    pond.last_accessed_at = now
+    pond.tags = ["session"]
+    let first = tier.TierPolicy {
+        hot_access_days: 7,
+        hot_index_hours: 48,
+        cold_days: 180,
+        rules: [
+            tier.TierRule { source: .Some("pond"), tag: .None, trust_lane: .None, cap: .Warm },
+            tier.TierRule { source: .Some("pond"), tag: .Some("session"), trust_lane: .None, cap: .Cold },
+        ],
+    }
+    out.push("tier.first_match=${tier_name(tier.classify_atom(pond, now, first))}\n")
+    pond.tags = []
+    pond.trust_lane = .Quarantine
+    let multi = tier.TierPolicy {
+        hot_access_days: 7,
+        hot_index_hours: 48,
+        cold_days: 180,
+        rules: [tier.TierRule { source: .None, tag: .Some("session"), trust_lane: .Some(.Quarantine), cap: .Cold }],
+    }
+    out.push("tier.multi_field=${tier_name(tier.classify_atom(pond, now, multi))}\n")
+    out
+}
+
+fn tier_name(t: tier.MemoryTier) -> str {
+    match t {
+        .Hot => "hot",
+        .Warm => "warm",
+        .Cold => "cold",
+    }
+}
+
+fn emit_gaps(move out: str) -> str {
+    let empty_hits: [gaps.GapHit] = []
+    out.push("gaps.empty=${strs_debug(gaps.analyze_gaps("what is the flux capacitor retention policy", empty_hits))}\n")
+    let thin_hits: [gaps.GapHit] = [gaps.GapHit { title: "Deploy runbook", tags: [], content: "how we deploy", trust_lane: .Quarantine }]
+    out.push("gaps.thin=${strs_debug(gaps.analyze_gaps("deploy runbook", thin_hits))}\n")
+    let one = gaps.GapHit { title: "Embedding cache", tags: [], content: "the embedding cache stores vectors", trust_lane: .Trusted }
+    let adequate: [gaps.GapHit] = [one.clone(), one.clone(), one.clone(), one.clone()]
+    out.push("gaps.adequate=${strs_debug(gaps.analyze_gaps("how does the embedding cache work", adequate))}\n")
+    out
+}
+
+/// Printable ASCII stays; every other scalar prints as `<codepoint>`.
+fn vis(s: str) -> str {
+    let out: str = ""
+    for c in std.text.chars(s) {
+        if c >= 32 && c <= 126 {
+            out.push_char(c)
+        } else {
+            let n: u32 = c
+            out.push("<$n>")
+        }
+    }
+    out
+}
+
+fn vis_join(xs: Vec<str>, sep: str) -> str {
+    vis(std.text.join(xs, sep))
+}
+
+fn vis_refs(content: str) -> str {
+    let refs = extract.extract_references(content)
+    let out: str = ""
+    for i in 0..refs.len() {
+        let slug: str = vis(refs[i].0)
+        let name: str = vis(refs[i].1)
+        let person: str = yn(refs[i].2)
+        out.push("($slug|$name|$person)")
+    }
+    out
+}
+
+fn emit_edge_extract(move out: str) -> str {
+    let c_sup_wiki: str = "---\nsupersedes: [[Old Note]]\n---"
+    out.push("edge.extract.sup_wiki.refs=${vis_refs(c_sup_wiki)}\n")
+    let a_sup_wiki = extract.AtomStub { content: c_sup_wiki.clone(), fm_supersedes: .None }
+    out.push("edge.extract.sup_wiki.supersedes=${vis_join(extract.extract_supersedes(a_sup_wiki), ";")}\n")
+    let c_sup_deep: str = "---\nsupersedes: [[[[Deep]]]]\n---"
+    out.push("edge.extract.sup_deep.refs=${vis_refs(c_sup_deep)}\n")
+    let a_sup_deep = extract.AtomStub { content: c_sup_deep.clone(), fm_supersedes: .None }
+    out.push("edge.extract.sup_deep.supersedes=${vis_join(extract.extract_supersedes(a_sup_deep), ";")}\n")
+    let c_links_double: str = "---\nlinks: [[x, y]]\n---"
+    out.push("edge.extract.links_double.refs=${vis_refs(c_links_double)}\n")
+    let a_links_double = extract.AtomStub { content: c_links_double.clone(), fm_supersedes: .None }
+    out.push("edge.extract.links_double.supersedes=${vis_join(extract.extract_supersedes(a_links_double), ";")}\n")
+    let c_related_mixed_quote: str = "---\nrelated: ['\"Mixed\"']\n---"
+    out.push("edge.extract.related_mixed_quote.refs=${vis_refs(c_related_mixed_quote)}\n")
+    let a_related_mixed_quote = extract.AtomStub { content: c_related_mixed_quote.clone(), fm_supersedes: .None }
+    out.push("edge.extract.related_mixed_quote.supersedes=${vis_join(extract.extract_supersedes(a_related_mixed_quote), ";")}\n")
+    let c_sup_mixed_quote: str = "---\nsupersedes: '\"m\"'\n---"
+    out.push("edge.extract.sup_mixed_quote.refs=${vis_refs(c_sup_mixed_quote)}\n")
+    let a_sup_mixed_quote = extract.AtomStub { content: c_sup_mixed_quote.clone(), fm_supersedes: .None }
+    out.push("edge.extract.sup_mixed_quote.supersedes=${vis_join(extract.extract_supersedes(a_sup_mixed_quote), ";")}\n")
+    let c_related_nbsp: str = "---\nrelated: \u{a0}Pad\u{a0}, \u{3000}Q\u{3000}\n---"
+    out.push("edge.extract.related_nbsp.refs=${vis_refs(c_related_nbsp)}\n")
+    let a_related_nbsp = extract.AtomStub { content: c_related_nbsp.clone(), fm_supersedes: .None }
+    out.push("edge.extract.related_nbsp.supersedes=${vis_join(extract.extract_supersedes(a_related_nbsp), ";")}\n")
+    let c_sup_vtff: str = "---\nsupersedes:\u{b}\u{c}v\u{c}\u{b}\n---"
+    out.push("edge.extract.sup_vtff.refs=${vis_refs(c_sup_vtff)}\n")
+    let a_sup_vtff = extract.AtomStub { content: c_sup_vtff.clone(), fm_supersedes: .None }
+    out.push("edge.extract.sup_vtff.supersedes=${vis_join(extract.extract_supersedes(a_sup_vtff), ";")}\n")
+    let c_key_nbsp: str = "---\n\u{a0}related\u{3000}: K\n---"
+    out.push("edge.extract.key_nbsp.refs=${vis_refs(c_key_nbsp)}\n")
+    let a_key_nbsp = extract.AtomStub { content: c_key_nbsp.clone(), fm_supersedes: .None }
+    out.push("edge.extract.key_nbsp.supersedes=${vis_join(extract.extract_supersedes(a_key_nbsp), ";")}\n")
+    let c_wiki_pad: str = "[[\u{a0}Padded\u{3000}|alias]] [[\u{b}Sec\u{c}#s]]"
+    out.push("edge.extract.wiki_pad.refs=${vis_refs(c_wiki_pad)}\n")
+    let a_wiki_pad = extract.AtomStub { content: c_wiki_pad.clone(), fm_supersedes: .None }
+    out.push("edge.extract.wiki_pad.supersedes=${vis_join(extract.extract_supersedes(a_wiki_pad), ";")}\n")
+    let c_wiki_nesting: str = "[[a[[b]]c]] [[[t]]] [[d#e|f]] [[g|h#i]] [[unclosed [[j"
+    out.push("edge.extract.wiki_nesting.refs=${vis_refs(c_wiki_nesting)}\n")
+    let a_wiki_nesting = extract.AtomStub { content: c_wiki_nesting.clone(), fm_supersedes: .None }
+    out.push("edge.extract.wiki_nesting.supersedes=${vis_join(extract.extract_supersedes(a_wiki_nesting), ";")}\n")
+    let c_mention_scan: str = "a @bob\n@carol-d_e, x@no @x @@dd @é1 @ab[[C]]@de [[@in]] @tail"
+    out.push("edge.extract.mention_scan.refs=${vis_refs(c_mention_scan)}\n")
+    let a_mention_scan = extract.AtomStub { content: c_mention_scan.clone(), fm_supersedes: .None }
+    out.push("edge.extract.mention_scan.supersedes=${vis_join(extract.extract_supersedes(a_mention_scan), ";")}\n")
+    let a_meta_brackets = extract.AtomStub { content: "", fm_supersedes: .Some("\u{a0}[[m1, '\"m2\"', \u{3000}m3\u{3000}]]\u{a0}") }
+    out.push("edge.extract.meta_brackets=${vis_join(extract.extract_supersedes(a_meta_brackets), ";")}\n")
+    out
+}
+
+fn emit_edge_dump_case(move out: str, label: str, text: str) -> str {
+    let parsed = dump.parse_markdown(text, "case.md")
+    out.push("$label.count=${parsed.titles.len()}\n")
+    for i in 0..parsed.titles.len() {
+        let heading: str = ""
+        if i < parsed.chunks.len() {
+            heading = vis(parsed.chunks[i].heading)
+        }
+        out.push("$label.$i.title=${vis(parsed.titles[i])}\n")
+        out.push("$label.$i.tags=${vis_join(parsed.tags, ",")}\n")
+        out.push("$label.$i.heading=$heading\n")
+        out.push("$label.$i.content=${vis(parsed.contents[i])}\n")
+    }
+    out
+}
+
+fn emit_edge_dump(move out: str) -> str {
+    out = emit_edge_dump_case(move out, "edge.dump.heading_nbsp", "## \u{a0}Title\u{a0}\nx")
+    out = emit_edge_dump_case(move out, "edge.dump.body_ideographic", "\u{3000}lead\u{3000}text\u{3000}")
+    out = emit_edge_dump_case(move out, "edge.dump.body_vtff", "\u{b}\u{c}hello\u{b} world\u{c}")
+    out = emit_edge_dump_case(move out, "edge.dump.tags_double_bracket", "---\ntags: [[a], [b]]\n---\nx")
+    out = emit_edge_dump_case(move out, "edge.dump.tags_mixed_quote", "---\ntags: ['\"x\"']\n---\nx")
+    out = emit_edge_dump_case(move out, "edge.dump.yaml_nbsp", "---\n\u{a0}title\u{a0}:\u{a0}T\u{a0}\ntags:\u{3000}[\u{a0}p\u{a0}]\u{3000}\n---\nx")
+    out = emit_edge_dump_case(move out, "edge.dump.fm_eof_nbsp", "---\ntitle: E\n---\u{a0}\u{3000}")
+    out = emit_edge_dump_case(move out, "edge.dump.hashtag_nbsp", "#a\u{a0}#b\u{3000}#c\n\ntext")
+    out
+}
+
+fn emit_edge_gaps(move out: str) -> str {
+    let h_dotted_i: [gaps.GapHit] = [gaps.GapHit { title: "i̇stanbul", tags: [], content: "", trust_lane: .Trusted }]
+    out.push("edge.gaps.dotted_i=${vis_join(gaps.analyze_gaps("İSTANBUL", h_dotted_i), ";")}\n")
+    let h_final_sigma: [gaps.GapHit] = [gaps.GapHit { title: "οδος", tags: [], content: "", trust_lane: .Trusted }]
+    out.push("edge.gaps.final_sigma=${vis_join(gaps.analyze_gaps("ΟΔΟΣ", h_final_sigma), ";")}\n")
+    let h_final_sigma_title: [gaps.GapHit] = [gaps.GapHit { title: "ΟΔΟΣ", tags: [], content: "", trust_lane: .Trusted }]
+    out.push("edge.gaps.final_sigma_title=${vis_join(gaps.analyze_gaps("οδος", h_final_sigma_title), ";")}\n")
+    let h_missing_terms: [gaps.GapHit] = []
+    out.push("edge.gaps.missing_terms=${vis_join(gaps.analyze_gaps("İSTANBUL ΟΔΟΣ ΑΣΒΓ ΑΣΒΓΣ'", h_missing_terms), ";")}\n")
+    out
+}
+
+pub fn main() -> u8 fails { std.sys.IoError } {
+    provide { std.sys.Host } {
+        let out: str = ""
+        out = emit_metrics(move out)
+        out = emit_rrf(move out)
+        out = emit_extract(move out)
+        out = emit_dump(move out)
+        out = emit_tier(move out)
+        out = emit_gaps(move out)
+        out = emit_edge_extract(move out)
+        out = emit_edge_dump(move out)
+        out = emit_edge_gaps(move out)
+        std.sys.Stdio.write_out(std.bytes.of_str(out))?
+        0
+    }
+}

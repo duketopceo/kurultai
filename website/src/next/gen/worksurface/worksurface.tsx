@@ -8,7 +8,16 @@ import {
   type KeyboardEvent,
   type ReactNode,
 } from "react";
+import { AnswerView, type AnswerViewProps } from "../../AnswerView";
+import type { PulseStats } from "../../../activity";
+import type { MemoryTierLabel } from "../../../memoryTier";
+import { UNLOADED_CLASS_INSTANCES } from "../../../ontologyUi";
+import { presenceAge } from "../../../hey";
+import type { Answer } from "../../../types";
 import "./worksurface.css";
+
+/** How often an open Hey view refreshes. */
+const HEY_POLL_MS = 8_000;
 
 export type Loadable<T> =
   | { status: "loading" }
@@ -48,21 +57,31 @@ export interface Task {
   priority?: string;
 }
 
+export interface HeyPresenceClaim {
+  codename: string;
+  instanceId: string;
+  workspace: string;
+  lastSeen: string;
+}
+
 export interface HeyProps {
-  presence: {
-    codename: string;
-    instanceId: string;
-    status: "online" | "away" | "offline";
-    workspace: string;
-  } | null;
+  /** Latest claim, or `null` when nobody has claimed work. */
+  presence: Loadable<HeyPresenceClaim | null>;
+  /** `null` until status says; write controls stay hidden meanwhile. */
+  canPost: boolean | null;
+  /** A refresh failed and the view still shows the last good data. */
+  refreshError: string | null;
+  /** Silent refresh, called on open and then on an interval. */
+  onPoll: () => void;
   threads: Loadable<readonly Thread[]>;
   conversations: Readonly<
     Record<string, Loadable<readonly Message[]> | undefined>
   >;
   board: Loadable<readonly Task[]>;
   onSelectThread: (threadId: string) => void;
-  onCreateThread: () => Promise<void>;
-  onCreateTask: () => Promise<void>;
+  /** Resolves to the new thread's id. */
+  onCreateThread: () => Promise<string>;
+  onCreateTask: (title: string) => Promise<void>;
   onRetry: (
     section: "threads" | "conversation" | "board",
     threadId?: string,
@@ -90,28 +109,20 @@ export interface MemoryEvent {
   id: string;
   event: string;
   title: string;
-  source: string;
+  hits: number;
+  at: string;
 }
 
 export interface PulseSnapshot {
-  stats: {
-    loaded: number;
-    total: number;
-    hot: number;
-    warm: number;
-    cold: number;
-    trusted: number;
-  };
+  stats: PulseStats;
+  /** Newest first. */
   events: readonly MemoryEvent[];
 }
 
 export interface PulseProps {
-  data: Loadable<PulseSnapshot>;
-  onRetry: () => void;
   /**
-   * Emit authoritative snapshots, newest events first.
-   * Reconnection must emit the current snapshot, including events missed
-   * while paused. Return a function that closes the subscription.
+   * Emit a snapshot now and then on one timer. Must be stable across renders.
+   * Return a function that stops the timer.
    */
   subscribe: (
     onSnapshot: (snapshot: PulseSnapshot) => void,
@@ -122,6 +133,8 @@ export interface PulseProps {
 export interface ClassInstance {
   id: string;
   label: string;
+  /** `null` for entities with no source document, such as extracted names. */
+  atomId: string | null;
 }
 
 export interface OntologyClass {
@@ -144,11 +157,15 @@ export interface Proposal {
 }
 
 export interface OntologyProps {
+  canWrite: boolean | null;
   classes: Loadable<OntologyClassTree>;
   proposals: Loadable<readonly Proposal[]>;
   /** When true, pending + decided proposals; default queue is pending only. */
   showProposalHistory: boolean;
   onToggleProposalHistory: () => void;
+  /** Called each time the view is shown. */
+  onOpen: () => void;
+  onOpenAtom: (atomId: string, title: string) => void;
   onExpandClass: (classId: string) => void;
   onRetryClass: (classId: string) => void;
   onRetry: (section: "classes" | "proposals") => void;
@@ -158,21 +175,23 @@ export interface OntologyProps {
   ) => Promise<void>;
 }
 
-export interface AskProps {
-  initialAnswer?: string;
-  onAsk: (question: string, signal: AbortSignal) => Promise<string>;
+export interface AskProps extends Omit<AnswerViewProps, "answer"> {
+  onAsk: (question: string, signal: AbortSignal) => Promise<Answer>;
 }
 
 export interface Atom {
   id: string;
   title: string;
-  tier: "hot" | "warm" | "cold";
+  tier: MemoryTierLabel;
   indexedAt: string | null;
 }
 
 export interface StoreProps {
   atoms: Loadable<readonly Atom[]>;
-  onRetry: () => void;
+  /** Stable across renders; called whenever the tab is shown, and on retry. */
+  onLoad: () => void;
+  /** Opens the full Store view; absent where the host has none. */
+  onOpenStore?: () => void;
 }
 
 export interface WorkSurfaceProps {
@@ -181,7 +200,10 @@ export interface WorkSurfaceProps {
   ontology: OntologyProps;
   ask: AskProps;
   store: StoreProps;
-  defaultTab?: Tab;
+  /** Host-driven tab; the built-in tab strip is used when absent. */
+  tab?: Tab;
+  /** `false` while the host hides the surface: polling stops, state stays. */
+  visible?: boolean;
 }
 
 type Tab = "hey" | "pulse" | "ontology" | "ask" | "store";
@@ -295,9 +317,11 @@ export default function WorkSurface({
   ontology,
   ask,
   store,
-  defaultTab = "hey",
+  tab: hostTab,
+  visible = true,
 }: WorkSurfaceProps) {
-  const [active, setActive] = useState<Tab>(defaultTab);
+  const [ownTab, setActive] = useState<Tab>("hey");
+  const active = hostTab ?? ownTab;
   const id = useId();
   const tabRefs = useRef<Partial<Record<Tab, HTMLButtonElement | null>>>({});
 
@@ -322,11 +346,11 @@ export default function WorkSurface({
   }
 
   const content: Record<Tab, ReactNode> = {
-    hey: <Hey {...hey} />,
-    pulse: <Pulse {...pulse} />,
-    ontology: <Ontology {...ontology} />,
+    hey: <Hey {...hey} visible={visible && active === "hey"} />,
+    pulse: <Pulse {...pulse} visible={visible && active === "pulse"} />,
+    ontology: <Ontology {...ontology} visible={visible && active === "ontology"} />,
     ask: <Ask {...ask} />,
-    store: <Store {...store} />,
+    store: <Store {...store} visible={visible && active === "store"} />,
   };
 
   return (
@@ -382,11 +406,52 @@ export default function WorkSurface({
   );
 }
 
-function Hey(props: HeyProps) {
+function ReadOnlyNote({ canWrite }: { canWrite: boolean | null }) {
+  if (canWrite !== false) return null;
+  return <p className="ws-hint" role="note">Read-only: writing needs an admin sign-in.</p>;
+}
+
+function Presence({ value }: { value: HeyProps["presence"] }) {
+  const claim = value.status === "ready" ? value.data : null;
+  const age = claim ? presenceAge(claim.lastSeen, Date.now()) : null;
+  return (
+    <div className="ws-presence">
+      <span
+        className="ws-presence-dot"
+        data-status={!age ? "unknown" : age.stale ? "away" : "online"}
+        aria-hidden="true"
+      />
+      {claim && age ? (
+        <span>
+          <strong>{claim.codename}{claim.instanceId && `@${claim.instanceId}`}</strong>{" "}
+          {age.stale ? "stale, " : ""}{age.label}
+          <span className="ws-muted"> · {claim.workspace}</span>
+        </span>
+      ) : (
+        <span className="ws-muted">
+          {value.status === "loading" ? "Loading presence…"
+            : value.status === "error" ? `Presence failed: ${value.error}`
+            : "No presence claims yet"}
+        </span>
+      )}
+    </div>
+  );
+}
+
+function Hey(props: HeyProps & { visible: boolean }) {
   const [mode, setMode] = useState<"conversation" | "kanban">("conversation");
   const [selected, setSelected] = useState<string | null>(null);
   const create = useMutation();
-  const presence = props.presence;
+  const poll = useRef(props.onPoll);
+  poll.current = props.onPoll;
+
+  useEffect(() => {
+    if (!props.visible) return;
+    poll.current();
+    const timer = setInterval(() => poll.current(), HEY_POLL_MS);
+    return () => clearInterval(timer);
+  }, [props.visible]);
+
   const thread =
     props.threads.status === "ready"
       ? props.threads.data.find((item) => item.id === selected)
@@ -405,22 +470,7 @@ function Hey(props: HeyProps) {
   return (
     <div className="ws-hey">
       <div className="ws-toolbar">
-        <div className="ws-presence">
-          <span
-            className="ws-presence-dot"
-            data-status={presence?.status ?? "unknown"}
-            aria-hidden="true"
-          />
-          {presence ? (
-            <span>
-              <strong>{presence.codename}@{presence.instanceId}</strong>{" "}
-              {presence.status}
-              <span className="ws-muted"> · {presence.workspace}</span>
-            </span>
-          ) : (
-            <span className="ws-muted">Presence unavailable</span>
-          )}
-        </div>
+        <Presence value={props.presence} />
 
         <div className="ws-segment" role="group" aria-label="Coordination view">
           {(["conversation", "kanban"] as const).map((value) => (
@@ -436,6 +486,9 @@ function Hey(props: HeyProps) {
         </div>
       </div>
 
+      <ReadOnlyNote canWrite={props.canPost} />
+      {props.refreshError && <Failure>Refresh failed, showing the last data: {props.refreshError}</Failure>}
+
       {mode === "kanban" ? (
         <Kanban {...props} />
       ) : (
@@ -443,20 +496,25 @@ function Hey(props: HeyProps) {
           <aside className="ws-threads" aria-label="Threads">
             <div className="ws-section-heading">
               <h2>Threads</h2>
-              <button
-                type="button"
-                className="ws-link"
-                disabled={create.pending}
-                onClick={() => void create.run(props.onCreateThread)}
-              >
-                {create.pending ? "Opening…" : "+ New"}
-              </button>
+              {props.canPost && (
+                <button
+                  type="button"
+                  className="ws-link"
+                  disabled={create.pending}
+                  onClick={() => void create.run(async () => {
+                    const id = await props.onCreateThread();
+                    setSelected(id);
+                  })}
+                >
+                  {create.pending ? "Opening…" : "+ New"}
+                </button>
+              )}
             </div>
             {create.error && <Failure>{create.error}</Failure>}
             <Resource value={props.threads} onRetry={() => props.onRetry("threads")}>
               {(threads) =>
                 threads.length === 0 ? (
-                  <Hint>No threads yet — use + New to start coordination.</Hint>
+                  <Hint>{props.canPost ? "No threads yet — use + New to start coordination." : "No threads yet."}</Hint>
                 ) : (
                   <ul className="ws-thread-list">
                     {threads.map((item) => (
@@ -523,6 +581,14 @@ function Conversation(props: HeyProps & { threadId: string }) {
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const textareaId = useId();
   const messages = props.conversations[props.threadId] ?? { status: "loading" };
+  const transcriptRef = useRef<HTMLDivElement>(null);
+  const newest = messages.status === "ready" ? messages.data[messages.data.length - 1]?.id : undefined;
+
+  // Oldest reads first, so follow new messages down to the composer.
+  useEffect(() => {
+    const el = transcriptRef.current;
+    if (el) el.scrollTop = el.scrollHeight;
+  }, [newest]);
 
   async function submit(event: FormEvent) {
     event.preventDefault();
@@ -540,20 +606,21 @@ function Conversation(props: HeyProps & { threadId: string }) {
 
   return (
     <>
-      <div className="ws-transcript">
+      <div className="ws-transcript" ref={transcriptRef}>
         <Resource
           value={messages}
           onRetry={() => props.onRetry("conversation", props.threadId)}
         >
           {(items) =>
             items.length === 0 ? (
-              <Hint>No messages yet — send the first update below.</Hint>
+              <Hint>No messages yet.</Hint>
             ) : (
               <ol className="ws-message-list" aria-label="Conversation transcript">
                 {items.map((message) => (
                   <MessageRow
                     key={message.id}
                     message={message}
+                    canPost={props.canPost === true}
                     onReply={() => {
                       setReplyTo(message);
                       inputRef.current?.focus();
@@ -575,52 +642,56 @@ function Conversation(props: HeyProps & { threadId: string }) {
         </Resource>
       </div>
 
-      <form className="ws-composer" onSubmit={submit}>
-        {replyTo && (
-          <div className="ws-reply-banner">
-            <span>Replying to {replyTo.codename}@{replyTo.instanceId}</span>
+      {props.canPost && (
+        <form className="ws-composer" onSubmit={submit}>
+          {replyTo && (
+            <div className="ws-reply-banner">
+              <span>Replying to {replyTo.codename}@{replyTo.instanceId}</span>
+              <button
+                type="button"
+                className="ws-link"
+                onClick={() => setReplyTo(null)}
+              >
+                Cancel
+              </button>
+            </div>
+          )}
+          <label className="ws-sr-only" htmlFor={textareaId}>Message</label>
+          <div className="ws-compose-row">
+            <textarea
+              ref={inputRef}
+              id={textareaId}
+              rows={2}
+              value={body}
+              disabled={send.pending}
+              placeholder="Write an update…"
+              onChange={(event) => setBody(event.target.value)}
+            />
             <button
-              type="button"
-              className="ws-link"
-              onClick={() => setReplyTo(null)}
+              type="submit"
+              className="ws-button ws-button-primary"
+              disabled={send.pending || !body.trim() || messages.status !== "ready"}
             >
-              Cancel
+              {send.pending ? "Sending…" : "Send ↗"}
             </button>
           </div>
-        )}
-        <label className="ws-sr-only" htmlFor={textareaId}>Message</label>
-        <div className="ws-compose-row">
-          <textarea
-            ref={inputRef}
-            id={textareaId}
-            rows={2}
-            value={body}
-            disabled={send.pending}
-            placeholder="Write an update…"
-            onChange={(event) => setBody(event.target.value)}
-          />
-          <button
-            type="submit"
-            className="ws-button ws-button-primary"
-            disabled={send.pending || !body.trim() || messages.status !== "ready"}
-          >
-            {send.pending ? "Sending…" : "Send ↗"}
-          </button>
-        </div>
-        {send.error && <Failure>{send.error}</Failure>}
-      </form>
+          {send.error && <Failure>{send.error}</Failure>}
+        </form>
+      )}
     </>
   );
 }
 
 function MessageRow({
   message,
+  canPost,
   onReply,
   onEdit,
   onDelete,
   onReact,
 }: {
   message: Message;
+  canPost: boolean;
   onReply: () => void;
   onEdit: (body: string) => Promise<void>;
   onDelete: () => Promise<void>;
@@ -689,7 +760,7 @@ function MessageRow({
               key={reaction.emoji}
               aria-label={`React ${reaction.emoji}, ${reaction.count} reactions`}
               aria-pressed={reaction.reactedByMe}
-              disabled={mutation.pending}
+              disabled={mutation.pending || !canPost}
               onClick={() => void mutation.run(() => onReact(reaction.emoji))}
             >
               {reaction.emoji} {reaction.count}
@@ -698,39 +769,41 @@ function MessageRow({
         </div>
       )}
 
-      <div className="ws-message-actions">
-        <button type="button" onClick={onReply}>Reply</button>
-        <button
-          type="button"
-          disabled={mutation.pending}
-          aria-label="React with thumbs up"
-          onClick={() => void mutation.run(() => onReact("👍"))}
-        >
-          React +
-        </button>
-        {message.canEdit && (
+      {canPost && (
+        <div className="ws-message-actions">
+          <button type="button" onClick={onReply}>Reply</button>
           <button
             type="button"
             disabled={mutation.pending}
-            onClick={() => {
-              setDraft(message.body);
-              setEditing(true);
-              setConfirmDelete(false);
-            }}
+            aria-label="React with thumbs up"
+            onClick={() => void mutation.run(() => onReact("👍"))}
           >
-            Edit
+            React +
           </button>
-        )}
-        {message.canDelete && (
-          <button
-            type="button"
-            disabled={mutation.pending}
-            onClick={() => setConfirmDelete(true)}
-          >
-            Delete
-          </button>
-        )}
-      </div>
+          {message.canEdit && (
+            <button
+              type="button"
+              disabled={mutation.pending}
+              onClick={() => {
+                setDraft(message.body);
+                setEditing(true);
+                setConfirmDelete(false);
+              }}
+            >
+              Edit
+            </button>
+          )}
+          {message.canDelete && (
+            <button
+              type="button"
+              disabled={mutation.pending}
+              onClick={() => setConfirmDelete(true)}
+            >
+              Delete
+            </button>
+          )}
+        </div>
+      )}
 
       {confirmDelete && (
         <div className="ws-delete-confirm">
@@ -761,6 +834,8 @@ function MessageRow({
 function Kanban(props: HeyProps) {
   const mutation = useMutation();
   const create = useMutation();
+  const [title, setTitle] = useState<string | null>(null);
+  const writable = props.canPost === true;
   const [draggedId, setDraggedId] = useState<string | null>(null);
   const [over, setOver] = useState<TaskStatus | null>(null);
 
@@ -774,22 +849,47 @@ function Kanban(props: HeyProps) {
     <div className="ws-board-wrap">
       <div className="ws-section-heading">
         <h2>Coordination board</h2>
-        <button
-          type="button"
-          className="ws-link"
-          disabled={create.pending}
-          onClick={() => void create.run(props.onCreateTask)}
-        >
-          {create.pending ? "Opening…" : "+ Task"}
-        </button>
+        {writable && title === null && (
+          <button type="button" className="ws-link" onClick={() => setTitle("")}>
+            + Task
+          </button>
+        )}
       </div>
+      {writable && title !== null && (
+        <form
+          className="ws-edit-form"
+          onSubmit={async (event) => {
+            event.preventDefault();
+            const text = title.trim();
+            if (!text) return;
+            if (await create.run(() => props.onCreateTask(text))) setTitle(null);
+          }}
+        >
+          <input
+            aria-label="Task"
+            autoFocus
+            value={title}
+            disabled={create.pending}
+            placeholder="What needs doing?"
+            onChange={(event) => setTitle(event.target.value)}
+          />
+          <div className="ws-inline-actions">
+            <button className="ws-button" type="submit" disabled={create.pending || !title.trim()}>
+              {create.pending ? "Adding…" : "Add task"}
+            </button>
+            <button className="ws-link" type="button" disabled={create.pending} onClick={() => setTitle(null)}>
+              Cancel
+            </button>
+          </div>
+        </form>
+      )}
       {mutation.error && <Failure>{mutation.error}</Failure>}
       {create.error && <Failure>{create.error}</Failure>}
       <Resource value={props.board} onRetry={() => props.onRetry("board")}>
         {(tasks) => (
           <>
             {tasks.length === 0 && (
-              <Hint>No tasks yet — use + Task to queue work.</Hint>
+              <Hint>{writable ? "No tasks yet — use + Task to queue work." : "No tasks yet."}</Hint>
             )}
             <div className="ws-board" aria-busy={mutation.pending}>
               {STATUSES.map((status) => {
@@ -830,7 +930,7 @@ function Kanban(props: HeyProps) {
                         <li
                           key={task.id}
                           className="ws-task"
-                          draggable={!mutation.pending}
+                          draggable={writable && !mutation.pending}
                           data-dragging={draggedId === task.id}
                           onDragStart={(event) => {
                             event.dataTransfer.setData("application/x-ws-task", task.id);
@@ -850,26 +950,28 @@ function Kanban(props: HeyProps) {
                             </div>
                           )}
                           {/* Native select is the keyboard and touch move path. */}
-                          <label className="ws-task-move">
-                            Move
-                            <select
-                              aria-label={`Move ${task.title}`}
-                              value={task.status}
-                              disabled={mutation.pending}
-                              onChange={(event) =>
-                                move(task, event.target.value as TaskStatus)
-                              }
-                            >
-                              {STATUSES.map((value) => (
-                                <option key={value} value={value}>{value}</option>
-                              ))}
-                            </select>
-                          </label>
+                          {writable && (
+                            <label className="ws-task-move">
+                              Move
+                              <select
+                                aria-label={`Move ${task.title}`}
+                                value={task.status}
+                                disabled={mutation.pending}
+                                onChange={(event) =>
+                                  move(task, event.target.value as TaskStatus)
+                                }
+                              >
+                                {STATUSES.map((value) => (
+                                  <option key={value} value={value}>{value}</option>
+                                ))}
+                              </select>
+                            </label>
+                          )}
                         </li>
                       ))}
                     </ul>
                     {column.length === 0 && tasks.length > 0 && (
-                      <Hint>Move a task here using its Move control.</Hint>
+                      <Hint>No {status} tasks.</Hint>
                     )}
                   </section>
                 );
@@ -882,53 +984,28 @@ function Kanban(props: HeyProps) {
   );
 }
 
-function Pulse({ data, subscribe, onRetry }: PulseProps) {
+function count(value: number | null): string {
+  return value === null ? "—" : value.toLocaleString();
+}
+
+const PULSE_STATS = ["trusted", "quarantine", "hot", "warm", "cold"] as const;
+
+function Pulse({ subscribe, visible }: PulseProps & { visible: boolean }) {
   const [live, setLive] = useState(true);
-  const [snapshot, setSnapshot] = useState<Loadable<PulseSnapshot>>(data);
+  const [snapshot, setSnapshot] = useState<PulseSnapshot | null>(null);
   const [streamError, setStreamError] = useState<string | null>(null);
-  const [connecting, setConnecting] = useState(true);
   const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
-    if (live) setSnapshot(data);
-  }, [data, live]);
-
-  useEffect(() => {
-    if (!live) return;
-    let disposed = false;
-    let unsubscribe: (() => void) | undefined;
-
-    setConnecting(true);
-    setStreamError(null);
-    try {
-      unsubscribe = subscribe(
-        (next) => {
-          if (disposed) return;
-          setSnapshot({ status: "ready", data: next });
-          setConnecting(false);
-          setStreamError(null);
-        },
-        (error) => {
-          if (disposed) return;
-          setConnecting(false);
-          setStreamError(errorMessage(error));
-        },
-      );
-    } catch (error) {
-      setConnecting(false);
-      setStreamError(errorMessage(error));
-    }
-
-    return () => {
-      disposed = true;
-      unsubscribe?.();
-    };
-  }, [live, subscribe, attempt]);
-
-  function retry() {
-    onRetry();
-    setAttempt((value) => value + 1);
-  }
+    if (!live || !visible) return;
+    return subscribe(
+      (next) => {
+        setSnapshot(next);
+        setStreamError(null);
+      },
+      (error) => setStreamError(errorMessage(error)),
+    );
+  }, [live, visible, subscribe, attempt]);
 
   return (
     <div className="ws-padded">
@@ -936,7 +1013,7 @@ function Pulse({ data, subscribe, onRetry }: PulseProps) {
         <h2>Memory telemetry</h2>
         <div className="ws-live-control">
           <span className="ws-eyebrow" role="status">
-            {!live ? "Paused" : streamError ? "Disconnected" : connecting ? "Connecting…" : "Live"}
+            {!live ? "Paused" : streamError ? "Disconnected" : !snapshot ? "Connecting…" : "Live"}
           </span>
           <button
             type="button"
@@ -953,61 +1030,69 @@ function Pulse({ data, subscribe, onRetry }: PulseProps) {
         <div className="ws-stream-error">
           <Failure>Stream disconnected: {streamError}</Failure>
           {live && (
-            <button type="button" className="ws-link" onClick={retry}>
+            <button type="button" className="ws-link" onClick={() => setAttempt((v) => v + 1)}>
               Reconnect ↻
             </button>
           )}
         </div>
       )}
 
-      <Resource value={snapshot} onRetry={retry}>
-        {({ stats, events }) => (
-          <>
-            <dl className="ws-stats">
-              <div className="ws-stat ws-stat-main">
-                <dt>Memories <span>loaded / total</span></dt>
-                <dd>{stats.loaded.toLocaleString()}<small> / {stats.total.toLocaleString()}</small></dd>
-              </div>
-              {(["hot", "warm", "cold", "trusted"] as const).map((key) => (
-                <div className="ws-stat" key={key}>
-                  <dt>{key}</dt>
-                  <dd>{stats[key].toLocaleString()}</dd>
-                </div>
-              ))}
-            </dl>
-
-            <div className="ws-stream">
-              <div className="ws-stream-heading">
-                <span>Event</span><span>Memory</span><span>Source</span>
-              </div>
-              {events.length === 0 ? (
-                <Hint>No memory events yet — ingest a source to start the stream.</Hint>
-              ) : (
-                <ul aria-label="Memory events">
-                  {events.map((event) => (
-                    <li key={event.id} className="ws-stream-row">
-                      <span className="ws-event">{event.event}</span>
-                      <span>{event.title}</span>
-                      <span className="ws-source">{event.source}</span>
-                    </li>
-                  ))}
-                </ul>
-              )}
+      {!snapshot ? (
+        !streamError && <p className="ws-state" role="status">Loading…</p>
+      ) : (
+        <>
+          <dl className="ws-stats">
+            <div className="ws-stat ws-stat-main">
+              <dt>Memories <span>total</span></dt>
+              <dd>{count(snapshot.stats.total)}</dd>
             </div>
-          </>
-        )}
-      </Resource>
+            {PULSE_STATS.map((key) => (
+              <div className="ws-stat" key={key}>
+                <dt>{key}</dt>
+                <dd>{count(snapshot.stats[key])}</dd>
+              </div>
+            ))}
+          </dl>
+
+          <div className="ws-stream">
+            <div className="ws-stream-heading">
+              <span>Event</span><span>Query</span><span>Hits</span>
+            </div>
+            {snapshot.events.length === 0 ? (
+              <Hint>No memory events since the daemon started. Searches and asks appear here.</Hint>
+            ) : (
+              <ul aria-label="Memory events">
+                {snapshot.events.map((event) => (
+                  <li key={event.id} className="ws-stream-row">
+                    <span className="ws-event">{event.event}</span>
+                    <span>{event.title} <Time value={event.at} /></span>
+                    <span className="ws-source">{event.hits}</span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        </>
+      )}
     </div>
   );
 }
 
-function Ontology(props: OntologyProps) {
+function Ontology(props: OntologyProps & { visible: boolean }) {
+  const { visible } = props;
+  const reload = useRef(props.onOpen);
+  reload.current = props.onOpen;
+  useEffect(() => {
+    if (visible) reload.current();
+  }, [visible]);
+
   return (
     <div className="ws-ontology">
       <aside className="ws-class-pane" aria-label="Ontology classes">
         <div className="ws-section-heading"><h2>Class tree</h2></div>
+        <Hint>Instances come from approved proposals, board edits and names extracted from indexed text.</Hint>
         <Resource value={props.classes} onRetry={() => props.onRetry("classes")}>
-          {(classes) => (
+          {(classes) => classes.length === 0 ? <Hint>No ontology classes yet.</Hint> : (
             <ul className="ws-class-tree">
               {classes.map((item) => (
                 <ClassRow
@@ -1015,6 +1100,7 @@ function Ontology(props: OntologyProps) {
                   item={item}
                   onExpand={() => props.onExpandClass(item.id)}
                   onRetry={() => props.onRetryClass(item.id)}
+                  onOpenAtom={props.onOpenAtom}
                 />
               ))}
             </ul>
@@ -1033,16 +1119,24 @@ function Ontology(props: OntologyProps) {
             Show history
           </label>
         </div>
+        <ReadOnlyNote canWrite={props.canWrite} />
+        <Hint>
+          Promoting a quarantined memory to trusted is CLI-only: <code>kurultai promote &lt;atom id&gt;</code>.
+        </Hint>
         <Resource value={props.proposals} onRetry={() => props.onRetry("proposals")}>
           {(proposals) =>
             proposals.length === 0 ? (
-              <Hint>No proposals yet — ingest a source to discover ontology changes.</Hint>
+              <Hint>
+                {props.showProposalHistory ? "No proposals yet." : "No pending proposals."} Indexing does not
+                create them: agents propose changes and the owner decides.
+              </Hint>
             ) : (
               <ul className="ws-proposal-list">
                 {proposals.map((proposal) => (
                   <ProposalCard
                     key={proposal.id}
                     proposal={proposal}
+                    canWrite={props.canWrite === true}
                     onDecide={(decision) => props.onDecide(proposal.id, decision)}
                   />
                 ))}
@@ -1059,13 +1153,20 @@ function ClassRow({
   item,
   onExpand,
   onRetry,
+  onOpenAtom,
 }: {
   item: OntologyClass;
   onExpand: () => void;
   onRetry: () => void;
+  onOpenAtom: (atomId: string, title: string) => void;
 }) {
   const [expanded, setExpanded] = useState(false);
   const id = useId();
+
+  // A reloaded tree drops instances; an open row asks for them again.
+  useEffect(() => {
+    if (expanded && item.instances === UNLOADED_CLASS_INSTANCES) onExpand();
+  }, [expanded, item.instances]);
 
   return (
     <li>
@@ -1088,11 +1189,23 @@ function ClassRow({
           <Resource value={item.instances} onRetry={onRetry}>
             {(instances) =>
               instances.length === 0 ? (
-                <Hint>No instances yet — ingest a source for this class.</Hint>
+                <Hint>No instances yet.</Hint>
               ) : (
                 <ul>
                   {instances.map((instance) => (
-                    <li key={instance.id}>{instance.label}</li>
+                    <li key={instance.id}>
+                      {instance.atomId ? (
+                        <button
+                          type="button"
+                          className="ws-link"
+                          onClick={() => onOpenAtom(instance.atomId as string, instance.label)}
+                        >
+                          {instance.label}
+                        </button>
+                      ) : (
+                        <>{instance.label} <span className="ws-muted">no source document</span></>
+                      )}
+                    </li>
                   ))}
                 </ul>
               )
@@ -1106,9 +1219,11 @@ function ClassRow({
 
 function ProposalCard({
   proposal,
+  canWrite,
   onDecide,
 }: {
   proposal: Proposal;
+  canWrite: boolean;
   onDecide: (decision: "approved" | "rejected") => Promise<void>;
 }) {
   const mutation = useMutation();
@@ -1120,7 +1235,7 @@ function ProposalCard({
         <span className="ws-status-tag">{proposal.status}</span>
       </div>
       <p>{proposal.description}</p>
-      {proposal.status === "pending" && (
+      {proposal.status === "pending" && canWrite && (
         <div className="ws-inline-actions">
           <button
             type="button"
@@ -1146,9 +1261,9 @@ function ProposalCard({
   );
 }
 
-function Ask({ initialAnswer, onAsk }: AskProps) {
+function Ask({ onAsk, ...view }: AskProps) {
   const [question, setQuestion] = useState("");
-  const [answer, setAnswer] = useState(initialAnswer ?? "");
+  const [answer, setAnswer] = useState<Answer | null>(null);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const controller = useRef<AbortController | null>(null);
@@ -1164,12 +1279,12 @@ function Ask({ initialAnswer, onAsk }: AskProps) {
     controller.current = request;
     setPending(true);
     setError(null);
-    setAnswer("");
+    setAnswer(null);
 
     try {
       const result = await onAsk(question.trim(), request.signal);
       if (!request.signal.aborted) {
-        if (!result.trim()) throw new Error("No answer returned. Rephrase your question and try again.");
+        if (!result.answer.trim()) throw new Error("No answer returned. Rephrase your question and try again.");
         setAnswer(result);
       }
     } catch (error) {
@@ -1216,7 +1331,7 @@ function Ask({ initialAnswer, onAsk }: AskProps) {
         {answer && (
           <article className="ws-answer" aria-label="Answer" aria-live="polite">
             <h3>Answer</h3>
-            <div>{answer}</div>
+            <AnswerView answer={answer} {...view} />
           </article>
         )}
       </div>
@@ -1224,17 +1339,23 @@ function Ask({ initialAnswer, onAsk }: AskProps) {
   );
 }
 
-function Store({ atoms, onRetry }: StoreProps) {
+function Store({ atoms, onLoad, onOpenStore, visible }: StoreProps & { visible: boolean }) {
+  useEffect(() => {
+    if (visible) onLoad();
+  }, [visible, onLoad]);
+
   return (
     <div className="ws-padded">
       <div className="ws-section-heading">
         <h2>Recent atoms</h2>
-        <a className="ws-link" href="#/db">Open Store →</a>
+        {onOpenStore && (
+          <button type="button" className="ws-link" onClick={onOpenStore}>Open Store →</button>
+        )}
       </div>
-      <Resource value={atoms} onRetry={onRetry}>
+      <Resource value={atoms} onRetry={onLoad}>
         {(items) =>
           items.length === 0 ? (
-            <Hint>No atoms yet — open Store to ingest your first source.</Hint>
+            <Hint>No atoms yet. Index a source to fill the store.</Hint>
           ) : (
             <div className="ws-table-scroll">
               <table className="ws-table">

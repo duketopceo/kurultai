@@ -1,11 +1,16 @@
 //! Multi-agent message board REST (`/api/hey/...`).
 
+use super::auth::{
+    extract_bearer, is_zero_auth_loopback, read_only_response, verified_admin_email,
+    MaybeHubPrincipal, WriteAuthConfig,
+};
 use super::AppState;
 use crate::error::KurultaiError;
 use crate::hashutil::sha256_hex;
 use crate::store::{AddReactionInput, Agent, Message, PostMessageInput, Thread};
 use axum::extract::{ConnectInfo, Path, Query, State};
-use axum::http::{header, HeaderMap, StatusCode};
+use axum::http::{Extensions, HeaderMap, StatusCode};
+use axum::response::{IntoResponse, Response};
 use std::net::SocketAddr;
 
 use axum::routing::{get, patch, post};
@@ -150,19 +155,6 @@ struct UnreadQuery {
     since: Option<String>,
 }
 
-fn extract_bearer(headers: &HeaderMap) -> Option<String> {
-    let value = headers.get(header::AUTHORIZATION)?.to_str().ok()?;
-    if !value.to_ascii_lowercase().starts_with("bearer ") {
-        return None;
-    }
-    let token = value["bearer ".len()..].trim();
-    if token.is_empty() {
-        None
-    } else {
-        Some(token.to_string())
-    }
-}
-
 pub(crate) async fn require_agent(
     state: &AppState,
     headers: &HeaderMap,
@@ -212,10 +204,6 @@ pub(crate) fn email_in_admin_list(email: Option<&str>, admins: &[String]) -> boo
     !email.is_empty() && admins.iter().any(|e| e == &email)
 }
 
-fn email_is_admin(email: Option<&str>) -> bool {
-    email_in_admin_list(email, &admin_emails_from_env())
-}
-
 /// Resolve the `luke` agent row for human writes, registering it on first use.
 async fn human_admin_agent(state: &AppState) -> Result<Agent, StatusCode> {
     let store = state.brain.store();
@@ -239,65 +227,133 @@ async fn human_admin_agent(state: &AppState) -> Result<Agent, StatusCode> {
     })
 }
 
-/// Agent bearer first; then the human admin lane (CF Access email or the
-/// operator admin token). Returns 401 when neither authenticates.
+/// Error from a board write handler. Writer refusals carry the shared
+/// `read_only` JSON; other failures keep their plain-text body.
+struct HeyError(Box<Response>);
+
+impl IntoResponse for HeyError {
+    fn into_response(self) -> Response {
+        *self.0
+    }
+}
+
+impl From<(StatusCode, String)> for HeyError {
+    fn from(err: (StatusCode, String)) -> Self {
+        Self(Box::new(err.into_response()))
+    }
+}
+
+fn writer_refusal(status: StatusCode) -> HeyError {
+    if status == StatusCode::UNAUTHORIZED {
+        HeyError(Box::new(read_only_response(
+            status,
+            "read-only: posting needs an agent key or an admin sign-in",
+        )))
+    } else {
+        HeyError(Box::new(
+            (status, "agent or admin auth required").into_response(),
+        ))
+    }
+}
+
+/// [`authenticate_writer`] under this request's write config, with failures
+/// turned into board refusals.
 async fn require_writer(
     state: &AppState,
     headers: &HeaderMap,
+    extensions: &Extensions,
     peer: SocketAddr,
-) -> Result<HeyPrincipal, StatusCode> {
+) -> Result<HeyPrincipal, HeyError> {
+    let config = WriteAuthConfig::resolve(extensions);
+    authenticate_writer(state, headers, peer, &config)
+        .await
+        .map_err(writer_refusal)
+}
+
+/// Which rule admits this request as a board writer.
+enum WriterLane {
+    Agent(Agent),
+    AdminToken,
+    CfAdmin(String),
+    LocalOperator,
+}
+
+/// Agent bearer first; then the human admin lane (CF Access email or the
+/// operator admin token). Returns 401 when neither authenticates. Writes
+/// nothing, so [`can_post`] can ask it.
+async fn writer_lane(
+    state: &AppState,
+    headers: &HeaderMap,
+    peer: Option<SocketAddr>,
+    config: &WriteAuthConfig,
+) -> Result<WriterLane, StatusCode> {
     if let Some(token) = extract_bearer(headers) {
         if let Ok(agent) = resolve_agent_token(state, &token).await {
+            return Ok(WriterLane::Agent(agent));
+        }
+        if let Some(admin) = &config.admin_token {
+            if super::auth::admin_token_matches(admin, &token) {
+                return Ok(WriterLane::AdminToken);
+            }
+        }
+    }
+    if let Some(email) = verified_admin_email(&state.hub, config, headers).await {
+        return Ok(WriterLane::CfAdmin(email));
+    }
+    // Zero-friction solo path: with no auth surface at all, the local operator
+    // is the only possible writer, so the UI composer works without a key.
+    if is_zero_auth_loopback(&state.hub, config, peer) {
+        return Ok(WriterLane::LocalOperator);
+    }
+    Err(StatusCode::UNAUTHORIZED)
+}
+
+/// Whether a board write from this request would be admitted (`can_post` on
+/// `/api/status`).
+pub(crate) async fn can_post(
+    state: &AppState,
+    headers: &HeaderMap,
+    peer: Option<SocketAddr>,
+    config: &WriteAuthConfig,
+) -> bool {
+    writer_lane(state, headers, peer, config).await.is_ok()
+}
+
+/// [`writer_lane`] resolved to the agent row the write is recorded under.
+async fn authenticate_writer(
+    state: &AppState,
+    headers: &HeaderMap,
+    peer: SocketAddr,
+    config: &WriteAuthConfig,
+) -> Result<HeyPrincipal, StatusCode> {
+    let human = match writer_lane(state, headers, Some(peer), config).await? {
+        WriterLane::Agent(agent) => {
             return Ok(HeyPrincipal {
                 agent,
                 admin: false,
                 human: None,
-            });
+            })
         }
-        if let Some(admin) = super::auth::resolve_admin_token() {
-            if super::auth::token_accepted(&token, &[admin]) {
-                let agent = human_admin_agent(state).await?;
-                return Ok(HeyPrincipal {
-                    agent,
-                    admin: true,
-                    human: Some("admin".into()),
-                });
-            }
-        }
-    }
-    if let Some(cf) = &state.hub.cf_access {
-        if let Some(identity) = cf.verify_headers(headers).await {
-            if email_is_admin(identity.email.as_deref()) {
-                let agent = human_admin_agent(state).await?;
-                return Ok(HeyPrincipal {
-                    agent,
-                    admin: true,
-                    human: identity.email,
-                });
-            }
-        }
-    }
-    // Zero-friction solo path: when the daemon runs with no auth surface at all
-    // (no hub API keys, no CF Access, no admin token) AND the request arrives on
-    // loopback, the local operator is the only possible writer — post as the
-    // human admin so the UI composer works without minting a key first. The
-    // loopback check matters: `daemon --bind tailscale|all` with zero auth is a
-    // documented config, and without it any tailnet/remote client could write
-    // (and edit/delete others' messages) as `luke`.
-    if peer.ip().is_loopback()
-        && state.hub.auth == super::auth::HubAuth::None
-        && state.hub.api_keys.is_empty()
-        && state.hub.cf_access.is_none()
-        && super::auth::resolve_admin_token().is_none()
-    {
-        let agent = human_admin_agent(state).await?;
-        return Ok(HeyPrincipal {
-            agent,
-            admin: true,
-            human: Some("local".into()),
-        });
-    }
-    Err(StatusCode::UNAUTHORIZED)
+        WriterLane::AdminToken => "admin".to_string(),
+        WriterLane::CfAdmin(email) => email,
+        WriterLane::LocalOperator => "local".to_string(),
+    };
+    let agent = human_admin_agent(state).await?;
+    Ok(HeyPrincipal {
+        agent,
+        admin: true,
+        human: Some(human),
+    })
+}
+
+/// Whether this caller is an agent (a hub-issued or registered agent key), which
+/// the human-only write lanes refuse.
+pub(crate) async fn is_agent_caller(
+    state: &AppState,
+    principal: &MaybeHubPrincipal,
+    headers: &HeaderMap,
+) -> bool {
+    principal.agent_id().is_some() || require_agent(state, headers).await.is_ok()
 }
 
 fn map_store_err(e: KurultaiError) -> (StatusCode, String) {
@@ -330,14 +386,13 @@ async fn create_thread(
     State(state): State<AppState>,
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
     headers: HeaderMap,
+    extensions: Extensions,
     Json(body): Json<CreateThreadBody>,
-) -> Result<Json<ThreadDto>, (StatusCode, String)> {
-    let _writer = require_writer(&state, &headers, peer)
-        .await
-        .map_err(|s| (s, "agent or admin auth required".into()))?;
+) -> Result<Json<ThreadDto>, HeyError> {
+    let _writer = require_writer(&state, &headers, &extensions, peer).await?;
     let name = body.name.trim();
     if name.is_empty() {
-        return Err((StatusCode::BAD_REQUEST, "name required".into()));
+        return Err((StatusCode::BAD_REQUEST, "name required".into()).into());
     }
     if let Some(existing) = state
         .brain
@@ -421,16 +476,15 @@ async fn post_message(
     State(state): State<AppState>,
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
     headers: HeaderMap,
+    extensions: Extensions,
     Path(id): Path<String>,
     Json(body): Json<PostBody>,
-) -> Result<Json<MessageDto>, (StatusCode, String)> {
-    let writer = require_writer(&state, &headers, peer)
-        .await
-        .map_err(|s| (s, "agent or admin auth required".into()))?;
+) -> Result<Json<MessageDto>, HeyError> {
+    let writer = require_writer(&state, &headers, &extensions, peer).await?;
     let agent = writer.agent;
     let content = body.content.trim();
     if content.is_empty() {
-        return Err((StatusCode::BAD_REQUEST, "content required".into()));
+        return Err((StatusCode::BAD_REQUEST, "content required".into()).into());
     }
     let repo = normalize_claim_field(body.repo.as_deref(), 128);
     // Human admin posts carry their verified email as instance_id; agents
@@ -525,15 +579,14 @@ async fn react(
     State(state): State<AppState>,
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
     headers: HeaderMap,
+    extensions: Extensions,
     Path(id): Path<String>,
     Json(body): Json<ReactBody>,
-) -> Result<Json<MessageDto>, (StatusCode, String)> {
-    let writer = require_writer(&state, &headers, peer)
-        .await
-        .map_err(|s| (s, "agent or admin auth required".into()))?;
+) -> Result<Json<MessageDto>, HeyError> {
+    let writer = require_writer(&state, &headers, &extensions, peer).await?;
     let emoji = body.emoji.trim();
     if emoji.is_empty() {
-        return Err((StatusCode::BAD_REQUEST, "emoji required".into()));
+        return Err((StatusCode::BAD_REQUEST, "emoji required".into()).into());
     }
     let msg = state
         .brain
@@ -560,15 +613,14 @@ async fn update_message(
     State(state): State<AppState>,
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
     headers: HeaderMap,
+    extensions: Extensions,
     Path(id): Path<String>,
     Json(body): Json<UpdateBody>,
-) -> Result<Json<MessageDto>, (StatusCode, String)> {
-    let writer = require_writer(&state, &headers, peer)
-        .await
-        .map_err(|s| (s, "agent or admin auth required".into()))?;
+) -> Result<Json<MessageDto>, HeyError> {
+    let writer = require_writer(&state, &headers, &extensions, peer).await?;
     let content = body.content.trim();
     if content.is_empty() {
-        return Err((StatusCode::BAD_REQUEST, "content required".into()));
+        return Err((StatusCode::BAD_REQUEST, "content required".into()).into());
     }
     let existing = state
         .brain
@@ -578,7 +630,7 @@ async fn update_message(
         .map_err(map_store_err)?
         .ok_or((StatusCode::NOT_FOUND, "message not found".into()))?;
     if !writer.admin && existing.agent_id != writer.agent.id {
-        return Err((StatusCode::FORBIDDEN, "not the message author".into()));
+        return Err((StatusCode::FORBIDDEN, "not the message author".into()).into());
     }
     let msg = state
         .brain
@@ -595,11 +647,10 @@ async fn delete_message(
     State(state): State<AppState>,
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
     headers: HeaderMap,
+    extensions: Extensions,
     Path(id): Path<String>,
-) -> Result<StatusCode, (StatusCode, String)> {
-    let writer = require_writer(&state, &headers, peer)
-        .await
-        .map_err(|s| (s, "agent or admin auth required".into()))?;
+) -> Result<StatusCode, HeyError> {
+    let writer = require_writer(&state, &headers, &extensions, peer).await?;
     let existing = state
         .brain
         .store()
@@ -608,7 +659,7 @@ async fn delete_message(
         .map_err(map_store_err)?
         .ok_or((StatusCode::NOT_FOUND, "message not found".into()))?;
     if !writer.admin && existing.agent_id != writer.agent.id {
-        return Err((StatusCode::FORBIDDEN, "not the message author".into()));
+        return Err((StatusCode::FORBIDDEN, "not the message author".into()).into());
     }
     state
         .brain

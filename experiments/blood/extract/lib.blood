@@ -1,0 +1,263 @@
+namespace extract
+
+const MAX_REFS_PER_ATOM: u64 = 64
+fn is_ref_key(key: str) -> bool {
+    key == "related" || key == "depends_on" || key == "references" || key == "links"
+}
+
+@derive(Eq, Show)
+pub struct Mention {
+    pub slug: str,
+    pub name: str,
+    pub is_person: bool,
+}
+
+@derive(Eq, Show)
+pub struct AtomStub {
+    pub content: str,
+    pub fm_supersedes: Option<str>,
+}
+
+fn owned(s: view str) -> str {
+    "$s"
+}
+
+fn find_opt(s: str, needle: str) -> Option<u64> {
+    try {
+        .Some(s.find(needle)?)
+    } catch {
+        NotFound { .. } => .None
+    }
+}
+
+fn strip_prefix_or(s: str, prefix: str) -> Option<str> {
+    try {
+        .Some(s.strip_prefix(prefix)?)
+    } catch {
+        NotFound { .. } => .None
+    }
+}
+
+fn bom() -> str {
+    std.text.from_scalar(65279)
+}
+
+fn strip_bom_start(s: str) -> str {
+    let out: str = s.clone()
+    let mark: str = bom()
+    loop {
+        let rest = strip_prefix_or(out, mark)
+        if rest is .Some(next) {
+            out = next
+            continue
+        }
+        break
+    }
+    out
+}
+
+fn is_ascii_alnum_char(c: std.text.Char) -> bool {
+    if c >= 128 {
+        return false
+    }
+    std.text.is_ascii_alnum(c.to_u8())
+}
+
+pub fn slugify(name: str) -> str {
+    let out: str = ""
+    for ch in std.text.chars(name) {
+        if is_ascii_alnum_char(ch) {
+            if ch >= 65 && ch <= 90 {
+                out.push_char(std.text.Char(ch + 32))
+            } else {
+                out.push_char(ch)
+            }
+        } else if !out.ends_with("-") && !out.is_empty() {
+            out.push("-")
+        }
+    }
+    out.trim_matches("-")
+}
+
+fn add_mention(mut mentions: std.BTreeMap<str, Mention>, move m: Mention) {
+    if !mentions.contains(m.slug) {
+        mentions.insert(m.slug.clone(), move m)
+    }
+}
+
+fn is_mention_char(c: std.text.Char) -> bool {
+    std.text.is_alphanumeric(c) || c == 45 || c == 95
+}
+
+fn add_person(mut mentions: std.BTreeMap<str, Mention>, name: str) {
+    if name.len() >= 2 {
+        let slug: str = slugify(name)
+        if !slug.is_empty() {
+            add_mention(mut mentions, Mention { slug, name: name.clone(), is_person: true })
+        }
+    }
+}
+
+/// `content[from..end]` is the inside of `[[...]]`; `|alias` and `#section` are cut.
+fn add_wiki(mut mentions: std.BTreeMap<str, Mention>, content: str, from: u64, end: u64) {
+    let stop: u64 = from
+    loop {
+        if stop >= end || content.byte(stop) == '|' || content.byte(stop) == '#' {
+            break
+        }
+        stop += 1
+    }
+    let raw: str = rtext.trim(owned(content[from..stop]))
+    if !raw.is_empty() {
+        let slug: str = slugify(raw)
+        if !slug.is_empty() {
+            add_mention(mut mentions, Mention { slug, name: raw, is_person: false })
+        }
+    }
+}
+
+fn find_from_opt(s: str, needle: str, from: u64) -> Option<u64> {
+    try {
+        .Some(s.find_from(needle, from)?)
+    } catch {
+        NotFound { .. } => .None
+    }
+}
+
+fn parse_list(v: str) -> Vec<str> {
+    let t: str = rtext.trim_end_matches(rtext.trim_start_matches(rtext.trim(v), "["), "]")
+    let out: Vec<str> = []
+    for item in std.text.split(t, ",") {
+        out.push(rtext.trim_item(item))
+    }
+    out
+}
+
+fn scan_frontmatter_block(content: str) -> Option<str> {
+    let trimmed: str = strip_bom_start(content)
+    let rest = strip_prefix_or(trimmed, "---\n")
+    if rest is .Some(body) {
+        let end = find_opt(body, "\n---")
+        if end is .Some(i) {
+            return .Some(owned(body[0..i]))
+        }
+    }
+    .None
+}
+
+fn split_once_opt(line: str, sep: str) -> Option<std.text.Pair> {
+    try {
+        .Some(line.split_once(sep)?)
+    } catch {
+        NotFound { .. } => .None
+    }
+}
+
+/// Scan atom content for `[[...]]`, `@name`, and frontmatter ref keys.
+/// Deduped by slug (first surface form wins); deterministic BTree order.
+pub fn extract_references(content: str) -> Vec<(str, str, bool)> {
+    let mentions: std.BTreeMap<str, Mention> = std.BTreeMap.new()
+
+    let prev_word: bool = false
+    let in_name: bool = false
+    let name_start: u64 = 0
+    let close: u64 = 0
+    let have_close: bool = false
+    let no_close: bool = false
+
+    for pair in std.text.char_indices(content) {
+        let i: u64 = pair.0
+        let ch: std.text.Char = pair.1
+        if in_name && !is_mention_char(ch) {
+            add_person(mut mentions, owned(content[name_start..i]))
+            in_name = false
+        }
+        if ch == 91 {
+            if i + 1 < content.len() && content.byte(i + 1) == '[' {
+                let from: u64 = i + 2
+                if !no_close && (!have_close || close < from) {
+                    let found = find_from_opt(content, "]]", from)
+                    if found is .Some(n) {
+                        close = n
+                        have_close = true
+                    } else {
+                        no_close = true
+                    }
+                }
+                if !no_close {
+                    add_wiki(mut mentions, content, from, close)
+                }
+            }
+        } else if ch == 64 && !prev_word {
+            in_name = true
+            name_start = i + 1
+        }
+        prev_word = std.text.is_alphanumeric(ch)
+    }
+    if in_name {
+        add_person(mut mentions, owned(content[name_start..]))
+    }
+
+    let block = scan_frontmatter_block(content)
+    if block is .Some(yaml) {
+        for line in std.text.lines(yaml) {
+            let split = split_once_opt(line, ":")
+            if split is .Some(pair) {
+                let key: str = std.text.ascii_lower_str(rtext.trim(pair.before))
+                if is_ref_key(key) {
+                    for name in parse_list(pair.after) {
+                        let owned_name: str = name.clone()
+                        let slug: str = slugify(owned_name)
+                        if !slug.is_empty() {
+                            add_mention(mut mentions, Mention { slug, name: owned_name, is_person: false })
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    let out: Vec<(str, str, bool)> = []
+    for entry in mentions.entries_cloned() {
+        if out.len() >= MAX_REFS_PER_ATOM {
+            break
+        }
+        let m: Mention = entry.1
+        out.push((m.slug.clone(), m.name.clone(), m.is_person))
+    }
+    out
+}
+
+fn metadata_list(atom: AtomStub) -> Vec<str> {
+    let out: Vec<str> = []
+    if atom.fm_supersedes is .Some(v) {
+        for item in parse_list(v) {
+            if !item.is_empty() {
+                out.push(item.clone())
+            }
+        }
+    }
+    out
+}
+
+/// Frontmatter `supersedes:` values. Reads `fm_supersedes` first, then an embedded `---` block.
+pub fn extract_supersedes(atom: AtomStub) -> Vec<str> {
+    let out: Vec<str> = metadata_list(atom)
+    let block = scan_frontmatter_block(atom.content)
+    if block is .Some(yaml) {
+        for line in std.text.lines(yaml) {
+            let split = split_once_opt(line, ":")
+            if split is .Some(pair) {
+                if std.text.ascii_lower_str(rtext.trim(pair.before)) == "supersedes" {
+                    for item in parse_list(pair.after) {
+                        let name: str = rtext.trim(rtext.trim_end_matches(rtext.trim_start_matches(item, "[["), "]]"))
+                        if !name.is_empty() {
+                            out.push(name.clone())
+                        }
+                    }
+                }
+            }
+        }
+    }
+    out
+}

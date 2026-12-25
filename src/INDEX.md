@@ -2,8 +2,8 @@
 index: kurultai/v1
 folder: src
 parent: INDEX.md
-updated: 2026-12-22
-version: 11
+updated: 2026-12-25
+version: 13
 ---
 
 # `src`
@@ -68,6 +68,8 @@ version: 11
 
 ## Recent
 
+- 2026-12-25 — `/api/open`: custom header required, HEAD refused, not mounted with OAuth or admin token
+- 2026-12-25 — PR1 review fixes: admin-token compare, `can_post`, team-scoped atom list, Access JWT claims, repo sync guards
 - 2026-12-22 — MCP OAuth server (`feat/mcp-oauth`): per-approver seats, stable grace refresh, DCR cap eviction, Cursor callback
 - 2026-12-22 — typed collections U1: `collections.rs` schema/row CRUD + coercion + relations; `http/collections.rs` routes + write guard; MCP `collection_list`/`collection_query`/`row_upsert`; schema v20 `collections` table
 - 2026-12-16 — Foundry-inspired exact provenance ship 1: `AtomProvenance` + schema v18 `provenance_json`; `provenance.rs` stamps remember/ingest/index/MCP HTTP seat path

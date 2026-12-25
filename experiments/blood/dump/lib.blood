@@ -1,0 +1,337 @@
+namespace dump
+
+const MAX_CHUNK_WORDS: u64 = 400
+
+@derive(Eq, Show)
+pub struct Chunk {
+    pub heading: str,
+    pub body: str,
+}
+
+@derive(Eq, Show)
+pub struct MarkdownParse {
+    pub title: str,
+    pub tags: Vec<str>,
+    pub chunks: Vec<Chunk>,
+    pub titles: Vec<str>,
+    pub contents: Vec<str>,
+    pub quality_scores: Vec<f32>,
+}
+
+fn owned(s: view str) -> str {
+    "$s"
+}
+
+fn find_opt(s: str, needle: str) -> Option<u64> {
+    try {
+        .Some(s.find(needle)?)
+    } catch {
+        NotFound { .. } => .None
+    }
+}
+
+fn find_opt_last(s: str, needle: str) -> Option<u64> {
+    try {
+        .Some(s.rfind(needle)?)
+    } catch {
+        NotFound { .. } => .None
+    }
+}
+
+fn strip_prefix_or(s: str, prefix: str) -> Option<str> {
+    try {
+        .Some(s.strip_prefix(prefix)?)
+    } catch {
+        NotFound { .. } => .None
+    }
+}
+
+fn split_once_opt(line: str, sep: str) -> Option<std.text.Pair> {
+    try {
+        .Some(line.split_once(sep)?)
+    } catch {
+        NotFound { .. } => .None
+    }
+}
+
+fn bom() -> str {
+    std.text.from_scalar(65279)
+}
+
+fn strip_bom_start(s: str) -> str {
+    let out: str = s.clone()
+    let mark: str = bom()
+    loop {
+        let rest = strip_prefix_or(out, mark)
+        if rest is .Some(next) {
+            out = next
+            continue
+        }
+        break
+    }
+    out
+}
+
+pub fn compute_quality_score(content: str) -> f32 {
+    let trimmed: str = rtext.trim(content)
+    let len: u64 = 0
+    for c in std.text.chars(trimmed) {
+        len += 1
+        let _ = c
+    }
+    if len == 0 {
+        return 0.0
+    }
+    let length_score: f32 = std.f32.clamp(len.to_f32() / 800.0, 0.0, 1.0)
+    let words: Vec<str> = rtext.split_whitespace(trimmed)
+    let word_count: u64 = words.len()
+    let word_score: f32 = std.f32.clamp(word_count.to_f32() / 80.0, 0.0, 1.0)
+    let unique: Set<str> = Set.new()
+    for w in words {
+        let _ = unique.insert(w.clone())
+    }
+    let diversity: f32 = 0.0
+    if word_count != 0 {
+        diversity = unique.len().to_f32() / word_count.to_f32()
+    }
+    std.f32.clamp(0.5 * length_score + 0.3 * word_score + 0.2 * diversity, 0.0, 1.0)
+}
+
+pub fn parse_simple_yaml(yaml: str) -> Map<str, str> {
+    let map: Map<str, str> = Map.new()
+    for raw_line in std.text.lines(yaml) {
+        let line: str = rtext.trim(raw_line)
+        if line.is_empty() || line.starts_with("#") {
+            continue
+        }
+        let split = split_once_opt(line, ":")
+        if split is .Some(pair) {
+            let key: str = rtext.trim(pair.before)
+            let val: str = rtext.trim(pair.after)
+            if (val.starts_with("\"") && val.ends_with("\"")) || (val.starts_with("'") && val.ends_with("'")) {
+                if val.len() >= 2 {
+                    val = owned(val[1..val.len() - 1])
+                }
+            }
+            map.insert(key, val)
+        }
+    }
+    map
+}
+
+pub fn split_frontmatter(text: str) -> (Map<str, str>, str) {
+    let text: str = strip_bom_start(text)
+    let rest = strip_prefix_or(text, "---\n")
+    if rest is .Some(body) {
+        let end_nl = find_opt(body, "\n---\n")
+        if end_nl is .Some(i) {
+            let yaml: str = owned(body[0..i])
+            let after: str = owned(body[i + 5..])
+            return (parse_simple_yaml(yaml), after)
+        }
+        let end = find_opt(body, "\n---")
+        if end is .Some(i) {
+            let tail: str = owned(body[i + 4..])
+            if rtext.trim(tail).is_empty() {
+                return (parse_simple_yaml(owned(body[0..i])), "")
+            }
+        }
+    }
+    (Map.new(), text)
+}
+
+pub fn parse_tags(raw: Option<str>) -> Vec<str> {
+    if raw is .None {
+        return []
+    }
+    let raw_s: str = raw ?? ""
+    let t: str = rtext.trim_end_matches(rtext.trim_start_matches(rtext.trim(raw_s), "["), "]")
+    let out: Vec<str> = []
+    for part in std.text.split(t, ",") {
+        let tag: str = rtext.trim_item(part)
+        if !tag.is_empty() {
+            out.push(tag)
+        }
+    }
+    out
+}
+
+fn is_tag_word_char(c: std.text.Char) -> bool {
+    std.text.is_alphanumeric(c) || c == 95
+}
+
+pub fn parse_hashtag_line(line: str) -> Option<Vec<str>> {
+    let trimmed: str = rtext.trim(line)
+    if trimmed.is_empty() {
+        return .None
+    }
+    let tags: Vec<str> = []
+    for token in rtext.split_whitespace(trimmed) {
+        if !token.starts_with("#") {
+            return .None
+        }
+        let word: str = owned(token[1..])
+        if word.is_empty() {
+            return .None
+        }
+        for c in std.text.chars(word) {
+            if !is_tag_word_char(c) {
+                return .None
+            }
+        }
+        tags.push(word)
+    }
+    if tags.is_empty() {
+        .None
+    } else {
+        .Some(tags)
+    }
+}
+
+pub fn parse_hashtag_line_tags(body: str) -> Vec<str> {
+    let tags: Vec<str> = []
+    let seen: Set<str> = Set.new()
+    for line in std.text.lines(body) {
+        let parsed = parse_hashtag_line(line)
+        if parsed is .Some(line_tags) {
+            for tag in line_tags {
+                    if seen.insert(tag.clone()) {
+                        tags.push(tag.clone())
+                    }
+            }
+        }
+    }
+    tags
+}
+
+fn flush_chunk(mut chunks: Vec<Chunk>, heading: str, body: str) -> str {
+    let trimmed: str = rtext.trim(body)
+    if !trimmed.is_empty() || !heading.is_empty() {
+        chunks.push(Chunk { heading: heading.clone(), body: trimmed })
+    }
+    ""
+}
+
+fn split_by_words(text: str, max_words: u64) -> Vec<str> {
+    let words: Vec<str> = rtext.split_whitespace(text)
+    if words.len() <= max_words {
+        return [rtext.trim(text)]
+    }
+    let out: Vec<str> = []
+    let i: u64 = 0
+    loop {
+        if i >= words.len() {
+            break out
+        }
+        let end: u64 = std.num.min(i + max_words, words.len())
+        let piece: Vec<str> = []
+        for j in i..end {
+            piece.push(words[j].clone())
+        }
+        out.push(std.text.join(piece, " "))
+        i = end
+        continue
+    }
+}
+
+pub fn chunk_markdown(body: str) -> Vec<Chunk> {
+    let chunks: Vec<Chunk> = []
+    let current_heading: str = ""
+    let current_body: str = ""
+
+    for line in std.text.lines(body) {
+        let is_heading: bool = line.starts_with("## ") || line.starts_with("### ")
+        if is_heading {
+            current_body = flush_chunk(mut chunks, current_heading, current_body)
+            let stripped: str = line.clone()
+            loop {
+                if stripped.starts_with("#") {
+                    stripped = owned(stripped[1..])
+                    continue
+                }
+                break
+            }
+            current_heading = rtext.trim(stripped)
+        } else {
+            current_body.push(line)
+            current_body.push("\n")
+        }
+    }
+    current_body = flush_chunk(mut chunks, current_heading, current_body)
+
+    let out: Vec<Chunk> = []
+    for chunk in chunks {
+        for piece in split_by_words(chunk.body, MAX_CHUNK_WORDS) {
+            if rtext.trim(piece).is_empty() {
+                continue
+            }
+            out.push(Chunk { heading: chunk.heading.clone(), body: piece.clone() })
+        }
+    }
+    out
+}
+
+fn file_stem_title(rel_path: str) -> str {
+    let name: str = rel_path.clone()
+    let slash = find_opt_last(rel_path, "/")
+    if slash is .Some(i) {
+        name = owned(rel_path[i + 1..])
+    }
+    let dot = find_opt_last(name, ".")
+    if dot is .Some(i) {
+        if i > 0 {
+            name = owned(name[0..i])
+        }
+    }
+    name.replace("-", " ").replace("_", " ")
+}
+
+/// Markdown parse slice: titles, tags, chunk headings and body text. No atom ids.
+pub fn parse_markdown(text: str, rel_path: str) -> MarkdownParse {
+    let split = split_frontmatter(text)
+    let fm: Map<str, str> = split.0
+    let body: str = split.1
+    let file_title: str = fm.get_cloned("title") ?? file_stem_title(rel_path)
+    let tags: Vec<str> = parse_tags(fm.get_cloned("tags"))
+    if tags.is_empty() {
+        tags = parse_hashtag_line_tags(body)
+    }
+
+    let chunks: Vec<Chunk> = chunk_markdown(body)
+    let titles: Vec<str> = []
+    let contents: Vec<str> = []
+    let quality_scores: Vec<f32> = []
+
+    if chunks.is_empty() {
+        let content: str = rtext.trim(body)
+        if content.is_empty() {
+            return MarkdownParse {
+                title: file_title,
+                tags,
+                chunks,
+                titles,
+                contents,
+                quality_scores,
+            }
+        }
+        titles.push(file_title.clone())
+        contents.push(content.clone())
+        quality_scores.push(compute_quality_score(content))
+        return MarkdownParse { title: file_title, tags, chunks, titles, contents, quality_scores }
+    }
+
+    for chunk in chunks {
+        let title: str = file_title.clone()
+        if !chunk.heading.is_empty() {
+            title = "${file_title} — ${chunk.heading}"
+        }
+        let content: str = chunk.body.clone()
+        if !chunk.heading.is_empty() {
+            content = "[$rel_path > $file_title > ${chunk.heading}]\n${chunk.body}"
+        }
+        titles.push(title)
+        contents.push(content.clone())
+        quality_scores.push(compute_quality_score(content))
+    }
+    MarkdownParse { title: file_title, tags, chunks, titles, contents, quality_scores }
+}

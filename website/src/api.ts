@@ -2,13 +2,19 @@ import type {
   ApiAtomResult,
   Atom,
   StatusResponse,
-  ActivityItem,
   GraphNode,
   OntologyEntity,
   OntologyLink,
   OntologyResponse,
+  ActivityPage,
+  Answer,
+  FullAtom,
+  RepoFile,
+  RepoList,
+  RepoTree,
 } from './types';
-import { describeProposal, type OntologyProposal } from './proposals';
+import { authHeaders, emitTokenInvalid } from './auth.ts';
+import { describeProposal, type OntologyProposal } from './proposals.ts';
 
 export { describeProposal };
 export type { OntologyProposal };
@@ -38,6 +44,7 @@ export function normalizeAtom(result: ApiAtomResult): Atom {
     last_accessed_at: (atom as { last_accessed_at?: string }).last_accessed_at || (meta as { last_accessed_at?: string }).last_accessed_at || '',
     score: Number(result.score) || 0,
     tier: ((atom as { tier?: string }).tier || (meta as { tier?: string }).tier || 'warm') as Atom['tier'],
+    memory_tier: result.memory_tier,
     lean: false,
   };
 }
@@ -62,51 +69,124 @@ export function normalizeGraphNode(node: GraphNode): Atom {
   };
 }
 
-import { authHeaders, emitTokenInvalid } from './auth';
-
 const dbg = (...args: unknown[]) => console.debug('[kurultai:api]', ...args);
 
-function getAuthHeaders(init?: HeadersInit): HeadersInit {
-  return authHeaders(init);
+/** A non-OK response. `status` and `code` let a page choose its error state. */
+export class ApiError extends Error {
+  readonly status: number;
+  /** The body's `error` field, e.g. `read_only` or `unauthorized`. */
+  readonly code: string | undefined;
+
+  constructor(message: string, status: number, code?: string) {
+    super(message);
+    this.name = 'ApiError';
+    this.status = status;
+    this.code = code;
+  }
 }
 
-function maybeUnauthorized(status: number): void {
-  if (status === 401 || status === 403) {
-    emitTokenInvalid('unauthorized');
+/** The message of anything a `catch` received. */
+export const errorText = (e: unknown): string => (e instanceof Error ? e.message : String(e));
+
+/** The line a page shows when a load fails; 501 means this hub lacks the read. */
+export function loadErrorText(e: unknown, what: string): string {
+  if (e instanceof ApiError && e.status === 501) return `${what} is not supported on this hub.`;
+  return errorText(e);
+}
+
+async function toApiError(path: string, r: Response): Promise<ApiError> {
+  const raw = (await r.text().catch(() => '')).trim();
+  let body: { error?: string; message?: string; hint?: string } = {};
+  let plain = raw;
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (parsed && typeof parsed === 'object') {
+      body = parsed as typeof body;
+      plain = '';
+    }
+  } catch { /* plain-text body */ }
+  const message = body.message || body.error || body.hint || plain || `${path} failed (${r.status})`;
+  return new ApiError(message, r.status, body.error);
+}
+
+/**
+ * Every call in this module goes through here. Only a bad token clears the stored
+ * one: a `read_only` refusal means this sign-in may not write.
+ */
+async function request(path: string, init: RequestInit = {}): Promise<Response> {
+  dbg(init.method ?? 'GET', path);
+  const headers = new Headers(init.headers);
+  if (init.body) headers.set('Content-Type', 'application/json');
+  const r = await fetch(path, { ...init, headers: authHeaders(headers) });
+  if (!r.ok) {
+    const error = await toApiError(path, r);
+    dbg('failed', path, r.status, error.code);
+    if (r.status === 401 && (error.code === undefined || error.code === 'unauthorized')) {
+      emitTokenInvalid('unauthorized');
+    }
+    throw error;
   }
+  return r;
 }
 
 async function getJson<T>(path: string, signal?: AbortSignal): Promise<T> {
-  dbg('GET', path);
-  const t0 = performance.now();
-  const r = await fetch(path, {
-    cache: 'no-store',
-    headers: getAuthHeaders(),
-    signal,
-  });
-  if (!r.ok) {
-    dbg('GET failed', path, r.status);
-    maybeUnauthorized(r.status);
-    throw new Error(`${path} failed (${r.status})`);
-  }
-  const data = await r.json() as T;
-  dbg('GET ok', path, `${(performance.now() - t0).toFixed(0)}ms`);
-  return data;
+  const r = await request(path, { cache: 'no-store', signal });
+  return (await r.json()) as T;
+}
+
+async function sendJson<T>(method: 'POST' | 'PATCH', path: string, body: unknown, signal?: AbortSignal): Promise<T> {
+  const r = await request(path, { method, body: JSON.stringify(body), signal });
+  return (await r.json()) as T;
+}
+
+/** A 200 with the wrong shape is a failure too, never an empty list. */
+function expectArray<T>(value: unknown, path: string): T[] {
+  if (!Array.isArray(value)) throw new Error(`${path}: unexpected response`);
+  return value as T[];
 }
 
 export async function fetchStatus(signal?: AbortSignal): Promise<StatusResponse> {
   return getJson<StatusResponse>('/api/status', signal);
 }
 
+/** Hey writes follow `canPost`; every other write control follows `canWrite`. */
+export function writeAccess(s: StatusResponse): { canWrite: boolean; canPost: boolean } {
+  const canWrite = s.can_write === true;
+  return { canWrite, canPost: s.can_post === undefined ? canWrite : s.can_post === true };
+}
+
+export type Onboarding = {
+  mcp_http_enabled?: boolean;
+  mcp_path?: string;
+  openrouter_key_present?: boolean;
+};
+
+export async function fetchOnboarding(signal?: AbortSignal): Promise<Onboarding> {
+  return getJson<Onboarding>('/api/onboarding', signal);
+}
+
 export type DbRow = Record<string, unknown>;
-export type DbTableResponse = { ok: boolean; table: string; count: number; rows: DbRow[] };
+export type DbTableResponse = {
+  ok: boolean;
+  table: string;
+  /** Rows in this page. */
+  count: number;
+  /** Rows matching the filters before paging. */
+  total: number;
+  /** Distinct atom sources, for the source filter. */
+  sources: string[];
+  rows: DbRow[];
+};
 
 /** Read-only /ui/db browse — server-side whitelist (atoms, links); SELECT only. */
 export async function fetchDbTable(
   table: 'atoms' | 'links',
   opts: {
     sort?: string; dir?: 'asc' | 'desc'; q?: string;
-    lane?: 'trusted' | 'quarantine'; tier?: 'hot' | 'warm' | 'cold';
+    lane?: 'trusted' | 'quarantine';
+    /** Memory tier. */
+    tier?: 'hot' | 'warm' | 'cold';
+    source?: string;
     limit?: number; offset?: number;
   },
   signal?: AbortSignal,
@@ -117,15 +197,17 @@ export async function fetchDbTable(
   if (opts.q) p.set('q', opts.q);
   if (opts.lane) p.set('lane', opts.lane);
   if (opts.tier) p.set('tier', opts.tier);
+  if (opts.source) p.set('source', opts.source);
   p.set('limit', String(opts.limit ?? 100));
   p.set('offset', String(opts.offset ?? 0));
-  return getJson<DbTableResponse>(`/api/db/${table}?${p.toString()}`, signal);
+  const data = await getJson<DbTableResponse>(`/api/db/${table}?${p.toString()}`, signal);
+  expectArray(data.rows, '/api/db');
+  return data;
 }
 
 export async function fetchAtoms(limit: number, signal?: AbortSignal): Promise<Atom[]> {
   const data = await getJson<ApiAtomResult[]>(`/api/atoms?limit=${limit}`, signal);
-  if (!Array.isArray(data)) return [];
-  return data.map(normalizeAtom);
+  return expectArray<ApiAtomResult>(data, '/api/atoms').map(normalizeAtom);
 }
 
 export type GraphQuery = {
@@ -153,6 +235,9 @@ export async function fetchGraph(
     warm?: GraphNode[];
     cold?: GraphNode[];
   }>(`/api/graph${qs ? `?${qs}` : ''}`, signal);
+  if (!data.nodes && !data.hot && !data.warm && !data.cold) {
+    throw new Error('/api/graph: unexpected response');
+  }
   const nodes: GraphNode[] = data.nodes ?? [
     ...(data.hot ?? []),
     ...(data.warm ?? []),
@@ -161,9 +246,35 @@ export async function fetchGraph(
   return nodes.map(normalizeGraphNode);
 }
 
-export async function fetchActivity(signal?: AbortSignal): Promise<ActivityItem[]> {
-  const data = await getJson<ActivityItem[]>('/api/activity', signal);
-  return Array.isArray(data) ? data : [];
+/** Events with `seq >= since`, plus the cursor to poll with next. */
+export async function fetchActivity(since = 0, signal?: AbortSignal): Promise<ActivityPage> {
+  const data = await getJson<ActivityPage>(`/api/activity?since=${since}`, signal);
+  expectArray(data.events, '/api/activity');
+  if (typeof data.next_seq !== 'number') throw new Error('/api/activity: unexpected response');
+  return data;
+}
+
+export async function fetchAtom(id: string, signal?: AbortSignal): Promise<FullAtom> {
+  return getJson<FullAtom>(`/api/atoms/${encodeURIComponent(id)}`, signal);
+}
+
+export async function fetchRepos(signal?: AbortSignal): Promise<RepoList> {
+  const data = await getJson<RepoList>('/api/repos', signal);
+  expectArray(data.repos, '/api/repos');
+  return data;
+}
+
+export async function fetchRepoTree(repo: string, signal?: AbortSignal): Promise<RepoTree> {
+  const data = await getJson<RepoTree>(`/api/repos/tree?${new URLSearchParams({ repo })}`, signal);
+  expectArray(data.folders, '/api/repos/tree');
+  expectArray(data.files, '/api/repos/tree');
+  return data;
+}
+
+export async function fetchRepoFile(path: string, signal?: AbortSignal): Promise<RepoFile> {
+  const data = await getJson<RepoFile>(`/api/repos/file?${new URLSearchParams({ path })}`, signal);
+  expectArray(data.chunks, '/api/repos/file');
+  return data;
 }
 
 export async function fetchOntology(signal?: AbortSignal): Promise<OntologyResponse> {
@@ -174,8 +285,8 @@ export async function fetchOntology(signal?: AbortSignal): Promise<OntologyRespo
       : {};
   return {
     ok: data.ok !== false,
-    entities: Array.isArray(data.entities) ? data.entities : [],
-    links: Array.isArray(data.links) ? data.links : [],
+    entities: expectArray<OntologyEntity>(data.entities, '/api/ontology'),
+    links: expectArray<OntologyLink>(data.links, '/api/ontology'),
     classes: Array.isArray(data.classes) ? data.classes : [],
     class_counts,
   };
@@ -191,7 +302,7 @@ export async function fetchOntologyClassInstances(
     `/api/ontology/class/${encodeURIComponent(classId)}/instances?${params}`,
     signal,
   );
-  return Array.isArray(data.instances) ? data.instances : [];
+  return expectArray<OntologyEntity>(data.instances, '/api/ontology/class');
 }
 
 export type OntologyPromoteResult = {
@@ -207,59 +318,27 @@ export async function promoteAtomToOntology(
   classId: string,
   signal?: AbortSignal,
 ): Promise<OntologyPromoteResult> {
-  const r = await fetch('/api/ontology/promote', {
-    method: 'POST',
-    headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
-    body: JSON.stringify({ atom_id: atomId, class_id: classId }),
-    signal,
-  });
-  if (!r.ok) {
-    maybeUnauthorized(r.status);
-    const detail = await r.text().catch(() => '');
-    throw new Error(detail || `ontology promote failed (${r.status})`);
-  }
-  return r.json() as Promise<OntologyPromoteResult>;
+  return sendJson<OntologyPromoteResult>('POST', '/api/ontology/promote', { atom_id: atomId, class_id: classId }, signal);
 }
 
 export async function searchAtoms(query: string, signal?: AbortSignal): Promise<Atom[]> {
   const data = await getJson<ApiAtomResult[]>(`/api/search?q=${encodeURIComponent(query)}&limit=20`, signal);
-  if (!Array.isArray(data)) return [];
-  return data.map(normalizeAtom);
+  return expectArray<ApiAtomResult>(data, '/api/search').map(normalizeAtom);
 }
 
-export async function askBrain(question: string, signal?: AbortSignal): Promise<string> {
-  const r = await fetch('/api/ask', {
-    method: 'POST',
-    headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
-    body: JSON.stringify({ question }),
-    signal,
-  });
-  if (!r.ok) {
-    maybeUnauthorized(r.status);
-    throw new Error(`ask failed (${r.status})`);
-  }
-  const data = await r.json();
-  return data.answer ?? data.text ?? JSON.stringify(data);
+export async function askBrain(question: string, signal?: AbortSignal): Promise<Answer> {
+  const data = await sendJson<Answer>('POST', '/api/ask', { question }, signal);
+  if (typeof data.answer !== 'string') throw new Error('/api/ask: unexpected response');
+  return data;
 }
 
-export async function touchAtom(atomId: string): Promise<Atom | null> {
-  const r = await fetch('/api/touch', {
-    method: 'POST',
-    headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
-    body: JSON.stringify({ atom_id: atomId }),
-  });
-  if (!r.ok) {
-    maybeUnauthorized(r.status);
-    return null;
-  }
-  const data = await r.json();
-  return normalizeAtom(data);
+export async function touchAtom(atomId: string): Promise<Atom> {
+  return normalizeAtom(await sendJson<ApiAtomResult>('POST', '/api/touch', { atom_id: atomId }));
 }
 
 export async function openFile(file: string): Promise<void> {
-  await fetch(`/api/open?file=${encodeURIComponent(file)}`, {
-    headers: getAuthHeaders(),
-  });
+  // The daemon launches nothing without this header; links and <img> cannot send it.
+  await request(`/api/open?file=${encodeURIComponent(file)}`, { headers: { 'X-Kurultai-Open': '1' } });
 }
 
 export type HeyThread = {
@@ -299,7 +378,7 @@ export type HeyPresence = {
 
 export async function fetchHeyThreads(limit = 20, signal?: AbortSignal): Promise<HeyThread[]> {
   const data = await getJson<HeyThread[]>(`/api/hey/threads?limit=${limit}`, signal);
-  return Array.isArray(data) ? data : [];
+  return expectArray<HeyThread>(data, '/api/hey');
 }
 
 export async function fetchHeyMessages(
@@ -311,12 +390,12 @@ export async function fetchHeyMessages(
     `/api/hey/threads/${encodeURIComponent(thread)}/messages?limit=${limit}`,
     signal,
   );
-  return Array.isArray(data) ? data : [];
+  return expectArray<HeyMessage>(data, '/api/hey');
 }
 
 export async function fetchHeyPresence(limit = 50, signal?: AbortSignal): Promise<HeyPresence[]> {
   const data = await getJson<HeyPresence[]>(`/api/hey/presence?limit=${limit}`, signal);
-  return Array.isArray(data) ? data : [];
+  return expectArray<HeyPresence>(data, '/api/hey');
 }
 
 export async function fetchHeyUnread(
@@ -327,7 +406,7 @@ export async function fetchHeyUnread(
   const params = new URLSearchParams({ limit: String(limit) });
   if (since) params.set('since', since);
   const data = await getJson<HeyMessage[]>(`/api/hey/unread?${params}`, signal);
-  return Array.isArray(data) ? data : [];
+  return expectArray<HeyMessage>(data, '/api/hey');
 }
 
 export type HeyPostOptions = {
@@ -338,24 +417,18 @@ export type HeyPostOptions = {
   instance_id?: string;
 };
 
+export async function createHeyThread(name: string, signal?: AbortSignal): Promise<HeyThread> {
+  return sendJson<HeyThread>('POST', '/api/hey/threads', { name }, signal);
+}
+
 export async function postHeyMessage(
   thread: string,
   content: string,
   opts: HeyPostOptions = {},
   signal?: AbortSignal,
 ): Promise<HeyMessage> {
-  const r = await fetch(`/api/hey/threads/${encodeURIComponent(thread)}/messages`, {
-    method: 'POST',
-    headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
-    body: JSON.stringify({ content, ...opts }),
-    signal,
-  });
-  if (!r.ok) {
-    maybeUnauthorized(r.status);
-    const detail = await r.text().catch(() => '');
-    throw new Error(detail || `hey post failed (${r.status})`);
-  }
-  return r.json() as Promise<HeyMessage>;
+  const path = `/api/hey/threads/${encodeURIComponent(thread)}/messages`;
+  return sendJson<HeyMessage>('POST', path, { content, ...opts }, signal);
 }
 
 export async function reactHeyMessage(
@@ -364,18 +437,8 @@ export async function reactHeyMessage(
   threadId: string,
   signal?: AbortSignal,
 ): Promise<HeyMessage> {
-  const r = await fetch(`/api/hey/messages/${encodeURIComponent(messageId)}/react`, {
-    method: 'POST',
-    headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
-    body: JSON.stringify({ emoji, thread_id: threadId }),
-    signal,
-  });
-  if (!r.ok) {
-    maybeUnauthorized(r.status);
-    const detail = await r.text().catch(() => '');
-    throw new Error(detail || `hey react failed (${r.status})`);
-  }
-  return r.json() as Promise<HeyMessage>;
+  const path = `/api/hey/messages/${encodeURIComponent(messageId)}/react`;
+  return sendJson<HeyMessage>('POST', path, { emoji, thread_id: threadId }, signal);
 }
 
 /** `PATCH /api/hey/messages/{id}` — edit content in place (#331).
@@ -385,18 +448,7 @@ export async function updateHeyMessage(
   content: string,
   signal?: AbortSignal,
 ): Promise<HeyMessage> {
-  const r = await fetch(`/api/hey/messages/${encodeURIComponent(messageId)}`, {
-    method: 'PATCH',
-    headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
-    body: JSON.stringify({ content }),
-    signal,
-  });
-  if (!r.ok) {
-    maybeUnauthorized(r.status);
-    const detail = await r.text().catch(() => '');
-    throw new Error(detail || `hey update failed (${r.status})`);
-  }
-  return r.json() as Promise<HeyMessage>;
+  return sendJson<HeyMessage>('PATCH', `/api/hey/messages/${encodeURIComponent(messageId)}`, { content }, signal);
 }
 
 /** `DELETE /api/hey/messages/{id}` — remove a message and its reactions (#331). */
@@ -404,16 +456,7 @@ export async function deleteHeyMessage(
   messageId: string,
   signal?: AbortSignal,
 ): Promise<void> {
-  const r = await fetch(`/api/hey/messages/${encodeURIComponent(messageId)}`, {
-    method: 'DELETE',
-    headers: getAuthHeaders(),
-    signal,
-  });
-  if (!r.ok) {
-    maybeUnauthorized(r.status);
-    const detail = await r.text().catch(() => '');
-    throw new Error(detail || `hey delete failed (${r.status})`);
-  }
+  await request(`/api/hey/messages/${encodeURIComponent(messageId)}`, { method: 'DELETE', signal });
 }
 
 // ── O3: ontology proposal queue (#118) ───────────────────────────────────────
@@ -429,7 +472,7 @@ export async function fetchOntologyProposals(
     `/api/ontology/proposals?${params}`,
     signal,
   );
-  return Array.isArray(data.proposals) ? data.proposals : [];
+  return expectArray<OntologyProposal>(data.proposals, '/api/ontology/proposals');
 }
 
 /** Human decision on a pending proposal. Agent keys are refused server-side. */
@@ -438,19 +481,9 @@ export async function decideOntologyProposal(
   action: 'approve' | 'reject',
   signal?: AbortSignal,
 ): Promise<OntologyProposal> {
-  const r = await fetch(`/api/ontology/proposals/${encodeURIComponent(id)}/decide`, {
-    method: 'POST',
-    headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
-    body: JSON.stringify({ action }),
-    signal,
-  });
-  if (!r.ok) {
-    maybeUnauthorized(r.status);
-    const detail = await r.text().catch(() => '');
-    throw new Error(detail || `proposal decide failed (${r.status})`);
-  }
-  const data = await r.json();
-  return (data.proposal ?? data) as OntologyProposal;
+  const path = `/api/ontology/proposals/${encodeURIComponent(id)}/decide`;
+  const data = await sendJson<OntologyProposal & { proposal?: OntologyProposal }>('POST', path, { action }, signal);
+  return data.proposal ?? data;
 }
 
 // ── #316: human-lane board writes (agents are refused server-side) ────────────
@@ -464,19 +497,8 @@ export async function createOntologyEntity(
   },
   signal?: AbortSignal,
 ): Promise<OntologyEntity> {
-  const r = await fetch('/api/ontology/entity', {
-    method: 'POST',
-    headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
-    body: JSON.stringify(input),
-    signal,
-  });
-  if (!r.ok) {
-    maybeUnauthorized(r.status);
-    const detail = await r.text().catch(() => '');
-    throw new Error(detail || `entity create failed (${r.status})`);
-  }
-  const data = await r.json();
-  return data.entity as OntologyEntity;
+  const data = await sendJson<{ entity: OntologyEntity }>('POST', '/api/ontology/entity', input, signal);
+  return data.entity;
 }
 
 export async function createOntologyLink(
@@ -485,48 +507,31 @@ export async function createOntologyLink(
   rel: string,
   signal?: AbortSignal,
 ): Promise<OntologyLink> {
-  const r = await fetch('/api/ontology/link', {
-    method: 'POST',
-    headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
-    body: JSON.stringify({ from_id: fromId, to_id: toId, rel }),
-    signal,
-  });
-  if (!r.ok) {
-    maybeUnauthorized(r.status);
-    const detail = await r.text().catch(() => '');
-    throw new Error(detail || `link create failed (${r.status})`);
-  }
-  const data = await r.json();
-  return data.link as OntologyLink;
-}
-
-async function deleteOntology(path: string, signal?: AbortSignal): Promise<void> {
-  const r = await fetch(path, {
-    method: 'DELETE',
-    headers: getAuthHeaders(),
-    signal,
-  });
-  if (!r.ok) {
-    maybeUnauthorized(r.status);
-    const detail = await r.text().catch(() => '');
-    throw new Error(detail || `${path} failed (${r.status})`);
-  }
+  const data = await sendJson<{ link: OntologyLink }>('POST', '/api/ontology/link', { from_id: fromId, to_id: toId, rel }, signal);
+  return data.link;
 }
 
 /** Board v2 (#320): delete an entity plus every link touching it. */
 export async function deleteOntologyEntity(id: string, signal?: AbortSignal): Promise<void> {
-  await deleteOntology(`/api/ontology/entity/${encodeURIComponent(id)}`, signal);
+  await request(`/api/ontology/entity/${encodeURIComponent(id)}`, { method: 'DELETE', signal });
 }
 
 /** Board v2 (#320): delete a typed link by id. */
 export async function deleteOntologyLink(id: string, signal?: AbortSignal): Promise<void> {
-  await deleteOntology(`/api/ontology/link/${encodeURIComponent(id)}`, signal);
+  await request(`/api/ontology/link/${encodeURIComponent(id)}`, { method: 'DELETE', signal });
 }
 
 export type RegisteredAgent = {
   id: string;
   codename: string;
   created_at: string;
+  /** No live key, seat or OAuth grant remains. */
+  revoked: boolean;
+  /** Human admin identity: never offered for revoke. */
+  reserved: boolean;
+  seat_count: number;
+  grant_count: number;
+  last_refresh: string | null;
 };
 
 export type MintTokenResponse = {
@@ -544,20 +549,9 @@ export type RevokeAgentResponse = {
   revoked: number;
 };
 
-async function parseError(r: Response, fallback: string): Promise<string> {
-  const textBody = await r.text().catch(() => '');
-  if (!textBody) return fallback;
-  try {
-    const body = JSON.parse(textBody) as { error?: string; hint?: string };
-    return body.error || body.hint || fallback;
-  } catch {
-    return textBody;
-  }
-}
-
 export async function fetchAgents(signal?: AbortSignal): Promise<RegisteredAgent[]> {
-  const data = await getJson<{ ok?: boolean; agents?: RegisteredAgent[] }>('/api/agents', signal);
-  return Array.isArray(data.agents) ? data.agents : [];
+  const data = await getJson<{ agents?: RegisteredAgent[] }>('/api/agents', signal);
+  return expectArray<RegisteredAgent>(data.agents, '/api/agents');
 }
 
 export async function mintAgentToken(
@@ -565,17 +559,7 @@ export async function mintAgentToken(
   instanceId: string,
   signal?: AbortSignal,
 ): Promise<MintTokenResponse> {
-  const r = await fetch('/api/agents/token', {
-    method: 'POST',
-    credentials: 'same-origin',
-    headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
-    body: JSON.stringify({ codename, instance_id: instanceId }),
-    signal,
-  });
-  if (!r.ok) {
-    throw new Error(await parseError(r, `mint failed (${r.status})`));
-  }
-  return r.json() as Promise<MintTokenResponse>;
+  return sendJson<MintTokenResponse>('POST', '/api/agents/token', { codename, instance_id: instanceId }, signal);
 }
 
 export async function revokeAgentToken(
@@ -584,20 +568,6 @@ export async function revokeAgentToken(
   allSeats = false,
   signal?: AbortSignal,
 ): Promise<RevokeAgentResponse> {
-  const r = await fetch('/api/agents/revoke', {
-    method: 'POST',
-    credentials: 'same-origin',
-    headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
-    body: JSON.stringify({
-      codename,
-      instance_id: instanceId || undefined,
-      all_seats: allSeats,
-    }),
-    signal,
-  });
-  if (!r.ok) {
-    throw new Error(await parseError(r, `revoke failed (${r.status})`));
-  }
-  return r.json() as Promise<RevokeAgentResponse>;
+  const body = { codename, instance_id: instanceId || undefined, all_seats: allSeats };
+  return sendJson<RevokeAgentResponse>('POST', '/api/agents/revoke', body, signal);
 }
-

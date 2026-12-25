@@ -14,7 +14,8 @@ const COLS: Record<Table, { key: string; label: string; sortable: boolean; hide?
     { key: 'source', label: 'Source', sortable: true },
     { key: 'tags_json', label: 'Tags', sortable: false },
     { key: 'trust_lane', label: 'Status', sortable: true },
-    { key: 'corpus_tier', label: 'Tier', sortable: true },
+    { key: 'memory_tier', label: 'Tier', sortable: false },
+    { key: 'corpus_tier', label: 'Corpus tier', sortable: true },
     { key: 'indexed_at', label: 'Added', sortable: true },
     { key: 'last_accessed_at', label: 'Last seen', sortable: true },
     { key: 'quarantine_reason', label: 'Why held', sortable: false, hide: true },
@@ -31,7 +32,7 @@ const COLS: Record<Table, { key: string; label: string; sortable: boolean; hide?
 /** Aliases so machiney values read like English. */
 const ALIAS: Record<string, Record<string, string>> = {
   trust_lane: { trusted: 'Live', quarantine: 'Held' },
-  corpus_tier: { hot: 'Hot', warm: 'Warm', cold: 'Cold' },
+  memory_tier: { hot: 'Hot', warm: 'Warm', cold: 'Cold' },
   source: {
     notes: 'Notes', code: 'Code', repos: 'Repos', pond: 'Pond',
     hey: 'Hey board', mcp: 'MCP', github: 'GitHub',

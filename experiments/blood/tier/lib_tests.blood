@@ -1,0 +1,85 @@
+namespace tier
+
+const NOW: i64 = 1700000000000
+
+fn atom_with(move source: str, move tags: Vec<str>, trust_lane: TrustLane, indexed_at: i64, last_accessed_at: i64) -> AtomStub {
+    AtomStub { source, tags, trust_lane, indexed_at, last_accessed_at }
+}
+
+test "recent_access_is_hot" {
+    let t = classify(NOW - 30 * DAY_MS, NOW - 1 * DAY_MS, NOW, default_policy())
+    assert t == .Hot
+}
+
+test "fresh_index_is_hot" {
+    let t = classify(NOW - 12 * HOUR_MS, NOW - 30 * DAY_MS, NOW, default_policy())
+    assert t == .Hot
+}
+
+test "mid_age_is_warm" {
+    let t = classify(NOW - 30 * DAY_MS, NOW - 30 * DAY_MS, NOW, default_policy())
+    assert t == .Warm
+}
+
+test "ancient_is_cold" {
+    let t = classify(NOW - 200 * DAY_MS, NOW - 200 * DAY_MS, NOW, default_policy())
+    assert t == .Cold
+}
+
+test "rule_caps_fresh_atom" {
+    let atom = atom_with("pond", [], .Trusted, NOW, NOW)
+    let policy = TierPolicy {
+        hot_access_days: 7,
+        hot_index_hours: 48,
+        cold_days: 180,
+        rules: [TierRule { source: .Some("pond"), tag: .None, trust_lane: .None, cap: .Cold }],
+    }
+    assert classify_atom(atom, NOW, policy) == .Cold
+}
+
+test "unmatched_rule_leaves_tier" {
+    let atom = atom_with("markdown", [], .Trusted, NOW, NOW)
+    let policy = TierPolicy {
+        hot_access_days: 7,
+        hot_index_hours: 48,
+        cold_days: 180,
+        rules: [TierRule { source: .Some("pond"), tag: .None, trust_lane: .None, cap: .Cold }],
+    }
+    assert classify_atom(atom, NOW, policy) == .Hot
+}
+
+test "rules_never_promote" {
+    let atom = atom_with("pond", [], .Trusted, NOW - 200 * DAY_MS, NOW - 200 * DAY_MS)
+    let policy = TierPolicy {
+        hot_access_days: 7,
+        hot_index_hours: 48,
+        cold_days: 180,
+        rules: [TierRule { source: .Some("pond"), tag: .None, trust_lane: .None, cap: .Warm }],
+    }
+    assert classify_atom(atom, NOW, policy) == .Cold
+}
+
+test "first_match_wins" {
+    let atom = atom_with("pond", ["session"], .Trusted, NOW, NOW)
+    let policy = TierPolicy {
+        hot_access_days: 7,
+        hot_index_hours: 48,
+        cold_days: 180,
+        rules: [
+            TierRule { source: .Some("pond"), tag: .None, trust_lane: .None, cap: .Warm },
+            TierRule { source: .Some("pond"), tag: .Some("session"), trust_lane: .None, cap: .Cold },
+        ],
+    }
+    assert classify_atom(atom, NOW, policy) == .Warm
+}
+
+test "multi_field_rule_requires_all" {
+    let atom = atom_with("pond", [], .Quarantine, NOW, NOW)
+    let policy = TierPolicy {
+        hot_access_days: 7,
+        hot_index_hours: 48,
+        cold_days: 180,
+        rules: [TierRule { source: .None, tag: .Some("session"), trust_lane: .Some(.Quarantine), cap: .Cold }],
+    }
+    assert classify_atom(atom, NOW, policy) == .Hot
+}

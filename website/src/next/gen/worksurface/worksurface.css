@@ -758,7 +758,7 @@
 
 .ws-stats {
   display: grid;
-  grid-template-columns: 1.7fr repeat(4, 1fr);
+  grid-template-columns: repeat(auto-fit, minmax(104px, 1fr));
   gap: 10px;
   margin-bottom: 22px !important;
 }
@@ -776,6 +776,9 @@
   font: 10px/1.6 var(--ws-mono);
   letter-spacing: 0.08em;
   text-transform: uppercase;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .ws-stat dt span {
@@ -790,7 +793,7 @@
   color: var(--ws-accent-light);
   font: 500 clamp(18px, 2.2vw, 28px)/1.25 var(--ws-mono);
   font-variant-numeric: tabular-nums;
-  overflow-wrap: anywhere;
+  white-space: nowrap;
 }
 
 .ws-stat dd small {
@@ -1115,10 +1118,6 @@
   .ws-proposals,
   .ws-board-wrap {
     padding: 16px;
-  }
-
-  .ws-stats {
-    grid-template-columns: repeat(4, minmax(0, 1fr));
   }
 
   .ws-stat-main {

@@ -37,6 +37,13 @@ const DEFAULT_INTERVAL: u64 = 5;
 /// mint a seat key that Hey PATCH/DELETE would treat as the admin identity.
 pub(crate) const RESERVED_CODENAMES: &[&str] = &["luke"];
 
+/// Case-insensitive membership in [`RESERVED_CODENAMES`].
+pub(crate) fn is_reserved_codename(codename: &str) -> bool {
+    RESERVED_CODENAMES
+        .iter()
+        .any(|r| codename.eq_ignore_ascii_case(r))
+}
+
 #[derive(Debug, Deserialize)]
 struct DeviceCodeRequest {
     #[serde(default)]
@@ -132,7 +139,7 @@ pub(crate) async fn approver_identity(
                     return Ok("hub-api-key".to_string());
                 }
                 if let Some(admin) = super::auth::resolve_admin_token() {
-                    if super::auth::token_accepted(&token, &[admin]) {
+                    if super::auth::admin_token_matches(&admin, &token) {
                         return Ok("admin-token".to_string());
                     }
                 }
@@ -169,10 +176,7 @@ async fn device_code_post(
     } else {
         body.codename.trim().to_string()
     };
-    if RESERVED_CODENAMES
-        .iter()
-        .any(|r| codename.eq_ignore_ascii_case(r))
-    {
+    if is_reserved_codename(&codename) {
         return json_error(
             StatusCode::BAD_REQUEST,
             "codename is reserved for a human admin identity",

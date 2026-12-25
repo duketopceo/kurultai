@@ -1,0 +1,7 @@
+Package {
+    name: "extract"
+    version: "0.1.0"
+    deps: [
+        Dep { name: "rtext", source: .Path { path: "../rtext" } }
+    ]
+}

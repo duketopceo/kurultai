@@ -1,0 +1,107 @@
+namespace extract
+
+test "wiki_links_extract_deduped" {
+    let refs = extract_references("See [[Vector Search]] and [[vector-search|the same thing]].")
+    assert refs.len() == 1
+    assert refs[0].0 == "vector-search"
+    assert refs[0].1 == "Vector Search"
+    assert refs[0].2 == false
+}
+
+test "mentions_skip_email_like" {
+    let refs = extract_references("ping @alice or mail bob@example.com")
+    assert refs.len() == 1
+    assert refs[0].0 == "alice"
+    assert refs[0].1 == "alice"
+    assert refs[0].2 == true
+}
+
+test "frontmatter_related_extracted" {
+    let content = "---\ntitle: X\nrelated: [Device Auth, Lumen Api]\ndepends_on: Embed Pipeline\n---\nbody"
+    let refs = extract_references(content)
+    let has_device: bool = false
+    let has_lumen: bool = false
+    let has_embed: bool = false
+    for r in refs {
+        if r.0 == "device-auth" {
+            has_device = true
+        }
+        if r.0 == "lumen-api" {
+            has_lumen = true
+        }
+        if r.0 == "embed-pipeline" {
+            has_embed = true
+        }
+    }
+    assert has_device && has_lumen && has_embed
+}
+
+test "supersedes_frontmatter_variants" {
+    let atom = AtomStub { content: "---\nsupersedes: abc123\n---\nbody", fm_supersedes: .None }
+    assert extract_supersedes(atom) == ["abc123"]
+    atom.content = "---\nsupersedes: [old-note, [[Deploy Runbook]]]\n---\nx"
+    assert extract_supersedes(atom) == ["old-note", "Deploy Runbook"]
+    atom.content = "no frontmatter"
+    assert extract_supersedes(atom).is_empty()
+    atom.fm_supersedes = .Some("[a1, b2]")
+    assert extract_supersedes(atom) == ["a1", "b2"]
+}
+
+test "section_anchor_and_alias_stripped" {
+    let refs = extract_references("[[Deploy Runbook#Rollback|rollback]]")
+    assert refs[0].0 == "deploy-runbook"
+}
+
+test "utf8_wiki_and_mention_scan" {
+    let refs = extract_references("Café note [[Vector Search]] ping @álîce")
+    let has_wiki: bool = false
+    let has_person: bool = false
+    for r in refs {
+        if r.0 == "vector-search" {
+            has_wiki = true
+        }
+        if r.2 {
+            has_person = true
+        }
+    }
+    assert has_wiki
+    assert has_person
+}
+
+fn sup(move content: str) -> Vec<str> {
+    extract_supersedes(AtomStub { content, fm_supersedes: .None })
+}
+
+test "supersedes_double_brackets_strip_fully" {
+    assert sup("---\nsupersedes: [[Old Note]]\n---") == ["Old Note"]
+    assert sup("---\nsupersedes: [[[[Deep]]]]\n---") == ["Deep"]
+}
+
+test "list_brackets_strip_repeatedly" {
+    let refs = extract_references("---\nlinks: [[x, y]]\n---")
+    assert refs.len() == 3
+    assert refs[0].1 == "x"
+    assert refs[1].1 == "x, y"
+    assert refs[2].1 == "y"
+}
+
+test "quotes_strip_double_then_single" {
+    let refs = extract_references("---\nrelated: ['\"Mixed\"']\n---")
+    assert refs[0].1 == "\"Mixed\""
+}
+
+test "unicode_white_space_is_trimmed" {
+    let refs = extract_references("---\nrelated: \u{a0}Pad\u{a0}, \u{3000}Q\u{3000}\n---")
+    assert refs.len() == 2
+    assert refs[0].1 == "Pad"
+    assert refs[1].1 == "Q"
+    assert sup("---\nsupersedes:\u{b}\u{c}v\u{c}\u{b}\n---") == ["v"]
+}
+
+test "single_pass_scan_keeps_first_surface_form" {
+    let refs = extract_references("@ab[[C]] [[Zed]] @zed [[unclosed [[j")
+    assert refs.len() == 3
+    assert refs[0].1 == "ab" && refs[0].2
+    assert refs[1].1 == "C" && !refs[1].2
+    assert refs[2].1 == "Zed" && !refs[2].2
+}

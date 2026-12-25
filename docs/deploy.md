@@ -35,6 +35,12 @@ this page disagree, the repo wins. Secrets are **server-local** and never in git
   `CF_ACCESS_TEAM`, `PERSONAL_CF_ACCESS_AUDS`, `WORK_CF_ACCESS_AUDS`,
   `PERSONAL_ADMIN_EMAILS`, `WORK_ADMIN_EMAILS` (comma-separated, no spaces) and
   `KURULTAI_REPOS_DIR` (absolute path of the repo checkouts).
+- **Browser writes:** a Cloudflare Access sign-in whose email is in the instance's
+  admin list may use write routes from the UI (Hey, proposal decisions, Connect
+  OpenRouter), provided the request is same-origin. Other viewers are read-only and
+  `/api/status` reports `can_write: false` for them. An empty admin list admits nobody.
+  `can_post` reports separately whether the caller may write to Hey. The admin token
+  is compared literally, even when it is 64 hex characters.
 - **MCP OAuth** (optional, per instance): `PERSONAL_OAUTH_ISSUER` and
   `PERSONAL_PUBLIC_URL`, `WORK_OAUTH_ISSUER` and `WORK_PUBLIC_URL`. The issuer is
   the public API host agents reach without Cloudflare Access; the public URL is
@@ -42,8 +48,18 @@ this page disagree, the repo wins. Secrets are **server-local** and never in git
   on; leave both empty to keep it off. An issuer without a public URL fails
   startup; a public URL alone leaves OAuth off. The public URL also becomes the
   OpenRouter connect callback base, even with OAuth off.
-- **Repo sync list:** `~/kurultai-repos.list` (or `KURULTAI_REPOS_LIST`), one repo
-  name per line. Without it `sync-and-reindex-repos.sh` syncs only `kurultai`.
+- **Repo sync list:** `~/kurultai-repos.list` (or `KURULTAI_REPOS_LIST`), one
+  `owner/repo` per line (a bare name means `$KURULTAI_REPOS_ORG/<name>`). Without it
+  `sync-and-reindex-repos.sh` syncs only `kurultai`.
+- **Repo index allowlist:** when the list file exists, the script also writes it as
+  `repos = "owner/repo,..."` under `[sources.repos]`. The allowlist names full
+  `owner/repo`, so a repo root holding several orgs must list each one. The next full
+  reindex drops atoms of checkouts not listed. It is refused, deleting nothing, if
+  the list matches no directory. The script also aborts before reindexing if an
+  owner directory under `KURULTAI_REPOS_DIR` has no entry, or a listed repo has no
+  checkout (for example a failed clone). When the `repos` line changes it restarts
+  the container before indexing, so the daemon's own syncs use the new list. Without
+  a list file the key is left unset and every checkout is indexed.
 - **Actions deploy** needs the production environment secrets
   `KURULTAI_DEPLOY_HOST`, `KURULTAI_DEPLOY_USER` and `KURULTAI_DEPLOY_SSH_KEY`;
   with any missing, the workflow skips.
