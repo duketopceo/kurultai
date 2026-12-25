@@ -42,8 +42,16 @@ this page disagree, the repo wins. Secrets are **server-local** and never in git
   on; leave both empty to keep it off. An issuer without a public URL fails
   startup; a public URL alone leaves OAuth off. The public URL also becomes the
   OpenRouter connect callback base, even with OAuth off.
-- **Repo sync list:** `~/kurultai-repos.list` (or `KURULTAI_REPOS_LIST`), one repo
-  name per line. Without it `sync-and-reindex-repos.sh` syncs only `kurultai`.
+- **Repo sync list:** `~/kurultai-repos.list` (or `KURULTAI_REPOS_LIST`), one
+  `owner/repo` per line (a bare name means `$KURULTAI_REPOS_ORG/<name>`). Without it
+  `sync-and-reindex-repos.sh` syncs only `kurultai`.
+- **Repo index allowlist:** when the list file exists, the script also writes it as
+  `repos = "owner/repo,..."` under `[sources.repos]`. The allowlist names full
+  `owner/repo`, so a repo root holding several orgs must list each one. The next full
+  reindex drops atoms of checkouts not listed. It is refused, deleting nothing, if
+  the list matches no directory. The script also aborts before reindexing if an
+  owner directory under `KURULTAI_REPOS_DIR` has no entry. Without a list file the
+  key is left unset and every checkout is indexed.
 - **Actions deploy** needs the production environment secrets
   `KURULTAI_DEPLOY_HOST`, `KURULTAI_DEPLOY_USER` and `KURULTAI_DEPLOY_SSH_KEY`;
   with any missing, the workflow skips.

@@ -103,12 +103,16 @@ fn is_minified_content(content: &str) -> bool {
 /// Indexes source files from a local repository tree.
 ///
 /// Config: `kind = "github"`, `root_path = "/path/to/checkout"`.
-/// Optional: `extensions` (comma list), `max_file_bytes`.
+/// Optional: `extensions` (comma list), `max_file_bytes`, and `repos` (comma list
+/// of `owner/repo`, matched case-insensitively against `<root>/<owner>/<repo>`;
+/// other owner and repo directories are not walked).
 pub struct GitHubConnector {
     source_name: String,
     root_path: Option<PathBuf>,
     extensions: HashSet<String>,
     max_file_bytes: u64,
+    /// Lowercased `owner/repo` entries; `None` walks every directory.
+    repos: Option<HashSet<String>>,
     last_poll: Mutex<Option<SystemTime>>,
 }
 
@@ -124,6 +128,7 @@ impl GitHubConnector {
                 .map(|e| (*e).to_string())
                 .collect(),
             max_file_bytes: DEFAULT_MAX_FILE_BYTES,
+            repos: None,
             last_poll: Mutex::new(None),
         }
     }
@@ -148,7 +153,29 @@ impl GitHubConnector {
         }
     }
 
-    async fn sync_atoms(&self, since: Option<SystemTime>) -> Result<Vec<KnowledgeAtom>> {
+    fn parse_repos(source: &str, raw: Option<&String>) -> Result<Option<HashSet<String>>> {
+        let mut repos = HashSet::new();
+        let entries = raw.map(String::as_str).unwrap_or_default().split(',');
+        for entry in entries.map(str::trim).filter(|e| !e.is_empty()) {
+            let is_owner_repo = entry
+                .split_once('/')
+                .is_some_and(|(o, r)| !o.is_empty() && !r.is_empty() && !r.contains('/'));
+            if !is_owner_repo {
+                return Err(KurultaiError::connector(
+                    source,
+                    format!("repos entry '{entry}' must be owner/repo"),
+                ));
+            }
+            repos.insert(entry.to_ascii_lowercase());
+        }
+        Ok((!repos.is_empty()).then_some(repos))
+    }
+
+    async fn sync_atoms(
+        &self,
+        since: Option<SystemTime>,
+        full: bool,
+    ) -> Result<Vec<KnowledgeAtom>> {
         let scan_start = SystemTime::now();
         // Coarse FS mtimes (1s) can round edits to at/before scan_start; overlap re-scan.
         let since = since.map(|t| t.checked_sub(Duration::from_secs(2)).unwrap_or(t));
@@ -159,9 +186,18 @@ impl GitHubConnector {
             .ok_or_else(|| KurultaiError::connector("github", "not initialized"))?;
         let extensions = self.extensions.clone();
         let max_file_bytes = self.max_file_bytes;
+        let repos = self.repos.clone();
 
         let atoms = tokio::task::spawn_blocking(move || {
-            collect_atoms(source_name, root, extensions, max_file_bytes, since)
+            collect_atoms(
+                source_name,
+                root,
+                extensions,
+                max_file_bytes,
+                repos,
+                since,
+                full,
+            )
         })
         .await
         .map_err(|e| KurultaiError::connector("github", format!("spawn_blocking: {e}")))??;
@@ -192,6 +228,7 @@ impl Connector for GitHubConnector {
         let root = Self::resolve_root(config)?;
         let resolved = validate_readable_path(&root, "github root")?;
         self.extensions = Self::parse_extensions(config.extra.get("extensions"));
+        self.repos = Self::parse_repos(&config.name, config.extra.get("repos"))?;
         self.max_file_bytes = config
             .extra
             .get("max_file_bytes")
@@ -207,11 +244,11 @@ impl Connector for GitHubConnector {
             .last_poll
             .lock()
             .map_err(|e| KurultaiError::connector("github", format!("lock: {e}")))?;
-        self.sync_atoms(since).await
+        self.sync_atoms(since, false).await
     }
 
     async fn full_sync(&self) -> Result<Vec<KnowledgeAtom>> {
-        self.sync_atoms(None).await
+        self.sync_atoms(None, true).await
     }
 }
 
@@ -220,10 +257,34 @@ fn collect_atoms(
     root: PathBuf,
     extensions: HashSet<String>,
     max_file_bytes: u64,
+    repos: Option<HashSet<String>>,
     since: Option<SystemTime>,
+    full: bool,
 ) -> Result<Vec<KnowledgeAtom>> {
     let mut by_source_id: HashMap<String, KnowledgeAtom> = HashMap::new();
-    walk_code_files(&root, &extensions, &mut |path| {
+    let mut matched_repo = false;
+    let mut keep_dir = |dir: &Path| {
+        let Some(repos) = &repos else {
+            return true;
+        };
+        let rel = dir.strip_prefix(&root).unwrap_or(dir);
+        let parts: Vec<String> = rel
+            .components()
+            .map(|c| c.as_os_str().to_string_lossy().to_ascii_lowercase())
+            .collect();
+        match parts.as_slice() {
+            [owner] => repos
+                .iter()
+                .any(|entry| entry.split_once('/').is_some_and(|(o, _)| o == owner)),
+            [owner, repo] => {
+                let listed = repos.contains(&format!("{owner}/{repo}"));
+                matched_repo |= listed;
+                listed
+            }
+            _ => true,
+        }
+    };
+    walk_code_files(&root, &extensions, &mut keep_dir, &mut |path| {
         let Some((mut file, meta)) = open_regular_nofollow(path)? else {
             return Ok(());
         };
@@ -272,6 +333,18 @@ fn collect_atoms(
         }
         Ok(())
     })?;
+
+    // A full index deletes the source before writing, so an allowlist that
+    // matches nothing must fail here rather than return an empty set.
+    if full && repos.is_some() && !matched_repo {
+        return Err(KurultaiError::connector(
+            "github",
+            format!(
+                "repos allowlist matches no directory under {}; refusing full reindex",
+                root.display()
+            ),
+        ));
+    }
 
     Ok(by_source_id.into_values().collect())
 }
@@ -328,6 +401,7 @@ fn should_skip_dir(name: &str) -> bool {
 fn walk_code_files(
     root: &Path,
     extensions: &HashSet<String>,
+    keep_dir: &mut dyn FnMut(&Path) -> bool,
     visit: &mut dyn FnMut(&Path) -> Result<()>,
 ) -> Result<()> {
     let entries = fs::read_dir(root).map_err(|e| {
@@ -347,10 +421,10 @@ fn walk_code_files(
                 .file_name()
                 .and_then(|n| n.to_str())
                 .unwrap_or_default();
-            if should_skip_dir(name) {
+            if should_skip_dir(name) || !keep_dir(&path) {
                 continue;
             }
-            walk_code_files(&path, extensions, visit)?;
+            walk_code_files(&path, extensions, keep_dir, visit)?;
         } else if file_type.is_file()
             && path
                 .extension()
@@ -628,5 +702,113 @@ mod tests {
         let _advance = c.poll().await.unwrap();
         let quiet = c.poll().await.unwrap();
         assert!(quiet.is_empty());
+    }
+
+    fn org_tree() -> tempfile::TempDir {
+        let dir = tempfile::tempdir().unwrap();
+        for repo in ["o/a", "o/b", "p/a"] {
+            let path = dir.path().join(repo).join("src");
+            fs::create_dir_all(&path).unwrap();
+            fs::write(
+                path.join("lib.rs"),
+                format!("// marker {repo}\npub fn f() {{}}\n"),
+            )
+            .unwrap();
+        }
+        dir
+    }
+
+    fn source_with_repos(root: &Path, repos: Option<&str>) -> SourceConfig {
+        let mut extra = HashMap::from([("root_path".into(), root.to_string_lossy().into_owned())]);
+        if let Some(repos) = repos {
+            extra.insert("repos".into(), repos.to_string());
+        }
+        SourceConfig {
+            name: "repos".into(),
+            kind: SourceKind::GitHub,
+            enabled: true,
+            poll_interval_secs: 60,
+            extra,
+        }
+    }
+
+    async fn connector_for(root: &Path, repos: Option<&str>) -> GitHubConnector {
+        let mut c = GitHubConnector::new();
+        c.init(&source_with_repos(root, repos)).await.unwrap();
+        c
+    }
+
+    fn indexed_paths(atoms: &[KnowledgeAtom]) -> Vec<String> {
+        let mut paths: Vec<String> = atoms.iter().map(|a| a.source_id.clone()).collect();
+        paths.sort();
+        paths
+    }
+
+    #[tokio::test]
+    async fn no_repos_key_walks_every_directory() {
+        let dir = org_tree();
+        let atoms = connector_for(dir.path(), None)
+            .await
+            .full_sync()
+            .await
+            .unwrap();
+        assert_eq!(
+            indexed_paths(&atoms),
+            ["o/a/src/lib.rs", "o/b/src/lib.rs", "p/a/src/lib.rs"]
+        );
+    }
+
+    #[tokio::test]
+    async fn repos_key_skips_unlisted_owner_and_repo_dirs() {
+        let dir = org_tree();
+        let c = connector_for(dir.path(), Some("o/a")).await;
+        assert_eq!(
+            indexed_paths(&c.full_sync().await.unwrap()),
+            ["o/a/src/lib.rs"]
+        );
+        assert_eq!(indexed_paths(&c.poll().await.unwrap()), ["o/a/src/lib.rs"]);
+    }
+
+    #[tokio::test]
+    async fn repos_key_tolerates_whitespace_trailing_commas_and_case() {
+        let dir = org_tree();
+        let atoms = connector_for(dir.path(), Some("  O/A , p/a ,, "))
+            .await
+            .full_sync()
+            .await
+            .unwrap();
+        assert_eq!(indexed_paths(&atoms), ["o/a/src/lib.rs", "p/a/src/lib.rs"]);
+    }
+
+    #[tokio::test]
+    async fn blank_repos_key_is_the_same_as_no_key() {
+        let dir = org_tree();
+        let atoms = connector_for(dir.path(), Some(" , "))
+            .await
+            .full_sync()
+            .await
+            .unwrap();
+        assert_eq!(atoms.len(), 3);
+    }
+
+    #[tokio::test]
+    async fn repos_key_rejects_entries_that_are_not_owner_repo() {
+        let dir = org_tree();
+        for bad in ["a", "o/a/src", "o/", "/a", "o/a,b"] {
+            let err = GitHubConnector::new()
+                .init(&source_with_repos(dir.path(), Some(bad)))
+                .await
+                .unwrap_err();
+            assert!(err.to_string().contains("owner/repo"), "{bad}: {err}");
+        }
+    }
+
+    #[tokio::test]
+    async fn full_sync_refuses_allowlist_matching_no_directory() {
+        let dir = org_tree();
+        let c = connector_for(dir.path(), Some("o/missing,q/a")).await;
+        let err = c.full_sync().await.unwrap_err();
+        assert!(err.to_string().contains("matches no directory"), "{err}");
+        assert!(c.poll().await.unwrap().is_empty());
     }
 }
