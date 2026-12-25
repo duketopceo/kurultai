@@ -8,6 +8,7 @@
 use super::auth::MaybeHubPrincipal;
 use super::hey::{is_agent_caller, require_agent};
 use super::{http_actor, json_error, AppState};
+use axum::extract::rejection::JsonRejection;
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::Json;
@@ -22,6 +23,7 @@ pub fn routes() -> Router<AppState> {
             "/api/ontology/proposals",
             get(list_proposals).post(submit_proposal),
         )
+        .route("/api/ontology/proposals/decide-bulk", post(decide_bulk))
         .route(
             "/api/ontology/proposals/memory-link",
             post(submit_memory_link),
@@ -32,6 +34,11 @@ pub fn routes() -> Router<AppState> {
 #[derive(Debug, Deserialize)]
 struct ListQuery {
     status: Option<String>,
+    proposer: Option<String>,
+    seat: Option<String>,
+    kind: Option<String>,
+    created_after: Option<String>,
+    created_before: Option<String>,
     #[serde(default = "default_limit")]
     limit: usize,
 }
@@ -39,6 +46,9 @@ struct ListQuery {
 fn default_limit() -> usize {
     50
 }
+
+/// Most proposals one bulk decide call will act on.
+const BULK_DECIDE_CAP: usize = 500;
 
 async fn list_proposals(
     State(state): State<AppState>,
@@ -61,18 +71,27 @@ async fn list_proposals(
             ));
         }
     }
-    let proposals = state
-        .brain
-        .store()
-        .list_ontology_proposals(status, q.limit.clamp(1, 500))
-        .await
-        .map_err(|e| {
-            json_error(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                e.to_string(),
-                &request_id,
-            )
-        })?;
+    let filter = crate::ontology::ProposalListFilter {
+        proposer: q.proposer,
+        seat: q.seat,
+        kind: q.kind,
+        created_after: q.created_after,
+        created_before: q.created_before,
+    };
+    let proposals = crate::ontology::list_proposals_matching(
+        state.brain.store().as_ref(),
+        status,
+        &filter,
+        q.limit.clamp(1, 500),
+    )
+    .await
+    .map_err(|e| {
+        json_error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            e.to_string(),
+            &request_id,
+        )
+    })?;
     Ok(Json(serde_json::json!({
         "ok": true,
         "request_id": request_id,
@@ -174,6 +193,50 @@ struct DecideBody {
     action: String,
 }
 
+#[derive(Debug, Deserialize, Default)]
+#[serde(deny_unknown_fields)]
+struct DecideBulkBody {
+    #[serde(default)]
+    ids: Vec<String>,
+    #[serde(default)]
+    filter: Option<crate::ontology::ProposalListFilter>,
+    action: String,
+    note: Option<String>,
+}
+
+fn parse_decide_action(
+    action: &str,
+    request_id: &str,
+) -> Result<bool, (StatusCode, Json<serde_json::Value>)> {
+    match action {
+        "approve" => Ok(true),
+        "reject" => Ok(false),
+        other => Err(json_error(
+            StatusCode::BAD_REQUEST,
+            format!("action must be approve|reject, got {other}"),
+            request_id,
+        )),
+    }
+}
+
+/// Registered agent keys are authorized callers in general, but deciding is
+/// a human lane — refuse them here rather than letting agents self-approve.
+async fn refuse_agent_decider(
+    state: &AppState,
+    principal: &MaybeHubPrincipal,
+    headers: &HeaderMap,
+    request_id: &str,
+) -> Result<(), (StatusCode, Json<serde_json::Value>)> {
+    if is_agent_caller(state, principal, headers).await {
+        return Err(json_error(
+            StatusCode::FORBIDDEN,
+            "agents propose; humans decide",
+            request_id,
+        ));
+    }
+    Ok(())
+}
+
 /// Human-only decision. An agent bearer is explicitly refused — agents
 /// propose, humans approve.
 async fn decide(
@@ -187,27 +250,8 @@ async fn decide(
     let _span = tracing::info_span!("api_ontology_decide", request_id=%request_id);
     state.status.touch_client_activity();
 
-    let approve = match body.action.as_str() {
-        "approve" => true,
-        "reject" => false,
-        other => {
-            return Err(json_error(
-                StatusCode::BAD_REQUEST,
-                format!("action must be approve|reject, got {other}"),
-                &request_id,
-            ))
-        }
-    };
-
-    // Registered agent keys are authorized callers in general, but deciding is
-    // a human lane — refuse them here rather than letting agents self-approve.
-    if is_agent_caller(&state, &principal, &headers).await {
-        return Err(json_error(
-            StatusCode::FORBIDDEN,
-            "agents propose; humans decide",
-            &request_id,
-        ));
-    }
+    let approve = parse_decide_action(body.action.as_str(), &request_id)?;
+    refuse_agent_decider(&state, &principal, &headers, &request_id).await?;
 
     let actor = http_actor(&principal);
     match crate::ontology::decide_proposal(state.brain.store().as_ref(), id.trim(), approve, &actor)
@@ -242,4 +286,177 @@ async fn decide(
             Err(json_error(status, msg, &request_id))
         }
     }
+}
+
+async fn resolve_bulk_proposals(
+    state: &AppState,
+    ids: &[String],
+    filter: Option<crate::ontology::ProposalListFilter>,
+    request_id: &str,
+) -> Result<
+    (
+        Vec<crate::types::OntologyProposal>,
+        Vec<crate::ontology::BulkDecideItem>,
+        // More pending proposals matched the filter than the cap allows.
+        bool,
+    ),
+    (StatusCode, Json<serde_json::Value>),
+> {
+    let store = state.brain.store();
+    let mut proposals = Vec::new();
+    let mut skipped = Vec::new();
+    if ids.len() > BULK_DECIDE_CAP {
+        return Err(json_error(
+            StatusCode::BAD_REQUEST,
+            format!("decide-bulk accepts at most {BULK_DECIDE_CAP} ids"),
+            request_id,
+        ));
+    }
+    if !ids.is_empty() {
+        for id in ids {
+            let trimmed = id.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            match store.get_ontology_proposal(trimmed).await {
+                Ok(Some(p)) => {
+                    if p.status == crate::ontology::PROPOSAL_PENDING {
+                        proposals.push(p);
+                    } else {
+                        skipped.push(crate::ontology::BulkDecideItem {
+                            id: trimmed.to_string(),
+                            outcome: "failed".into(),
+                            error: Some(format!(
+                                "ontology_decide: proposal {trimmed} already decided ({})",
+                                p.status
+                            )),
+                        });
+                    }
+                }
+                Ok(None) => {
+                    skipped.push(crate::ontology::BulkDecideItem {
+                        id: trimmed.to_string(),
+                        outcome: "failed".into(),
+                        error: Some(format!("ontology_decide: proposal {trimmed} not found")),
+                    });
+                }
+                Err(e) => {
+                    return Err(json_error(
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        e.to_string(),
+                        request_id,
+                    ));
+                }
+            }
+        }
+        return Ok((proposals, skipped, false));
+    }
+    let Some(f) = filter.filter(|f| f.has_criterion()) else {
+        return Err(json_error(
+            StatusCode::BAD_REQUEST,
+            "decide-bulk requires ids or a filter with at least one non-empty criterion",
+            request_id,
+        ));
+    };
+    let mut matched = crate::ontology::list_proposals_matching(
+        store.as_ref(),
+        Some(crate::ontology::PROPOSAL_PENDING),
+        &f,
+        i64::MAX as usize,
+    )
+    .await
+    .map_err(|e| json_error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string(), request_id))?;
+    // Cut in apply order so a capped batch keeps dependencies ahead of links.
+    crate::ontology::sort_proposals_for_decide(&mut matched);
+    let truncated = matched.len() > BULK_DECIDE_CAP;
+    matched.truncate(BULK_DECIDE_CAP);
+    Ok((matched, Vec::new(), truncated))
+}
+
+/// Human-only bulk decision — same agent refusal as single decide, ordered
+/// class → entity → link within the batch.
+async fn decide_bulk(
+    State(state): State<AppState>,
+    principal: MaybeHubPrincipal,
+    headers: HeaderMap,
+    body: Result<Json<DecideBulkBody>, JsonRejection>,
+) -> Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
+    let request_id = Uuid::new_v4().to_string();
+    let _span = tracing::info_span!("api_ontology_decide_bulk", request_id=%request_id);
+    state.status.touch_client_activity();
+
+    let Json(body) =
+        body.map_err(|e| json_error(StatusCode::BAD_REQUEST, e.body_text(), &request_id))?;
+    let approve = parse_decide_action(body.action.as_str(), &request_id)?;
+    refuse_agent_decider(&state, &principal, &headers, &request_id).await?;
+    let action_label = body.action.as_str();
+    tracing::info!(
+        action = action_label,
+        note = ?body.note,
+        "ontology bulk decide"
+    );
+
+    let (proposals, mut skipped, truncated) =
+        resolve_bulk_proposals(&state, &body.ids, body.filter.clone(), &request_id).await?;
+    if proposals.is_empty() && skipped.is_empty() {
+        return Err(json_error(
+            StatusCode::BAD_REQUEST,
+            "no pending proposals matched",
+            &request_id,
+        ));
+    }
+
+    let actor = http_actor(&principal);
+    #[cfg(feature = "postgres")]
+    let audit_reason = body
+        .note
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|note| format!("{action_label}: {note}"))
+        .or_else(|| Some(action_label.to_string()));
+
+    let mut summary = if proposals.is_empty() {
+        crate::ontology::BulkDecideSummary {
+            approved: 0,
+            rejected: 0,
+            failed: 0,
+            items: Vec::new(),
+        }
+    } else {
+        crate::ontology::decide_proposals_bulk(
+            state.brain.store().as_ref(),
+            proposals,
+            approve,
+            &actor,
+        )
+        .await
+    };
+    summary.failed += skipped.len();
+    summary.items.append(&mut skipped);
+
+    #[cfg(feature = "postgres")]
+    for item in &summary.items {
+        if item.error.is_none() {
+            super::log_hub_write(
+                &state,
+                &principal,
+                "ontology_decide",
+                "http",
+                audit_reason.as_deref(),
+                Some(&item.id),
+            )
+            .await;
+        }
+    }
+
+    Ok(Json(serde_json::json!({
+        "ok": true,
+        "request_id": request_id,
+        "approved": summary.approved,
+        "rejected": summary.rejected,
+        "failed": summary.failed,
+        "results": summary.items,
+        "truncated": truncated,
+    })))
 }

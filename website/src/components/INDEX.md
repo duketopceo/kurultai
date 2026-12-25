@@ -36,11 +36,12 @@ version: 14
 | [`SettingsPanel.tsx`](SettingsPanel.tsx) | Settings tab: theme, tiers, MCP lanes, data sources, logs viewer | `../App` · `../styles.css` · `../types` | — | 2026-09-13 | 1 | 2026-09-13 added (v2 chrome) |
 | [`StatsPanel.tsx`](StatsPanel.tsx) | Stat cards | `website/src/components/../types` | — | 2026-08-12 | 1 | 2026-08-16 indexed (v1 seed) |
 | [`DbView.tsx`](DbView.tsx) | Read-only store browser page (`#/db`) | `../api` · `TopBar` | — | 2026-09-08 | 1 | 2026-09-08 added |
-| [`ProposalsPanel.tsx`](ProposalsPanel.tsx) | O3 ontology review queue: pending proposals, approve/reject (humans) | `../api` · `../types` | `website/src/App.tsx` | 2026-09-11 | 1 | 2026-09-11 added (#118) |
+| [`ProposalsPanel.tsx`](ProposalsPanel.tsx) | O3 ontology review queue: pending proposals, approve/reject (humans) | `../api` · `../types` | `website/src/App.tsx` | 2026-12-25 | 2 | 2026-12-25 per-item bulk errors, failed items stay selected, truncation notice, UTC date bounds (#540) · 2026-09-11 added (#118) |
 | [`TopBar.tsx`](TopBar.tsx) | Top bar + Access settings + theme | `../version` · `../auth` · `HumanAccess` | — | 2026-09-04 | 3 | 2026-09-04 Access settings button · 2026-08-16 indexed (v1 seed) |
 
 ## Recent
 
+- 2026-12-25 — `ProposalsPanel.tsx`: bulk errors and truncation shown (#540)
 - 2026-12-25 — ontology board styles moved to `ontology-board.css`; fixes the 0px board in `/ui/?brain=v1` (#604)
 - 2026-12-25 — `/api/open`: custom header required, HEAD refused, not mounted with OAuth or admin token
 - 2026-11-07 — `BrainStage` renders v2 by default (`?brain=v1` for legacy)

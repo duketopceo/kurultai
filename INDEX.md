@@ -2,7 +2,7 @@
 index: kurultai/v1
 folder: .
 updated: 2026-12-25
-version: 34
+version: 35
 ---
 
 # `.`
@@ -79,6 +79,7 @@ Live product queue: [`docs/plans/phase-6-next-work-orders.md`](docs/plans/phase-
 
 ## Recent
 
+- 2026-12-25 — ontology bulk decide hardening across `src/` and `website/src/` (#540)
 - 2026-12-25 — #115 review: hub keys refused on activity and note writes, blank teams rejected, `/mcp` 401 on a Postgres hub
 - 2026-12-25 — hub keys are refused on collections routes (#115)
 - 2026-12-25 — #115 hub RBAC review fixes: team-scoped single-row lookups, `viewer` column default, accurate role docs
@@ -98,6 +99,7 @@ Live product queue: [`docs/plans/phase-6-next-work-orders.md`](docs/plans/phase-
 - 2026-12-22 — MCP OAuth server (`feat/mcp-oauth`): per-approver seats, stable grace refresh, DCR cap eviction, Cursor callback
 - 2026-12-22 — typed collections U1: `src/collections.rs` + HTTP routes + MCP tools (`collection_list`, `collection_query`, `row_upsert`) + SQLite schema v20 `collections` table + tests
 - 2026-12-17 — Ontology UI class counts + proposal queue defaults (#564); store/http class-count queries
+- 2026-12-03 — O3 ontology proposal bulk approve/reject: `POST /api/ontology/proposals/decide-bulk`, review queue multi-select (see `src/http/proposals.rs`, `website/`)
 - 2026-11-09 — Brain ribbon-field background + lane default themes (see website/)
 - 2026-11-09 — Connect an agent panel + live OpenRouter key reload (see src/, website/)
 - 2026-11-07 — repo cleanup: ACCEPTANCE_REPORT/INSTALL_REPORT/hey.md moved to `docs/archive/`; root AGENT_SETUP_PROMPT.md removed (use `docs/AGENT_SETUP_PROMPT.md`); plan statuses stamped; FEATURE_MATRIX de-privatized

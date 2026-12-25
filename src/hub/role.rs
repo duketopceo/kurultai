@@ -75,6 +75,7 @@ fn is_admin_route(path: &str) -> bool {
         || path == "/api/ontology/promote"
         || path == "/api/ontology/entity"
         || path == "/api/ontology/link"
+        || path == "/api/ontology/proposals/decide-bulk"
         || path.starts_with("/api/ontology/entity/")
         || path.starts_with("/api/ontology/link/")
         || (path.starts_with("/api/ontology/proposals/") && path.ends_with("/decide"))
@@ -171,6 +172,7 @@ mod tests {
             (Method::DELETE, "/api/ontology/entity/e1"),
             (Method::DELETE, "/api/ontology/link/l1"),
             (Method::POST, "/api/ontology/proposals/p1/decide"),
+            (Method::POST, "/api/ontology/proposals/decide-bulk"),
             (Method::GET, "/api/hub/activity"),
         ] {
             assert_eq!(required_role(&m, p), HubRole::Admin, "{m} {p}");

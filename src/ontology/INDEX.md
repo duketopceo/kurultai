@@ -3,7 +3,7 @@ index: kurultai/v1
 folder: src/ontology
 parent: src/INDEX.md
 updated: 2026-12-22
-version: 8
+version: 9
 ---
 
 # `src/ontology`
@@ -19,13 +19,15 @@ _None._
 
 | File | Does | Needs | Touches | Stamp | Ver | Changelog |
 |------|------|-------|---------|-------|-----|-----------|
-| [`mod.rs`](mod.rs) | Entity/Link helpers + O3 proposal queue (submit/decide) + human-lane direct writes + re-exports `extract` | `src/error` · `src/store` · `src/types` · `src/ontology/extract.rs` | `src/mcp/server.rs` · `src/http/proposals.rs` · `src/http/ontology_write.rs` · `src/pipeline/mod.rs` | 2026-12-22 | 9 | 2026-12-22 test expects schema v20 · `extract_supersedes`/`resolve_supersede_targets` re-exports · 2026-10-02 `pub mod extract` + re-exports (U3) · 2026-12-22 test schema version sync to v20 |
+| [`mod.rs`](mod.rs) | Entity/Link helpers + O3 proposal queue (submit/decide/bulk) + human-lane direct writes + re-exports `extract` | `src/error` · `src/store` · `src/types` · `src/ontology/extract.rs` | `src/mcp/server.rs` · `src/http/proposals.rs` · `src/http/ontology_write.rs` · `src/pipeline/mod.rs` | 2026-12-25 | 11 | 2026-12-25 `list_proposals_matching` filters before the limit; `ProposalListFilter` denies unknown fields (#540) · 2026-12-22 test expects schema v20 · 2026-12-03 `decide_proposals_bulk` ordered class→entity→link · 2026-10-03 `extract_supersedes`/`resolve_supersede_targets` re-exports |
 | [`extract.rs`](extract.rs) | Zero-LLM edge extraction: `[[wiki-links]]`, `@mentions`, frontmatter `related:`/`depends_on:` → `references` links + entity stubs at index time | `src/error` · `src/store` · `src/types` | `src/pipeline/mod.rs` | 2026-10-03 | 2 | U4: `extract_supersedes` (fm_supersedes metadata + raw-fm fallback) + `resolve_supersede_targets`; fm_* metadata rels merged into mentions ·2026-10-02 indexed (U3 zero-LLM edge extraction) |
 
 ## Recent
 
+- 2026-12-25 — `mod.rs`: proposal filters run over the whole queue (#540)
 - 2026-12-22 — MCP OAuth server (`feat/mcp-oauth`): per-approver seats, stable grace refresh, DCR cap eviction, Cursor callback
 - 2026-12-22 — `mod.rs`: test schema version assertion sync to v20 (collections table)
+- 2026-12-03 — `decide_proposals_bulk` with class→entity→link ordering + list filters for bulk resolve
 - 2026-10-03 — U4: `extract_supersedes` + `resolve_supersede_targets`; frontmatter rels now read `fm_*` atom metadata (fix: ingest strips `---` from content)
 
 - 2026-10-02 — U3 zero-LLM edge extraction: `extract.rs` (`extract_references` + `apply_extracted_edges`), new `OntologyLinkType::References` wire value; pipeline upserts edges post-`upsert_batch` (failure non-fatal)

@@ -1224,3 +1224,15 @@ async fn admin_token_still_reaches_activity_and_note_writes() {
         }
     }
 }
+
+#[tokio::test]
+async fn shared_write_guards_bulk_decide() {
+    let f = fixture_with(config(), false);
+    let body = r#"{"action":"approve","ids":["prop:none"]}"#;
+    let uri = "/api/ontology/proposals/decide-bulk";
+    let (status, text) = f.send(post(uri, &[], body)).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED, "{text}");
+    let bearer = format!("Bearer {TOKEN}");
+    let (status, text) = f.send(post(uri, &[("authorization", &bearer)], body)).await;
+    assert_eq!(status, StatusCode::OK, "{text}");
+}
