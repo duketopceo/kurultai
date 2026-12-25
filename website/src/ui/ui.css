@@ -56,3 +56,4 @@ button.kt-btn.kt-btn--danger:hover:not(:disabled) { color: var(--danger); border
 .kt-reveal { border: 1px solid var(--accent-dim); border-radius: 8px; padding: 10px; display: flex; flex-direction: column; gap: var(--space-3); background: var(--surface-inset); }
 .kt-reveal-note { color: var(--accent-strong); font: var(--fs-sm)/16px var(--font-mono); }
 .kt-dialog .k-settings { background: var(--canvas-2); border: 1px solid var(--line); border-radius: 8px; max-width: none; }
+.kt-toast.kt-toast--fixed { position: fixed; }

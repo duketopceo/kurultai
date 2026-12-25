@@ -65,7 +65,7 @@
 
 .k-btn--primary {
   width: 100%;
-  color: var(--text-1);
+  color: var(--accent-contrast);
   background: linear-gradient(180deg, var(--accent), var(--accent-dim));
   border: 1px solid color-mix(in srgb, var(--accent) 50%, transparent);
   box-shadow: 0 6px 20px -8px color-mix(in srgb, var(--accent) 70%, transparent);

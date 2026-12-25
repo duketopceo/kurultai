@@ -318,7 +318,7 @@ export function V2Shell(p: V2ShellProps) {
       <aside className="v2-panel" style={{ width }} aria-label="Side panel" hidden={!panel}>
         <div className="v2-grip" role="separator" aria-orientation="vertical" aria-label="Resize panel" onPointerDown={startResize} />
         <header className="v2-panel-head">
-          <Tabs label="Panel" className="v2-tabs" value={panel} options={TABS.map((t) => ({ key: t, label: t }))} onChange={setPanel} />
+          <Tabs label="Panel" className="v2-tabs" value={panel} options={TABS.filter((t) => t !== 'inspect' || sel).map((t) => ({ key: t, label: t }))} onChange={setPanel} />
           <button type="button" aria-label="Close panel" onClick={() => setPanel(null)}>close</button>
         </header>
         <div className="v2-panel-body">

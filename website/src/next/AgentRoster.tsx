@@ -104,7 +104,7 @@ export function AgentRoster({ reloadKey, adminToken, onMinted, onRevoked }: {
                 ) : a.revoked ? (
                   <RegrantAll agent={a} busy={busy !== null} onRegrant={(seat) => regrant(a.codename, seat)} />
                 ) : (
-                  <Button disabled={busy !== null} variant={armed === `${a.codename}/*` ? 'danger' : 'default'} onBlur={disarm} onClick={() => revoke(a.codename)}>
+                  <Button disabled={busy !== null} onKeyDown={(e) => { if (e.repeat) e.preventDefault(); }} variant={armed === `${a.codename}/*` ? 'danger' : 'default'} onBlur={disarm} onClick={() => revoke(a.codename)}>
                     {label(`${a.codename}/*`, 'revoke all')}
                   </Button>
                 )}
@@ -117,7 +117,7 @@ export function AgentRoster({ reloadKey, adminToken, onMinted, onRevoked }: {
                   {s.revoked ? (
                     <Button disabled={busy !== null} onClick={() => regrant(a.codename, s.instance_id)}>re-grant</Button>
                   ) : (
-                    <Button disabled={busy !== null} variant={armed === `${a.codename}/${s.instance_id}` ? 'danger' : 'default'} onBlur={disarm} onClick={() => revoke(a.codename, s.instance_id)}>
+                    <Button disabled={busy !== null} onKeyDown={(e) => { if (e.repeat) e.preventDefault(); }} variant={armed === `${a.codename}/${s.instance_id}` ? 'danger' : 'default'} onBlur={disarm} onClick={() => revoke(a.codename, s.instance_id)}>
                       {label(`${a.codename}/${s.instance_id}`, 'revoke')}
                     </Button>
                   )}

@@ -85,7 +85,7 @@
 :root[data-mode="32bit"] .v2-menu-pop, :root[data-mode="32bit"] .v2-palette, :root[data-mode="32bit"] .v2-results, :root[data-mode="32bit"] .v2-seg { border: 2px solid var(--pixel-border) !important; }
 :root[data-mode="32bit"] .v2-app button:where(:not(.ws button)) { box-shadow: 2px 2px 0 var(--pixel-shadow); text-transform: lowercase; }
 :root[data-mode="32bit"] .v2-app button:active { box-shadow: none; transform: translate(2px, 2px); }
-:root[data-mode="32bit"] .v2-app button:where(:not(.ws button)):hover { border-color: var(--text-1) !important; color: var(--text-1); }
+:root[data-mode="32bit"] .v2-app button:where(:not(.ws button, .kt-btn--primary)):hover { border-color: var(--text-1) !important; color: var(--text-1); }
 :root[data-mode="32bit"] .v2-panel { border-left: 2px solid var(--pixel-border); }
 :root[data-mode="32bit"] .v2-panel-head { border-bottom: 2px solid var(--pixel-border); }
 :root[data-mode="32bit"] .v2-seg button { box-shadow: none; border: 0 !important; }

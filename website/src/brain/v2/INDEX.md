@@ -3,7 +3,7 @@ index: kurultai/v1
 folder: website/src/brain/v2
 parent: website/src/brain/INDEX.md
 updated: 2026-12-25
-version: 5
+version: 6
 ---
 
 # `website/src/brain/v2`
@@ -19,7 +19,7 @@ _None._
 
 | File | Does | Needs | Touches | Stamp | Ver | Changelog |
 |------|------|-------|---------|-------|-----|-----------|
-| [`BrainV2.ts`](BrainV2.ts) | Three.js scene: baked-cortex wire shell + fresnel, per-region fill, electric single-draw atom cloud, ambient + highlight synapses, collision-free top-N labels, LOD, orbit, fly-to | `three` · `website/src/brain/v2/regions.ts` · `website/src/brain/v2/cortex.ts` · `website/src/brain/v2/path.ts` · `website/src/brain/v2/ribbonField.ts` | `website/src/components/BrainStage.tsx` | 2026-11-09 | 3 | 2026-11-09 background quad = monochrome ribbon field, masked by projected brain ellipse + panel/top bar · 2026-11-08 real cortex wire (brain.glb) + lobe regions + shimmer/spike shaders + label collision · 2026-11-07 added (plan 2026-11-07-001 U1) |
+| [`BrainV2.ts`](BrainV2.ts) | Three.js scene: baked-cortex wire shell + fresnel, per-region fill, electric single-draw atom cloud, ambient + highlight synapses, collision-free top-N labels, LOD, orbit, fly-to | `three` · `website/src/brain/v2/regions.ts` · `website/src/brain/v2/cortex.ts` · `website/src/brain/v2/path.ts` · `website/src/brain/v2/ribbonField.ts` | `website/src/components/BrainStage.tsx` | 2026-12-25 | 4 | 2026-12-25 design system pass · 2026-11-09 background quad = monochrome ribbon field, masked by projected brain ellipse + panel/top bar · 2026-11-08 real cortex wire (brain.glb) + lobe regions + shimmer/spike shaders + label collision |
 | [`ribbonField.ts`](ribbonField.ts) | Background GLSL: Kurultai monochrome variant of the ThreeUI Ribbon Field (thin strands, halftone, brain/panel/top-bar mask) | — | `website/src/brain/v2/BrainV2.ts` | 2026-11-09 | 1 | 2026-11-09 added |
 | [`regions.ts`](regions.ts) | Pure tag-region parcellation onto cortex lobes, deterministic voxel placement, fill curve, LOD tiers | `website/src/brain/v2/cortex.ts` | `website/src/brain/v2/BrainV2.ts` · `website/src/brain/v2/regions.test.ts` | 2026-11-08 | 2 | 2026-11-08 lobes replace ellipsoid Voronoi; log fill · 2026-11-07 added |
 | [`cortex.ts`](cortex.ts) | Decodes baked cortex: low-poly mesh, interior voxel mask, lobe seeds + per-lobe voxels | `website/src/brain/v2/cortexData.ts` | `website/src/brain/v2/regions.ts` · `website/src/brain/v2/BrainV2.ts` | 2026-11-08 | 1 | 2026-11-08 added |
@@ -41,6 +41,7 @@ _None._
 
 ## Recent
 
+- 2026-12-25 — design system pass
 - 2026-12-25 — `palette.ts`: settings view command
 - 2026-11-09 — background is a monochrome ribbon field (`ribbonField.ts`) masked around the brain and panel; work lane opens light, knowledge lane dark
 - 2026-11-08 — Light is the default theme for new visitors (remembered Dark/System kept); `setRightInset` re-centres in the canvas beside the panel
@@ -48,5 +49,3 @@ _None._
 - 2026-11-08 — 32-bit mode: `BrainV2.setPixelMode` (low-res dithered 256-colour, vertex snap, stepped time) + `mode32.ts`; palette gains view/32-bit commands
 - 2026-11-08 — visual pass: wire from the real cortex (brain.glb decimated), tag regions = k-means lobes, electric atoms/synapses, collision-free labels
 - 2026-11-07 — v2 is the default renderer (`?brain=v1` keeps v1); what's-new badge (U4)
-- 2026-11-07 — palette + why-connected helpers for the minimal chrome (U2)
-- 2026-11-07 — brain v2 core: wireframe cortex + tag regions + one-draw atom cloud, 50k synthetic atoms (plan 2026-11-07-001 U1)

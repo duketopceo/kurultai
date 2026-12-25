@@ -105,7 +105,7 @@
 }
 .k-nav__beta {
   font-size: 9px;
-  color: var(--glow-1);
+  color: var(--accent-strong);
   transform: translateY(-5px);
 }
 
@@ -162,7 +162,7 @@
   transition: color 120ms ease, border-color 120ms ease;
 }
 .k-iconbtn:hover {
-  color: var(--glow-1);
+  color: var(--accent-strong);
   border-color: color-mix(in srgb, var(--accent) 50%, transparent);
 }
 
@@ -217,7 +217,7 @@
   transition: border-color 120ms ease, box-shadow 120ms ease;
 }
 .k-search__field:focus-within {
-  border-color: var(--accent);
+  border-color: var(--focus-ring-color);
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 20%, transparent);
 }
 .k-search[data-disabled] .k-search__field {
@@ -374,7 +374,7 @@
 }
 .k-seg__meta {
   font-size: 9px;
-  color: var(--glow-1);
+  color: var(--accent-strong);
   font-variant-numeric: tabular-nums;
 }
 

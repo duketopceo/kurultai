@@ -1,15 +1,20 @@
 import { test, mock } from 'node:test';
 import assert from 'node:assert/strict';
-import { createConfirm } from './confirm.ts';
+import { createConfirm, SETTLE_MS } from './confirm.ts';
 
 test('first press arms, second press on the same id fires once', () => {
+  mock.timers.enable({ apis: ['setTimeout', 'Date'] });
   const c = createConfirm(() => {}, 1000);
   assert.equal(c.press('a'), false);
   assert.equal(c.armed(), 'a');
+  assert.equal(c.press('a'), false, 'a double click does not confirm');
+  assert.equal(c.armed(), 'a');
+  mock.timers.tick(SETTLE_MS);
   assert.equal(c.press('a'), true);
   assert.equal(c.armed(), null);
   assert.equal(c.press('a'), false);
   c.disarm();
+  mock.timers.reset();
 });
 
 test('pressing another id moves the arm without firing', () => {

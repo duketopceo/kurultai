@@ -2,7 +2,6 @@ import { useEffect, useRef, useState } from 'react';
 import { BrainView } from '../brain/BrainView';
 import { fetchGraph, errorText, fetchHeyPresence, fetchRepos, type HeyPresence } from '../api';
 import { claimsForRepo, formatClaim } from '../claims';
-import { codeLatticeOf } from '../repoLattice';
 import type { Atom } from '../types';
 
 const dbg = (...args: unknown[]) => console.debug('[kurultai:repo-brain]', ...args);
@@ -37,7 +36,7 @@ export function RepoStrip({ repos }: { repos: { name: string; count: number }[] 
         <p>Code lattices — kept off the main brain. Agent WIP claims from the Hey board show under each repo.</p>
       </div>
       {repos.length === 0 ? (
-        <p className="repo-strip-empty">No code repositories indexed. Enable a github/code source, then they appear here instead of on the cortex.</p>
+        <p className="repo-strip-empty">No repositories indexed. Enable the repos source, then they appear here instead of on the cortex.</p>
       ) : (
         <div className="repo-grid">
           {repos.map(({ name, count }) => {
@@ -93,7 +92,7 @@ function RepoListPage() {
       {loading && <p className="repo-list-loading">Loading repositories…</p>}
       {error && <p className="repo-strip-empty" role="alert">Could not load repositories: {error}</p>}
       {!loading && !error && repos.length === 0 && (
-        <p className="repo-strip-empty">No code repositories indexed. Enable a github/code source to map each repo as its own lattice.</p>
+        <p className="repo-strip-empty">No repositories indexed. Enable the repos source to map each repo as its own lattice.</p>
       )}
       <div className="repo-grid">
         {repos.map(({ name, count }) => (
@@ -125,8 +124,8 @@ function RepoBrainView({ repo }: { repo: string }) {
       onZoomOut: () => {},
       onReady: () => {
         dbg('ready');
-        fetchGraph({ limit: 20000 }).then((all) => {
-          const atoms = all.filter((a) => codeLatticeOf(a) === repo);
+        fetchGraph({ limit: 20000, source: 'repos' }).then((all) => {
+          const atoms = all.filter((a) => a.source_id.startsWith(`${repo}/`));
           dbg(`${atoms.length} atoms for repo ${repo}`);
           setStatus(`${atoms.length} memories`);
           const links = buildLinks(atoms);

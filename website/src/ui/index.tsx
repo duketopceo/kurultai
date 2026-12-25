@@ -66,9 +66,13 @@ export function Tabs<T extends string>({ label, value, options, onChange, classN
   );
 }
 
-export function Toast({ toast, onDismiss }: { toast: { ok: boolean; text: string }; onDismiss: () => void }) {
+export function Toast({ toast, onDismiss, className }: {
+  toast: { ok: boolean; text: string };
+  onDismiss: () => void;
+  className?: string;
+}) {
   return (
-    <div className={cx('kt-toast', !toast.ok && 'kt-toast--error')} role={toast.ok ? 'status' : 'alert'}>
+    <div className={cx('kt-toast', !toast.ok && 'kt-toast--error', className)} role={toast.ok ? 'status' : 'alert'}>
       <span>{toast.text}</span>
       <Button onClick={onDismiss}>dismiss</Button>
     </div>
@@ -125,7 +129,7 @@ export type CopyState = 'idle' | 'copied' | 'failed';
 export function useCopy(): { state: CopyState; copy: (text: string) => void } {
   const [state, setState] = useState<CopyState>('idle');
   useEffect(() => {
-    if (state === 'idle') return;
+    if (state !== 'copied') return;
     const id = setTimeout(() => setState('idle'), 1800);
     return () => clearTimeout(id);
   }, [state]);
@@ -194,6 +198,7 @@ export function ConfirmButton({ label, confirmLabel, onConfirm, variant = 'dange
       variant={armed ? variant : 'default'}
       onClick={() => { if (press('go')) onConfirm(); }}
       onBlur={(e) => { disarm(); onBlur?.(e); }}
+      onKeyDown={(e) => { if (e.repeat) e.preventDefault(); }}
     >
       {armed ? confirmLabel : label}
     </Button>

@@ -880,7 +880,7 @@ export function NextApp() {
           onClose={() => setSelected(null)}
         />
       </div>
-      {toast && <ToastView toast={toast} onDismiss={dismissToast} />}
+      {toast && <ToastView className="kt-toast--fixed" toast={toast} onDismiss={dismissToast} />}
       {settingsDialog}
     </div>
   );

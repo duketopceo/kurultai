@@ -192,7 +192,7 @@
 }
 
 .ws-tab[aria-selected="true"] {
-  color: var(--canvas-2);
+  color: var(--accent-contrast);
   background: var(--accent-dim);
   border-color: color-mix(in srgb, var(--accent) 60%, transparent);
   box-shadow: inset 0 1px 0 color-mix(in srgb, var(--text-1) 12%, transparent), 0 2px 12px color-mix(in srgb, var(--accent-dim) 20%, transparent);
@@ -322,7 +322,7 @@
 }
 
 .ws-button-primary {
-  color: var(--canvas-2);
+  color: var(--accent-contrast);
   background: var(--accent-dim);
   border-color: var(--accent);
 }
@@ -1319,3 +1319,5 @@
     transform: none;
   }
 }
+
+.ws .ws-state.kt-state--error { color: var(--danger); }

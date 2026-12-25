@@ -51,7 +51,7 @@ function Root() {
   }, [refresh]);
 
   if (gate.phase === 'booting') {
-    return <div style={{ padding: 32, fontFamily: 'var(--k-font-mono)', fontSize: 12, color: 'var(--text-3)' }}>probing daemon…</div>;
+    return <div style={{ padding: 32, fontFamily: 'var(--font-mono)', fontSize: 12, color: 'var(--text-3)' }}>probing daemon…</div>;
   }
   if (gate.phase === 'gate') {
     return (
