@@ -1,7 +1,7 @@
 //! Append-only hub write activity log (HUB-4).
 
 use crate::error::{KurultaiError, Result};
-use crate::hub::keys::tolerate_catalog_race;
+use crate::store::postgres::{ensure_ddl, lock_schema_setup, run_ddl, unlock_schema_setup, Schema};
 use chrono::Utc;
 use sqlx::{PgPool, Row};
 
@@ -17,6 +17,10 @@ pub struct HubActivityEntry {
     pub atom_id: Option<String>,
 }
 
+const STALE_INDEX: &str = "EXISTS (SELECT 1 FROM pg_index
+     WHERE indexrelid = to_regclass('idx_hub_activity_at')
+       AND pg_get_indexdef(indexrelid) NOT LIKE '%(at DESC, id DESC)')";
+
 pub struct HubActivityStore {
     pool: PgPool,
 }
@@ -31,11 +35,16 @@ impl HubActivityStore {
             .acquire()
             .await
             .map_err(|e| KurultaiError::Store(format!("hub activity acquire: {e}")))?;
-        Self::migrate_conn(&mut conn).await
+        lock_schema_setup(&mut conn).await?;
+        let result = Self::migrate_conn(&mut conn).await;
+        unlock_schema_setup(&mut conn).await;
+        result
     }
 
     pub async fn migrate_conn(conn: &mut sqlx::postgres::PgConnection) -> Result<()> {
-        sqlx::query(
+        ensure_ddl(
+            conn,
+            Schema::Table("hub_activity"),
             r#"
             CREATE TABLE IF NOT EXISTS hub_activity (
                 id BIGSERIAL PRIMARY KEY,
@@ -48,27 +57,32 @@ impl HubActivityStore {
                 atom_id TEXT
             )
             "#,
+            "hub_activity ddl",
         )
-        .execute(&mut *conn)
-        .await
-        .map(|_| ())
-        .or_else(tolerate_catalog_race)
-        .map_err(|e| KurultaiError::Store(format!("hub_activity ddl: {e}")))?;
+        .await?;
 
-        sqlx::query("DROP INDEX IF EXISTS idx_hub_activity_at")
-            .execute(&mut *conn)
+        // An earlier release built this index ascending, under the same name.
+        let stale: bool = sqlx::query_scalar(&format!("SELECT {STALE_INDEX}"))
+            .fetch_one(&mut *conn)
             .await
-            .map_err(|e| KurultaiError::Store(format!("hub_activity drop old idx: {e}")))?;
-        sqlx::query(
+            .map_err(|e| KurultaiError::Store(format!("hub_activity idx lookup: {e}")))?;
+        if stale {
+            // One statement, so the check, drop and rebuild share a transaction.
+            let replace = format!(
+                "DO $$ BEGIN IF {STALE_INDEX} THEN
+                     DROP INDEX idx_hub_activity_at;
+                     CREATE INDEX idx_hub_activity_at ON hub_activity(at DESC, id DESC);
+                 END IF; END $$"
+            );
+            run_ddl(conn, &replace, "hub_activity replace old idx").await?;
+        }
+        ensure_ddl(
+            conn,
+            Schema::Index("hub_activity", "idx_hub_activity_at"),
             "CREATE INDEX IF NOT EXISTS idx_hub_activity_at ON hub_activity(at DESC, id DESC)",
+            "hub_activity idx",
         )
-        .execute(&mut *conn)
         .await
-        .map(|_| ())
-        .or_else(tolerate_catalog_race)
-        .map_err(|e| KurultaiError::Store(format!("hub_activity idx: {e}")))?;
-
-        Ok(())
     }
 
     pub async fn append(

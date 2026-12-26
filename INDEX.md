@@ -2,7 +2,7 @@
 index: kurultai/v1
 folder: .
 updated: 2026-12-25
-version: 38
+version: 40
 ---
 
 # `.`
@@ -75,6 +75,8 @@ Live product queue: [`docs/plans/phase-6-next-work-orders.md`](docs/plans/phase-
 
 ## Recent
 
+- 2026-12-25 — serialised hub schema setup, lock-timeout retries (#624)
+- 2026-12-25 — `src/`: no schema DDL on connect when already applied (#624)
 - 2026-12-25 — full index swaps a source atomically (#622)
 - 2026-12-25 — query bounds: 4096-char clip, 32-term FTS cap, `/api/atoms` page cap (#614)
 - 2026-12-25 — dead code removed (Rust, website, deploy template); stale index links fixed
@@ -176,5 +178,3 @@ Live product queue: [`docs/plans/phase-6-next-work-orders.md`](docs/plans/phase-
 - 2026-08-29 — CLI smoke unsets ambient hub flag so Postgres CI job stays solo
 - 2026-08-29 — HUB-3 Railway transport: Dockerfile, compose, `docs/deploy/railway-hub.md`
 - 2026-08-27 — added `plugin/` — Agent Zero plugin (KT-004)
-- 2026-08-19 — `README.md` recruiter-clean rewrite (Rust/axum/SQLite/MCP/Brain UI facts)
-- 2026-08-16 — seeded hierarchical agent `INDEX.md` tree (v1); protocol in `docs/agent-index.md`

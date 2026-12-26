@@ -707,6 +707,15 @@ pub fn ensure_chunk_index(conn: &Connection) -> Result<()> {
     .map_err(|e| KurultaiError::Store(format!("create idx_atoms_chunk: {e}")))
 }
 
+fn table_exists(conn: &Connection, name: &str) -> Result<bool> {
+    conn.query_row(
+        "SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?1)",
+        [name],
+        |r| r.get(0),
+    )
+    .map_err(|e| KurultaiError::Store(format!("look up table {name}: {e}")))
+}
+
 /// Ensure `atoms_vec` exists for `embed_dim`. Refuses mixed dimensions when data exists.
 pub fn ensure_vec_table(conn: &Connection, embed_dim: usize) -> Result<()> {
     if embed_dim == 0 {
@@ -720,6 +729,10 @@ pub fn ensure_vec_table(conn: &Connection, embed_dim: usize) -> Result<()> {
         let prev_dim: usize = prev.parse().map_err(|_| {
             KurultaiError::Store(format!("invalid store_meta.embed_dim value: {prev}"))
         })?;
+        // Already set up: write nothing, so opening never waits for a writer.
+        if prev_dim == embed_dim && table_exists(conn, "atoms_vec")? {
+            return Ok(());
+        }
         if prev_dim != embed_dim {
             let count: i64 = conn
                 .query_row("SELECT COUNT(*) FROM knowledge_atoms", [], |r| r.get(0))
@@ -805,6 +818,23 @@ pub fn meta_set(conn: &Connection, key: &str, value: &str) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reopening_the_vec_table_does_not_wait_for_a_writer() {
+        crate::store::register_sqlite_vec();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("store.db");
+        let writer = Connection::open(&path).unwrap();
+        writer.execute_batch("PRAGMA journal_mode = WAL;").unwrap();
+        migrate(&writer).unwrap();
+        ensure_vec_table(&writer, 4).unwrap();
+        writer.execute_batch("BEGIN IMMEDIATE;").unwrap();
+
+        // No busy timeout, so any write fails at once.
+        let other = Connection::open(&path).unwrap();
+        other.busy_timeout(std::time::Duration::ZERO).unwrap();
+        ensure_vec_table(&other, 4).unwrap();
+    }
 
     /// Put a current database back to how `version` left it.
     fn rewind(conn: &Connection, version: i32) {
