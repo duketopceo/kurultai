@@ -1,36 +1,14 @@
 import { useEffect, useRef, useState } from 'react';
 import { BrainView } from '../brain/BrainView';
-import { fetchGraph, fetchHeyPresence, type HeyPresence } from '../api';
-import { codeLatticeOf } from '../repoLattice';
+import { fetchGraph, errorText, fetchHeyPresence, loadRepoCounts, type HeyPresence } from '../api';
+import { claimsForRepo, formatClaim } from '../claims';
 import type { Atom } from '../types';
 
 const dbg = (...args: unknown[]) => console.debug('[kurultai:repo-brain]', ...args);
 
-export function countCodeRepos(atoms: Atom[]): { name: string; count: number }[] {
-  const counts = new Map<string, number>();
-  atoms.forEach((a) => {
-    const r = codeLatticeOf(a);
-    if (r) counts.set(r, (counts.get(r) ?? 0) + 1);
-  });
-  return Array.from(counts.entries())
-    .map(([name, count]) => ({ name, count }))
-    .sort((a, b) => b.count - a.count);
-}
+const NO_REPOS = 'No repositories indexed. This list shows only the source named "repos"; code indexed under another source name stays on the main brain.';
 
-function claimsForRepo(repo: string, presence: HeyPresence[]): HeyPresence[] {
-  const needle = repo.toLowerCase();
-  return presence.filter((p) => {
-    const r = p.repo.toLowerCase();
-    return r === needle || r.endsWith(`/${needle}`) || needle.endsWith(`/${r}`);
-  });
-}
-
-function formatClaim(p: HeyPresence): string {
-  const name = p.agent_codename || p.agent_id.slice(0, 8);
-  return p.instance_id ? `${name}@${p.instance_id}` : name;
-}
-
-export function RepoStrip({ repos }: { repos: { name: string; count: number }[] }) {
+export function RepoStrip({ repos, error }: { repos: { name: string; count: number }[]; error?: string | null }) {
   const [presence, setPresence] = useState<HeyPresence[]>([]);
 
   useEffect(() => {
@@ -59,8 +37,9 @@ export function RepoStrip({ repos }: { repos: { name: string; count: number }[] 
         <h2>Repos <span className="beta-badge">beta</span></h2>
         <p>Code lattices — kept off the main brain. Agent WIP claims from the Hey board show under each repo.</p>
       </div>
+      {error && <p className="repo-strip-empty" role="alert">Could not load repositories: {error}</p>}
       {repos.length === 0 ? (
-        <p className="repo-strip-empty">No code repositories indexed. Enable a github/code source, then they appear here instead of on the cortex.</p>
+        !error && <p className="repo-strip-empty">{NO_REPOS}</p>
       ) : (
         <div className="repo-grid">
           {repos.map(({ name, count }) => {
@@ -94,12 +73,16 @@ export function RepoBrainPage() {
 function RepoListPage() {
   const [repos, setRepos] = useState<{ name: string; count: number }[]>([]);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    fetchGraph({ limit: 5000 }).then((atoms) => {
-      setRepos(countCodeRepos(atoms));
+    loadRepoCounts().then((counts) => {
+      setRepos(counts);
       setLoading(false);
-    }).catch(() => setLoading(false));
+    }).catch((e) => {
+      setError(errorText(e));
+      setLoading(false);
+    });
   }, []);
 
   return (
@@ -110,8 +93,9 @@ function RepoListPage() {
         <p className="repo-list-sub">Git repositories only. Notes, pond, and dayflow stay on the main brain.</p>
       </div>
       {loading && <p className="repo-list-loading">Loading repositories…</p>}
-      {!loading && repos.length === 0 && (
-        <p className="repo-strip-empty">No code repositories indexed. Enable a github/code source to map each repo as its own lattice.</p>
+      {error && <p className="repo-strip-empty" role="alert">Could not load repositories: {error}</p>}
+      {!loading && !error && repos.length === 0 && (
+        <p className="repo-strip-empty">{NO_REPOS}</p>
       )}
       <div className="repo-grid">
         {repos.map(({ name, count }) => (
@@ -143,8 +127,8 @@ function RepoBrainView({ repo }: { repo: string }) {
       onZoomOut: () => {},
       onReady: () => {
         dbg('ready');
-        fetchGraph({ limit: 20000 }).then((all) => {
-          const atoms = all.filter((a) => codeLatticeOf(a) === repo);
+        fetchGraph({ limit: 20000, source: 'repos' }).then((all) => {
+          const atoms = all.filter((a) => a.source_id.startsWith(`${repo}/`));
           dbg(`${atoms.length} atoms for repo ${repo}`);
           setStatus(`${atoms.length} memories`);
           const links = buildLinks(atoms);
@@ -164,7 +148,7 @@ function RepoBrainView({ repo }: { repo: string }) {
         <span className="repo-brain-title">{repo} <span className="beta-badge">beta</span></span>
         <span className="repo-brain-count">{status}</span>
       </div>
-      <div className="repo-brain-canvas" ref={hostRef} />
+      <div className="repo-brain-canvas theme-dark" ref={hostRef} />
       {selected && (
         <div className="repo-brain-inspector">
           <strong>{selected.title}</strong>

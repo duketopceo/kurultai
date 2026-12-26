@@ -96,17 +96,14 @@ function hashLabel(label: string): number {
 
 const PURPLE_STOPS = [0x7a4600, 0x8a5200, 0x9a5b00, 0xb87a1f, 0xd9962f, 0xecb455, 0xf6cf86];
 
-function labelGradientCss(label: string): string {
+function labelColor(label: string): string {
   const t = hashLabel(label);
   const scaled = t * (PURPLE_STOPS.length - 1);
   const i = Math.floor(scaled);
   const f = scaled - i;
   const a = PURPLE_STOPS[i];
   const b = PURPLE_STOPS[Math.min(i + 1, PURPLE_STOPS.length - 1)];
-  const mid = lerpHex(a, b, f);
-  const deep = lerpHex(mid, 0x5a3200, 0.45);
-  const light = lerpHex(mid, 0xffffff, 0.28);
-  return `linear-gradient(135deg, ${hexToCss(deep)}, ${hexToCss(mid)} 55%, ${hexToCss(light)})`;
+  return hexToCss(lerpHex(a, b, f));
 }
 
 export function InspectorPanel({ atom, allAtoms, onOntologyChanged }: Props) {
@@ -224,7 +221,7 @@ export function InspectorPanel({ atom, allAtoms, onOntologyChanged }: Props) {
             {display.tags.length > 0 && (
               <div className="inspector-tags">
                 {display.tags.map((tag) => (
-                  <span key={tag} className="tag-chip" style={{ background: labelGradientCss(tag) }}>
+                  <span key={tag} className="tag-chip" style={{ borderLeftColor: labelColor(tag) }}>
                     #{tag}
                   </span>
                 ))}

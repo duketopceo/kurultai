@@ -115,6 +115,32 @@ describe('failures reject', () => {
   });
 });
 
+describe('legacy repo counts', () => {
+  for (const status of [403, 404, 501]) {
+    it(`counts repos atoms from the graph when /api/repos answers ${status}`, async () => {
+      const real = globalThis.fetch;
+      const urls: string[] = [];
+      globalThis.fetch = (async (url: string) => {
+        urls.push(String(url));
+        const graph = String(url).startsWith('/api/graph');
+        const node = (id: string) => ({ id, source: 'repos', source_id: `acme/widgets/${id}.rs` });
+        return new Response(JSON.stringify(graph ? { nodes: [node('a'), node('b')] } : { error: 'no' }), { status: graph ? 200 : status });
+      }) as typeof fetch;
+      try {
+        assert.deepEqual(await api.loadRepoCounts(), [{ name: 'acme/widgets', count: 2 }]);
+        assert.deepEqual(urls, ['/api/repos', '/api/graph?limit=8000&source=repos']);
+      } finally {
+        globalThis.fetch = real;
+      }
+    });
+  }
+
+  it('rejects on any other failure instead of showing an empty list', async () => {
+    reply(500, { ok: false, error: 'boom' });
+    await assert.rejects(api.loadRepoCounts(), /boom/);
+  });
+});
+
 describe('auth refusals', () => {
   for (const status of [401, 403, 503]) {
     it(`leaves the stored token on a read_only ${status}`, async () => {

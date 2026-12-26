@@ -7,7 +7,10 @@
      [U3] dark scrollbars    [U4] prefers-reduced-motion
    ========================================================================== */
 
-:root {
+/* `.theme-dark` keeps a subtree dark in the light theme: the legacy brain
+   canvases draw glowing nodes that need a dark ground. */
+:root,
+.theme-dark {
   color-scheme: dark;
 
   /* ---- Canvas (single near-black family) -------------------------------- */
@@ -66,16 +69,30 @@
   --border-strong: rgba(232, 163, 61, 0.55); /* selected / active */
   --border-subtle: rgba(255, 255, 255, 0.05); /* internal dividers */
 
+  /* ---- Lines and fills -------------------------------------------------- */
+  --hairline:            rgba(236, 232, 223, 0.064); /* faint dividers */
+  --line:                #2a2b30;                    /* opaque control border */
+  --line-strong:         rgba(236, 232, 223, 0.22);  /* emphasised neutral border */
+  --line-accent:         rgba(232, 163, 61, 0.17);
+  --line-accent-strong:  rgba(232, 163, 61, 0.38);
+  --hover-bg:            rgba(236, 232, 223, 0.06);
+  --selected-bg:         #1d1f26;
+  --grip:                rgba(255, 255, 255, 0.25);
+  --pixel-border:        #8a8a8a;                    /* 32-bit mode */
+  --pixel-shadow:        #000000;
+  --blur-radius:         14px;
+
   /* ---- Radius ----------------------------------------------------------- */
   --radius-0:     0;
   --radius-xs:    3px;              /* tiny marks, kbd, inline code */
+  --radius-sm:    4px;
   --radius-panel: 6px;              /* panels, cards, inputs, buttons */
   --radius-pill:  999px;            /* chips + segmented controls ONLY */
 
   /* ---- Typography: families --------------------------------------------- */
-  --font-display: "Orbitron", "JetBrains Mono", ui-monospace, monospace;
-  --font-mono:    "JetBrains Mono", ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
-  --font-prose:   "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --font-display: "IBM Plex Sans", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-mono:    "IBM Plex Mono", ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+  --font-prose:   "IBM Plex Sans", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
 
   /* ---- Typography: scale (1.2 minor third, 13px chrome base) ------------ */
   --fs-hud:   10px;                 /* HUD micro-labels (uppercase) */
@@ -86,7 +103,7 @@
   --fs-lg:    16px;
   --fs-xl:    20px;
   --fs-2xl:   24px;
-  --fs-hero:  clamp(32px, 4vw, 48px); /* Orbitron hero numerals */
+  --fs-hero:  clamp(32px, 4vw, 48px); /* hero numerals */
 
   --lh-tight: 1.1;                  /* hero numerals */
   --lh-chrome: 1.35;
@@ -99,7 +116,7 @@
 
   --tracking-hud:     0.14em;       /* uppercase micro-labels */
   --tracking-chrome:  0.02em;
-  --tracking-display: 0.06em;
+  --tracking-display: 0.01em;
   --tracking-prose:   0;
 
   --numeric: tabular-nums slashed-zero; /* font-variant-numeric for metrics */
@@ -135,6 +152,7 @@
   --focus-ring-width:  2px;
   --focus-ring-offset: 2px;
   --focus-halo:        0 0 0 4px var(--glow-3);
+  --focus-shadow:      0 0 0 2px var(--canvas-0), 0 0 0 4px var(--focus-ring-color);
 
   /* ---- Motion ----------------------------------------------------------- */
   --ease-out:  cubic-bezier(0.22, 1, 0.36, 1);
@@ -166,6 +184,73 @@
   --z-modal:    300;
   --z-toast:    400;
   --z-tooltip:  500;
+}
+.theme-dark { color: var(--text-1); }
+/* The ring is drawn inside, on the dark canvas, not on the light page around it. */
+.theme-dark .brain-stage:focus-visible { outline-offset: -3px; }
+
+/* ---- Light theme: same roles, ink on paper. --accent stays the fill colour;
+   --accent-strong darkens so accent text and the focus ring stay readable. */
+:root[data-theme="light"] {
+  color-scheme: light;
+
+  --canvas-0: #f5f5f2;
+  --canvas-1: #ebebe6;
+  --canvas-2: #fbfbf9;
+  --canvas-3: #ffffff;
+
+  --accent-strong: #855000;
+  --accent-dim:    #a96d14;
+  --glow-1: rgba(184, 122, 31, 0.10);
+  --glow-2: rgba(184, 122, 31, 0.18);
+  --glow-3: rgba(184, 122, 31, 0.28);
+  --glow-4: rgba(184, 122, 31, 0.36);
+
+  --ok:     #17693f;
+  --ok-bg:  rgba(23, 105, 63, 0.10);
+  --ok-border: rgba(23, 105, 63, 0.30);
+  --warn:   #855400;
+  --warn-bg: rgba(133, 84, 0, 0.10);
+  --warn-border: rgba(133, 84, 0, 0.30);
+  --danger: #a91f3a;
+  --danger-bg: rgba(169, 31, 58, 0.08);
+  --danger-border: rgba(169, 31, 58, 0.30);
+  --neutral-state: #6c6a63;
+
+  --text-1: #121210;
+  --text-2: #35342f;
+  --text-3: #56544d;
+  --text-4: #7a776e;
+
+  --surface-glass-1: rgba(255, 255, 255, 0.70);
+  --surface-glass-2: rgba(255, 255, 255, 0.84);
+  --surface-glass-3: rgba(255, 255, 255, 0.92);
+  --surface-glass-4: rgba(255, 255, 255, 0.97);
+  --surface-inset:   rgba(18, 18, 16, 0.05);
+  --scrim:           rgba(35, 34, 30, 0.40);
+
+  --border:        rgba(18, 18, 16, 0.16);
+  --border-hover:  rgba(133, 80, 0, 0.45);
+  --border-strong: rgba(133, 80, 0, 0.65);
+  --border-subtle: rgba(18, 18, 16, 0.08);
+  --hairline:      rgba(18, 18, 16, 0.10);
+  --line:          #cfcec7;
+  --line-strong:   rgba(18, 18, 16, 0.30);
+  --line-accent:   rgba(133, 80, 0, 0.22);
+  --line-accent-strong: rgba(133, 80, 0, 0.45);
+  --hover-bg:      rgba(18, 18, 16, 0.05);
+  --selected-bg:   #e8e7e1;
+  --grip:          rgba(18, 18, 16, 0.20);
+  --pixel-border:  #1a1a1a;
+  --pixel-shadow:  #bdbdb7;
+
+  --shadow-1: 0 4px 14px rgba(40, 36, 24, 0.10);
+  --shadow-2: 0 10px 30px rgba(40, 36, 24, 0.14);
+  --shadow-3: 0 18px 50px rgba(40, 36, 24, 0.20), 0 0 0 1px var(--border);
+
+  --scrollbar-thumb:       rgba(18, 18, 16, 0.20);
+  --scrollbar-thumb-hover: rgba(133, 80, 0, 0.45);
+  --selection-text: #121210;
 }
 
 /* [U1] Selection: accent-tinted, high-contrast text */

@@ -1,18 +1,18 @@
 /* store-view.css */
-/* Load JetBrains Mono in the application shell; system monospace is the fallback. */
+/* Colours, type and focus come from ../../tokens.css. */
 
 .store-view {
-  --store-bg: #09090e;
-  --store-panel: rgb(20 18 29 / 86%);
-  --store-header: #17131f;
-  --store-line: rgb(192 171 221 / 13%);
-  --store-line-strong: rgb(192 171 221 / 23%);
-  --store-text: #e8e3ef;
-  --store-muted: #aaa69d;
-  --store-purple: #e8a33d;
-  --store-purple-light: #f2b95f;
-  --store-purple-deep: #b87a1f;
-  --store-mono: "JetBrains Mono", "SFMono-Regular", Consolas, monospace;
+
+
+
+
+
+
+
+
+
+
+
 
   display: flex;
   flex-direction: column;
@@ -20,11 +20,11 @@
   height: 100dvh;
   min-height: 360px;
   overflow: hidden;
-  color: var(--store-text);
+  color: var(--text-1);
   background:
-    radial-gradient(ellipse at 85% 0%, rgb(124 58 237 / 7%), transparent 45%),
-    var(--store-bg);
-  font: 12px/1.5 var(--store-mono);
+    radial-gradient(ellipse at 85% 0%, color-mix(in srgb, var(--accent) 7%, transparent), transparent 45%),
+    var(--canvas-0);
+  font: 12px/1.5 var(--font-mono);
   color-scheme: dark;
 }
 
@@ -48,18 +48,18 @@
 .store-view button {
   color: inherit;
   background: transparent;
-  border: 1px solid var(--store-line-strong);
+  border: 1px solid var(--line-strong);
   border-radius: 4px;
 }
 
 .store-view button:hover:not(:disabled) {
-  color: var(--store-purple-light);
-  border-color: rgb(232 163 61 / 50%);
-  background-color: rgb(232 163 61 / 8%);
+  color: var(--accent-strong);
+  border-color: color-mix(in srgb, var(--accent) 50%, transparent);
+  background-color: color-mix(in srgb, var(--accent) 8%, transparent);
 }
 
 .store-view :is(button, input, select, [tabindex]):focus-visible {
-  outline: 2px solid var(--store-purple-light);
+  outline: 2px solid var(--accent-strong);
   outline-offset: 2px;
 }
 
@@ -73,7 +73,7 @@
 .store-pagination,
 .store-inspector-header {
   flex-shrink: 0;
-  background: var(--store-panel);
+  background: var(--surface-glass-3);
   backdrop-filter: blur(16px);
 }
 
@@ -83,7 +83,7 @@
   gap: 24px;
   min-height: 56px;
   padding: 10px 16px;
-  border-bottom: 1px solid var(--store-line);
+  border-bottom: 1px solid var(--border);
 }
 
 .store-identity {
@@ -94,7 +94,7 @@
 }
 
 .store-mark {
-  color: var(--store-purple-light);
+  color: var(--accent-strong);
   font-size: 22px;
   line-height: 1;
 }
@@ -108,7 +108,7 @@
 
 .store-route {
   padding-left: 4px;
-  color: var(--store-muted);
+  color: var(--text-3);
   font-size: 11px;
 }
 
@@ -116,24 +116,24 @@
   display: inline-flex;
   padding: 3px;
   gap: 2px;
-  border: 1px solid var(--store-line-strong);
+  border: 1px solid var(--line-strong);
   border-radius: 6px;
-  background: rgb(0 0 0 / 24%);
+  background: var(--surface-inset);
 }
 
 .store-tabs button {
   min-height: 27px;
   padding: 3px 14px;
   border-color: transparent;
-  color: var(--store-muted);
+  color: var(--text-3);
   font-size: 11px;
 }
 
 .store-tabs button[aria-pressed="true"] {
-  color: #fcf1e0;
-  background: rgb(124 58 237 / 23%);
-  border-color: rgb(232 163 61 / 37%);
-  box-shadow: inset 0 1px rgb(255 255 255 / 5%);
+  color: var(--text-1);
+  background: color-mix(in srgb, var(--accent) 23%, transparent);
+  border-color: color-mix(in srgb, var(--accent) 37%, transparent);
+  box-shadow: inset 0 1px color-mix(in srgb, var(--text-1) 5%, transparent);
 }
 
 .store-toolbar {
@@ -142,7 +142,7 @@
   flex-wrap: wrap;
   gap: 8px 12px;
   padding: 10px 16px;
-  border-bottom: 1px solid var(--store-line);
+  border-bottom: 1px solid var(--border);
 }
 
 .store-search {
@@ -153,19 +153,20 @@
   gap: 8px;
   height: 32px;
   padding: 0 10px;
-  border: 1px solid var(--store-line-strong);
+  border: 1px solid var(--line-strong);
   border-radius: 4px;
-  background: rgb(0 0 0 / 24%);
+  background: var(--surface-inset);
 }
 
 .store-search:focus-within {
-  border-color: var(--store-purple);
-  box-shadow: 0 0 0 2px rgb(232 163 61 / 12%);
+  border-color: var(--focus-ring-color);
+  outline: var(--focus-ring-width) solid var(--focus-ring-color);
+  outline-offset: 1px;
 }
 
 .store-search svg {
   flex-shrink: 0;
-  stroke: var(--store-muted);
+  stroke: var(--text-3);
   stroke-width: 1.4;
 }
 
@@ -174,7 +175,7 @@
   min-width: 0;
   height: 100%;
   padding: 0;
-  color: var(--store-text);
+  color: var(--text-1);
   background: transparent;
   border: 0;
 }
@@ -184,7 +185,7 @@
 }
 
 .store-search input::placeholder {
-  color: var(--store-muted);
+  color: var(--text-3);
 }
 
 .store-filters,
@@ -204,7 +205,7 @@
 }
 
 .store-control > span {
-  color: var(--store-muted);
+  color: var(--text-3);
   font-size: 11px;
 }
 
@@ -212,14 +213,14 @@
   min-width: 70px;
   height: 32px;
   padding: 0 23px 0 8px;
-  color: var(--store-text);
-  background-color: #100e17;
-  border: 1px solid var(--store-line-strong);
+  color: var(--text-1);
+  background-color: var(--canvas-2);
+  border: 1px solid var(--line-strong);
   border-radius: 4px;
 }
 
 .store-control select:hover {
-  border-color: rgb(232 163 61 / 50%);
+  border-color: color-mix(in srgb, var(--accent) 50%, transparent);
 }
 
 .store-sort {
@@ -261,7 +262,7 @@
   min-height: 0;
   overflow: auto;
   scrollbar-width: thin;
-  scrollbar-color: #4b4842 #0e0c14;
+  scrollbar-color: var(--text-3) var(--canvas-2);
   overscroll-behavior: contain;
 }
 
@@ -283,7 +284,7 @@
 .store-col-lane { width: 12%; }
 .store-col-source { width: 18%; }
 .store-col-date { width: 18%; }
-.store-quarantine { color: var(--store-purple-light); overflow-wrap: anywhere; }
+.store-quarantine { color: var(--accent-strong); overflow-wrap: anywhere; }
 .store-content { max-height: 40vh; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
 
 .store-grid thead th {
@@ -294,9 +295,9 @@
   padding: 0;
   text-align: left;
   font-weight: 400;
-  color: var(--store-muted);
-  background: var(--store-header);
-  border-bottom: 1px solid var(--store-line-strong);
+  color: var(--text-3);
+  background: var(--canvas-2);
+  border-bottom: 1px solid var(--line-strong);
 }
 
 .store-grid th > button {
@@ -316,7 +317,7 @@
 }
 
 .store-sort-active {
-  color: var(--store-purple-light);
+  color: var(--accent-strong);
 }
 
 .store-sort-idle {
@@ -329,7 +330,7 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  border-bottom: 1px solid var(--store-line);
+  border-bottom: 1px solid var(--border);
 }
 
 .store-grid tbody tr:not(.store-skeleton-row):has(.store-row-title) {
@@ -337,20 +338,20 @@
 }
 
 .store-grid tbody tr:has(.store-row-title):hover {
-  background: rgb(232 163 61 / 7%);
+  background: color-mix(in srgb, var(--accent) 7%, transparent);
 }
 
 .store-grid tbody tr:has(.store-row-title):focus-within {
-  background: rgb(232 163 61 / 9%);
+  background: color-mix(in srgb, var(--accent) 9%, transparent);
 }
 
 .store-grid tbody tr.is-selected,
 .store-grid tbody tr.is-selected:hover {
-  background: rgb(124 58 237 / 15%);
+  background: color-mix(in srgb, var(--accent) 15%, transparent);
 }
 
 .store-grid tbody tr.is-selected td:first-child {
-  box-shadow: inset 2px 0 var(--store-purple);
+  box-shadow: inset 2px 0 var(--accent);
 }
 
 .store-view .store-row-title {
@@ -380,7 +381,7 @@
 
 .store-open-arrow {
   margin-left: auto;
-  color: var(--store-purple-light);
+  color: var(--accent-strong);
   opacity: 0;
 }
 
@@ -391,32 +392,32 @@ tr.is-selected .store-open-arrow {
 }
 
 .store-tier {
-  color: var(--store-muted);
+  color: var(--text-3);
 }
 
 .store-tier.is-hot {
-  color: #f7deb4;
+  color: var(--accent-strong);
 }
 
 .store-tier.is-warm {
-  color: #c1beb8;
+  color: var(--text-3);
 }
 
 .store-tier.is-cold {
-  color: #9b968c;
+  color: var(--text-3);
 }
 
 .store-lane {
-  color: #c2bfb8;
+  color: var(--text-3);
 }
 
 .store-lane.is-quarantine {
-  color: #e3bb80;
+  color: var(--danger);
 }
 
 .store-source,
 .store-timestamp {
-  color: var(--store-muted);
+  color: var(--text-3);
 }
 
 .store-grid .store-numeric {
@@ -441,12 +442,12 @@ tr.is-selected .store-open-arrow {
   gap: 12px;
   min-height: 224px;
   padding: 32px 20px;
-  color: var(--store-muted);
+  color: var(--text-3);
   text-align: center;
 }
 
 .store-error strong {
-  color: #f0a8bd;
+  color: var(--danger);
   font-weight: 500;
 }
 
@@ -468,7 +469,7 @@ tr.is-selected .store-open-arrow {
   width: var(--skeleton-width, 75%);
   height: 9px;
   border-radius: 2px;
-  background: #292131;
+  background: var(--canvas-2);
   animation: store-pulse 1.5s ease-in-out infinite alternate;
 }
 
@@ -487,15 +488,15 @@ tr.is-selected .store-open-arrow {
   gap: 16px;
   min-height: 44px;
   padding: 7px 12px;
-  border-top: 1px solid var(--store-line-strong);
-  color: var(--store-muted);
+  border-top: 1px solid var(--line-strong);
+  color: var(--text-3);
   font-size: 11px;
   font-variant-numeric: tabular-nums;
 }
 
 .store-pagination b {
   font-weight: 500;
-  color: var(--store-text);
+  color: var(--text-1);
 }
 
 .store-limit {
@@ -511,7 +512,7 @@ tr.is-selected .store-open-arrow {
 }
 
 .store-range {
-  color: var(--store-muted);
+  color: var(--text-3);
 }
 
 .store-timezone {
@@ -534,8 +535,8 @@ tr.is-selected .store-open-arrow {
   flex-direction: column;
   flex: 0 0 330px;
   min-width: 0;
-  background: rgb(19 15 27 / 94%);
-  border-left: 1px solid rgb(232 163 61 / 28%);
+  background: color-mix(in srgb, var(--canvas-2) 94%, transparent);
+  border-left: 1px solid color-mix(in srgb, var(--accent) 28%, transparent);
   box-shadow: -12px 0 30px rgb(0 0 0 / 12%);
 }
 
@@ -545,12 +546,12 @@ tr.is-selected .store-open-arrow {
   justify-content: space-between;
   min-height: 41px;
   padding: 4px 12px;
-  border-bottom: 1px solid var(--store-line);
+  border-bottom: 1px solid var(--border);
 }
 
 .store-inspector-header h2 {
   margin: 0;
-  color: var(--store-purple-light);
+  color: var(--accent-strong);
   font-size: 11px;
   font-weight: 500;
 }
@@ -567,12 +568,12 @@ tr.is-selected .store-open-arrow {
   overflow: auto;
   overscroll-behavior: contain;
   scrollbar-width: thin;
-  scrollbar-color: #4b4842 transparent;
+  scrollbar-color: var(--text-3) transparent;
 }
 
 .store-inspector-table {
   margin: 0 0 8px;
-  color: var(--store-muted);
+  color: var(--text-3);
   font-size: 10px;
   overflow-wrap: anywhere;
 }
@@ -591,12 +592,12 @@ tr.is-selected .store-open-arrow {
 
 .store-inspector dl > div {
   padding: 10px 0;
-  border-top: 1px solid var(--store-line);
+  border-top: 1px solid var(--border);
 }
 
 .store-inspector dt {
   margin-bottom: 5px;
-  color: var(--store-muted);
+  color: var(--text-3);
   font-size: 10px;
   overflow-wrap: anywhere;
 }
@@ -607,14 +608,14 @@ tr.is-selected .store-open-arrow {
 
 .store-inspector pre {
   margin: 0;
-  font: 11px/1.65 var(--store-mono);
+  font: 11px/1.65 var(--font-mono);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   tab-size: 2;
 }
 
 .store-null {
-  color: var(--store-muted);
+  color: var(--text-3);
   font-style: italic;
 }
 
@@ -686,7 +687,7 @@ tr.is-selected .store-open-arrow {
     min-height: 32px;
     margin-top: 5px;
     padding: 4px 0;
-    color: var(--store-muted);
+    color: var(--text-3);
     border: 0;
     text-align: left;
   }
@@ -732,7 +733,7 @@ tr.is-selected .store-open-arrow {
     flex: 0 1 48%;
     min-height: 130px;
     border-left: 0;
-    border-top: 1px solid rgb(232 163 61 / 35%);
+    border-top: 1px solid color-mix(in srgb, var(--accent) 35%, transparent);
     box-shadow: 0 -8px 24px rgb(0 0 0 / 18%);
   }
 

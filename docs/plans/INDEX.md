@@ -3,7 +3,7 @@ index: kurultai/v1
 folder: docs/plans
 parent: docs/INDEX.md
 updated: 2026-12-25
-version: 16
+version: 17
 ---
 
 # `docs/plans`
@@ -19,6 +19,7 @@ _None._
 
 | File | Does | Needs | Touches | Stamp | Ver | Changelog |
 |------|------|-------|---------|-------|-----|-----------|
+| [`2026-12-25-002-feat-design-system-plan.md`](2026-12-25-002-feat-design-system-plan.md) | PR4 of 4: self-hosted fonts, one token set, shared components, legacy fixes | — | `website/src` · `docs/design` | 2026-12-25 | 1 | 2026-12-25 add |
 | [`2026-12-24-001-chore-deps-consolidate-plan.md`](2026-12-24-001-chore-deps-consolidate-plan.md) | Clear audit failures, consolidate dependency bumps, group weekly Dependabot PRs | — | Cargo · website · web · launch · .github | 2026-12-24 | 1 | 2026-12-24 add |
 | [`2026-12-22-001-feat-notion-appflowy-into-kurultai-plan.md`](2026-12-22-001-feat-notion-appflowy-into-kurultai-plan.md) | Notion/AppFlowy features into typed kurultai collections, then deprecate both silos (U1 typed collections core shipped in #576) | Notion + AppFlowy exports (U2) | src/store · src/http · src/mcp · website/src | 2026-12-22 | 1 | 2026-12-22 add |
 | [`2026-12-22-002-feat-mcp-oauth-plan.md`](2026-12-22-002-feat-mcp-oauth-plan.md) | OAuth 2.1 sign-in for MCP agents: no manual token minting (U1-U6 first PR) | MCP authorization spec | src/http/oauth · src/store · src/http/mcp.rs | 2026-12-22 | 1 | 2026-12-22 indexed |
@@ -121,6 +122,7 @@ _None._
 
 ## Recent
 
+- 2026-12-25 — design system plan
 - 2026-12-25 — ontology auto-classify plan
 - 2026-12-25 — `2026-12-25-001-feat-settings-page-plan.md` added
 - 2026-12-22 — `2026-12-22-001`: Notion/AppFlowy into kurultai typed collections plan indexed (U1 shipped in #576)
@@ -128,20 +130,4 @@ _None._
 - 2026-11-07 — every plan now carries `status:` front matter (`completed` with `merged_prs`, `superseded`, `reference`, or `unverified` where no merged PR was found)
 - 2026-10-05 — `2026-10-05-001`: program roadmap plan (U1-U21) classifying every dated plan; `ROADMAP.md` links it first
 - 2026-10-03 — `2026-10-02-001`: supersede/bi-temporal-lite plan (U4) — written and implemented in one pass
-
 - 2026-09-30 — `2026-09-28-001` device-broker plan U1–U3 landed: `src/broker/` daemon + `sess_*` registry + `/mcp` relay; upstream `/mcp` accepts seat tokens (full surface); `mcp --broker` stdio relay
-- 2026-09-25 — `2026-09-25-001` UI/UX teardown + rebuild plan: definitions-first, batch Kimi/GPT design variants, parallel `ui-next` app, local-preview gate before tagged cutover
-- 2026-09-20 — `2026-09-20-001` Wave H phase plan: instrument-first ordering (watcher floor + client perf telemetry → #325 tier policy → #324 prepared payload → #323/#326)
-- 2026-09-17 — `2026-09-17-001` retrieval evals + `ask --web` plan (golden set, `kurultai eval`, Jev judge, Perplexity REST)
-- 2026-09-16 — `2026-09-16-001` Hey admin lane + kanban + lower-UI pass plan (#331)
-- 2026-09-15 — `2026-09-15-002` declarative tier policy plan (#325, Wave H)
-- 2026-09-15 — `2026-09-15-001` board delete plan (#320) + queue entry; 09-14 board plan shipped in #319
-- 2026-09-14 — added 001 Flowsint-style ontology board plan (#316): 2D `@xyflow/react` board replaces 3D ontology layout; human write lane needed
-- 2026-09-12 — added 001 Brain neuron-motif visual language plan (first-principles derivation; soma + corona + spikes; visual-only scope)
-- 2026-09-05 — added 002 Brain 0→100 showcase + A2A chatboard plan (ce-plan, Astra execution contract)
-- 2026-09-05 — brain cortex + secondary chrome product plan (1A/2A/3B)
-- 2026-09-03 — `2026-09-03-001-feat-agent-message-board-plan.md` added (requirements-only brainstorm)
-- 2026-09-01 — final stretch to v0.5.0 plan + HUB-5 ✅ (#250) + HUB-6 ✅ on queue
-- 2026-08-29 — HUB-3 LFG pin + railway-hub.md pointer on the live queue
-- 2026-08-16 — `2026-08-16-001-chore-agent-repo-index-plan.md` (this map)
-

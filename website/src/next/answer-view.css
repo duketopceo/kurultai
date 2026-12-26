@@ -2,7 +2,6 @@
 .kt-answer .kt-answer-text { white-space: pre-wrap; }
 .kt-answer h4 { margin: 6px 0 0; font-size: 11px; text-transform: uppercase; letter-spacing: 0.08em; opacity: 0.7; }
 .kt-answer .kt-answer-meta { display: flex; flex-wrap: wrap; gap: 8px; font-size: 12px; opacity: 0.7; }
-.kt-answer .kt-badge { border: 1px solid currentColor; border-radius: 4px; padding: 0 5px; }
 .kt-answer .kt-answer-nollm { font-size: 12px; }
 .kt-answer ul, .kt-answer ol { margin: 0; padding-left: 18px; }
 .kt-answer ul { list-style: disc; }

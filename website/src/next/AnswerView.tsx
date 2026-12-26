@@ -2,6 +2,7 @@
 import { citationTarget, confidenceLabel } from '../answer';
 import type { Answer } from '../types';
 import './answer-view.css';
+import { Badge, Button } from '../ui';
 
 export interface AnswerViewProps {
   answer: Answer;
@@ -17,14 +18,14 @@ export function AnswerView({ answer, configured, canWrite, onOpenAtom, onConnect
     <div className="kt-answer">
       <p className="kt-answer-text">{answer.answer}</p>
       <p className="kt-answer-meta">
-        <span className="kt-badge">{answer.synthesizer || 'unknown synthesizer'}</span>
+        <Badge tone="accent">{answer.synthesizer || 'unknown synthesizer'}</Badge>
         <span>confidence {confidenceLabel(answer.confidence)}</span>
       </p>
       {configured === 'extractive' && (
         <p className="kt-answer-nollm" role="note">
           No LLM is configured, so this text is extracted from matching memories.{' '}
           {canWrite && onConnectOpenRouter
-            ? <button type="button" onClick={onConnectOpenRouter}>Connect OpenRouter</button>
+            ? <Button onClick={onConnectOpenRouter}>Connect OpenRouter</Button>
             : 'An admin can connect OpenRouter from the menu.'}
         </p>
       )}

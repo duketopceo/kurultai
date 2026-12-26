@@ -1,6 +1,7 @@
 import { createContext, useContext } from 'react';
 import { normalizeLayout } from './brain/layout/mode';
 import type { Atom, LayoutMode } from './types';
+import { safeGet } from './storage';
 
 export interface AppState {
   atoms: Atom[];
@@ -51,7 +52,7 @@ export function reducer(state: AppState, action: AppAction): AppState {
 /** Restores the persisted layout, falling back to 'brain' on missing/corrupt values or storage errors. */
 function initialLayout(): LayoutMode {
   try {
-    return normalizeLayout(localStorage.getItem('kurultai-layout'));
+    return normalizeLayout(safeGet('kurultai-layout'));
   } catch {
     return 'brain';
   }
@@ -63,7 +64,7 @@ export const initialState: AppState = {
   query: '',
   since: 0,
   live: true,
-  maxMode: localStorage.getItem('kurultai-max-mode') === '1',
+  maxMode: safeGet('kurultai-max-mode') === '1',
   atomTotal: 0,
   layout: initialLayout(),
   daemonOk: false,

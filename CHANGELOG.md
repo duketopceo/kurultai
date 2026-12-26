@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+**UI design system:**
+
+- Fonts are IBM Plex Sans and IBM Plex Mono, served by the daemon. No page requests Google Fonts.
+- One token set drives both web shells. The light theme has real colours instead of an inverted copy of the dark one, and the keyboard focus ring is visible in both.
+- Destructive buttons ask for a second press and disarm after a few seconds.
+- Legacy shell: saved layout and load tier are restored, and the invented "connected" agent list is gone.
+
 **Ontology auto-classification:**
 
 - Indexing now queues class proposals (proposer `auto-classify`) for documents. A human approves or rejects them; no class link is written directly. Configure under `[ontology]`; the model picker is off by default. Activity sources (`dayflow`, `pond`) and quarantined documents are skipped.

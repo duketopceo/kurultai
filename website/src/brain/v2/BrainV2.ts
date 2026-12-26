@@ -656,7 +656,7 @@ export class BrainV2 {
       const el = document.createElement('span');
       el.textContent = `${r.key} \u00b7 ${r.count.toLocaleString()}`;
       Object.assign(el.style, {
-        position: 'absolute', left: '0', top: '0', font: '11px ui-monospace, "JetBrains Mono", monospace',
+        position: 'absolute', left: '0', top: '0', font: '11px "IBM Plex Mono", ui-monospace, monospace',
         color: 'var(--v2-label-fg, #f2f2f2)', whiteSpace: 'nowrap', transform: 'translate(-50%,-50%)', opacity: '0',
         background: 'var(--v2-label-bg, rgba(5,5,5,0.72))', border: '1px solid var(--v2-label-bd, rgba(255,255,255,0.28))', borderRadius: '4px', padding: '1px 6px',
         letterSpacing: '0.02em',

@@ -30,6 +30,7 @@ version: 14
 
 ## Recent
 
+- 2026-12-25 — design system: self-hosted fonts, one token set, shared components
 - 2026-12-25 — settings review fixes (PR2)
 - 2026-12-25 — settings page, settings API, agent access controls (PR2)
 - 2026-12-25 — ontology board renders in `/ui/?brain=v1`; `ui/` rebuilt (#604)

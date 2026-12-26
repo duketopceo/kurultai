@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import * as api from '../api';
 import { agentSummary, regrantSeat } from '../agents';
 import type { MintTokenResponse, RegisteredAgent } from '../api';
+import { Button, ErrorState, Loading, useConfirm } from '../ui';
 
 /** A fully revoked agent's button. The seat is never guessed. */
 function RegrantAll({ agent, busy, onRegrant }: {
@@ -12,7 +13,7 @@ function RegrantAll({ agent, busy, onRegrant }: {
 }) {
   const seat = regrantSeat(agent);
   if (seat !== null) {
-    return <button type="button" disabled={busy} onClick={() => onRegrant(seat)}>re-grant</button>;
+    return <Button disabled={busy} onClick={() => onRegrant(seat)}>re-grant</Button>;
   }
   if (agent.seats?.length) return <span className="v2-meta">re-grant a seat below</span>;
   return <span className="v2-meta">no seat on record: mint a token and name the seat</span>;
@@ -31,7 +32,7 @@ export function AgentRoster({ reloadKey, adminToken, onMinted, onRevoked }: {
   const [agents, setAgents] = useState<RegisteredAgent[] | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [confirm, setConfirm] = useState<string | null>(null);
+  const { armed, press, disarm } = useConfirm();
   const [busy, setBusy] = useState<string | null>(null);
 
   const latest = useRef(0);
@@ -64,11 +65,7 @@ export function AgentRoster({ reloadKey, adminToken, onMinted, onRevoked }: {
   /** Two clicks: the first arms, the second revokes. */
   const revoke = (codename: string, seat?: string) => {
     const id = `${codename}/${seat ?? '*'}`;
-    if (confirm !== id) {
-      setConfirm(id);
-      return;
-    }
-    setConfirm(null);
+    if (!press(id)) return;
     void run(id, async () => {
       await api.revokeAgentToken(codename, seat, seat === undefined, adminToken);
       onRevoked?.(codename, seat);
@@ -78,18 +75,18 @@ export function AgentRoster({ reloadKey, adminToken, onMinted, onRevoked }: {
   const regrant = (codename: string, seat: string) =>
     void run(`${codename}/${seat}`, async () => onMinted(await api.mintAgentToken(codename, seat, adminToken)));
 
-  const label = (id: string, idle: string) => (busy === id ? 'working...' : confirm === id ? `confirm ${idle}` : idle);
+  const label = (id: string, idle: string) => (busy === id ? 'working...' : armed === id ? `confirm ${idle}` : idle);
 
   return (
     <section className="v2-agent-roster">
-      <div className="v2-copy-head">
-        <span className="v2-meta">Registered agent identities{agents ? ` (${agents.length})` : ''}</span>
-        <button type="button" onClick={() => void load()}>refresh</button>
+      <div className="kt-copy-head">
+        <span className="kt-meta">Registered agent identities{agents ? ` (${agents.length})` : ''}</span>
+        <Button onClick={() => void load()}>refresh</Button>
       </div>
-      {loadError && <p className="v2-meta v2-err" role="alert">Could not load agents: {loadError}</p>}
-      {error && <p className="v2-meta v2-err" role="alert">{error}</p>}
+      {loadError && <ErrorState>Could not load agents: {loadError}</ErrorState>}
+      {error && <ErrorState>{error}</ErrorState>}
       {!agents ? (
-        !loadError && <p className="v2-meta" role="status">loading agents</p>
+        !loadError && <Loading what="agents" />
       ) : agents.length === 0 ? (
         <p className="v2-meta">No agents registered yet.</p>
       ) : (
@@ -107,9 +104,9 @@ export function AgentRoster({ reloadKey, adminToken, onMinted, onRevoked }: {
                 ) : a.revoked ? (
                   <RegrantAll agent={a} busy={busy !== null} onRegrant={(seat) => regrant(a.codename, seat)} />
                 ) : (
-                  <button type="button" disabled={busy !== null} onClick={() => revoke(a.codename)}>
+                  <Button disabled={busy !== null} onKeyDown={(e) => { if (e.repeat) e.preventDefault(); }} variant={armed === `${a.codename}/*` ? 'danger' : 'default'} onBlur={disarm} onClick={() => revoke(a.codename)}>
                     {label(`${a.codename}/*`, 'revoke all')}
-                  </button>
+                  </Button>
                 )}
               </div>
               {!a.reserved && (a.seats ?? []).map((s) => (
@@ -118,11 +115,11 @@ export function AgentRoster({ reloadKey, adminToken, onMinted, onRevoked }: {
                     seat {s.instance_id} · {s.revoked ? 'revoked' : `since ${s.created_at.slice(0, 10)}`}
                   </span>
                   {s.revoked ? (
-                    <button type="button" disabled={busy !== null} onClick={() => regrant(a.codename, s.instance_id)}>re-grant</button>
+                    <Button disabled={busy !== null} onClick={() => regrant(a.codename, s.instance_id)}>re-grant</Button>
                   ) : (
-                    <button type="button" disabled={busy !== null} onClick={() => revoke(a.codename, s.instance_id)}>
+                    <Button disabled={busy !== null} onKeyDown={(e) => { if (e.repeat) e.preventDefault(); }} variant={armed === `${a.codename}/${s.instance_id}` ? 'danger' : 'default'} onBlur={disarm} onClick={() => revoke(a.codename, s.instance_id)}>
                       {label(`${a.codename}/${s.instance_id}`, 'revoke')}
-                    </button>
+                    </Button>
                   )}
                 </div>
               ))}

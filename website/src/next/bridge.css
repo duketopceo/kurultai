@@ -1,40 +1,5 @@
-@import url('https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Orbitron:wght@500;600;700&family=Inter:wght@400;500;600&display=swap');
+@import './fonts.css';
 @import './tokens.css';
-
-/* Bridge: surface-scoped sheets consume --k-* (chrome) and --kt-* (brain-hero)
-   globals. Both map onto the tokens.css vocabulary — single source of truth. */
-:root {
-  /* --k-* globals consumed by gen/chrome/chrome.css */
-  --k-bg: var(--canvas-0);
-  --k-surface: var(--canvas-2);
-  --k-surface-strong: var(--canvas-3);
-  --k-surface-sunken: var(--canvas-1);
-  --k-text: var(--text-1);
-  --k-text-dim: var(--text-2);
-  --k-text-faint: var(--text-3);
-  --k-border: var(--border);
-  --k-accent: var(--accent);
-  --k-accent-hi: var(--accent-strong);
-  --k-accent-soft: var(--glow-1);
-  --k-accent-deep: var(--accent-dim);
-  --k-ok: var(--ok);
-  --k-danger: var(--danger);
-  --k-radius: 6px;
-  --k-radius-sm: 4px;
-  --k-blur: 14px;
-  --k-font-mono: "JetBrains Mono", ui-monospace, "SFMono-Regular", Consolas, monospace;
-  --k-mono: var(--k-font-mono);
-  --k-sans: Inter, system-ui, sans-serif;
-  --k-hair: rgba(236, 232, 223, 0.064);
-  --k-err: var(--k-danger);
-
-  /* --kt-* globals consumed by gen/brain-hero/brain-hero.css */
-  --kt-bg-deep: var(--canvas-0);
-  --kt-ink: var(--text-1);
-  --kt-accent: var(--accent);
-  --kt-accent-soft: var(--glow-1);
-  --kt-accent-deep: var(--accent-dim);
-}
 
 /* App shell layout: topbar / command strip / brain hero / worksurface. */
 html, body, #root { height: 100%; }
@@ -42,7 +7,7 @@ body {
   margin: 0;
   background: var(--canvas-0);
   color: var(--text-1);
-  font-family: var(--k-sans);
+  font-family: var(--font-prose);
   -webkit-font-smoothing: antialiased;
 }
 
@@ -66,8 +31,11 @@ body {
 .next-worksurface {
   flex: 1;
   min-height: 320px;
-  border-top: 1px solid var(--k-hair);
+  border-top: 1px solid var(--hairline);
 }
+
+/* Display face is for headings only. */
+h1, h2, h3 { font-family: var(--font-display); letter-spacing: var(--tracking-display); }
 
 /* Inspector floats over the worksurface's right edge. */
 .next-inspector {
@@ -86,25 +54,6 @@ body {
 /* Canvas CSS must track CSS pixels — renderer.setSize(w,h,false) only sizes
    the drawing buffer (device px); unconstrained it overflows 2x on retina. */
 .next-hero .brain-stage canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
-/* v1 ontology board (#604): components/ontology-board.css reads the legacy
-   styles.css variables, which this shell does not load. */
-.next-hero .onto-board-host {
-  --bg: var(--canvas-0);
-  --bg-grid: var(--canvas-3);
-  --surface-solid: var(--canvas-2);
-  --surface-strong: var(--surface-glass-4);
-  --text: var(--text-1);
-  --text-muted: var(--text-3);
-  --line: var(--border);
-  --line-strong: var(--border-strong, var(--border));
-  --electric: var(--accent);
-  --electric-strong: var(--accent-strong);
-  --electric-dim: var(--accent-dim);
-  --glow: var(--glow-1);
-  --glow-strong: var(--glow-3);
-  --font-mono: var(--k-font-mono);
-  --font-display: var(--k-font-mono);
-}
 /* Keep legacy HUD inside the hero but restyle to the new language. */
 .next-hero .brain-hud,
 .next-hero .brain-caption,

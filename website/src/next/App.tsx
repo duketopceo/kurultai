@@ -28,6 +28,7 @@ import { computeWhatsNew, readLastVisit, safeLocalStorage, writeLastVisit } from
 import { RepoBrowser } from '../repos/RepoBrowser';
 import { memoryTierLabel, type MemoryTierLabel } from '../memoryTier';
 import { StoreScreen } from './StoreScreen';
+import { Toast as ToastView } from '../ui';
 import { SettingsScreen } from './SettingsScreen';
 import { useMode32 } from '../brain/v2/mode32';
 import { useReduceEffects, useTheme } from '../brain/v2/theme';
@@ -824,7 +825,7 @@ export function NextApp() {
         onLayoutChange={setLayout}
       />
       <main id="ws" className="next-main">
-        <section className="next-hero">
+        <section className="next-hero theme-dark">
           <BrainHero
             atomCount={atoms.length}
             atomTotal={Math.max(atomTotal, atoms.length)}
@@ -879,12 +880,7 @@ export function NextApp() {
           onClose={() => setSelected(null)}
         />
       </div>
-      {toast && (
-        <div className={`v2-toast${toast.ok ? '' : ' v2-err'}`} style={{ position: 'fixed' }} role={toast.ok ? 'status' : 'alert'}>
-          <span>{toast.text}</span>
-          <button type="button" onClick={dismissToast}>dismiss</button>
-        </div>
-      )}
+      {toast && <ToastView className="kt-toast--fixed" toast={toast} onDismiss={dismissToast} />}
       {settingsDialog}
     </div>
   );

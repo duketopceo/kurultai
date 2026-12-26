@@ -15,6 +15,8 @@ Three findings from auditing `website/src/` — more specific than "wrong direct
 
 ## 1. Global design language
 
+> Superseded for colour, type, spacing and theming by [`design-system.md`](design-system.md) (2026-12-25).
+
 | Token | Definition |
 |---|---|
 | **Canvas** | Near-black everywhere. `#050508` family — the Brain's existing `--bg`. No light theme in v1 of the rebuild; the theme toggle dies (§7). |
