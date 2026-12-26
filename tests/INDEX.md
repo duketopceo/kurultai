@@ -3,7 +3,7 @@ index: kurultai/v1
 folder: tests
 parent: INDEX.md
 updated: 2026-12-25
-version: 15
+version: 16
 ---
 
 # `tests`
@@ -21,7 +21,7 @@ version: 15
 |------|------|-------|---------|-------|-----|-----------|
 | [`acceptance_mcp_oauth.rs`](acceptance_mcp_oauth.rs) | Acceptance tests: MCP OAuth discovery, registration, consent, tokens and `/mcp` bearer validation | `src/http/oauth` · `src/store/oauth.rs` | — | 2026-12-22 | 1 | 2026-12-22 indexed |
 | [`acceptance_concurrency.rs`](acceptance_concurrency.rs) | Acceptance tests — multi-process SQLite safety (Track A: shared crew brain). | — | — | 2026-08-14 | 1 | 2026-08-16 indexed (v1 seed) |
-| [`acceptance_hub_rbac.rs`](acceptance_hub_rbac.rs) | Acceptance tests — hub RBAC roles + lane scoping on search/ask/list/recall/cite (#115). | — | — | 2026-12-25 | 4 | 2026-12-25 team read paths: ontology, board, activity, status, `/mcp` (#606) · 2026-12-25 ontology promote scope, blank-team 401, Postgres `/mcp` 401 (#115) · 2026-12-25 shared `rel_path` / `source_id` leak tests, role lane limits (#115) |
+| [`acceptance_hub_rbac.rs`](acceptance_hub_rbac.rs) | Acceptance tests — hub RBAC roles + lane scoping on search/ask/list/recall/cite (#115). | — | — | 2026-12-25 | 5 | 2026-12-25 status allowlist and absent-atom cases (#606) · 2026-12-25 team read paths: ontology, board, activity, status, `/mcp` (#606) · 2026-12-25 ontology promote scope, blank-team 401, Postgres `/mcp` 401 (#115) |
 | [`acceptance_http.rs`](acceptance_http.rs) | Acceptance tests — HTTP API surface (KHAN-251). | — | — | 2026-12-25 | 3 | 2026-12-25 pid in temp store dir names (#615) · 2026-08-29 unprefixed alias auth tests · 2026-08-16 indexed (v1 seed) |
 | [`acceptance_ingest.rs`](acceptance_ingest.rs) | Acceptance tests — ingest surface (KHAN-251). | — | — | 2026-08-14 | 1 | 2026-08-16 indexed (v1 seed) |
 | [`acceptance_mcp.rs`](acceptance_mcp.rs) | Acceptance tests — MCP tool surface (KHAN-251). | — | — | 2026-12-22 | 5 | 2026-09-11 `ontology_proposals` in read-only surface list (#118) · 2026-09-04 include hey_* tools in read-only surface list · 2026-08-14 indexed (v1 seed) · 2026-12-22 read-only list adds `collection_list`/`collection_query` |
@@ -48,6 +48,7 @@ version: 15
 
 ## Recent
 
+- 2026-12-25 — `acceptance_hub_rbac.rs`: status allowlist, absent atom (#606)
 - 2026-12-25 — `acceptance_hub_rbac.rs`: team read paths (#606)
 - 2026-12-25 — `acceptance_http.rs`: pid in temp store dir names (#615)
 - 2026-12-25 — `ontology_auto_classify.rs`: provenance, concurrency, privacy and rename cases

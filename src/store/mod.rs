@@ -2379,64 +2379,74 @@ impl Store for SqliteVecStore {
             )
             .map_err(|e| KurultaiError::Store(format!("vector_search_ids prepare: {e}")))?;
 
-        let rows = stmt
-            .query_map(params![query_embed.as_bytes(), k as i64], |r| {
-                Ok((
-                    r.get::<_, String>(0)?,
-                    r.get::<_, f64>(1)?,
-                    r.get::<_, String>(2)?,
-                    r.get::<_, String>(3)?,
-                    r.get::<_, String>(4)?,
-                    r.get::<_, Option<String>>(5)?,
-                    r.get::<_, String>(6)?,
-                    // A non-string `team_id` matches no team.
-                    r.get::<_, String>(7).ok(),
-                ))
-            })
-            .map_err(|e| KurultaiError::Store(format!("vector_search_ids query: {e}")))?;
+        // A team lane can hide most of a neighbourhood, so a short result widens
+        // the window, up to the cap, until the index has no more neighbours.
+        loop {
+            let rows = stmt
+                .query_map(params![query_embed.as_bytes(), k as i64], |r| {
+                    Ok((
+                        r.get::<_, String>(0)?,
+                        r.get::<_, f64>(1)?,
+                        r.get::<_, String>(2)?,
+                        r.get::<_, String>(3)?,
+                        r.get::<_, String>(4)?,
+                        r.get::<_, Option<String>>(5)?,
+                        r.get::<_, String>(6)?,
+                        // A non-string `team_id` matches no team.
+                        r.get::<_, String>(7).ok(),
+                    ))
+                })
+                .map_err(|e| KurultaiError::Store(format!("vector_search_ids query: {e}")))?;
 
-        let mut out = Vec::new();
-        for row in rows {
-            let (
-                id,
-                distance,
-                lane,
-                atom_project,
-                indexed_raw,
-                superseded_raw,
-                visibility,
-                atom_team,
-            ) = row.map_err(|e| KurultaiError::Store(format!("vector_search_ids row: {e}")))?;
-            if let Some(t) = team {
-                let admitted = visibility == "company"
-                    || (visibility == "team" && atom_team.as_deref() == Some(t));
-                if !admitted {
+            let mut out = Vec::new();
+            let mut seen = 0;
+            for row in rows {
+                seen += 1;
+                let (
+                    id,
+                    distance,
+                    lane,
+                    atom_project,
+                    indexed_raw,
+                    superseded_raw,
+                    visibility,
+                    atom_team,
+                ) = row.map_err(|e| KurultaiError::Store(format!("vector_search_ids row: {e}")))?;
+                if let Some(t) = team {
+                    let admitted = visibility == "company"
+                        || (visibility == "team" && atom_team.as_deref() == Some(t));
+                    if !admitted {
+                        continue;
+                    }
+                }
+                if filter.trusted_only && lane != "trusted" {
                     continue;
                 }
-            }
-            if filter.trusted_only && lane != "trusted" {
-                continue;
-            }
-            if project.is_some_and(|p| p != atom_project) {
-                continue;
-            }
-            let valid = match filter.as_of {
-                Some(t) => {
-                    parse_dt(&indexed_raw) <= t
-                        && superseded_raw.as_deref().is_none_or(|s| parse_dt(s) > t)
+                if project.is_some_and(|p| p != atom_project) {
+                    continue;
                 }
-                None => filter.include_superseded || superseded_raw.is_none(),
-            };
-            if !valid {
-                continue;
+                let valid = match filter.as_of {
+                    Some(t) => {
+                        parse_dt(&indexed_raw) <= t
+                            && superseded_raw.as_deref().is_none_or(|s| parse_dt(s) > t)
+                    }
+                    None => filter.include_superseded || superseded_raw.is_none(),
+                };
+                if !valid {
+                    continue;
+                }
+                let score = 1.0 / (1.0 + distance);
+                out.push((id, score));
+                if out.len() >= limit {
+                    break;
+                }
             }
-            let score = 1.0 / (1.0 + distance);
-            out.push((id, score));
-            if out.len() >= limit {
-                break;
+            let done = team.is_none() || out.len() >= limit || seen < k || k >= VECTOR_K_CAP;
+            if done {
+                return Ok(out);
             }
+            k = k.saturating_mul(2).min(VECTOR_K_CAP);
         }
-        Ok(out)
     }
 
     async fn get_many(&self, ids: &[String]) -> Result<Vec<KnowledgeAtom>> {
@@ -6060,7 +6070,7 @@ mod tests {
         assert!(missing.is_empty());
     }
 
-    /// The KNN window is widened for a team caller, so another team's closer
+    /// The KNN window keeps widening for a team caller, so another team's closer
     /// neighbours do not push its own atom out.
     #[tokio::test]
     async fn vector_search_team_lane_survives_crowding() {
@@ -6071,7 +6081,8 @@ mod tests {
             atom.metadata.insert("team_id".into(), team.into());
             atom
         };
-        for i in 0..20 {
+        // Far more than the first KNN window (48 here).
+        for i in 0..200 {
             let near = 0.9 - i as f32 * 0.001;
             store
                 .upsert(&team_atom(&format!("sales-{i}"), "sales", [near; 4]))

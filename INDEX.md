@@ -75,6 +75,7 @@ Live product queue: [`docs/plans/phase-6-next-work-orders.md`](docs/plans/phase-
 
 ## Recent
 
+- 2026-12-25 — `src/`, `tests/`, `docs/`: hub scoping review follow-up (#606)
 - 2026-12-25 — `src/`, `tests/`, `docs/`: hub team read scoping (#606)
 - 2026-12-25 — query bounds: 4096-char clip, 32-term FTS cap, `/api/atoms` page cap (#614)
 - 2026-12-25 — dead code removed (Rust, website, deploy template); stale index links fixed

@@ -644,6 +644,11 @@ async fn seeded_brain() -> BrainService {
             .unwrap();
     }
     for (kind, payload) in [
+        // Names an atom that does not exist.
+        (
+            "promote_atom",
+            serde_json::json!({"atom_id": "DANGLING", "class_id": "class:note"}),
+        ),
         (
             "promote_atom",
             serde_json::json!({"atom_id": SALES_ID, "class_id": "class:note"}),
@@ -689,7 +694,13 @@ async fn ontology_reads_respect_team_lane() {
         let (s, body) = call(&app, Method::GET, uri, None).await;
         assert_eq!(s, StatusCode::OK, "{uri}: {body}");
         assert!(body.contains(ENG_ID), "{uri} own rows: {body}");
-        for hidden in [SALES_ID, "SALESENTITY", "SALESMANUAL", "SALESCLASS"] {
+        for hidden in [
+            SALES_ID,
+            "SALESENTITY",
+            "SALESMANUAL",
+            "SALESCLASS",
+            "DANGLING",
+        ] {
             assert!(!body.contains(hidden), "{uri} shows {hidden}: {body}");
         }
     }
@@ -816,7 +827,30 @@ async fn status_omits_instance_totals_for_team_keys() {
     let (s, body) = call(&eng, Method::GET, "/api/status", None).await;
     assert_eq!(s, StatusCode::OK, "{body}");
     let json: serde_json::Value = serde_json::from_str(&body).unwrap();
-    assert!(json["atoms"].is_null() && json["brain"].is_null(), "{body}");
+    let mut fields: Vec<&str> = json
+        .as_object()
+        .unwrap()
+        .keys()
+        .map(String::as_str)
+        .collect();
+    fields.sort_unstable();
+    assert_eq!(
+        fields,
+        [
+            "api_url",
+            "auth",
+            "can_post",
+            "can_write",
+            "instance",
+            "ok",
+            "request_id",
+            "service",
+            "synthesizer",
+            "uptime_secs",
+            "version",
+        ],
+        "{body}"
+    );
     let (_, body) = call(&app_as(None).await, Method::GET, "/api/status", None).await;
     let json: serde_json::Value = serde_json::from_str(&body).unwrap();
     assert_eq!(json["atoms"], 4, "{body}");

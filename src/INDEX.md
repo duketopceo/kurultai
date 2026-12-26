@@ -69,6 +69,7 @@ version: 26
 
 ## Recent
 
+- 2026-12-25 — `src/`, `tests/`, `docs/`: hub scoping review follow-up (#606)
 - 2026-12-25 — `src/`, `tests/`, `docs/`: hub team read scoping (#606)
 - 2026-12-25 — query bounds: 4096-char clip, 32-term FTS cap, `/api/atoms` page cap (#614)
 - 2026-12-25 — dead code: unused Rust items removed; stale `distill/` link dropped

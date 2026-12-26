@@ -527,6 +527,22 @@ async fn api_metrics_client(
     )
 }
 
+/// `/api/status` fields an issued hub key may see. Everything else is dropped,
+/// so a new instance-wide field stays hidden until listed here.
+const TEAM_STATUS_FIELDS: &[&str] = &[
+    "ok",
+    "service",
+    "version",
+    "instance",
+    "auth",
+    "can_write",
+    "can_post",
+    "uptime_secs",
+    "api_url",
+    "synthesizer",
+    "request_id",
+];
+
 async fn api_status(
     State(state): State<AppState>,
     principal: MaybeHubPrincipal,
@@ -595,9 +611,8 @@ async fn api_status(
                     "metrics": state.metrics.summary_json(),
                 });
                 if principal.is_hub_key() {
-                    // Instance-wide totals are not split by team.
-                    for field in ["atoms", "brain", "memory", "inbox", "scheduler", "metrics"] {
-                        body[field] = serde_json::Value::Null;
+                    if let Some(fields) = body.as_object_mut() {
+                        fields.retain(|name, _| TEAM_STATUS_FIELDS.contains(&name.as_str()));
                     }
                 }
                 Ok(Json(body))

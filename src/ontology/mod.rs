@@ -134,6 +134,9 @@ fn payload_str<'a>(payload: &'a serde_json::Value, key: &str) -> Result<&'a str>
         .ok_or_else(|| KurultaiError::Store(format!("ontology_propose: payload.{key} required")))
 }
 
+/// Most rows one restricted list request reads from the store.
+pub const SCOPED_SCAN_CAP: usize = 10_000;
+
 /// Drops ontology rows that point at atoms outside a seat's provenance scope or
 /// a hub caller's team lane. A filter with neither passes everything through.
 ///
@@ -158,13 +161,14 @@ impl<'a> ScopedView<'a> {
         self.filter.hub_team_scope().is_some()
     }
 
-    /// Row limit to ask the store for. A restricted view reads every row and
-    /// truncates after filtering, so hidden rows never use up the limit.
+    /// Row limit to ask the store for. A restricted view over-fetches up to
+    /// [`SCOPED_SCAN_CAP`] and truncates after filtering, so hidden rows do not
+    /// use up the limit until more than that many sort ahead.
     pub fn fetch_limit(&self, limit: usize) -> usize {
         if self.unrestricted() {
             limit
         } else {
-            i64::MAX as usize
+            limit.max(SCOPED_SCAN_CAP)
         }
     }
 
@@ -1277,6 +1281,16 @@ pub async fn create_link(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn restricted_views_scan_a_capped_number_of_rows() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = crate::store::SqliteVecStore::open(dir.path().join("s.db"), 4).unwrap();
+        let open = ScopedView::new(&store, SearchFilter::default());
+        assert_eq!(open.fetch_limit(500), 500);
+        let team = ScopedView::new(&store, SearchFilter::default().with_hub_team(Some("eng")));
+        assert_eq!(team.fetch_limit(500), SCOPED_SCAN_CAP);
+    }
     use crate::store::{migrations, SearchFilter, SqliteVecStore};
     use crate::types::{KnowledgeAtom, OntologyLinkType};
     use chrono::Utc;
