@@ -22,11 +22,20 @@ const ATOM_SELECT: &str = "id, source, source_id, title, summary, content, quest
      corpus_tier, visibility_labels_json, superseded_at, superseded_by, provenance_json";
 
 /// `metadata_json` as jsonb, or NULL for a row holding a NUL escape (an odd run
-/// of backslashes before `u0000`), which jsonb rejects. Index expressions run on
-/// every insert, so a bare cast would refuse such rows. `idx_hub_atoms_chunk`
-/// and the lookup it serves must use the same expression.
-const CHUNK_METADATA: &str =
+/// of backslashes before `u0000`), which jsonb rejects. Every SQL read of the
+/// column goes through this. `idx_hub_atoms_chunk` is built on it, so the text
+/// must keep matching the index.
+const METADATA_JSONB: &str =
     r"(CASE WHEN metadata_json !~ '(^|[^\\])(\\\\)*\\u0000' THEN CAST(metadata_json AS jsonb) END)";
+
+/// Project-scope predicate. An unreadable row has no project, so it matches no
+/// filter, the default project included.
+fn project_sql(bind_idx: usize) -> String {
+    format!(
+        "{METADATA_JSONB} IS NOT NULL \
+         AND COALESCE({METADATA_JSONB}->>'project_id', '{DEFAULT_PROJECT}') = ${bind_idx}"
+    )
+}
 
 pub struct PostgresStore {
     pool: PgPool,
@@ -129,7 +138,7 @@ impl PostgresStore {
         // Speed only: a row the index cannot parse must not stop the store opening.
         let chunk_index = format!(
             "CREATE INDEX IF NOT EXISTS idx_hub_atoms_chunk \
-             ON knowledge_atoms(source, ({CHUNK_METADATA}->>'rel_path'))"
+             ON knowledge_atoms(source, ({METADATA_JSONB}->>'rel_path'))"
         );
         if let Err(err) = exec_ddl(conn, &chunk_index, "idx chunk").await {
             tracing::warn!(error = %err, "chunk index not created; search will be slow");
@@ -776,9 +785,7 @@ impl Store for PostgresStore {
             predicates.push_str(" AND trust_lane = 'trusted'");
         }
         if let Some(p) = filter.project_scope() {
-            predicates.push_str(&format!(
-                " AND COALESCE(CAST(metadata_json AS jsonb)->>'project_id', '{DEFAULT_PROJECT}') = ${bind_idx}"
-            ));
+            predicates.push_str(&format!(" AND {}", project_sql(bind_idx)));
             extra_binds.push(p.to_string());
             bind_idx += 1;
         }
@@ -851,9 +858,7 @@ impl Store for PostgresStore {
         let mut bind_idx = 3usize;
         let mut where_parts = Vec::new();
         if let Some(p) = filter.project_scope() {
-            where_parts.push(format!(
-                "COALESCE(CAST(a.metadata_json AS jsonb)->>'project_id', '{DEFAULT_PROJECT}') = ${bind_idx}"
-            ));
+            where_parts.push(project_sql(bind_idx));
             extra_binds.push(p.to_string());
             bind_idx += 1;
         }
@@ -1117,8 +1122,8 @@ impl Store for PostgresStore {
         let sql = format!(
             "SELECT {ATOM_SELECT} FROM knowledge_atoms
              WHERE source = $1
-               AND {CHUNK_METADATA}->>'rel_path' = $2
-               AND ({CHUNK_METADATA}->>'chunk_index')::int = $3{vis_sql}
+               AND {METADATA_JSONB}->>'rel_path' = $2
+               AND ({METADATA_JSONB}->>'chunk_index')::int = $3{vis_sql}
              LIMIT 1"
         );
         let mut query = sqlx::query(&sql)
@@ -1669,8 +1674,7 @@ mod tests {
         assert!(!is_benign_catalog_race(&other), "{other}");
     }
 
-    /// Uses a database of its own: the rows below would break the unguarded
-    /// jsonb casts of tests sharing one.
+    /// Uses a database of its own: the test drops and rebuilds an index.
     #[tokio::test]
     async fn unparseable_metadata_blocks_neither_open_nor_insert() {
         let Some(shared) = test_store().await else {
@@ -1727,6 +1731,52 @@ mod tests {
             .execute(&shared.pool)
             .await
             .unwrap();
+    }
+
+    #[tokio::test]
+    async fn project_filter_skips_unparseable_metadata_without_failing() {
+        let Some(store) = test_store().await else {
+            return;
+        };
+        let run = uuid::Uuid::new_v4().simple().to_string();
+        let project = format!("proj-{run}");
+        let row = |id: String, note: &str| {
+            let mut atom = sample_team(&id, "Scoped", &run, Some(vec![1.0, 0.0, 0.0, 0.0]));
+            atom.metadata.insert("project_id".into(), project.clone());
+            atom.metadata.insert("note".into(), note.into());
+            atom
+        };
+        let good = format!("good-{run}");
+        let nul = format!("nul-{run}");
+        store.upsert(&row(nul.clone(), "a\0b")).await.unwrap();
+        store.upsert(&row(good.clone(), "ab")).await.unwrap();
+
+        let ids = |hits: Vec<(String, f64)>| hits.into_iter().map(|h| h.0).collect::<Vec<_>>();
+        let scoped = |p: &str| SearchFilter {
+            project: Some(p.into()),
+            ..Default::default()
+        };
+        let fts = store.fts_search_ids(&run, 10, scoped(&project)).await;
+        assert_eq!(ids(fts.unwrap()), vec![good.clone()]);
+        let vector = store
+            .vector_search_ids(&[1.0, 0.0, 0.0, 0.0], 10, scoped(&project))
+            .await;
+        assert_eq!(ids(vector.unwrap()), vec![good.clone()]);
+
+        // An unreadable row is in no project, not in the default one.
+        let fallback = store
+            .fts_search_ids(&run, 10, scoped(DEFAULT_PROJECT))
+            .await;
+        assert!(fallback.unwrap().is_empty());
+
+        // Without a project filter it is still searchable.
+        let all = store
+            .fts_search_ids(&run, 10, SearchFilter::default())
+            .await;
+        assert_eq!(all.unwrap().len(), 2);
+
+        store.delete_atom(&nul).await.unwrap();
+        store.delete_atom(&good).await.unwrap();
     }
 
     #[tokio::test]

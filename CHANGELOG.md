@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+**Hub project filters:**
+
+- A project-scoped search on the Postgres hub no longer fails when one row's metadata contains a NUL escape. Such a row counts as having no project, so project filters leave it out.
+
 **UI design system:**
 
 - Fonts are IBM Plex Sans and IBM Plex Mono, served by the daemon. No page requests Google Fonts.

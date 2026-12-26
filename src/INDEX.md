@@ -71,6 +71,7 @@ version: 24
 ## Recent
 
 - 2026-12-25 — `connectors/`, `pipeline/`, `http/`: pid in temp store dir names (#615)
+- 2026-12-25 — `postgres.rs`: hub project filters skip rows with unparseable metadata (#612)
 - 2026-12-25 — ontology auto-classification at index time (agent-lane proposals), no entities from code, one instance per document
 - 2026-12-25 — `features.rs`: feature ids match any case; `main.rs`: index prints good sources before failing
 - 2026-12-25 — with `provenance_scope` on, by-id reads and writes, neighbor text, ontology listings, collection rows and activity follow the seat scope
