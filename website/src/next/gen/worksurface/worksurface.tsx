@@ -161,9 +161,6 @@ export interface OntologyClass {
 /** All ontology classes returned by the API (length is instance-dependent). */
 export type OntologyClassTree = readonly OntologyClass[];
 
-/** @deprecated Use {@link OntologyClassTree}. */
-export type SixClasses = OntologyClassTree;
-
 export interface Proposal {
   id: string;
   description: string;

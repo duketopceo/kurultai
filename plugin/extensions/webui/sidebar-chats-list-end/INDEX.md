@@ -9,7 +9,7 @@ version: 1
 # `plugin/extensions/webui/sidebar-chats-list-end`
 
 **Does:** Sidebar list-end injection point
-**Up:** [`INDEX.md`](../INDEX.md) · **Protocol:** [`docs/agent-index.md`](../docs/agent-index.md)
+**Up:** [`INDEX.md`](../INDEX.md) · **Protocol:** [`docs/agent-index.md`](../../../../docs/agent-index.md)
 
 ## Children
 

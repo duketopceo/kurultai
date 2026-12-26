@@ -49,19 +49,16 @@ Live product queue: [`docs/plans/phase-6-next-work-orders.md`](docs/plans/phase-
 | [`.env.example`](.env.example) | Example env vars (API keys, hub bind, eval/web) | — | — | 2026-09-17 | 3 | 2026-09-17 eval/web block (`PERPLEXITY_API_KEY`, `KURULTAI_FEATURE_WEB_SEARCH`) · 2026-08-29 hub env block (HUB-3) · 2026-08-16 indexed (v1 seed) |
 | [`.gitignore`](.gitignore) | Ignored build, env, agent workspace, eval report, design-lab output, worktree paths | — | — | 2026-10-19 | 8 | 2026-10-19 `.worktrees/` (salvaged from docs/tighten-agent-facing-docs) · 2026-09-26 `design-lab/out/` (batch variants are scratch) · 2026-09-18 root `node_modules/` (Argus tooling shim) · 2026-09-17 `evals/reports/` · 2026-09-01 unignore .devcontainer for dogfood · 2026-09-01 add .devcontainer ignore · 2026-08-16 ignore Python __pycache__ · 2026-08-16 indexed (v1 seed) |
 | [`.nvmrc`](.nvmrc) | Node 22 pin for website/ui build | — | — | 2026-08-12 | 1 | 2026-08-16 indexed (v1 seed) |
-| [`ACCEPTANCE_REPORT.md`](ACCEPTANCE_REPORT.md) | Acceptance Report — KHAN-251 | — | — | 2026-08-14 | 1 | 2026-08-16 indexed (v1 seed) |
 | [`AGENTS.md`](AGENTS.md) | Agent start-here: preferences, daemon/UI facts, MCP wiring | `INDEX.md` · `docs/agent-index.md` | — | 2026-10-19 | 4 | 2026-10-19 ui rebuilds require node 22 (hash parity w/ CI) · 2026-09-05 hosted brain + ontology promote notes · 2026-08-16 point agents at INDEX.md · 2026-08-16 indexed (v1 seed) |
-| [`AGENT_SETUP_PROMPT.md`](AGENT_SETUP_PROMPT.md) | Prompt snippet for wiring agents to Kurultai | — | — | 2026-08-12 | 1 | 2026-08-16 indexed (v1 seed) |
 | [`CHANGELOG.md`](CHANGELOG.md) | Shipped crate versions and unreleased hub notes | — | — | 2026-12-25 | 9 | 2026-12-25 ontology auto-classification · 2026-12-25 unreleased note: hub key routes, blank teams, `/mcp` 401 (#115) · 2026-12-25 unreleased note: collections routes and hub keys (#115) · 2026-12-25 Hub RBAC unreleased notes (#115) |
 | [`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md) | Contributor covenant | — | — | 2026-07-22 | 1 | 2026-08-16 indexed (v1 seed) |
 | [`CONCEPTS.md`](CONCEPTS.md) | Shared domain vocabulary (atoms, hub, FTS-first, ontology, golden set, judge, web augmentation) | — | — | 2026-09-17 | 3 | 2026-09-17 golden set / judge / web augmentation terms · 2026-08-29 Hub paragraph points at railway-hub.md · 2026-08-16 indexed (v1 seed) |
 | [`CONTRIBUTING.md`](CONTRIBUTING.md) | Dev setup, tests, PR and architecture guidelines | `INDEX.md` · `docs/agent-index.md` | — | 2026-09-15 | 4 | 2026-09-15 FEATURE_MATRIX sync-contract note (#329) |
 | [`Cargo.lock`](Cargo.lock) | Locked Rust dependency graph for reproducible CI | — | — | 2026-08-13 | 1 | 2026-08-16 indexed (v1 seed) |
-| [`Cargo.toml`](Cargo.toml) | Rust crate manifest (v0.7.0) and optional features | — | — | 2026-10-06 | 6 | 2026-10-06 bump to v0.7.0 (#415) · 2026-09-11 bump to v0.6.0 · 2026-09-01 bump to v0.5.0 · 2026-08-31 release profile: thin LTO + strip symbols · 2026-08-16 indexed (v1 seed) |
+| [`Cargo.toml`](Cargo.toml) | Rust crate manifest (v0.7.0) and optional features | — | — | 2026-12-25 | 7 | 2026-12-25 drop duplicate `tempfile` dev-dependency · 2026-10-06 bump to v0.7.0 (#415) · 2026-09-11 bump to v0.6.0 |
 | [`Dockerfile`](Dockerfile) | Multi-stage hub image (`--features postgres`) | `docs/deploy/railway-hub.md` | `docker-compose.hub.yml` | 2026-08-29 | 1 | 2026-08-29 HUB-3 Railway/compose image |
 | [`FEATURE_MATRIX.md`](FEATURE_MATRIX.md) | Kurultai Feature Matrix (KHAN-251) | — | — | 2026-09-15 | 2 | 2026-09-15 ported from kurultai-private + sync-contract note (#329) |
 | [`INSTALL_GUIDE.md`](INSTALL_GUIDE.md) | Kurultai Install Guide (macOS) | — | — | 2026-10-19 | 2 | 2026-10-19 version refs v0.4.1 → v0.7.0 (stale 2 releases) · 2026-08-16 indexed (v1 seed) |
-| [`INSTALL_REPORT.md`](INSTALL_REPORT.md) | Kurultai Install Verification Report (historical v0.4.1) | — | — | 2026-10-19 | 2 | 2026-10-19 historical-verification banner (content stays v0.4.1 evidence) · 2026-08-16 indexed (v1 seed) |
 | [`LICENSE`](LICENSE) | AGPL-3.0-only license | — | — | 2026-10-15 | 2 | 2026-10-15 MIT → AGPL-3.0-only (#443) · 2026-08-16 indexed (v1 seed) |
 | [`DESIGN.md`](DESIGN.md) | Design direction proposal "Council Ring": tokens, glyphs, motion, surfaces | docs/design/bases/linear.DESIGN.md | website/src/next tokens | 2026-10-10 | 1 | 2026-10-10 created (repo program) |
 | [`README.md`](README.md) | Recruiter-clean product README: what/why/run/architecture/status | — | — | 2026-09-12 | 5 | 2026-09-12 link ROADMAP.md in Status · 2026-09-11 v0.6.0 release stack facts · 2026-09-01 v0.5.0 release stack facts |
@@ -72,13 +69,13 @@ Live product queue: [`docs/plans/phase-6-next-work-orders.md`](docs/plans/phase-
 | [`docker-compose.yml`](docker-compose.yml) | Self-host quick start: `docker compose up -d`, zero keys | `ghcr.io/duketopceo/kurultai` | `docs/self-host.md` | 2026-11-07 | 1 | 2026-11-07 added |
 | [`docker-compose.local-embed.yml`](docker-compose.local-embed.yml) | Override: build with on-device ONNX embeddings | `deploy/server-001/Dockerfile.solo` | — | 2026-11-07 | 1 | 2026-11-07 added |
 | [`docker-compose.hub.yml`](docker-compose.hub.yml) | Local pgvector + hub daemon proof of Railway recipe | `Dockerfile` · `docs/deploy/railway-hub.md` | — | 2026-08-29 | 1 | 2026-08-29 HUB-3 compose proof |
-| [`hey.md`](hey.md) | Informal notes / scratch | — | — | 2026-08-08 | 1 | 2026-08-16 indexed (v1 seed) |
 | [`package.json`](package.json) | npm shim — anchors `argus-reviewer-e2e@0.2.0` (npm release) so the Argus action's `npm ci`/`npx` resolve; not a JS app | `.github/workflows/argus-reviewer.yml` | `package-lock.json` · `.gitignore` | 2026-09-21 | 2 | 2026-09-21 re-pinned git SHA → npm 0.2.0 (Jev-bearing release) · 2026-09-18 Argus PR review wiring |
 | [`package-lock.json`](package-lock.json) | Lockfile for the Argus tooling shim — resolves `argus-reviewer-e2e@0.2.0` from npm | `package.json` | — | 2026-09-21 | 2 | 2026-09-21 re-pinned git SHA → npm 0.2.0 · 2026-09-18 Argus PR review wiring |
 | [`rust-toolchain.toml`](rust-toolchain.toml) | Rust toolchain pin | — | — | 2026-07-18 | 1 | 2026-08-16 indexed (v1 seed) |
 
 ## Recent
 
+- 2026-12-25 — dead code removed (Rust, website, deploy template); stale index links fixed
 - 2026-12-25 — `src/`, `tests/`: pid in temp store dir names (#615)
 - 2026-12-25 — `postgres.rs`: hub project filters skip rows with unparseable metadata (#612)
 - 2026-12-25 — design system: self-hosted fonts, one token set, shared components

@@ -188,7 +188,6 @@ export function App() {
             renderCap={renderCap}
             layout={layout}
             ontology={ontology}
-            atomTotal={state.atomTotal}
             onSelect={setSelected}
             onHover={(atom) => { if (atom) setSelected(atom); }}
             onOntologyChanged={handleOntologyChanged}

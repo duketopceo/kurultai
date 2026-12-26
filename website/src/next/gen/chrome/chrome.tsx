@@ -1,5 +1,5 @@
 // chrome.tsx
-import React, {
+import {
   useCallback,
   useEffect,
   useId,

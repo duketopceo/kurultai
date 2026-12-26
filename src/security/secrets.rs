@@ -22,17 +22,6 @@ impl fmt::Debug for SecretString {
     }
 }
 
-/// Load an API key from environment. Keys must never live in config files.
-pub fn api_key_from_env(var: &str) -> Result<SecretString> {
-    match std::env::var(var) {
-        Ok(value) if !value.trim().is_empty() => Ok(SecretString::new(value)),
-        Ok(_) => Err(KurultaiError::security(format!("{var} is set but empty"))),
-        Err(_) => Err(KurultaiError::security(format!(
-            "{var} not set — export it before running kurultai"
-        ))),
-    }
-}
-
 /// Optional API key — returns None if unset (for offline/dev modes).
 pub fn api_key_from_env_optional(var: &str) -> Option<SecretString> {
     std::env::var(var)

@@ -30,4 +30,4 @@ pub use init::{
     AgentTarget, DocsProvision,
 };
 pub use interface::{AgentRead, AgentWrite};
-pub use server::{handle_message, handle_message_with, run_stdio, run_stdio_with, ToolSurface};
+pub use server::{handle_message, handle_message_with, run_stdio_with, ToolSurface};

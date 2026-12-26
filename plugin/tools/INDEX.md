@@ -9,7 +9,7 @@ version: 1
 # `plugin/tools`
 
 **Does:** Agent-callable kurultai tools
-**Up:** [`INDEX.md`](../INDEX.md) · **Protocol:** [`docs/agent-index.md`](../docs/agent-index.md)
+**Up:** [`INDEX.md`](../INDEX.md) · **Protocol:** [`docs/agent-index.md`](../../docs/agent-index.md)
 
 ## Children
 

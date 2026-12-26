@@ -9,11 +9,11 @@ version: 1
 # `plugin/webui/brainapp`
 
 **Does:** Embedded Brain UI app (built Vite output + bridge shim)
-**Up:** [`INDEX.md`](../INDEX.md) · **Protocol:** [`docs/agent-index.md`](../docs/agent-index.md)
+**Up:** [`INDEX.md`](../INDEX.md) · **Protocol:** [`docs/agent-index.md`](../../../docs/agent-index.md)
 
 ## Children
 
-- [`assets/`](plugin/webui/brainapp/assets/INDEX.md) — Hashed Vite bundles + bridge shim — do not edit by hand
+- [`assets/`](assets/INDEX.md) — Hashed Vite bundles + bridge shim — do not edit by hand
 
 ## Files
 

@@ -50,7 +50,6 @@ interface Props {
   renderCap: number;
   layout: LayoutMode;
   ontology: OntologyResponse;
-  atomTotal: number;
   onSelect: (atom: Atom) => void;
   onHover: (atom: Atom | null) => void;
   onOntologyChanged: (onto: OntologyResponse) => void;
@@ -64,7 +63,7 @@ interface Props {
   rightInset?: number;
 }
 
-export const BrainStage = forwardRef<BrainStageHandle, Props>(function BrainStage({ atoms, renderCap, layout, ontology, atomTotal, onSelect, onHover, onOntologyChanged, caption, pixel, theme, effects, rightInset }, ref) {
+export const BrainStage = forwardRef<BrainStageHandle, Props>(function BrainStage({ atoms, renderCap, layout, ontology, onSelect, onHover, onOntologyChanged, caption, pixel, theme, effects, rightInset }, ref) {
   const hostRef = useRef<HTMLDivElement>(null);
   const brainRef = useRef<BrainLike | null>(null);
   const [tooltip, setTooltip] = useState<TooltipState | null>(null);

@@ -58,6 +58,6 @@ cd website && npm run dev   # serves ../ui with /api → :8421
 
 ## Related
 
-- [CONCEPTS.md — Brain UI](../../CONCEPTS.md#brain-ui)
+- [CONCEPTS.md — Brain UI](../../../CONCEPTS.md#brain-ui)
 - README daemon / Status UI one-liner
 - PR #82 `web/` (Clerk) — separate auth surface, not brain UI

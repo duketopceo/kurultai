@@ -2,7 +2,7 @@
 index: kurultai/v1
 folder: docs/archive
 parent: docs/INDEX.md
-updated: 2026-11-07
+updated: 2026-12-25
 version: 1
 ---
 
@@ -25,4 +25,5 @@ _None._
 
 ## Recent
 
+- 2026-12-25 — fixed link in `INSTALL_REPORT.md`
 - 2026-11-07 — archived root-level reports and scratch notes (repo cleanup)

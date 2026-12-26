@@ -9,11 +9,11 @@ version: 1
 # `plugin/extensions/python`
 
 **Does:** Python lifecycle hooks
-**Up:** [`INDEX.md`](../INDEX.md) · **Protocol:** [`docs/agent-index.md`](../docs/agent-index.md)
+**Up:** [`INDEX.md`](../INDEX.md) · **Protocol:** [`docs/agent-index.md`](../../../docs/agent-index.md)
 
 ## Children
 
-- [`monologue_end/`](plugin/extensions/python/monologue_end/INDEX.md) — Runs at host monologue end
+- [`monologue_end/`](monologue_end/INDEX.md) — Runs at host monologue end
 
 ## Files
 

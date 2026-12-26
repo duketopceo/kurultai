@@ -9,7 +9,7 @@ version: 1
 # `plugin/webui/brainapp/assets`
 
 **Does:** Hashed Vite bundles + bridge shim — do not edit by hand
-**Up:** [`INDEX.md`](../INDEX.md) · **Protocol:** [`docs/agent-index.md`](../docs/agent-index.md)
+**Up:** [`INDEX.md`](../INDEX.md) · **Protocol:** [`docs/agent-index.md`](../../../../docs/agent-index.md)
 
 ## Children
 

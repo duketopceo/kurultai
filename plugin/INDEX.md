@@ -2,7 +2,7 @@
 index: kurultai/v1
 folder: plugin
 parent: INDEX.md
-updated: 2026-08-27
+updated: 2026-12-25
 version: 1
 ---
 
@@ -13,12 +13,11 @@ version: 1
 
 ## Children
 
-- [`/`](plugin//INDEX.md) — Agent Zero plugin — kurultai brain tools, daemon proxy, embedded Brain UI
-- [`api/`](plugin/api/INDEX.md) — A0 API handlers: brain endpoints + loopback daemon proxy
-- [`extensions/`](plugin/extensions/INDEX.md) — Lifecycle + WebUI breakpoint extensions
-- [`helpers/`](plugin/helpers/INDEX.md) — Shared Python helpers (client, config, MCP, security)
-- [`tools/`](plugin/tools/INDEX.md) — Agent-callable kurultai tools
-- [`webui/`](plugin/webui/INDEX.md) — Plugin web UI (panel, store, config, embedded app)
+- [`api/`](api/INDEX.md) — A0 API handlers: brain endpoints + loopback daemon proxy
+- [`extensions/`](extensions/INDEX.md) — Lifecycle + WebUI breakpoint extensions
+- [`helpers/`](helpers/INDEX.md) — Shared Python helpers (client, config, MCP, security)
+- [`tools/`](tools/INDEX.md) — Agent-callable kurultai tools
+- [`webui/`](webui/INDEX.md) — Plugin web UI (panel, store, config, embedded app)
 
 ## Files
 
@@ -32,4 +31,5 @@ version: 1
 
 ## Recent
 
+- 2026-12-25 — fixed broken relative links in plugin indexes
 - 2026-08-27 — indexed (v1 seed)

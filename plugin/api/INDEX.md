@@ -9,7 +9,7 @@ version: 2
 # `plugin/api`
 
 **Does:** A0 API handlers: brain endpoints + loopback daemon proxy
-**Up:** [`INDEX.md`](../INDEX.md) · **Protocol:** [`docs/agent-index.md`](../docs/agent-index.md)
+**Up:** [`INDEX.md`](../INDEX.md) · **Protocol:** [`docs/agent-index.md`](../../docs/agent-index.md)
 
 ## Children
 

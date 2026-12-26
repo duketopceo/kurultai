@@ -30,6 +30,7 @@ version: 14
 
 ## Recent
 
+- 2026-12-25 — dead code: unused prop, import and type alias removed
 - 2026-12-25 — design system: self-hosted fonts, one token set, shared components
 - 2026-12-25 — settings review fixes (PR2)
 - 2026-12-25 — settings page, settings API, agent access controls (PR2)
