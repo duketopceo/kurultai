@@ -1,12 +1,14 @@
 import { useEffect, useRef, useState } from 'react';
 import { BrainView } from '../brain/BrainView';
-import { fetchGraph, errorText, fetchHeyPresence, fetchRepos, type HeyPresence } from '../api';
+import { fetchGraph, errorText, fetchHeyPresence, loadRepoCounts, type HeyPresence } from '../api';
 import { claimsForRepo, formatClaim } from '../claims';
 import type { Atom } from '../types';
 
 const dbg = (...args: unknown[]) => console.debug('[kurultai:repo-brain]', ...args);
 
-export function RepoStrip({ repos }: { repos: { name: string; count: number }[] }) {
+const NO_REPOS = 'No repositories indexed. This list shows only the source named "repos"; code indexed under another source name stays on the main brain.';
+
+export function RepoStrip({ repos, error }: { repos: { name: string; count: number }[]; error?: string | null }) {
   const [presence, setPresence] = useState<HeyPresence[]>([]);
 
   useEffect(() => {
@@ -35,8 +37,9 @@ export function RepoStrip({ repos }: { repos: { name: string; count: number }[] 
         <h2>Repos <span className="beta-badge">beta</span></h2>
         <p>Code lattices — kept off the main brain. Agent WIP claims from the Hey board show under each repo.</p>
       </div>
+      {error && <p className="repo-strip-empty" role="alert">Could not load repositories: {error}</p>}
       {repos.length === 0 ? (
-        <p className="repo-strip-empty">No repositories indexed. Enable the repos source, then they appear here instead of on the cortex.</p>
+        !error && <p className="repo-strip-empty">{NO_REPOS}</p>
       ) : (
         <div className="repo-grid">
           {repos.map(({ name, count }) => {
@@ -73,8 +76,8 @@ function RepoListPage() {
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    fetchRepos().then((list) => {
-      setRepos(list.repos.map((r) => ({ name: r.repo, count: r.chunks })));
+    loadRepoCounts().then((counts) => {
+      setRepos(counts);
       setLoading(false);
     }).catch((e) => {
       setError(errorText(e));
@@ -92,7 +95,7 @@ function RepoListPage() {
       {loading && <p className="repo-list-loading">Loading repositories…</p>}
       {error && <p className="repo-strip-empty" role="alert">Could not load repositories: {error}</p>}
       {!loading && !error && repos.length === 0 && (
-        <p className="repo-strip-empty">No repositories indexed. Enable the repos source to map each repo as its own lattice.</p>
+        <p className="repo-strip-empty">{NO_REPOS}</p>
       )}
       <div className="repo-grid">
         {repos.map(({ name, count }) => (
@@ -145,7 +148,7 @@ function RepoBrainView({ repo }: { repo: string }) {
         <span className="repo-brain-title">{repo} <span className="beta-badge">beta</span></span>
         <span className="repo-brain-count">{status}</span>
       </div>
-      <div className="repo-brain-canvas" ref={hostRef} />
+      <div className="repo-brain-canvas theme-dark" ref={hostRef} />
       {selected && (
         <div className="repo-brain-inspector">
           <strong>{selected.title}</strong>

@@ -1,6 +1,6 @@
 import { useReducer, useEffect, useCallback, useRef, useState } from 'react';
 import { reducer, initialState, AppContext } from './state';
-import { fetchStatus, fetchGraph, fetchOntology, fetchRepos } from './api';
+import { fetchStatus, fetchGraph, fetchOntology, loadRepoCounts, errorText } from './api';
 import { safeGet, safeSet, savedLoadTier } from './storage';
 import { filterSince } from './since';
 import { TopBar } from './components/TopBar';
@@ -36,6 +36,7 @@ export function App() {
   const [live, setLive] = useState(true);
   const [loadMsg, setLoadMsg] = useState('Loading memories…');
   const [codeRepos, setCodeRepos] = useState<{ name: string; count: number }[]>([]);
+  const [codeReposError, setCodeReposError] = useState<string | null>(null);
   const [loadTier, setLoadTier] = useState<LoadTier>(savedLoadTier);
   const [layout, setLayout] = useState<LayoutMode>(initialState.layout);
   const [theme, setTheme] = useState(initialTheme);
@@ -67,14 +68,20 @@ export function App() {
       const cap = LOAD_TIER_CAPS[tier];
       const [brainAtoms, repoList, onto] = await Promise.all([
         fetchGraph({ limit: cap, excludeSource: 'repos' }, ac.signal),
-        fetchRepos(ac.signal).catch(() => null),
+        loadRepoCounts(ac.signal).then(
+          (repos) => ({ repos, error: null }),
+          (e) => ({ repos: null, error: errorText(e) }),
+        ),
         fetchOntology(ac.signal).catch(() => ({ ok: true, entities: [], links: [] })),
       ]);
       if (!ac.signal.aborted) setOntology(onto);
-      if (repoList) setCodeRepos(repoList.repos.map((r) => ({ name: r.repo, count: r.chunks })));
+      if (!ac.signal.aborted) {
+        if (repoList.repos) setCodeRepos(repoList.repos);
+        setCodeReposError(repoList.error);
+      }
       const atoms = brainAtoms.slice(0, cap);
       const elapsed = performance.now() - t0;
-      dbg(`fetchGraph done: ${atoms.length} cortex + ${repoList?.repos.length ?? 0} repos in ${elapsed.toFixed(0)}ms (tier: ${tier})`);
+      dbg(`fetchGraph done: ${atoms.length} cortex + ${repoList.repos?.length ?? 0} repos in ${elapsed.toFixed(0)}ms (tier: ${tier})`);
       reportPerf('tier_load_ms', elapsed, perfTierOf(tier));
       setLoadMsg(`${atoms.length} memories · ${tier}`);
       dispatch({ type: 'SET_ATOMS', atoms, total: brainAtoms.length });
@@ -202,7 +209,7 @@ export function App() {
         >
           {{
             hey: <HeyPanel />,
-            repos: <RepoStrip repos={codeRepos} />,
+            repos: <RepoStrip repos={codeRepos} error={codeReposError} />,
             logs: <LogsPanel />,
             settings: (
               <SettingsPanel

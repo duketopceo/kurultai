@@ -17,6 +17,7 @@ import type {
 } from './types';
 import { authHeaders, emitTokenInvalid, readToken } from './auth.ts';
 import { describeProposal, type OntologyProposal } from './proposals.ts';
+import { codeLatticeOf } from './repoLattice.ts';
 
 export { describeProposal };
 export type { OntologyProposal };
@@ -269,6 +270,26 @@ export async function fetchRepos(signal?: AbortSignal): Promise<RepoList> {
   const data = await getJson<RepoList>('/api/repos', signal);
   expectArray(data.repos, '/api/repos');
   return data;
+}
+
+/**
+ * Repo names and sizes for the legacy shell. `/api/repos` is missing on some
+ * hubs (501 on Postgres, 403 for hub keys, 404 on older daemons); those count
+ * the `repos` atoms in `/api/graph` instead.
+ */
+export async function loadRepoCounts(signal?: AbortSignal): Promise<{ name: string; count: number }[]> {
+  try {
+    const { repos } = await fetchRepos(signal);
+    return repos.map((r) => ({ name: r.repo, count: r.chunks }));
+  } catch (e) {
+    if (!(e instanceof ApiError) || ![403, 404, 501].includes(e.status)) throw e;
+  }
+  const counts = new Map<string, number>();
+  for (const atom of await fetchGraph({ limit: 8000, source: 'repos' }, signal)) {
+    const name = codeLatticeOf(atom);
+    if (name) counts.set(name, (counts.get(name) ?? 0) + 1);
+  }
+  return Array.from(counts, ([name, count]) => ({ name, count })).sort((a, b) => b.count - a.count);
 }
 
 export async function fetchRepoTree(repo: string, signal?: AbortSignal): Promise<RepoTree> {

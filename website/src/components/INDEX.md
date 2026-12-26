@@ -3,7 +3,7 @@ index: kurultai/v1
 folder: website/src/components
 parent: website/src/INDEX.md
 updated: 2026-12-25
-version: 16
+version: 17
 ---
 
 # `website/src/components`
@@ -29,10 +29,10 @@ version: 16
 | [`ontology-board.css`](ontology-board.css) | Ontology board sizing, cards, edges, menus, dialogs (legacy CSS variables) | — | `website/src/components/OntologyBoard` | 2026-12-25 | 2 | 2026-12-25 design system pass · 2026-12-25 moved out of `styles.css` (#604) |
 | [`CommandRail.tsx`](CommandRail.tsx) | Right-side tabbed command rail: Hey / Repos / Logs / Settings | `../App` · `../styles.css` | — | 2026-09-13 | 1 | 2026-09-13 added (v2 chrome) |
 | [`CommandStrip.tsx`](CommandStrip.tsx) | Compact top-pill: search, tier toggles, memory-horizon | `website/src/components/../types` · `website/src/components/../api` · `website/src/components/../repoLattice` | — | 2026-09-13 | 2 | 2026-09-13 packed into top pill for v2 chrome · 2026-08-16 indexed (v1 seed) |
-| [`InspectorPanel.tsx`](InspectorPanel.tsx) | Atom inspector + ontology promote | `../api` · `../types` | — | 2026-12-25 | 3 | 2026-12-25 show open-file errors · 2026-09-05 suggest+promote · 2026-08-16 indexed (v1 seed) |
+| [`InspectorPanel.tsx`](InspectorPanel.tsx) | Atom inspector + ontology promote | `../api` · `../types` | — | 2026-12-25 | 4 | 2026-12-25 tag chips keep the label colour as an edge only · 2026-12-25 show open-file errors · 2026-09-05 suggest+promote · 2026-08-16 indexed (v1 seed) |
 | [`LogsPanel.tsx`](LogsPanel.tsx) | Structured monospace log stream with agent/source tags and filtering | `../App` · `../types` · `./SettingsPanel` | — | 2026-09-13 | 1 | 2026-09-13 added (v2 chrome) |
 | [`MissionControl.tsx`](MissionControl.tsx) | Collapsible bottom Mission Control strip: Pulse / Focus / Synthesize / Ask | `../App` · `../styles.css` | — | 2026-09-13 | 1 | 2026-09-13 added (v2 chrome) |
-| [`RepoBrain.tsx`](RepoBrain.tsx) | Repo brain panel | `website/src/components/../brain/BrainView` · `website/src/components/../api` · `website/src/components/../repoLattice` · `website/src/components/../types` | — | 2026-12-25 | 3 | 2026-12-25 design system pass · 2026-09-05 fetchGraph with limit for repo list/repo view · 2026-08-16 indexed (v1 seed) |
+| [`RepoBrain.tsx`](RepoBrain.tsx) | Repo brain panel | `website/src/components/../brain/BrainView` · `website/src/components/../api` · `website/src/components/../repoLattice` · `website/src/components/../types` | — | 2026-12-25 | 4 | 2026-12-25 error state, graph fallback, dark canvas · 2026-12-25 design system pass · 2026-09-05 fetchGraph with limit for repo list/repo view · 2026-08-16 indexed (v1 seed) |
 | [`SettingsPanel.tsx`](SettingsPanel.tsx) | Settings tab: theme, tiers, MCP lanes, data sources, logs viewer | `../App` · `../styles.css` · `../types` | — | 2026-12-25 | 2 | 2026-12-25 design system pass · 2026-09-13 added (v2 chrome) |
 | [`StatsPanel.tsx`](StatsPanel.tsx) | Stat cards | `website/src/components/../types` | — | 2026-08-12 | 1 | 2026-08-16 indexed (v1 seed) |
 | [`DbView.tsx`](DbView.tsx) | Read-only store browser page (`#/db`) | `../api` · `TopBar` | — | 2026-09-08 | 1 | 2026-09-08 added |
