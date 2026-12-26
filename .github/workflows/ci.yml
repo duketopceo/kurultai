@@ -46,6 +46,9 @@ jobs:
       - name: Clippy
         run: cargo clippy --all-targets -- -D warnings
 
+      - name: Blood oracle compiles (experiments/blood stays in sync)
+        run: cargo check --manifest-path experiments/blood/oracle/Cargo.toml --target-dir target
+
       - name: Install nextest
         uses: taiki-e/install-action@nextest
 
