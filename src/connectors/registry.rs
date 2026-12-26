@@ -6,7 +6,7 @@ use crate::connectors::markdown::MarkdownConnector;
 use crate::connectors::pond::PondConnector;
 use crate::connectors::Connector;
 use crate::error::{KurultaiError, Result};
-use crate::types::{Config, SourceConfig, SourceKind};
+use crate::types::{Config, SourceKind};
 use std::collections::HashMap;
 
 /// Factory + registry for source connectors.
@@ -88,20 +88,11 @@ fn build_connector(kind: &SourceKind) -> Result<Box<dyn Connector>> {
     Ok(connector)
 }
 
-/// Resolve a source config by name from the top-level config.
-pub fn source_config<'a>(config: &'a Config, name: &str) -> Result<&'a SourceConfig> {
-    config
-        .sources
-        .iter()
-        .find(|s| s.name == name)
-        .ok_or_else(|| KurultaiError::config(format!("unknown source: {name}")))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::environment::Environment;
-    use crate::types::Config;
+    use crate::types::{Config, SourceConfig};
     use std::collections::HashMap;
 
     #[tokio::test]

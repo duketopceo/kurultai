@@ -1928,34 +1928,6 @@ impl SqliteVecStore {
         Ok(atoms)
     }
 
-    /// Load the sqlite-vec embedding for an atom id, if present.
-    pub fn load_embedding_sync(&self, id: &str) -> Result<Option<Vec<f32>>> {
-        let conn = self.lock()?;
-        let rowid: Option<i64> = conn
-            .query_row(
-                "SELECT rowid FROM knowledge_atoms WHERE id = ?1",
-                [id],
-                |r| r.get(0),
-            )
-            .optional()
-            .map_err(|e| KurultaiError::Store(format!("rowid lookup: {e}")))?;
-        let Some(rowid) = rowid else {
-            return Ok(None);
-        };
-        let blob: Option<Vec<u8>> = conn
-            .query_row(
-                "SELECT embedding FROM atoms_vec WHERE rowid = ?1",
-                [rowid],
-                |r| r.get(0),
-            )
-            .optional()
-            .map_err(|e| KurultaiError::Store(format!("embedding load: {e}")))?;
-        let Some(bytes) = blob else {
-            return Ok(None);
-        };
-        Ok(Some(embedding_f32s_from_blob(&bytes)?))
-    }
-
     /// Atom count (sync).
     pub fn count_sync(&self) -> Result<u64> {
         let conn = self.read()?;

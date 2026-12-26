@@ -62,11 +62,6 @@ impl Environment {
             Self::Staging | Self::Prod => "error",
         }
     }
-
-    /// Whether missing API keys should warn (dev) or error (staging/prod).
-    pub fn requires_embed_api_key(self) -> bool {
-        matches!(self, Self::Staging | Self::Prod)
-    }
 }
 
 impl FromStr for Environment {

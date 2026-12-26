@@ -20,13 +20,14 @@ _None._
 | File | Does | Needs | Touches | Stamp | Ver | Changelog |
 |------|------|-------|---------|-------|-----|-----------|
 | [`admin_keys.rs`](admin_keys.rs) | Hub device/admin API keys | `src/error` · `src/hashutil` | `src/connectors/dayflow.rs` · `src/connectors/github.rs` · `src/connectors/inbox.rs` · `src/connectors/json.rs` · `src/connectors/markdown.rs` | 2026-08-16 | 1 | 2026-08-16 indexed (v1 seed) |
-| [`mod.rs`](mod.rs) | Security helpers | — | `src/connectors/dayflow.rs` · `src/connectors/github.rs` · `src/connectors/inbox.rs` · `src/connectors/json.rs` · `src/connectors/markdown.rs` · `src/connect.rs` | 2026-09-16 | 2 | 2026-09-16 re-export agent key file helpers · 2026-08-16 indexed (v1 seed) |
+| [`mod.rs`](mod.rs) | Security helpers | — | `src/connectors/dayflow.rs` · `src/connectors/github.rs` · `src/connectors/inbox.rs` · `src/connectors/json.rs` · `src/connectors/markdown.rs` · `src/connect.rs` | 2026-12-25 | 3 | 2026-12-25 drop `api_key_from_env` re-export · 2026-09-16 re-export agent key file helpers · 2026-08-16 indexed (v1 seed) |
 | [`paths.rs`](paths.rs) | Path sandbox / O_NOFOLLOW | `src/error` | `src/connectors/dayflow.rs` · `src/connectors/github.rs` · `src/connectors/inbox.rs` · `src/connectors/json.rs` · `src/connectors/markdown.rs` | 2026-07-18 | 1 | 2026-08-16 indexed (v1 seed) |
 | [`redact.rs`](redact.rs) | Secret redaction | — | `src/connectors/dayflow.rs` · `src/connectors/github.rs` · `src/connectors/inbox.rs` · `src/connectors/json.rs` · `src/connectors/markdown.rs` | 2026-07-18 | 1 | 2026-08-16 indexed (v1 seed) |
-| [`secrets.rs`](secrets.rs) | Secret scanning + key-file storage + `read_agent_key` | `src/error` | `src/connectors/dayflow.rs` · `src/connectors/github.rs` · `src/connectors/inbox.rs` · `src/connectors/json.rs` · `src/connectors/markdown.rs` · `src/connect.rs` · `src/broker/server.rs` | 2026-12-25 | 6 | 2026-12-25 clear key-file key · 2026-11-09 `KeyHolder` — shared swappable env→file key · 2026-09-30 `read_agent_key` — read-back for broker upstream token resolution |
+| [`secrets.rs`](secrets.rs) | Secret scanning + key-file storage + `read_agent_key` | `src/error` | `src/connectors/dayflow.rs` · `src/connectors/github.rs` · `src/connectors/inbox.rs` · `src/connectors/json.rs` · `src/connectors/markdown.rs` · `src/connect.rs` · `src/broker/server.rs` | 2026-12-25 | 7 | 2026-12-25 remove unused `api_key_from_env` · 2026-12-25 clear key-file key · 2026-11-09 `KeyHolder` — shared swappable env→file key |
 
 ## Recent
 
+- 2026-12-25 — dead code: unused `api_key_from_env` removed
 - 2026-12-25 — `secrets.rs`: clear key-file key
 - 2026-11-09 — `secrets.rs`: `KeyHolder` shared swappable OpenRouter key (live OpenRouter key reload)
 - 2026-09-30 — `secrets.rs`: `read_agent_key` resolves omaseal → `agent-keys/*.key` for the broker's upstream seat token

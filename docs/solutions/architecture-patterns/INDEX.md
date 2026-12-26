@@ -2,7 +2,7 @@
 index: kurultai/v1
 folder: docs/solutions/architecture-patterns
 parent: docs/solutions/INDEX.md
-updated: 2026-08-16
+updated: 2026-12-25
 version: 1
 ---
 
@@ -25,5 +25,6 @@ _None._
 
 ## Recent
 
+- 2026-12-25 — fixed `CONCEPTS.md` link
 - 2026-08-16 — indexed this folder (v1 seed)
 

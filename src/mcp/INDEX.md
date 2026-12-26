@@ -19,15 +19,16 @@ _None._
 
 | File | Does | Needs | Touches | Stamp | Ver | Changelog |
 |------|------|-------|---------|-------|-----|-----------|
-| [`brain.rs`](brain.rs) | BrainService implementing AgentRead; `ask_with_web` ephemeral web augmentation + Jev sufficiency gate | `src/activity` · `src/brain` · `src/embed` · `src/eval` · `src/web` | `src/daemon/mod.rs` · `src/doctor.rs` · `src/http/mcp.rs` · `src/http/mod.rs` · `src/mcp/server.rs` | 2026-12-25 | 10 | 2026-12-25 carry loaded config · 2026-12-25 `hidden_from` by-id scope check · 2026-12-25 `cite_scoped` picks the caller's team row (#115) · 2026-12-25 `*_outcome` variants of search views and recall carry `degraded` |
+| [`brain.rs`](brain.rs) | BrainService implementing AgentRead; `ask_with_web` ephemeral web augmentation + Jev sufficiency gate | `src/activity` · `src/brain` · `src/embed` · `src/eval` · `src/web` | `src/daemon/mod.rs` · `src/doctor.rs` · `src/http/mcp.rs` · `src/http/mod.rs` · `src/mcp/server.rs` | 2026-12-25 | 11 | 2026-12-25 remove unused `get_in_scope` and `with_noisy_sources` · 2026-12-25 carry loaded config · 2026-12-25 `hidden_from` by-id scope check |
 | [`broker_stdio.rs`](broker_stdio.rs) | `mcp --broker` stdio↔broker relay: frames → `POST /mcp` with `X-Kurultai-Session` | `src/mcp/server.rs` · `reqwest` | `src/main.rs` | 2026-09-30 | 1 | 2026-09-30 added — agent lane holds no upstream credentials (plan 2026-09-28-001 U3) |
 | [`init.rs`](init.rs) | kurultai init --agent cursor/claude/codex/hermes | `src/config` · `src/error` | `src/daemon/mod.rs` · `src/doctor.rs` · `src/http/mcp.rs` · `src/http/mod.rs` · `src/mcp/server.rs` | 2026-08-12 | 1 | 2026-08-16 indexed (v1 seed) |
 | [`interface.rs`](interface.rs) | AgentRead trait | `src/synthesize` · `src/types` | `src/daemon/mod.rs` · `src/doctor.rs` · `src/http/mcp.rs` · `src/http/mod.rs` · `src/mcp/server.rs` | 2026-07-23 | 1 | 2026-08-16 indexed (v1 seed) |
-| [`mod.rs`](mod.rs) | MCP module: stdio server + init wiring | — | `src/daemon/mod.rs` · `src/doctor.rs` · `src/http/mcp.rs` · `src/http/mod.rs` · `src/mcp/server.rs` | 2026-08-14 | 1 | 2026-08-16 indexed (v1 seed) |
-| [`server.rs`](server.rs) | MCP tool dispatch (search, ask, ontology_*, hey_*, collection_*, row_upsert); frame/error/response helpers pub(crate) for broker_stdio | `src/collections` · `src/error` · `src/mcp` · `src/ontology` · `src/project` · `src/write_policy` | `src/daemon/mod.rs` · `src/doctor.rs` · `src/http/mcp.rs` · `src/http/mod.rs` · `src/mcp/broker_stdio.rs` | 2026-12-25 | 10 | 2026-12-25 seat ontology promotes honour the proposal blocklist · 2026-12-25 proposals are attributed to the seat label and codename; stdio keeps the `mcp:` prefix · 2026-12-25 by-id, ontology and collection row tools follow the seat scope · 2026-12-25 empty search/recall adds a `{"degraded":[...]}` content block · 2026-12-22 `collection_list`/`collection_query` read tools + `row_upsert` write tool |
+| [`mod.rs`](mod.rs) | MCP module: stdio server + init wiring | — | `src/daemon/mod.rs` · `src/doctor.rs` · `src/http/mcp.rs` · `src/http/mod.rs` · `src/mcp/server.rs` | 2026-12-25 | 2 | 2026-12-25 drop `run_stdio` re-export · 2026-08-16 indexed (v1 seed) |
+| [`server.rs`](server.rs) | MCP tool dispatch (search, ask, ontology_*, hey_*, collection_*, row_upsert); frame/error/response helpers pub(crate) for broker_stdio | `src/collections` · `src/error` · `src/mcp` · `src/ontology` · `src/project` · `src/write_policy` | `src/daemon/mod.rs` · `src/doctor.rs` · `src/http/mcp.rs` · `src/http/mod.rs` · `src/mcp/broker_stdio.rs` | 2026-12-25 | 11 | 2026-12-25 remove unused `run_stdio` · 2026-12-25 seat ontology promotes honour the proposal blocklist · 2026-12-25 proposals are attributed to the seat label and codename; stdio keeps the `mcp:` prefix |
 
 ## Recent
 
+- 2026-12-25 — dead code: unused `run_stdio`, `get_in_scope`, `with_noisy_sources` removed
 - 2026-12-25 — with `provenance_scope` on, by-id reads and writes, neighbor text, ontology listings, collection rows and activity follow the seat scope
 - 2026-12-25 — `brain.rs`: carry loaded config
 - 2026-12-25 — `brain.rs`: `cite_scoped` picks the caller's team row (#115)
@@ -35,7 +36,6 @@ _None._
 - 2026-12-25 — #115: ask multi-hop second pass no longer searches unscoped (cross-team leak); lane post-filter on every hit; scoped recall/cite helpers
 - 2026-12-25 — `brain.rs`: atom list takes the hub team scope
 - 2026-12-22 — `server.rs`: `collection_list` + `collection_query` (read-only) and `row_upsert` tools for typed collections U1
-- 2026-10-02 — `brain.rs`: `ask_with_team`/`ask_with_web` populate `Answer.gaps` (local hits only)
 
 - 2026-09-30 — `broker_stdio.rs` (U3): `mcp --broker` relays JSON-RPC frames to the device broker `POST /mcp` with `X-Kurultai-Session`; `server.rs` frame helpers → pub(crate)
 - 2026-09-17 — `brain.rs`: `ask_with_web` + `with_web_searcher`/`with_judge` — Perplexity augmentation behind sufficiency gate

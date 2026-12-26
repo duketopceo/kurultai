@@ -24,7 +24,7 @@ version: 22
 
 | File | Does | Needs | Touches | Stamp | Ver | Changelog |
 |------|------|-------|---------|-------|-----|-----------|
-| [`App.tsx`](App.tsx) | Brain dashboard shell: top pill, brain, floating inspector, right Command rail, bottom Mission Control | `website/src/state` · `website/src/api` · `website/src/perf` · `website/src/components/TopBar` · `website/src/components/BrainStage` · `website/src/components/CommandStrip` · `website/src/components/CommandRail` · `website/src/components/MissionControl` | — | 2026-12-25 | 8 | 2026-12-25 repo strip shows load errors, graph fallback · 2026-12-25 saved tier and layout, /api/repos counts · 2026-09-20 perf wiring: `initPerf`, `setPerfTier`, `tier_load_ms` sample per fetch (#102) · 2026-09-14 pass `onOntologyChanged` to BrainStage board (#316) |
+| [`App.tsx`](App.tsx) | Brain dashboard shell: top pill, brain, floating inspector, right Command rail, bottom Mission Control | `website/src/state` · `website/src/api` · `website/src/perf` · `website/src/components/TopBar` · `website/src/components/BrainStage` · `website/src/components/CommandStrip` · `website/src/components/CommandRail` · `website/src/components/MissionControl` | — | 2026-12-25 | 9 | 2026-12-25 drop unused `atomTotal` prop on BrainStage · 2026-12-25 repo strip shows load errors, graph fallback · 2026-12-25 saved tier and layout, /api/repos counts |
 | [`api.ts`](api.ts) | Fetch wrappers for daemon /api/* | `website/src/types` · `website/src/auth` · `website/src/proposals` | — | 2026-12-25 | 16 | 2026-12-25 `loadRepoCounts` falls back to repos atoms · 2026-12-25 `fetchOntologyRelations` · 2026-12-25 agent token calls take a signal · 2026-12-25 Settings retries after 403 too · 2026-12-25 Settings retries without a refused stored key · 2026-12-25 settings calls, seats, source stats · 2026-12-25 `BulkDecideSummary.truncated` (#540) · 2026-12-25 `request` keeps caller headers; `openFile` sends `X-Kurultai-Open` · 2026-12-17 ontology `class_counts` + class instances endpoint (#564) · 2026-09-14 `createOntologyEntity`/`createOntologyLink` human-lane fns (#316) |
 | [`auth.ts`](auth.ts) | Human token storage, probe open/locked, auth events | — | `website/src/main.tsx` · `website/src/api.ts` | 2026-12-25 | 2 | 2026-12-25 caller Authorization replaces the stored token · 2026-09-04 human access probe + settings events |
 | [`openrouterConnect.ts`](openrouterConnect.ts) | Connect OpenRouter: SDK PKCE (dynamic import), posts key to daemon | `website/src/auth` | `website/src/next/App.tsx` | 2026-12-25 | 5 | 2026-12-25 refuses an exchange with no key · 2026-12-25 `postKey` retries without a refused stored key · 2026-12-25 one `fetchConnectInfo` onboarding read · 2026-11-09 `fetchMcpInfo`; no restart copy · 2026-11-07 added |
@@ -69,6 +69,7 @@ version: 22
 
 ## Recent
 
+- 2026-12-25 — dead code: unused `atomTotal` prop, import and type alias removed
 - 2026-12-25 — `styles.css`: `.logs-note`
 - 2026-12-25 — design system: `ui/` primitives, tokens for the legacy shell, legacy guards
 - 2026-12-25 — ontology auto-classification at index time (agent-lane proposals), no entities from code, one instance per document

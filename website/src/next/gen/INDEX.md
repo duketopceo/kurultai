@@ -26,5 +26,6 @@ _None._
 
 ## Recent
 
+- 2026-12-25 — dead code: unused import and type alias removed
 - 2026-12-25 — removed unimported chatboard, ontology-board and tokens copies; sheets use `../tokens.css`
 - 2026-09-27 — extracted from `design-lab/out/` winners; indexed (plan U4)

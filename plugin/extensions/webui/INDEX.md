@@ -9,14 +9,14 @@ version: 1
 # `plugin/extensions/webui`
 
 **Does:** WebUI HTML/JS breakpoint injections
-**Up:** [`INDEX.md`](../INDEX.md) · **Protocol:** [`docs/agent-index.md`](../docs/agent-index.md)
+**Up:** [`INDEX.md`](../INDEX.md) · **Protocol:** [`docs/agent-index.md`](../../../docs/agent-index.md)
 
 ## Children
 
-- [`right-canvas-panels/`](plugin/extensions/webui/right-canvas-panels/INDEX.md) — Right-canvas panel injection point
-- [`sidebar-chats-list-end/`](plugin/extensions/webui/sidebar-chats-list-end/INDEX.md) — Sidebar list-end injection point
-- [`sidebar-quick-actions-main-start/`](plugin/extensions/webui/sidebar-quick-actions-main-start/INDEX.md) — Quick-actions injection point
-- [`surfaces_register/`](plugin/extensions/webui/surfaces_register/INDEX.md) — Canvas surface registrations
+- [`right-canvas-panels/`](right-canvas-panels/INDEX.md) — Right-canvas panel injection point
+- [`sidebar-chats-list-end/`](sidebar-chats-list-end/INDEX.md) — Sidebar list-end injection point
+- [`sidebar-quick-actions-main-start/`](sidebar-quick-actions-main-start/INDEX.md) — Quick-actions injection point
+- [`surfaces_register/`](surfaces_register/INDEX.md) — Canvas surface registrations
 
 ## Files
 

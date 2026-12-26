@@ -244,12 +244,6 @@ impl BrainService {
         self
     }
 
-    /// Override noisy-source denylist (empty = sequester nothing).
-    pub fn with_noisy_sources(mut self, sources: Vec<String>) -> Self {
-        self.noisy_sources = Arc::new(sources);
-        self
-    }
-
     pub fn activity(&self) -> Arc<ActivityLog> {
         Arc::clone(&self.activity)
     }
@@ -947,16 +941,6 @@ impl BrainService {
         self.activity
             .record("cite", &format!("{source}/{source_id}"), vec![id], None);
         Ok(Some(citation_from_atom(&atom, 1.0, true)))
-    }
-
-    /// Fetch an atom only if it is inside a hub caller's lane (#115).
-    pub async fn get_in_scope(
-        &self,
-        id: &str,
-        hub_team_id: Option<&str>,
-    ) -> Result<Option<KnowledgeAtom>> {
-        let filter = SearchFilter::default().with_hub_team(hub_team_id);
-        Ok(self.store.get(id).await?.filter(|a| filter.admits(a)))
     }
 
     /// Bump access timestamp (UI focus / explicit touch).

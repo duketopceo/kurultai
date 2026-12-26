@@ -9,7 +9,7 @@ version: 1
 # `plugin/extensions/python/monologue_end`
 
 **Does:** Runs at host monologue end
-**Up:** [`INDEX.md`](../INDEX.md) · **Protocol:** [`docs/agent-index.md`](../docs/agent-index.md)
+**Up:** [`INDEX.md`](../INDEX.md) · **Protocol:** [`docs/agent-index.md`](../../../../docs/agent-index.md)
 
 ## Children
 

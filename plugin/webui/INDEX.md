@@ -9,11 +9,11 @@ version: 1
 # `plugin/webui`
 
 **Does:** Plugin web UI (panel, store, config, embedded app)
-**Up:** [`INDEX.md`](../INDEX.md) · **Protocol:** [`docs/agent-index.md`](../docs/agent-index.md)
+**Up:** [`INDEX.md`](../INDEX.md) · **Protocol:** [`docs/agent-index.md`](../../docs/agent-index.md)
 
 ## Children
 
-- [`brainapp/`](plugin/webui/brainapp/INDEX.md) — Embedded Brain UI app (built Vite output + bridge shim)
+- [`brainapp/`](brainapp/INDEX.md) — Embedded Brain UI app (built Vite output + bridge shim)
 
 ## Files
 

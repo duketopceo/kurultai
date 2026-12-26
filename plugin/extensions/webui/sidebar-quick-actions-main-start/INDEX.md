@@ -9,7 +9,7 @@ version: 1
 # `plugin/extensions/webui/sidebar-quick-actions-main-start`
 
 **Does:** Quick-actions injection point
-**Up:** [`INDEX.md`](../INDEX.md) · **Protocol:** [`docs/agent-index.md`](../docs/agent-index.md)
+**Up:** [`INDEX.md`](../INDEX.md) · **Protocol:** [`docs/agent-index.md`](../../../../docs/agent-index.md)
 
 ## Children
 

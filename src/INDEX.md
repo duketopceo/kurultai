@@ -20,7 +20,6 @@ version: 24
 - [`config/`](config/INDEX.md) — config.toml load/merge
 - [`connectors/`](connectors/INDEX.md) — Source ingest adapters
 - [`daemon/`](daemon/INDEX.md) — Poll + fs watch
-- [`distill/`](distill/INDEX.md) — Index-time distill
 - [`embed/`](embed/INDEX.md) — Embeddings (cloud / local / null)
 - [`export/`](export/INDEX.md) — Export/import packs
 - [`hub/`](hub/INDEX.md) — HUB-4 issued keys + write activity (postgres)
@@ -47,7 +46,7 @@ version: 24
 | [`art.rs`](art.rs) | Yurt terminal banner art | — | `src/config/file.rs` · `src/config/loader.rs` | 2026-07-26 | 1 | 2026-08-16 indexed (v1 seed) |
 | [`collections.rs`](collections.rs) | Typed collections: schema validation, property coercion, collection/row CRUD on atoms, relation links, visibility, query | `src/embed` · `src/error` · `src/hashutil` · `src/provenance` · `src/store` · `src/types` · `src/write_policy` | `src/export/mod.rs` · `src/http/collections.rs` · `src/mcp/server.rs` | 2026-12-22 | 1 | 2026-12-22 added — typed collections U1 |
 | [`doctor.rs`](doctor.rs) | kurultai doctor PASS/FAIL/WARN diagnostics | `src/config` · `src/embed` · `src/environment` · `src/error` · `src/mcp` | — | 2026-08-13 | 1 | 2026-08-16 indexed (v1 seed) |
-| [`environment.rs`](environment.rs) | KURULTAI_ENV paths (dev/staging/prod store locations) | `src/error` | `src/app/context.rs` · `src/config/loader.rs` · `src/doctor.rs` · `src/logging.rs` · `src/types.rs` | 2026-08-01 | 1 | 2026-08-16 indexed (v1 seed) |
+| [`environment.rs`](environment.rs) | KURULTAI_ENV paths (dev/staging/prod store locations) | `src/error` | `src/app/context.rs` · `src/config/loader.rs` · `src/doctor.rs` · `src/logging.rs` · `src/types.rs` | 2026-12-25 | 2 | 2026-12-25 remove unused `requires_embed_api_key` · 2026-08-16 indexed (v1 seed) |
 | [`error.rs`](error.rs) | KurultaiError and Result | — | `src/app/context.rs` · `src/config/loader.rs` · `src/config/mod.rs` · `src/connectors/appflowy.rs` · `src/connectors/dayflow.rs` | 2026-07-18 | 1 | 2026-08-16 indexed (v1 seed) |
 | [`features.rs`](features.rs) | Versioned feature flags (fts, brain_ui, mcp_http, shared_write, remote_ingest, hub, web_search) | — | — | 2026-12-25 | 8 | 2026-12-25 tests follow fallible `set` · 2026-12-25 feature ids match any case · 2026-12-25 env `false` beats stored values · 2026-12-25 stored web_search override · 2026-10-03 `remote_ingest` flag (non-loopback /ingest) · 2026-09-17 `web_search` flag (ask --web) |
 | [`hashutil.rs`](hashutil.rs) | Content hashing for incremental index skip | — | `src/connectors/dayflow.rs` · `src/connectors/github.rs` · `src/connectors/pond.rs` · `src/http/auth.rs` · `src/http/ingest.rs` | 2026-12-22 | 3 | 2026-12-22 `hex_encode` shared with OAuth · 2026-08-16 indexed (v1 seed) |
@@ -70,6 +69,7 @@ version: 24
 
 ## Recent
 
+- 2026-12-25 — dead code: unused Rust items removed; stale `distill/` link dropped
 - 2026-12-25 — `connectors/`, `pipeline/`, `http/`: pid in temp store dir names (#615)
 - 2026-12-25 — `postgres.rs`: hub project filters skip rows with unparseable metadata (#612)
 - 2026-12-25 — ontology auto-classification at index time (agent-lane proposals), no entities from code, one instance per document

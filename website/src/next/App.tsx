@@ -770,7 +770,6 @@ export function NextApp() {
               renderCap={LOAD_TIER_CAPS[tier]}
               layout="brain"
               ontology={ontology}
-              atomTotal={atomTotal}
               onSelect={(a) => selectRef.current(a)}
               onHover={() => undefined}
               onOntologyChanged={setOntology}
@@ -841,7 +840,6 @@ export function NextApp() {
               renderCap={LOAD_TIER_CAPS[tier]}
               layout={layout}
               ontology={ontology}
-              atomTotal={atomTotal}
               onSelect={setSelected}
               onHover={() => undefined}
               onOntologyChanged={setOntology}

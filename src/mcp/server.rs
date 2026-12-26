@@ -145,11 +145,6 @@ pub(crate) async fn write_response(
     Ok(())
 }
 
-/// Run the MCP server until stdin closes, using a solo (unidentified) write context.
-pub async fn run_stdio(brain: BrainService) -> Result<()> {
-    run_stdio_with(brain, WriteContext::from_env(WriteTransport::Mcp)).await
-}
-
 /// Run the MCP server until stdin closes, carrying the session's write context.
 ///
 /// `ctx.agent_id` is self-asserted (see [`crate::write_policy`]); it is used for

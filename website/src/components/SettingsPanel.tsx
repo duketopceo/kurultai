@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import type { LoadTier, LayoutMode } from '../types';
 
 interface Props {

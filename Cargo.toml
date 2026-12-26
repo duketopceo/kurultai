@@ -75,7 +75,6 @@ base64 = "0.23.1"
 [dev-dependencies]
 assert_cmd = "2"
 predicates = "3"
-tempfile = "3"
 
 [features]
 # Opt-in local ONNX embeddings (fastembed). Default builds stay FTS/cloud-only for CI.
