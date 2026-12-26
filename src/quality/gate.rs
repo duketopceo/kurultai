@@ -4,6 +4,7 @@ use crate::error::Result;
 use crate::hashutil::sha256_hex;
 use crate::store::Store;
 use crate::types::{KnowledgeAtom, TrustLane};
+use std::collections::HashSet;
 
 /// Minimum trimmed content length for trusted lane (characters).
 const MIN_TRUSTED_CHARS: usize = 80;
@@ -43,8 +44,26 @@ fn is_thin_or_boilerplate(content: &str) -> bool {
     words.len() >= 12 && unique.len() * 4 <= words.len()
 }
 
+/// Stored rows a full index is about to overwrite or drop. They do not count
+/// as duplicates of the atoms replacing them.
+pub struct Replaced<'a> {
+    /// Set when the whole source is being replaced.
+    pub source: Option<&'a str>,
+    /// Ids of the incoming atoms.
+    pub ids: &'a HashSet<String>,
+}
+
 /// Evaluate the sync quality gate (no embed / near-dupe / LLM).
 pub async fn evaluate(store: &dyn Store, atom: &KnowledgeAtom) -> Result<GateOutcome> {
+    evaluate_replacing(store, atom, None).await
+}
+
+/// [`evaluate`], ignoring the rows named by `replaced`.
+pub async fn evaluate_replacing(
+    store: &dyn Store,
+    atom: &KnowledgeAtom,
+    replaced: Option<&Replaced<'_>>,
+) -> Result<GateOutcome> {
     if !has_non_empty_tags(&atom.tags) {
         return Ok(GateOutcome::Quarantine {
             reason: "untagged".into(),
@@ -52,7 +71,18 @@ pub async fn evaluate(store: &dyn Store, atom: &KnowledgeAtom) -> Result<GateOut
     }
 
     let hash = sha256_hex(&atom.content);
-    if let Some(existing) = store.find_trusted_by_content_hash(&hash).await? {
+    let existing = match replaced {
+        None => store.find_trusted_by_content_hash(&hash).await?,
+        Some(replaced) => store
+            .trusted_by_content_hash(&hash)
+            .await?
+            .into_iter()
+            .find(|(id, source)| {
+                replaced.source != Some(source.as_str()) && !replaced.ids.contains(id)
+            })
+            .map(|(id, _)| id),
+    };
+    if let Some(existing) = existing {
         if existing != atom.id {
             return Ok(GateOutcome::Quarantine {
                 reason: format!("exact_duplicate:{existing}"),

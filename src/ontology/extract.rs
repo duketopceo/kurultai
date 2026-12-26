@@ -434,8 +434,8 @@ pub(super) fn extracted(entity: &OntologyEntity) -> bool {
     entity.attributes.get("auto").and_then(|v| v.as_str()) == Some("extract")
 }
 
-/// Point a document's instance at its current first chunk. A full sync deletes
-/// atoms first, which nulls `atom_id` through the foreign key.
+/// Point a document's instance at its current first chunk. Removing that chunk
+/// nulls `atom_id` through the foreign key.
 pub async fn repoint_instance(store: &dyn Store, anchor: &KnowledgeAtom) -> Result<()> {
     let id = atom_entity_id(anchor);
     let Some(mut entity) = store.get_ontology_entity(&id).await? else {

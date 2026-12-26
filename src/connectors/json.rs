@@ -10,7 +10,7 @@
 //! Use **one source per mixed folder** (do not also point a `markdown` source at the same root).
 //! Stable `source_id` is relative path (+ record index for JSON) via the shared dump atomizer.
 
-use crate::connectors::Connector;
+use crate::connectors::{Connector, Listing};
 use crate::error::{KurultaiError, Result};
 use crate::ingest::dump;
 use crate::security::validate_readable_path;
@@ -78,6 +78,10 @@ impl Default for JsonConnector {
 impl Connector for JsonConnector {
     fn name(&self) -> &str {
         "json"
+    }
+
+    fn listing(&self) -> Listing {
+        Listing::Complete
     }
 
     async fn init(&mut self, config: &SourceConfig) -> Result<()> {

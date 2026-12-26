@@ -3,7 +3,7 @@ index: kurultai/v1
 folder: src
 parent: INDEX.md
 updated: 2026-12-25
-version: 25
+version: 26
 ---
 
 # `src`
@@ -69,6 +69,7 @@ version: 25
 
 ## Recent
 
+- 2026-12-25 — full index swaps a source atomically (#622)
 - 2026-12-25 — query bounds: 4096-char clip, 32-term FTS cap, `/api/atoms` page cap (#614)
 - 2026-12-25 — dead code: unused Rust items removed; stale `distill/` link dropped
 - 2026-12-25 — `connectors/`, `pipeline/`, `http/`: pid in temp store dir names (#615)

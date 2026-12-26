@@ -3,7 +3,7 @@
 //! Indexes a checkout on disk (one directory per repo). No GitHub API —
 //! name matches the Phase 4 roadmap “GitHub/Code” source.
 
-use crate::connectors::Connector;
+use crate::connectors::{Connector, Listing};
 use crate::error::{KurultaiError, Result};
 use crate::hashutil::{atom_id_from_hash, sha256_hex};
 use crate::ontology::document::record_document;
@@ -242,6 +242,10 @@ impl Connector for GitHubConnector {
         "github"
     }
 
+    fn listing(&self) -> Listing {
+        Listing::Complete
+    }
+
     async fn init(&mut self, config: &SourceConfig) -> Result<()> {
         self.source_name = config.name.clone();
         let root = Self::resolve_root(config)?;
@@ -360,8 +364,8 @@ fn collect_atoms(
         Ok(())
     })?;
 
-    // A full index deletes the source before writing, so an allowlist that
-    // matches nothing must fail here rather than return an empty set.
+    // A full index drops whatever is not returned, so an allowlist that
+    // matches nothing is named here rather than reported as an empty set.
     if full && repos.is_some() && !matched_repo {
         return Err(KurultaiError::connector(
             "github",

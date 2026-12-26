@@ -1,6 +1,6 @@
 //! Markdown folder connector with dump format parity (md / json / ndjson / txt).
 
-use crate::connectors::Connector;
+use crate::connectors::{Connector, Listing};
 use crate::error::{KurultaiError, Result};
 use crate::ingest::dump;
 use crate::security::validate_readable_path;
@@ -90,6 +90,10 @@ impl Default for MarkdownConnector {
 impl Connector for MarkdownConnector {
     fn name(&self) -> &str {
         "markdown"
+    }
+
+    fn listing(&self) -> Listing {
+        Listing::Complete
     }
 
     async fn init(&mut self, config: &SourceConfig) -> Result<()> {

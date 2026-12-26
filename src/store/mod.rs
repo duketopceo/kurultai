@@ -593,6 +593,25 @@ pub trait Store: Send + Sync {
     /// Delete atoms for a given source (for re-index).
     async fn delete_source(&self, source: &str) -> Result<()>;
 
+    /// Make `atoms` the whole content of `source` in one transaction: rows not
+    /// in the set are removed, the rest are upserted. Readers see the old rows
+    /// until the commit, and nothing changes on error. Supersede marks made by
+    /// this source's atoms are cleared for the caller to re-apply.
+    async fn replace_source(&self, source: &str, atoms: &[KnowledgeAtom]) -> Result<()> {
+        let _ = (source, atoms);
+        Err(KurultaiError::Store(
+            "replace_source is not supported on this store".into(),
+        ))
+    }
+
+    /// `(id, source)` of every trusted atom with this content hash.
+    async fn trusted_by_content_hash(&self, content_hash: &str) -> Result<Vec<(String, String)>> {
+        let _ = content_hash;
+        Err(KurultaiError::Store(
+            "trusted_by_content_hash is not supported on this store".into(),
+        ))
+    }
+
     /// Total atom count.
     async fn count(&self) -> Result<u64>;
 
@@ -1541,6 +1560,25 @@ fn reader_pool(writer: &Connection, path: &std::path::Path) -> Vec<Mutex<Connect
     })
 }
 
+/// The atoms a `replace_source` writes: all from `source`, one per id (the
+/// last wins, as repeated upserts would).
+fn replacement_set<'a>(source: &str, atoms: &'a [KnowledgeAtom]) -> Result<Vec<&'a KnowledgeAtom>> {
+    if let Some(atom) = atoms.iter().find(|a| a.source != source) {
+        return Err(KurultaiError::Store(format!(
+            "replace_source {source}: atom {} belongs to {}",
+            atom.id, atom.source
+        )));
+    }
+    let mut seen = std::collections::HashSet::new();
+    let mut out: Vec<&KnowledgeAtom> = atoms
+        .iter()
+        .rev()
+        .filter(|a| seen.insert(a.id.as_str()))
+        .collect();
+    out.reverse();
+    Ok(out)
+}
+
 /// Neighbor-chunk lookup. The two `json_extract` expressions must stay
 /// textually equal to `idx_atoms_chunk` (see `migrations::ensure_chunk_index`)
 /// or SQLite scans every atom of the source.
@@ -1978,7 +2016,109 @@ impl SqliteVecStore {
             .unwrap_or_else(PoisonError::into_inner))
     }
 
-    fn upsert_sync(conn: &Connection, atom: &KnowledgeAtom, embed_dim: usize) -> Result<()> {
+    /// Body of `replace_source`; the caller owns the transaction.
+    fn replace_source_in_tx(
+        conn: &Connection,
+        source: &str,
+        atoms: &[&KnowledgeAtom],
+        embed_dim: usize,
+    ) -> Result<()> {
+        let fail = |e: rusqlite::Error| KurultaiError::Store(format!("replace_source: {e}"));
+        conn.execute_batch(
+            "CREATE TEMP TABLE IF NOT EXISTS replace_ids (id TEXT PRIMARY KEY);
+             DELETE FROM temp.replace_ids;",
+        )
+        .map_err(fail)?;
+        for atom in atoms {
+            conn.execute("INSERT INTO temp.replace_ids (id) VALUES (?1)", [&atom.id])
+                .map_err(fail)?;
+        }
+
+        conn.execute(
+            "UPDATE knowledge_atoms SET superseded_at = NULL, superseded_by = NULL
+             WHERE superseded_by IN (SELECT id FROM knowledge_atoms WHERE source = ?1)",
+            [source],
+        )
+        .map_err(fail)?;
+
+        const REMOVED: &str = "SELECT id FROM knowledge_atoms
+             WHERE source = ?1 AND id NOT IN (SELECT id FROM temp.replace_ids)";
+        let removed_rowids: Vec<i64> = conn
+            .prepare(
+                "SELECT rowid FROM knowledge_atoms
+                 WHERE source = ?1 AND id NOT IN (SELECT id FROM temp.replace_ids)",
+            )
+            .map_err(fail)?
+            .query_map([source], |r| r.get(0))
+            .map_err(fail)?
+            .collect::<std::result::Result<_, _>>()
+            .map_err(fail)?;
+        for rowid in removed_rowids {
+            conn.execute("DELETE FROM atoms_vec WHERE rowid = ?1", [rowid])
+                .map_err(fail)?;
+        }
+        conn.execute(
+            "DELETE FROM atoms_fts WHERE id IN (
+                 SELECT id FROM knowledge_atoms WHERE source = ?1
+                 UNION SELECT id FROM temp.replace_ids)",
+            [source],
+        )
+        .map_err(fail)?;
+        conn.execute(
+            &format!(
+                "DELETE FROM merge_candidates WHERE atom_a IN ({REMOVED}) OR atom_b IN ({REMOVED})"
+            ),
+            [source],
+        )
+        .map_err(fail)?;
+        // Late-interaction vectors are rewritten after the commit.
+        let has_multivecs = conn
+            .query_row(
+                "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'atoms_multivec'",
+                [],
+                |_| Ok(()),
+            )
+            .optional()
+            .map_err(fail)?
+            .is_some();
+        if has_multivecs {
+            conn.execute(
+                "DELETE FROM atoms_multivec
+                 WHERE atom_id IN (SELECT id FROM knowledge_atoms WHERE source = ?1)",
+                [source],
+            )
+            .map_err(fail)?;
+        }
+        conn.execute(
+            "DELETE FROM knowledge_atoms
+             WHERE source = ?1 AND id NOT IN (SELECT id FROM temp.replace_ids)",
+            [source],
+        )
+        .map_err(fail)?;
+
+        for atom in atoms {
+            // A mark on rewritten content is stale.
+            conn.execute(
+                "UPDATE knowledge_atoms SET superseded_at = NULL, superseded_by = NULL
+                 WHERE id = ?1 AND content_hash != ?2 AND superseded_at IS NOT NULL",
+                params![atom.id, sha256_hex(&atom.content)],
+            )
+            .map_err(fail)?;
+            Self::upsert_sync(conn, atom, embed_dim, true)?;
+        }
+        conn.execute("DELETE FROM temp.replace_ids", [])
+            .map_err(fail)?;
+        Ok(())
+    }
+
+    /// `fts_cleared` says the caller already removed this atom's FTS row.
+    /// Removing it here scans the whole FTS table, so bulk writers do it once.
+    fn upsert_sync(
+        conn: &Connection,
+        atom: &KnowledgeAtom,
+        embed_dim: usize,
+        fts_cleared: bool,
+    ) -> Result<()> {
         let tags_json = serde_json::to_string(&atom.tags)
             .map_err(|e| KurultaiError::Store(format!("tags serialize: {e}")))?;
         let metadata_json = serde_json::to_string(&atom.metadata)
@@ -2078,8 +2218,10 @@ impl SqliteVecStore {
             .map_err(|e| KurultaiError::Store(format!("rowid lookup failed: {e}")))?;
 
         // FTS: delete + insert (fts5 has no reliable UPSERT by id).
-        conn.execute("DELETE FROM atoms_fts WHERE id = ?1", [&atom.id])
-            .map_err(|e| KurultaiError::Store(format!("fts delete failed: {e}")))?;
+        if !fts_cleared {
+            conn.execute("DELETE FROM atoms_fts WHERE id = ?1", [&atom.id])
+                .map_err(|e| KurultaiError::Store(format!("fts delete failed: {e}")))?;
+        }
         conn.execute(
             "INSERT INTO atoms_fts(id, title, summary, content) VALUES (?1, ?2, ?3, ?4)",
             params![atom.id, atom.title, atom.summary, atom.content],
@@ -2194,7 +2336,7 @@ impl SqliteVecStore {
 impl Store for SqliteVecStore {
     async fn upsert(&self, atom: &KnowledgeAtom) -> Result<()> {
         let conn = self.lock()?;
-        Self::upsert_sync(&conn, atom, self.embed_dim)?;
+        Self::upsert_sync(&conn, atom, self.embed_dim, false)?;
         self.bump_atom_epoch();
         Ok(())
     }
@@ -2205,7 +2347,7 @@ impl Store for SqliteVecStore {
             .map_err(|e| KurultaiError::Store(format!("begin batch: {e}")))?;
         let result = (|| {
             for atom in atoms {
-                Self::upsert_sync(&conn, atom, self.embed_dim)?;
+                Self::upsert_sync(&conn, atom, self.embed_dim, false)?;
             }
             Ok(())
         })();
@@ -2471,6 +2613,44 @@ impl Store for SqliteVecStore {
                 Err(e)
             }
         }
+    }
+
+    async fn replace_source(&self, source: &str, atoms: &[KnowledgeAtom]) -> Result<()> {
+        let atoms = replacement_set(source, atoms)?;
+        let conn = self.lock()?;
+        conn.execute_batch("BEGIN IMMEDIATE;")
+            .map_err(|e| KurultaiError::Store(format!("begin replace_source: {e}")))?;
+        let result =
+            Self::replace_source_in_tx(&conn, source, &atoms, self.embed_dim).and_then(|()| {
+                conn.execute_batch("COMMIT;")
+                    .map_err(|e| KurultaiError::Store(format!("commit replace_source: {e}")))
+            });
+        match result {
+            Ok(()) => {
+                self.bump_atom_epoch();
+                Ok(())
+            }
+            Err(e) => {
+                let _ = conn.execute_batch("ROLLBACK;");
+                Err(e)
+            }
+        }
+    }
+
+    async fn trusted_by_content_hash(&self, content_hash: &str) -> Result<Vec<(String, String)>> {
+        let conn = self.read()?;
+        let mut stmt = conn
+            .prepare(
+                "SELECT id, source FROM knowledge_atoms
+                 WHERE content_hash = ?1 AND trust_lane = 'trusted'",
+            )
+            .map_err(|e| KurultaiError::Store(format!("trusted_by_content_hash: {e}")))?;
+        let rows = stmt
+            .query_map([content_hash], |r| Ok((r.get(0)?, r.get(1)?)))
+            .map_err(|e| KurultaiError::Store(format!("trusted_by_content_hash: {e}")))?
+            .collect::<std::result::Result<_, _>>()
+            .map_err(|e| KurultaiError::Store(format!("trusted_by_content_hash: {e}")))?;
+        Ok(rows)
     }
 
     async fn count(&self) -> Result<u64> {
@@ -2871,7 +3051,7 @@ impl Store for SqliteVecStore {
             .map_err(|e| KurultaiError::Store(format!("begin apply_auto_merge: {e}")))?;
 
         let result = (|| {
-            Self::upsert_sync(&conn, survivor, self.embed_dim)?;
+            Self::upsert_sync(&conn, survivor, self.embed_dim, false)?;
 
             let rowid: Option<i64> = conn
                 .query_row(

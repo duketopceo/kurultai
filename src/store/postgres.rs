@@ -2,7 +2,9 @@
 //!
 //! Solo [`super::open_store`] stays SQLite. Personal atoms are refused (AE4).
 
-use super::{IngestionJob, SearchFilter, Store, DEFAULT_PROJECT, MIN_EMBEDDING_NORM};
+use super::{
+    replacement_set, IngestionJob, SearchFilter, Store, DEFAULT_PROJECT, MIN_EMBEDDING_NORM,
+};
 use crate::error::{KurultaiError, Result};
 use crate::hashutil::sha256_hex;
 use crate::hub::HubActivityStore;
@@ -1050,6 +1052,59 @@ impl Store for PostgresStore {
             .await
             .map_err(|e| KurultaiError::Store(format!("delete_source: {e}")))?;
         Ok(())
+    }
+
+    async fn replace_source(&self, source: &str, atoms: &[KnowledgeAtom]) -> Result<()> {
+        let atoms = replacement_set(source, atoms)?;
+        let ids: Vec<&str> = atoms.iter().map(|a| a.id.as_str()).collect();
+        let fail = |e: sqlx::Error| KurultaiError::Store(format!("replace_source: {e}"));
+        // Dropping the transaction on an early return rolls it back.
+        let mut tx = self.pool.begin().await.map_err(fail)?;
+        sqlx::query(
+            "UPDATE knowledge_atoms SET superseded_at = NULL, superseded_by = NULL
+             WHERE superseded_by IN (SELECT id FROM knowledge_atoms WHERE source = $1)",
+        )
+        .bind(source)
+        .execute(&mut *tx)
+        .await
+        .map_err(fail)?;
+        sqlx::query(
+            "WITH removed AS (
+                 DELETE FROM knowledge_atoms WHERE source = $1 AND NOT (id = ANY($2))
+                 RETURNING id
+             )
+             DELETE FROM merge_candidates
+             WHERE atom_a IN (SELECT id FROM removed) OR atom_b IN (SELECT id FROM removed)",
+        )
+        .bind(source)
+        .bind(&ids)
+        .execute(&mut *tx)
+        .await
+        .map_err(fail)?;
+        for atom in atoms {
+            Self::upsert_in_tx(&mut tx, atom, self.embed_dim).await?;
+        }
+        tx.commit().await.map_err(fail)
+    }
+
+    async fn trusted_by_content_hash(&self, content_hash: &str) -> Result<Vec<(String, String)>> {
+        sqlx::query_as(
+            "SELECT id, source FROM knowledge_atoms
+             WHERE content_hash = $1 AND trust_lane = 'trusted'",
+        )
+        .bind(content_hash)
+        .fetch_all(&self.pool)
+        .await
+        .map_err(|e| KurultaiError::Store(format!("trusted_by_content_hash: {e}")))
+    }
+
+    async fn count_atoms_by_source(&self, source: &str) -> Result<usize> {
+        let (n,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM knowledge_atoms WHERE source = $1")
+            .bind(source)
+            .fetch_one(&self.pool)
+            .await
+            .map_err(|e| KurultaiError::Store(format!("count_atoms_by_source: {e}")))?;
+        Ok(n as usize)
     }
 
     async fn count(&self) -> Result<u64> {

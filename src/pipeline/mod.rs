@@ -1,13 +1,14 @@
-use crate::connectors::ConnectorRegistry;
+use crate::connectors::{ConnectorRegistry, Listing};
 use crate::embed::{Embedder, MultiVectorEmbedder};
 use crate::error::{KurultaiError, Result};
 use crate::hashutil::sha256_hex;
 use crate::ontology::classify::{candidates, propose_classes, Candidate, ClassPicker};
 use crate::ontology::document::{atom_entity_id, chunk_order};
+use crate::quality::gate::{evaluate_replacing, Replaced};
 use crate::quality::{apply_gate, evaluate};
 use crate::store::Store;
 use crate::types::{CorpusTier, KnowledgeAtom, OntologyConfig, SourceConfig, VisibilityScope};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -212,6 +213,41 @@ impl IndexPipeline {
         anchors
     }
 
+    /// Bi-temporal-lite (U4): frontmatter `supersedes:` marks the older atoms
+    /// invalid from now; exclusion is enforced at query time.
+    async fn apply_supersedes(&self, source_name: &str, atoms: &[KnowledgeAtom]) {
+        let mut superseded_total = 0u64;
+        for atom in atoms {
+            match crate::ontology::resolve_supersede_targets(self.store.as_ref(), atom, source_name)
+                .await
+            {
+                Ok(ids) if !ids.is_empty() => {
+                    match self
+                        .store
+                        .mark_superseded(&ids, &atom.id, chrono::Utc::now())
+                        .await
+                    {
+                        Ok(n) => superseded_total += n,
+                        Err(e) => {
+                            tracing::warn!(atom = %atom.id, error = %e, "mark_superseded failed")
+                        }
+                    }
+                }
+                Err(e) => {
+                    tracing::warn!(atom = %atom.id, error = %e, "supersede resolution failed")
+                }
+                _ => {}
+            }
+        }
+        if superseded_total > 0 {
+            tracing::info!(
+                source = %source_name,
+                marked = superseded_total,
+                "applied supersede marks"
+            );
+        }
+    }
+
     async fn index_source(
         &self,
         source_name: &str,
@@ -222,7 +258,7 @@ impl IndexPipeline {
         let started = Instant::now();
         tracing::info!(source = %source_name, full, "index started");
 
-        let atoms = if full {
+        let mut atoms = if full {
             connector.full_sync().await.map_err(|e| {
                 KurultaiError::connector(source_name, format!("full_sync failed: {e}"))
             })?
@@ -236,12 +272,31 @@ impl IndexPipeline {
         let fetched = atoms.len();
         tracing::debug!(source = %source_name, atoms = fetched, "connector returned atoms");
 
-        if full {
-            self.store
-                .delete_source(source_name)
-                .await
-                .map_err(|e| KurultaiError::Store(format!("delete_source failed: {e}")))?;
+        // Nothing is removed until the new atoms are gated and embedded: the
+        // old rows stay searchable, and a failure leaves them in place.
+        let replace = full && connector.listing() == Listing::Complete;
+        if replace && atoms.is_empty() {
+            let stored = self.store.count_atoms_by_source(source_name).await?;
+            if stored > 0 {
+                return Err(KurultaiError::connector(
+                    source_name,
+                    format!(
+                        "full_sync returned no atoms but {stored} are stored; \
+                         refusing to empty the source (is its root missing or unmounted?)"
+                    ),
+                ));
+            }
         }
+        if full {
+            // Connectors list in no fixed order. Sorting keeps the same copy of
+            // duplicated content trusted from one run to the next.
+            atoms.sort_by(|a, b| a.id.cmp(&b.id));
+        }
+        let incoming: HashSet<String> = atoms.iter().map(|a| a.id.clone()).collect();
+        let replaced = full.then(|| Replaced {
+            source: replace.then_some(source_name),
+            ids: &incoming,
+        });
 
         let mut enriched = atoms;
 
@@ -288,7 +343,10 @@ impl IndexPipeline {
                     reason: format!("exact_duplicate:batch:{hash}"),
                 }
             } else {
-                evaluate(self.store.as_ref(), atom).await?
+                match &replaced {
+                    Some(r) => evaluate_replacing(self.store.as_ref(), atom, Some(r)).await?,
+                    None => evaluate(self.store.as_ref(), atom).await?,
+                }
             };
             batch_seen_hashes.insert(hash);
             apply_gate(atom, outcome);
@@ -320,7 +378,8 @@ impl IndexPipeline {
                     continue;
                 }
                 let hash = sha256_hex(&atom.content);
-                if self.store.has_fresh_embedding(&atom.id, &hash).await? {
+                // A full index re-embeds everything, e.g. after a model change.
+                if !full && self.store.has_fresh_embedding(&atom.id, &hash).await? {
                     skipped_embed += 1;
                     continue;
                 }
@@ -351,10 +410,20 @@ impl IndexPipeline {
         }
 
         if !enriched.is_empty() {
-            self.store
-                .upsert_batch(&enriched)
-                .await
-                .map_err(|e| KurultaiError::Store(format!("upsert_batch failed: {e}")))?;
+            if replace {
+                self.store
+                    .replace_source(source_name, &enriched)
+                    .await
+                    .map_err(|e| KurultaiError::Store(format!("replace_source failed: {e}")))?;
+            } else {
+                self.store
+                    .upsert_batch(&enriched)
+                    .await
+                    .map_err(|e| KurultaiError::Store(format!("upsert_batch failed: {e}")))?;
+            }
+
+            // Right after the write: `replace_source` cleared this source's marks.
+            self.apply_supersedes(source_name, &enriched).await;
 
             if self.late_embedder.is_live() {
                 // Late-interaction lane: per-token vectors for trusted atoms only.
@@ -426,43 +495,6 @@ impl IndexPipeline {
                     atoms = edge_atoms,
                     links = edge_links,
                     "extracted references edges"
-                );
-            }
-
-            // Bi-temporal-lite (U4): frontmatter `supersedes:` marks the older
-            // atoms invalid from now; exclusion is enforced at query time.
-            let mut superseded_total = 0u64;
-            for atom in &enriched {
-                match crate::ontology::resolve_supersede_targets(
-                    self.store.as_ref(),
-                    atom,
-                    source_name,
-                )
-                .await
-                {
-                    Ok(ids) if !ids.is_empty() => {
-                        match self
-                            .store
-                            .mark_superseded(&ids, &atom.id, chrono::Utc::now())
-                            .await
-                        {
-                            Ok(n) => superseded_total += n,
-                            Err(e) => {
-                                tracing::warn!(atom = %atom.id, error = %e, "mark_superseded failed")
-                            }
-                        }
-                    }
-                    Err(e) => {
-                        tracing::warn!(atom = %atom.id, error = %e, "supersede resolution failed")
-                    }
-                    _ => {}
-                }
-            }
-            if superseded_total > 0 {
-                tracing::info!(
-                    source = %source_name,
-                    marked = superseded_total,
-                    "applied supersede marks"
                 );
             }
         }

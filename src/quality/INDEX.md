@@ -2,8 +2,8 @@
 index: kurultai/v1
 folder: src/quality
 parent: src/INDEX.md
-updated: 2026-08-16
-version: 1
+updated: 2026-12-25
+version: 2
 ---
 
 # `src/quality`
@@ -19,7 +19,7 @@ _None._
 
 | File | Does | Needs | Touches | Stamp | Ver | Changelog |
 |------|------|-------|---------|-------|-----|-----------|
-| [`gate.rs`](gate.rs) | Trust-lane quality gate (tags → quarantine) | `src/error` · `src/hashutil` · `src/store` · `src/types` | `src/http/ingest.rs` · `src/pipeline/mod.rs` · `src/quality/near_dupe.rs` · `src/quality/promote.rs` | 2026-08-12 | 1 | 2026-08-16 indexed (v1 seed) |
+| [`gate.rs`](gate.rs) | Trust-lane quality gate (tags → quarantine) | `src/error` · `src/hashutil` · `src/store` · `src/types` | `src/http/ingest.rs` · `src/pipeline/mod.rs` · `src/quality/near_dupe.rs` · `src/quality/promote.rs` | 2026-12-25 | 2 | 2026-12-25 `evaluate_replacing` ignores rows being replaced (#622) · 2026-08-16 indexed (v1 seed) |
 | [`merge.rs`](merge.rs) | Near-dupe merge | `src/hashutil` · `src/types` | `src/http/ingest.rs` · `src/pipeline/mod.rs` · `src/quality/near_dupe.rs` · `src/quality/promote.rs` | 2026-08-01 | 1 | 2026-08-16 indexed (v1 seed) |
 | [`mod.rs`](mod.rs) | Quality gate module | — | `src/http/ingest.rs` · `src/pipeline/mod.rs` · `src/quality/near_dupe.rs` · `src/quality/promote.rs` | 2026-07-25 | 1 | 2026-08-16 indexed (v1 seed) |
 | [`near_dupe.rs`](near_dupe.rs) | Near-duplicate detection | `src/embed` · `src/error` · `src/hashutil` · `src/quality` · `src/store` | `src/http/ingest.rs` · `src/pipeline/mod.rs` · `src/quality/promote.rs` | 2026-08-14 | 1 | 2026-08-16 indexed (v1 seed) |
@@ -27,5 +27,6 @@ _None._
 
 ## Recent
 
+- 2026-12-25 — `gate.rs`: replaced rows are not duplicates (#622)
 - 2026-08-16 — indexed this folder (v1 seed)
 
