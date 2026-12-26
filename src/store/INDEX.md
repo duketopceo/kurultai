@@ -3,7 +3,7 @@ index: kurultai/v1
 folder: src/store
 parent: src/INDEX.md
 updated: 2026-12-25
-version: 21
+version: 22
 ---
 
 # `src/store`
@@ -21,11 +21,12 @@ _None._
 |------|------|-------|---------|-------|-----|-----------|
 | [`oauth.rs`](oauth.rs) | OAuth clients, single-use codes and rotating hashed tokens (SQLite) | `src/error` · `rusqlite` | `src/store/mod.rs` · `src/http/oauth/token.rs` · `src/http/oauth/authorize.rs` | 2026-12-25 | 6 | 2026-12-25 revoked codes stay dead test · 2026-12-25 list and delete OAuth clients · 2026-12-22 indexed |
 | [`migrations.rs`](migrations.rs) | SQLite schema migrations + `ensure_multivec_table` (lazy `atoms_multivec`) | `src/error` | `src/export/mod.rs` · `src/http/ingest.rs` · `src/ontology/mod.rs` · `src/quality/gate.rs` · `src/quality/near_dupe.rs` | 2026-12-25 | 17 | 2026-12-25 a set-up vector table is not rewritten on open (#624) · 2026-12-25 migration 26: vector provenance (#622) · 2026-12-25 v25 marks extractor links and dedupes classifier proposals |
-| [`mod.rs`](mod.rs) | Store trait, open_store, SqliteVecStore, multivec lane | `src/error` · `src/hashutil` · `src/memory` · `src/types` | `src/export/mod.rs` · `src/http/ingest.rs` · `src/ontology/mod.rs` · `src/quality/gate.rs` · `src/app/context.rs` · `src/http/device_auth.rs` · `src/http/device.rs` · `src/collections.rs` | 2026-12-25 | 33 | 2026-12-25 per-vector provenance replaces the per-source record (#622) · 2026-12-25 `embedded_inputs` and per-source embedder record (#622) · 2026-12-25 swap writes only changed rows; `touch_access` never waits (#622) |
+| [`mod.rs`](mod.rs) | Store trait, open_store, SqliteVecStore, multivec lane | `src/error` · `src/hashutil` · `src/memory` · `src/types` | `src/export/mod.rs` · `src/http/ingest.rs` · `src/ontology/mod.rs` · `src/quality/gate.rs` · `src/app/context.rs` · `src/http/device_auth.rs` · `src/http/device.rs` · `src/collections.rs` | 2026-12-25 | 34 | 2026-12-25 SQLite team lane applies before the search limit (#606) · 2026-12-25 per-vector provenance replaces the per-source record (#622) · 2026-12-25 `embedded_inputs` and per-source embedder record (#622) · 2026-12-25 swap writes only changed rows; `touch_access` never waits (#622) |
 | [`postgres.rs`](postgres.rs) | Optional PostgresStore (--features postgres) | `src/error` · `src/hashutil` · `src/hub/activity.rs` · `src/memory` · `src/types` | `src/export/mod.rs` · `src/http/ingest.rs` · `src/ontology/mod.rs` · `src/quality/gate.rs` · `src/quality/near_dupe.rs` | 2026-12-25 | 24 | 2026-12-25 shared setup lock; blocked DDL retried 3 times (#624) · 2026-12-25 schema DDL only when missing, under a 5s lock timeout (#624) · 2026-12-25 locked replace, per-vector provenance, bounded touch (#622) |
 
 ## Recent
 
+- 2026-12-25 — `mod.rs`: SQLite team lane before the search limit (#606)
 - 2026-12-25 — serialised hub schema setup, lock-timeout retries (#624)
 - 2026-12-25 — `postgres.rs`/`migrations.rs`: setup writes nothing when the schema is current (#624)
 - 2026-12-25 — `mod.rs`/`postgres.rs`: `replace_source` (#622)

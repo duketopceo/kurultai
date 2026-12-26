@@ -11,6 +11,9 @@
 //! - `GET /mcp/sse` — SSE bootstrap: `endpoint` event points at `POST /mcp`
 
 use crate::http::oauth::OAuthConfig;
+#[cfg(feature = "postgres")]
+use crate::http::HubAuth;
+use crate::http::HubGate;
 use crate::mcp::{handle_message_with, BrainService, ToolSurface};
 use crate::write_policy::{WriteContext, WriteTransport};
 use axum::extract::State;
@@ -28,6 +31,8 @@ pub(crate) struct McpHttpState {
     pub secret: Option<Arc<str>>,
     /// Present when OAuth is on; drives the `WWW-Authenticate` challenge.
     pub oauth: Option<Arc<OAuthConfig>>,
+    /// Tells whether issued team keys are active, which closes `/mcp`.
+    pub hub: HubGate,
 }
 
 impl McpHttpState {
@@ -36,7 +41,13 @@ impl McpHttpState {
             brain,
             secret: secret.map(Arc::from),
             oauth: None,
+            hub: HubGate::default(),
         }
+    }
+
+    pub(crate) fn with_hub(mut self, hub: HubGate) -> Self {
+        self.hub = hub;
+        self
     }
 
     pub(crate) fn with_oauth(mut self, oauth: Option<Arc<OAuthConfig>>) -> Self {
@@ -130,6 +141,37 @@ fn oauth_credential(grant: crate::store::OAuthAccessGrant) -> crate::store::Agen
 }
 
 async fn authorize(headers: &HeaderMap, state: &McpHttpState) -> Result<McpAuth, Box<Response>> {
+    let auth = authenticate(headers, state).await?;
+    refuse_on_team_hub(&state.hub).await?;
+    Ok(auth)
+}
+
+/// MCP tools have no team scope, so once a hub issues team keys no `/mcp`
+/// credential is admitted (REST likewise rejects unteamed bearers then).
+async fn refuse_on_team_hub(hub: &HubGate) -> Result<(), Box<Response>> {
+    #[cfg(feature = "postgres")]
+    if let (HubAuth::ApiKey, Some(keys)) = (hub.auth, &hub.key_store) {
+        return match keys.has_active_keys().await {
+            Ok(false) => Ok(()),
+            Ok(true) => Err(Box::new(
+                (
+                    StatusCode::FORBIDDEN,
+                    "MCP is not team-scoped and is closed while team keys are active",
+                )
+                    .into_response(),
+            )),
+            Err(e) => {
+                tracing::error!(error = %e, "hub key store check failed");
+                Err(Box::new(StatusCode::INTERNAL_SERVER_ERROR.into_response()))
+            }
+        };
+    }
+    #[cfg(not(feature = "postgres"))]
+    let _ = hub;
+    Ok(())
+}
+
+async fn authenticate(headers: &HeaderMap, state: &McpHttpState) -> Result<McpAuth, Box<Response>> {
     let Some(token) = extract_bearer(headers) else {
         return Err(Box::new(unauthorized(state, false)));
     };

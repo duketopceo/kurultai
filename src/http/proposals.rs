@@ -84,11 +84,13 @@ async fn list_proposals(
         created_after: q.created_after,
         created_before: q.created_before,
     };
+    let limit = q.limit.clamp(1, 500);
+    let view = scoped_ontology(&state, &principal, &caller_ctx);
     let proposals = crate::ontology::list_proposals_matching(
         state.brain.store().as_ref(),
         status,
         &filter,
-        q.limit.clamp(1, 500),
+        view.fetch_limit(limit),
     )
     .await
     .map_err(|e| {
@@ -98,16 +100,13 @@ async fn list_proposals(
             &request_id,
         )
     })?;
-    let proposals = scoped_ontology(&state, &principal, &caller_ctx)
-        .proposals(proposals)
-        .await
-        .map_err(|e| {
-            json_error(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                e.to_string(),
-                &request_id,
-            )
-        })?;
+    let proposals = view.proposals_up_to(proposals, limit).await.map_err(|e| {
+        json_error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            e.to_string(),
+            &request_id,
+        )
+    })?;
     Ok(Json(serde_json::json!({
         "ok": true,
         "request_id": request_id,
