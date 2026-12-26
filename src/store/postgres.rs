@@ -3,7 +3,8 @@
 //! Solo [`super::open_store`] stays SQLite. Personal atoms are refused (AE4).
 
 use super::{
-    replacement_set, IngestionJob, SearchFilter, Store, DEFAULT_PROJECT, MIN_EMBEDDING_NORM,
+    replacement_is_noop, replacement_set, IngestionJob, Replacement, SearchFilter, Store,
+    DEFAULT_PROJECT, MIN_EMBEDDING_NORM,
 };
 use crate::error::{KurultaiError, Result};
 use crate::hashutil::sha256_hex;
@@ -17,6 +18,7 @@ use chrono::{DateTime, Utc};
 use pgvector::Vector;
 use sqlx::postgres::{PgPool, PgPoolOptions, PgRow};
 use sqlx::{Row, Transaction};
+use std::collections::{HashMap, HashSet};
 
 const ATOM_SELECT: &str = "id, source, source_id, title, summary, content, question, resolution, \
      tags_json, source_updated_at, indexed_at, metadata_json, trust_lane, quarantine_reason, \
@@ -1054,35 +1056,139 @@ impl Store for PostgresStore {
         Ok(())
     }
 
-    async fn replace_source(&self, source: &str, atoms: &[KnowledgeAtom]) -> Result<()> {
-        let atoms = replacement_set(source, atoms)?;
-        let ids: Vec<&str> = atoms.iter().map(|a| a.id.as_str()).collect();
+    async fn replace_source(&self, source: &str, replacement: &Replacement<'_>) -> Result<()> {
+        let atoms = replacement_set(source, replacement.atoms)?;
+        let incoming: HashSet<&str> = atoms.iter().map(|a| a.id.as_str()).collect();
         let fail = |e: sqlx::Error| KurultaiError::Store(format!("replace_source: {e}"));
-        // Dropping the transaction on an early return rolls it back.
+        // Dropping the transaction on an early return or unwind rolls it back.
         let mut tx = self.pool.begin().await.map_err(fail)?;
+
+        let sql = format!("SELECT {ATOM_SELECT} FROM knowledge_atoms WHERE source = $1");
+        let mut stored: HashMap<String, KnowledgeAtom> = HashMap::new();
+        for row in sqlx::query(&sql)
+            .bind(source)
+            .fetch_all(&mut *tx)
+            .await
+            .map_err(fail)?
+        {
+            let atom = Self::atom_from_row(&row)?;
+            stored.insert(atom.id.clone(), atom);
+        }
+        let vectors: HashMap<String, Vector> = sqlx::query_as(
+            "SELECT v.atom_id, v.embedding FROM atoms_vec v
+             JOIN knowledge_atoms a ON a.id = v.atom_id WHERE a.source = $1",
+        )
+        .bind(source)
+        .fetch_all(&mut *tx)
+        .await
+        .map_err(fail)?
+        .into_iter()
+        .collect();
+        let vectors: HashMap<String, Vec<f32>> = vectors
+            .into_iter()
+            .map(|(id, v)| (id, v.to_vec()))
+            .collect();
+
+        let newer = |id: &str| {
+            stored
+                .get(id)
+                .is_some_and(|a| a.indexed_at >= replacement.scan_started)
+        };
+        let removed: Vec<&str> = stored
+            .keys()
+            .map(String::as_str)
+            .filter(|id| !incoming.contains(id) && !newer(id))
+            .collect();
+        let changed: Vec<&KnowledgeAtom> = atoms
+            .iter()
+            .copied()
+            .filter(|a| !newer(&a.id))
+            .filter(|a| {
+                !stored.get(&a.id).is_some_and(|old| {
+                    replacement_is_noop(a, old, vectors.get(&a.id).map(Vec::as_slice))
+                })
+            })
+            .collect();
+
+        // Marks that are declared again keep the time they were first made.
+        let marks: Vec<(String, String, String)> = sqlx::query_as(
+            "SELECT id, superseded_at, superseded_by FROM knowledge_atoms
+             WHERE superseded_at IS NOT NULL AND superseded_by IS NOT NULL",
+        )
+        .fetch_all(&mut *tx)
+        .await
+        .map_err(fail)?;
+        let marks: HashMap<String, (String, String)> = marks
+            .into_iter()
+            .map(|(id, at, by)| (id, (at, by)))
+            .collect();
+        let declared: HashSet<(&str, &str)> = replacement
+            .supersedes
+            .iter()
+            .map(|(target, by)| (target.as_str(), by.as_str()))
+            .collect();
+        // Stale: made by a removed or rewritten atom and not declared again, or
+        // on rewritten content.
+        let mut stale_by: HashSet<&str> = removed.iter().copied().collect();
+        let mut rewritten_content: HashSet<&str> = HashSet::new();
+        for atom in &changed {
+            if let Some(old) = stored.get(&atom.id) {
+                stale_by.insert(atom.id.as_str());
+                if old.content != atom.content {
+                    rewritten_content.insert(atom.id.as_str());
+                }
+            }
+        }
+        let stale: Vec<&str> = marks
+            .iter()
+            .filter(|(target, (_, by))| {
+                (stale_by.contains(by.as_str()) && !declared.contains(&(target.as_str(), by)))
+                    || rewritten_content.contains(target.as_str())
+            })
+            .map(|(target, _)| target.as_str())
+            .collect();
         sqlx::query(
             "UPDATE knowledge_atoms SET superseded_at = NULL, superseded_by = NULL
-             WHERE superseded_by IN (SELECT id FROM knowledge_atoms WHERE source = $1)",
+             WHERE id = ANY($1)",
         )
-        .bind(source)
+        .bind(&stale)
         .execute(&mut *tx)
         .await
         .map_err(fail)?;
-        sqlx::query(
-            "WITH removed AS (
-                 DELETE FROM knowledge_atoms WHERE source = $1 AND NOT (id = ANY($2))
-                 RETURNING id
-             )
-             DELETE FROM merge_candidates
-             WHERE atom_a IN (SELECT id FROM removed) OR atom_b IN (SELECT id FROM removed)",
-        )
-        .bind(source)
-        .bind(&ids)
-        .execute(&mut *tx)
-        .await
-        .map_err(fail)?;
-        for atom in atoms {
+
+        sqlx::query("DELETE FROM merge_candidates WHERE atom_a = ANY($1) OR atom_b = ANY($1)")
+            .bind(&removed)
+            .execute(&mut *tx)
+            .await
+            .map_err(fail)?;
+        sqlx::query("DELETE FROM knowledge_atoms WHERE id = ANY($1)")
+            .bind(&removed)
+            .execute(&mut *tx)
+            .await
+            .map_err(fail)?;
+        for atom in changed {
             Self::upsert_in_tx(&mut tx, atom, self.embed_dim).await?;
+        }
+
+        let now = Utc::now().to_rfc3339();
+        for (target, by) in replacement.supersedes {
+            if target == by {
+                continue;
+            }
+            let since = marks
+                .get(target)
+                .filter(|(_, was)| was == by)
+                .map_or(now.as_str(), |(at, _)| at.as_str());
+            sqlx::query(
+                "UPDATE knowledge_atoms SET superseded_at = $1, superseded_by = $2
+                 WHERE id = $3 AND superseded_at IS NULL",
+            )
+            .bind(since)
+            .bind(by)
+            .bind(target)
+            .execute(&mut *tx)
+            .await
+            .map_err(fail)?;
         }
         tx.commit().await.map_err(fail)
     }
@@ -1389,12 +1495,16 @@ impl Store for PostgresStore {
     }
 
     async fn touch_access(&self, id: &str) -> Result<()> {
-        sqlx::query("UPDATE knowledge_atoms SET last_accessed_at = $1 WHERE id = $2")
-            .bind(Utc::now().to_rfc3339())
-            .bind(id)
-            .execute(&self.pool)
-            .await
-            .map_err(|e| KurultaiError::Store(format!("touch_access: {e}")))?;
+        // Best effort: a row locked by a source replacement is skipped, not waited for.
+        sqlx::query(
+            "UPDATE knowledge_atoms SET last_accessed_at = $1 WHERE id IN
+                 (SELECT id FROM knowledge_atoms WHERE id = $2 FOR UPDATE SKIP LOCKED)",
+        )
+        .bind(Utc::now().to_rfc3339())
+        .bind(id)
+        .execute(&self.pool)
+        .await
+        .map_err(|e| KurultaiError::Store(format!("touch_access: {e}")))?;
         Ok(())
     }
 
@@ -1963,6 +2073,56 @@ mod tests {
         store.upsert(&atom).await.unwrap();
         store.delete_source(&src).await.unwrap();
         assert!(store.get(&id).await.unwrap().is_none());
+    }
+
+    #[tokio::test]
+    async fn replace_source_leaves_identical_rows_and_locked_touches_alone() {
+        let Some(store) = test_store().await else {
+            return;
+        };
+        let src = format!("swap-{}", uuid::Uuid::new_v4());
+        let mut atom = sample_team(
+            &format!("{src}:a"),
+            "Swap",
+            "body",
+            Some(vec![1.0, 0.0, 0.0, 0.0]),
+        );
+        atom.source = src.clone();
+        let atoms = [atom.clone()];
+        let replacement = || Replacement {
+            atoms: &atoms,
+            scan_started: Utc::now(),
+            supersedes: &[],
+        };
+        let version = || async {
+            let (xmin,): (String,) =
+                sqlx::query_as("SELECT xmin::text FROM knowledge_atoms WHERE id = $1")
+                    .bind(&atom.id)
+                    .fetch_one(&store.pool)
+                    .await
+                    .unwrap();
+            xmin
+        };
+        store.replace_source(&src, &replacement()).await.unwrap();
+        let first = version().await;
+        store.replace_source(&src, &replacement()).await.unwrap();
+        assert_eq!(version().await, first);
+
+        let mut tx = store.pool.begin().await.unwrap();
+        sqlx::query("SELECT 1 FROM knowledge_atoms WHERE id = $1 FOR UPDATE")
+            .bind(&atom.id)
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+        tokio::time::timeout(
+            std::time::Duration::from_secs(2),
+            store.touch_access(&atom.id),
+        )
+        .await
+        .expect("touch waited on a locked row")
+        .unwrap();
+        tx.rollback().await.unwrap();
+        store.delete_source(&src).await.unwrap();
     }
 
     #[tokio::test]

@@ -6,7 +6,7 @@ use crate::ontology::classify::{candidates, propose_classes, Candidate, ClassPic
 use crate::ontology::document::{atom_entity_id, chunk_order};
 use crate::quality::gate::{evaluate_replacing, Replaced};
 use crate::quality::{apply_gate, evaluate};
-use crate::store::Store;
+use crate::store::{Replacement, Store};
 use crate::types::{CorpusTier, KnowledgeAtom, OntologyConfig, SourceConfig, VisibilityScope};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -258,6 +258,7 @@ impl IndexPipeline {
         let started = Instant::now();
         tracing::info!(source = %source_name, full, "index started");
 
+        let scan_started = chrono::Utc::now();
         let mut atoms = if full {
             connector.full_sync().await.map_err(|e| {
                 KurultaiError::connector(source_name, format!("full_sync failed: {e}"))
@@ -411,8 +412,19 @@ impl IndexPipeline {
 
         if !enriched.is_empty() {
             if replace {
+                let supersedes = crate::ontology::resolve_replacement_supersedes(
+                    self.store.as_ref(),
+                    &enriched,
+                    source_name,
+                )
+                .await?;
+                let replacement = Replacement {
+                    atoms: &enriched,
+                    scan_started,
+                    supersedes: &supersedes,
+                };
                 self.store
-                    .replace_source(source_name, &enriched)
+                    .replace_source(source_name, &replacement)
                     .await
                     .map_err(|e| KurultaiError::Store(format!("replace_source failed: {e}")))?;
             } else {
@@ -422,8 +434,10 @@ impl IndexPipeline {
                     .map_err(|e| KurultaiError::Store(format!("upsert_batch failed: {e}")))?;
             }
 
-            // Right after the write: `replace_source` cleared this source's marks.
-            self.apply_supersedes(source_name, &enriched).await;
+            // A replacement applies these inside its own transaction.
+            if !replace {
+                self.apply_supersedes(source_name, &enriched).await;
+            }
 
             if self.late_embedder.is_live() {
                 // Late-interaction lane: per-token vectors for trusted atoms only.

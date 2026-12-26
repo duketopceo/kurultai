@@ -16,6 +16,7 @@ pub use oauth::{
     OAuthCode, OAuthSeat, RefreshGrant, RefreshOutcome,
 };
 use rusqlite::{params, Connection, OptionalExtension};
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError, TryLockError};
@@ -593,12 +594,13 @@ pub trait Store: Send + Sync {
     /// Delete atoms for a given source (for re-index).
     async fn delete_source(&self, source: &str) -> Result<()>;
 
-    /// Make `atoms` the whole content of `source` in one transaction: rows not
-    /// in the set are removed, the rest are upserted. Readers see the old rows
-    /// until the commit, and nothing changes on error. Supersede marks made by
-    /// this source's atoms are cleared for the caller to re-apply.
-    async fn replace_source(&self, source: &str, atoms: &[KnowledgeAtom]) -> Result<()> {
-        let _ = (source, atoms);
+    /// Make the new atoms the whole content of `source` in one transaction:
+    /// rows not in the set are removed, changed and new atoms are written, and
+    /// identical rows are left alone. Readers see the old rows until the
+    /// commit, and nothing changes on error. Supersede marks made by removed or
+    /// rewritten atoms are dropped and the declared ones applied.
+    async fn replace_source(&self, source: &str, replacement: &Replacement<'_>) -> Result<()> {
+        let _ = (source, replacement);
         Err(KurultaiError::Store(
             "replace_source is not supported on this store".into(),
         ))
@@ -1560,6 +1562,16 @@ fn reader_pool(writer: &Connection, path: &std::path::Path) -> Vec<Mutex<Connect
     })
 }
 
+/// What a full index hands to [`Store::replace_source`].
+pub struct Replacement<'a> {
+    pub atoms: &'a [KnowledgeAtom],
+    /// When the source was scanned. Rows indexed later were written by someone
+    /// else and are neither removed nor overwritten.
+    pub scan_started: DateTime<Utc>,
+    /// `(target, by)` supersede marks the new atoms declare.
+    pub supersedes: &'a [(String, String)],
+}
+
 /// The atoms a `replace_source` writes: all from `source`, one per id (the
 /// last wins, as repeated upserts would).
 fn replacement_set<'a>(source: &str, atoms: &'a [KnowledgeAtom]) -> Result<Vec<&'a KnowledgeAtom>> {
@@ -1577,6 +1589,58 @@ fn replacement_set<'a>(source: &str, atoms: &'a [KnowledgeAtom]) -> Result<Vec<&
         .collect();
     out.reverse();
     Ok(out)
+}
+
+/// Largest per-component difference still read as the same embedding. An
+/// embedder may jitter in the last digits; a different model differs by far more.
+const SAME_VECTOR_TOLERANCE: f32 = 1e-4;
+
+/// Whether writing `atom` over `stored` (and its vector) would change nothing
+/// that a replacement is meant to change. `indexed_at`, `last_accessed_at` and
+/// provenance are kept for unchanged content, so they do not count.
+fn replacement_is_noop(
+    atom: &KnowledgeAtom,
+    stored: &KnowledgeAtom,
+    stored_vector: Option<&[f32]>,
+) -> bool {
+    let same_row = atom.source == stored.source
+        && atom.source_id == stored.source_id
+        && atom.title == stored.title
+        && atom.summary == stored.summary
+        && atom.content == stored.content
+        && atom.question == stored.question
+        && atom.resolution == stored.resolution
+        && atom.tags == stored.tags
+        && atom.source_updated_at == stored.source_updated_at
+        && atom.metadata == stored.metadata
+        && atom.trust_lane == stored.trust_lane
+        && atom.quarantine_reason == stored.quarantine_reason
+        && atom.visibility == stored.visibility
+        && atom.corpus_tier == stored.corpus_tier
+        && atom.visibility_labels == stored.visibility_labels
+        // Stored labels survive an empty incoming list.
+        && atom.soft_labels.is_empty();
+    if !same_row {
+        return false;
+    }
+    if atom.trust_lane == TrustLane::Quarantine {
+        return stored_vector.is_none();
+    }
+    match (&atom.embedding, stored_vector) {
+        (None, _) => true,
+        (Some(new), None) => embedding_norm(new) < MIN_EMBEDDING_NORM,
+        (Some(new), Some(old)) => same_vector(Some(new), old),
+    }
+}
+
+fn same_vector(new: Option<&[f32]>, old: &[f32]) -> bool {
+    new.is_some_and(|new| {
+        new.len() == old.len()
+            && new
+                .iter()
+                .zip(old)
+                .all(|(a, b)| (a - b).abs() <= SAME_VECTOR_TOLERANCE)
+    })
 }
 
 /// Neighbor-chunk lookup. The two `json_extract` expressions must stay
@@ -1604,7 +1668,12 @@ pub struct SqliteVecStore {
     path: PathBuf,
     embed_dim: usize,
     atom_epoch: std::sync::atomic::AtomicU64,
+    /// Access times not yet written because another writer held the lock.
+    pending_touches: Mutex<std::collections::HashMap<String, String>>,
 }
+
+/// Most access times held back while the store is busy.
+const MAX_PENDING_TOUCHES: usize = 10_000;
 
 impl SqliteVecStore {
     /// Open (or create) the database, run migrations, register sqlite-vec, create `atoms_vec`.
@@ -1618,6 +1687,8 @@ impl SqliteVecStore {
             .map_err(|e| KurultaiError::Store(format!("enable foreign_keys: {e}")))?;
 
         configure_multiprocess(&conn, &path)?;
+        // Room for every statement an upsert or a source replacement repeats.
+        conn.set_prepared_statement_cache_capacity(64);
 
         migrations::migrate(&conn)?;
         migrations::ensure_vec_table(&conn, embed_dim)?;
@@ -1639,6 +1710,7 @@ impl SqliteVecStore {
             path,
             embed_dim,
             atom_epoch: std::sync::atomic::AtomicU64::new(0),
+            pending_touches: Mutex::default(),
         })
     }
 
@@ -1679,6 +1751,7 @@ impl SqliteVecStore {
             path,
             embed_dim,
             atom_epoch: std::sync::atomic::AtomicU64::new(0),
+            pending_touches: Mutex::default(),
         })
     }
 
@@ -2016,99 +2089,245 @@ impl SqliteVecStore {
             .unwrap_or_else(PoisonError::into_inner))
     }
 
-    /// Body of `replace_source`; the caller owns the transaction.
+    /// The atoms whose rows a replacement has to write. One whose vector is
+    /// already stored comes back without it, so the vector row is left alone.
+    fn changed_rows<'a>(
+        conn: &Connection,
+        atoms: &[&'a KnowledgeAtom],
+    ) -> Result<Vec<Cow<'a, KnowledgeAtom>>> {
+        let fail = |e: rusqlite::Error| KurultaiError::Store(format!("replace_source diff: {e}"));
+        let mut rowid = conn
+            .prepare_cached("SELECT rowid FROM knowledge_atoms WHERE id = ?1")
+            .map_err(fail)?;
+        // By rowid: joined to `knowledge_atoms`, vec0 scans the whole table.
+        let mut vector = conn
+            .prepare_cached("SELECT embedding FROM atoms_vec WHERE rowid = ?1")
+            .map_err(fail)?;
+        let mut changed = Vec::new();
+        for atom in atoms {
+            let Some(stored) = load_atom_by_id(conn, &atom.id)? else {
+                changed.push(Cow::Borrowed(*atom));
+                continue;
+            };
+            let row: i64 = rowid.query_row([&atom.id], |r| r.get(0)).map_err(fail)?;
+            let blob: Option<Vec<u8>> = vector
+                .query_row([row], |r| r.get(0))
+                .optional()
+                .map_err(fail)?;
+            let stored_vector: Option<Vec<f32>> = blob.map(|b| {
+                b.as_chunks::<4>()
+                    .0
+                    .iter()
+                    .map(|c| f32::from_le_bytes(*c))
+                    .collect()
+            });
+            if replacement_is_noop(atom, &stored, stored_vector.as_deref()) {
+                continue;
+            }
+            let keep_vector = atom.content == stored.content
+                && stored_vector
+                    .as_deref()
+                    .is_some_and(|old| same_vector(atom.embedding.as_deref(), old));
+            changed.push(if keep_vector {
+                let mut atom = (*atom).clone();
+                atom.embedding = None;
+                Cow::Owned(atom)
+            } else {
+                Cow::Borrowed(*atom)
+            });
+        }
+        Ok(changed)
+    }
+
+    /// Body of `replace_source`; the caller owns the transaction. `changed`
+    /// comes from [`Self::changed_rows`], read before the write lock was taken.
     fn replace_source_in_tx(
         conn: &Connection,
         source: &str,
         atoms: &[&KnowledgeAtom],
+        changed: &[Cow<'_, KnowledgeAtom>],
+        replacement: &Replacement<'_>,
         embed_dim: usize,
-    ) -> Result<()> {
+    ) -> Result<usize> {
+        use std::collections::{HashMap, HashSet};
         let fail = |e: rusqlite::Error| KurultaiError::Store(format!("replace_source: {e}"));
-        conn.execute_batch(
-            "CREATE TEMP TABLE IF NOT EXISTS replace_ids (id TEXT PRIMARY KEY);
-             DELETE FROM temp.replace_ids;",
-        )
-        .map_err(fail)?;
-        for atom in atoms {
-            conn.execute("INSERT INTO temp.replace_ids (id) VALUES (?1)", [&atom.id])
+        let incoming: HashSet<&str> = atoms.iter().map(|a| a.id.as_str()).collect();
+        // `to_rfc3339` UTC strings order the same way as the times.
+        let cutoff = replacement.scan_started.to_rfc3339();
+
+        let mut newer: HashSet<String> = HashSet::new();
+        let mut removed: Vec<(i64, String)> = Vec::new();
+        {
+            let mut stmt = conn
+                .prepare_cached(
+                    "SELECT rowid, id, indexed_at >= ?2 FROM knowledge_atoms WHERE source = ?1",
+                )
                 .map_err(fail)?;
+            let rows = stmt
+                .query_map(params![source, cutoff], |r| {
+                    Ok((
+                        r.get::<_, i64>(0)?,
+                        r.get::<_, String>(1)?,
+                        r.get::<_, bool>(2)?,
+                    ))
+                })
+                .map_err(fail)?;
+            for row in rows {
+                let (rowid, id, is_newer) = row.map_err(fail)?;
+                if is_newer {
+                    newer.insert(id);
+                } else if !incoming.contains(id.as_str()) {
+                    removed.push((rowid, id));
+                }
+            }
         }
+        let changed: Vec<&KnowledgeAtom> = changed
+            .iter()
+            .map(AsRef::as_ref)
+            .filter(|a| !newer.contains(&a.id))
+            .collect();
 
-        conn.execute(
-            "UPDATE knowledge_atoms SET superseded_at = NULL, superseded_by = NULL
-             WHERE superseded_by IN (SELECT id FROM knowledge_atoms WHERE source = ?1)",
-            [source],
-        )
-        .map_err(fail)?;
-
-        const REMOVED: &str = "SELECT id FROM knowledge_atoms
-             WHERE source = ?1 AND id NOT IN (SELECT id FROM temp.replace_ids)";
-        let removed_rowids: Vec<i64> = conn
-            .prepare(
-                "SELECT rowid FROM knowledge_atoms
-                 WHERE source = ?1 AND id NOT IN (SELECT id FROM temp.replace_ids)",
+        // Marks that are declared again keep the time they were first made.
+        let declared: HashSet<(&str, &str)> = replacement
+            .supersedes
+            .iter()
+            .map(|(target, by)| (target.as_str(), by.as_str()))
+            .collect();
+        let marks: HashMap<String, (String, String)> = conn
+            .prepare_cached(
+                "SELECT id, superseded_at, superseded_by FROM knowledge_atoms
+                 WHERE superseded_at IS NOT NULL AND superseded_by IS NOT NULL",
             )
             .map_err(fail)?
-            .query_map([source], |r| r.get(0))
+            .query_map([], |r| Ok((r.get(0)?, (r.get(1)?, r.get(2)?))))
             .map_err(fail)?
             .collect::<std::result::Result<_, _>>()
             .map_err(fail)?;
-        for rowid in removed_rowids {
-            conn.execute("DELETE FROM atoms_vec WHERE rowid = ?1", [rowid])
+
+        // A mark made by a removed or rewritten atom, or on rewritten content,
+        // is stale unless declared again.
+        let mut stale_by: HashSet<&str> = removed.iter().map(|(_, id)| id.as_str()).collect();
+        let mut rewritten_content: HashSet<&str> = HashSet::new();
+        for atom in &changed {
+            let prior: Option<String> = conn
+                .prepare_cached("SELECT content_hash FROM knowledge_atoms WHERE id = ?1")
+                .map_err(fail)?
+                .query_row([&atom.id], |r| r.get(0))
+                .optional()
+                .map_err(fail)?;
+            if let Some(prior) = prior {
+                stale_by.insert(atom.id.as_str());
+                if prior != sha256_hex(&atom.content) {
+                    rewritten_content.insert(atom.id.as_str());
+                }
+            }
+        }
+        for (target, (_, by)) in &marks {
+            let stale = stale_by.contains(by.as_str()) && !declared.contains(&(target, by));
+            if stale || rewritten_content.contains(target.as_str()) {
+                conn.prepare_cached(
+                    "UPDATE knowledge_atoms SET superseded_at = NULL, superseded_by = NULL
+                     WHERE id = ?1",
+                )
+                .map_err(fail)?
+                .execute([target])
+                .map_err(fail)?;
+            }
+        }
+
+        if !removed.is_empty() || !changed.is_empty() {
+            conn.execute_batch(
+                "CREATE TEMP TABLE IF NOT EXISTS replace_ids (id TEXT PRIMARY KEY);
+                 DELETE FROM temp.replace_ids;",
+            )
+            .map_err(fail)?;
+            let touched = removed
+                .iter()
+                .map(|(_, id)| id.as_str())
+                .chain(changed.iter().map(|a| a.id.as_str()));
+            for id in touched {
+                conn.prepare_cached("INSERT OR IGNORE INTO temp.replace_ids (id) VALUES (?1)")
+                    .map_err(fail)?
+                    .execute([id])
+                    .map_err(fail)?;
+            }
+            conn.execute(
+                "DELETE FROM atoms_fts WHERE id IN (SELECT id FROM temp.replace_ids)",
+                [],
+            )
+            .map_err(fail)?;
+            // Late-interaction vectors are rewritten after the commit.
+            let has_multivecs = conn
+                .query_row(
+                    "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'atoms_multivec'",
+                    [],
+                    |_| Ok(()),
+                )
+                .optional()
+                .map_err(fail)?
+                .is_some();
+            if has_multivecs {
+                conn.execute(
+                    "DELETE FROM atoms_multivec WHERE atom_id IN (SELECT id FROM temp.replace_ids)",
+                    [],
+                )
+                .map_err(fail)?;
+            }
+            conn.execute("DELETE FROM temp.replace_ids", [])
                 .map_err(fail)?;
         }
-        conn.execute(
-            "DELETE FROM atoms_fts WHERE id IN (
-                 SELECT id FROM knowledge_atoms WHERE source = ?1
-                 UNION SELECT id FROM temp.replace_ids)",
-            [source],
-        )
-        .map_err(fail)?;
-        conn.execute(
-            &format!(
-                "DELETE FROM merge_candidates WHERE atom_a IN ({REMOVED}) OR atom_b IN ({REMOVED})"
-            ),
-            [source],
-        )
-        .map_err(fail)?;
-        // Late-interaction vectors are rewritten after the commit.
-        let has_multivecs = conn
-            .query_row(
-                "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'atoms_multivec'",
-                [],
-                |_| Ok(()),
-            )
-            .optional()
-            .map_err(fail)?
-            .is_some();
-        if has_multivecs {
-            conn.execute(
-                "DELETE FROM atoms_multivec
-                 WHERE atom_id IN (SELECT id FROM knowledge_atoms WHERE source = ?1)",
-                [source],
-            )
-            .map_err(fail)?;
-        }
-        conn.execute(
-            "DELETE FROM knowledge_atoms
-             WHERE source = ?1 AND id NOT IN (SELECT id FROM temp.replace_ids)",
-            [source],
-        )
-        .map_err(fail)?;
 
-        for atom in atoms {
-            // A mark on rewritten content is stale.
-            conn.execute(
-                "UPDATE knowledge_atoms SET superseded_at = NULL, superseded_by = NULL
-                 WHERE id = ?1 AND content_hash != ?2 AND superseded_at IS NOT NULL",
-                params![atom.id, sha256_hex(&atom.content)],
-            )
-            .map_err(fail)?;
+        if !removed.is_empty() {
+            let gone: HashSet<&str> = removed.iter().map(|(_, id)| id.as_str()).collect();
+            let candidates: Vec<(i64, String, String)> = conn
+                .prepare_cached("SELECT id, atom_a, atom_b FROM merge_candidates")
+                .map_err(fail)?
+                .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+                .map_err(fail)?
+                .collect::<std::result::Result<_, _>>()
+                .map_err(fail)?;
+            for (id, a, b) in candidates {
+                if gone.contains(a.as_str()) || gone.contains(b.as_str()) {
+                    conn.prepare_cached("DELETE FROM merge_candidates WHERE id = ?1")
+                        .map_err(fail)?
+                        .execute([id])
+                        .map_err(fail)?;
+                }
+            }
+        }
+        for (rowid, _) in &removed {
+            conn.prepare_cached("DELETE FROM atoms_vec WHERE rowid = ?1")
+                .map_err(fail)?
+                .execute([rowid])
+                .map_err(fail)?;
+            conn.prepare_cached("DELETE FROM knowledge_atoms WHERE rowid = ?1")
+                .map_err(fail)?
+                .execute([rowid])
+                .map_err(fail)?;
+        }
+
+        for atom in &changed {
             Self::upsert_sync(conn, atom, embed_dim, true)?;
         }
-        conn.execute("DELETE FROM temp.replace_ids", [])
+
+        let now = Utc::now().to_rfc3339();
+        for (target, by) in replacement.supersedes {
+            if target == by {
+                continue;
+            }
+            let since = marks
+                .get(target)
+                .filter(|(_, was)| was == by)
+                .map_or(now.as_str(), |(at, _)| at.as_str());
+            conn.prepare_cached(
+                "UPDATE knowledge_atoms SET superseded_at = ?1, superseded_by = ?2
+                 WHERE id = ?3 AND superseded_at IS NULL",
+            )
+            .map_err(fail)?
+            .execute(params![since, by, target])
             .map_err(fail)?;
-        Ok(())
+        }
+        Ok(changed.len() + removed.len())
     }
 
     /// `fts_cleared` says the caller already removed this atom's FTS row.
@@ -2125,12 +2344,8 @@ impl SqliteVecStore {
             .map_err(|e| KurultaiError::Store(format!("metadata serialize: {e}")))?;
         let content_hash = sha256_hex(&atom.content);
         let prior_hash: Option<String> = conn
-            .query_row(
-                "SELECT content_hash FROM knowledge_atoms WHERE id = ?1",
-                [&atom.id],
-                |r| r.get(0),
-            )
-            .optional()
+            .prepare_cached("SELECT content_hash FROM knowledge_atoms WHERE id = ?1")
+            .and_then(|mut s| s.query_row([&atom.id], |r| r.get(0)).optional())
             .map_err(|e| KurultaiError::Store(format!("prior hash lookup: {e}")))?;
         let hash_unchanged = prior_hash.as_deref() == Some(content_hash.as_str());
 
@@ -2147,7 +2362,7 @@ impl SqliteVecStore {
         } else {
             atom.last_accessed_at
         };
-        conn.execute(
+        conn.prepare_cached(
             r#"
             INSERT INTO knowledge_atoms (
                 id, source, source_id, title, summary, content,
@@ -2184,7 +2399,8 @@ impl SqliteVecStore {
                     ELSE excluded.provenance_json
                 END
             "#,
-            params![
+        )
+        .and_then(|mut s| s.execute(params![
                 atom.id,
                 atom.source,
                 atom.source_id,
@@ -2205,39 +2421,38 @@ impl SqliteVecStore {
                 corpus_tier,
                 visibility_labels_json,
                 provenance_json,
-            ],
-        )
+            ]))
         .map_err(|e| KurultaiError::Store(format!("upsert atom failed: {e}")))?;
 
         let rowid: i64 = conn
-            .query_row(
-                "SELECT rowid FROM knowledge_atoms WHERE id = ?1",
-                [&atom.id],
-                |r| r.get(0),
-            )
+            .prepare_cached("SELECT rowid FROM knowledge_atoms WHERE id = ?1")
+            .and_then(|mut s| s.query_row([&atom.id], |r| r.get(0)))
             .map_err(|e| KurultaiError::Store(format!("rowid lookup failed: {e}")))?;
 
         // FTS: delete + insert (fts5 has no reliable UPSERT by id).
         if !fts_cleared {
-            conn.execute("DELETE FROM atoms_fts WHERE id = ?1", [&atom.id])
+            conn.prepare_cached("DELETE FROM atoms_fts WHERE id = ?1")
+                .and_then(|mut s| s.execute([&atom.id]))
                 .map_err(|e| KurultaiError::Store(format!("fts delete failed: {e}")))?;
         }
-        conn.execute(
+        conn.prepare_cached(
             "INSERT INTO atoms_fts(id, title, summary, content) VALUES (?1, ?2, ?3, ?4)",
-            params![atom.id, atom.title, atom.summary, atom.content],
         )
+        .and_then(|mut s| s.execute(params![atom.id, atom.title, atom.summary, atom.content]))
         .map_err(|e| KurultaiError::Store(format!("fts insert failed: {e}")))?;
 
         // Vector: write when a new embedding is provided; preserve existing when
         // content_hash is unchanged and caller skipped re-embed (hash-skip).
         // Quarantine always clears vec (KTD7 — don't pollute atoms_vec with junk).
         if atom.trust_lane == TrustLane::Quarantine {
-            conn.execute("DELETE FROM atoms_vec WHERE rowid = ?1", [rowid])
+            conn.prepare_cached("DELETE FROM atoms_vec WHERE rowid = ?1")
+                .and_then(|mut s| s.execute([rowid]))
                 .map_err(|e| KurultaiError::Store(format!("vec delete failed: {e}")))?;
         } else {
             match &atom.embedding {
                 Some(emb) => {
-                    conn.execute("DELETE FROM atoms_vec WHERE rowid = ?1", [rowid])
+                    conn.prepare_cached("DELETE FROM atoms_vec WHERE rowid = ?1")
+                        .and_then(|mut s| s.execute([rowid]))
                         .map_err(|e| KurultaiError::Store(format!("vec delete failed: {e}")))?;
                     if emb.len() != embed_dim {
                         return Err(KurultaiError::Store(format!(
@@ -2247,17 +2462,18 @@ impl SqliteVecStore {
                         )));
                     }
                     if embedding_norm(emb) >= MIN_EMBEDDING_NORM {
-                        conn.execute(
+                        conn.prepare_cached(
                             "INSERT INTO atoms_vec(rowid, embedding) VALUES (?1, ?2)",
-                            params![rowid, emb.as_bytes()],
                         )
+                        .and_then(|mut s| s.execute(params![rowid, emb.as_bytes()]))
                         .map_err(|e| KurultaiError::Store(format!("vec insert failed: {e}")))?;
                     } else {
                         tracing::debug!(id = %atom.id, "skipping near-zero embedding for vec index");
                     }
                 }
                 None if !hash_unchanged => {
-                    conn.execute("DELETE FROM atoms_vec WHERE rowid = ?1", [rowid])
+                    conn.prepare_cached("DELETE FROM atoms_vec WHERE rowid = ?1")
+                        .and_then(|mut s| s.execute([rowid]))
                         .map_err(|e| KurultaiError::Store(format!("vec delete failed: {e}")))?;
                 }
                 None => {}
@@ -2272,6 +2488,26 @@ impl SqliteVecStore {
 
         Ok(())
     }
+}
+
+/// Write queued access times in one transaction. `false` if `wanted` has no row.
+fn write_touches(
+    conn: &Connection,
+    batch: &std::collections::HashMap<String, String>,
+    wanted: &str,
+) -> rusqlite::Result<bool> {
+    let tx = rusqlite::Transaction::new_unchecked(conn, rusqlite::TransactionBehavior::Immediate)?;
+    let mut found = true;
+    for (id, at) in batch {
+        let n = tx
+            .prepare_cached("UPDATE knowledge_atoms SET last_accessed_at = ?1 WHERE id = ?2")?
+            .execute(params![at, id])?;
+        if n == 0 && id == wanted {
+            found = false;
+        }
+    }
+    tx.commit()?;
+    Ok(found)
 }
 
 /// The classifier's proposer name must stay unclaimable by any agent.
@@ -2615,26 +2851,29 @@ impl Store for SqliteVecStore {
         }
     }
 
-    async fn replace_source(&self, source: &str, atoms: &[KnowledgeAtom]) -> Result<()> {
-        let atoms = replacement_set(source, atoms)?;
+    async fn replace_source(&self, source: &str, replacement: &Replacement<'_>) -> Result<()> {
+        let atoms = replacement_set(source, replacement.atoms)?;
+        // Compare outside the write lock, which other processes wait on.
+        let changed = Self::changed_rows(&*self.read()?, &atoms)?;
         let conn = self.lock()?;
-        conn.execute_batch("BEGIN IMMEDIATE;")
-            .map_err(|e| KurultaiError::Store(format!("begin replace_source: {e}")))?;
-        let result =
-            Self::replace_source_in_tx(&conn, source, &atoms, self.embed_dim).and_then(|()| {
-                conn.execute_batch("COMMIT;")
-                    .map_err(|e| KurultaiError::Store(format!("commit replace_source: {e}")))
-            });
-        match result {
-            Ok(()) => {
-                self.bump_atom_epoch();
-                Ok(())
-            }
-            Err(e) => {
-                let _ = conn.execute_batch("ROLLBACK;");
-                Err(e)
-            }
-        }
+        let locked = std::time::Instant::now();
+        // Rolls back when dropped without a commit, including on unwind.
+        let tx =
+            rusqlite::Transaction::new_unchecked(&conn, rusqlite::TransactionBehavior::Immediate)
+                .map_err(|e| KurultaiError::Store(format!("begin replace_source: {e}")))?;
+        let written =
+            Self::replace_source_in_tx(&tx, source, &atoms, &changed, replacement, self.embed_dim)?;
+        tx.commit()
+            .map_err(|e| KurultaiError::Store(format!("commit replace_source: {e}")))?;
+        self.bump_atom_epoch();
+        tracing::debug!(
+            source,
+            atoms = atoms.len(),
+            written,
+            locked_ms = locked.elapsed().as_millis() as u64,
+            "source replaced"
+        );
+        Ok(())
     }
 
     async fn trusted_by_content_hash(&self, content_hash: &str) -> Result<Vec<(String, String)>> {
@@ -3221,19 +3460,50 @@ impl Store for SqliteVecStore {
             .map_err(|e| KurultaiError::Store(format!("list_near_dupe_candidates collect: {e}")))
     }
 
+    /// Best effort: never waits for a writer, in this process or another. A
+    /// touch that cannot be written now goes out with a later one.
     async fn touch_access(&self, id: &str) -> Result<()> {
-        let conn = self.lock()?;
-        let now = Utc::now().to_rfc3339();
-        let n = conn
-            .execute(
-                "UPDATE knowledge_atoms SET last_accessed_at = ?1 WHERE id = ?2",
-                params![now, id],
-            )
-            .map_err(|e| KurultaiError::Store(format!("touch_access: {e}")))?;
-        if n == 0 {
-            return Err(KurultaiError::Store(format!("atom not found: {id}")));
+        let pending = || {
+            self.pending_touches
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+        };
+        {
+            let mut queued = pending();
+            if queued.len() < MAX_PENDING_TOUCHES || queued.contains_key(id) {
+                queued.insert(id.to_string(), Utc::now().to_rfc3339());
+            }
         }
-        Ok(())
+        let conn = match self.conn.try_lock() {
+            Ok(conn) => conn,
+            Err(TryLockError::WouldBlock) => return Ok(()),
+            Err(TryLockError::Poisoned(e)) => {
+                return Err(KurultaiError::Store(format!("lock poisoned: {e}")))
+            }
+        };
+        let batch = std::mem::take(&mut *pending());
+        let fail = |e: rusqlite::Error| KurultaiError::Store(format!("touch_access: {e}"));
+        conn.busy_timeout(std::time::Duration::ZERO).map_err(fail)?;
+        let written = write_touches(&conn, &batch, id);
+        conn.busy_timeout(std::time::Duration::from_millis(busy_timeout_ms().into()))
+            .map_err(fail)?;
+        match written {
+            Ok(true) => Ok(()),
+            Ok(false) => Err(KurultaiError::Store(format!("atom not found: {id}"))),
+            Err(e)
+                if matches!(
+                    e.sqlite_error_code(),
+                    Some(rusqlite::ErrorCode::DatabaseBusy | rusqlite::ErrorCode::DatabaseLocked)
+                ) =>
+            {
+                let mut queued = pending();
+                for (id, at) in batch {
+                    queued.entry(id).or_insert(at);
+                }
+                Ok(())
+            }
+            Err(e) => Err(fail(e)),
+        }
     }
 
     async fn count_by_tier(&self, policy: TierPolicy) -> Result<(u64, u64, u64)> {

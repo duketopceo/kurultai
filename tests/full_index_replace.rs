@@ -402,3 +402,238 @@ async fn full_index_drops_repos_removed_from_the_allowlist() {
     assert_eq!(left.len(), 1);
     assert!(left[0].source_id.starts_with("acme/keep/"));
 }
+
+/// Another process indexes `0` while the scan is running.
+struct WritesDuringScan(Vec<KnowledgeAtom>, Vec<KnowledgeAtom>, Arc<dyn Store>);
+
+#[async_trait]
+impl Connector for WritesDuringScan {
+    fn name(&self) -> &str {
+        "fixed"
+    }
+    async fn init(&mut self, _config: &SourceConfig) -> Result<()> {
+        Ok(())
+    }
+    async fn poll(&self) -> Result<Vec<KnowledgeAtom>> {
+        self.full_sync().await
+    }
+    async fn full_sync(&self) -> Result<Vec<KnowledgeAtom>> {
+        let now = chrono::Utc::now();
+        for atom in &self.0 {
+            let mut atom = atom.clone();
+            atom.indexed_at = now;
+            self.2.upsert(&atom).await?;
+        }
+        Ok(self.1.clone())
+    }
+    fn listing(&self) -> Listing {
+        Listing::Complete
+    }
+}
+
+#[tokio::test]
+async fn rows_written_after_the_scan_started_are_kept() {
+    for b in backends().await {
+        b.full(Listing::Complete, &["alpha", "bravo"]).await;
+        let mut edited = b.atom("alpha");
+        edited.content.push_str(" Edited by the poll.");
+        let connector = WritesDuringScan(
+            vec![edited.clone(), b.atom("late")],
+            vec![b.atom("alpha")],
+            Arc::clone(&b.store),
+        );
+        b.index(&connector, Arc::new(Vectors::default()))
+            .await
+            .unwrap();
+        assert!(b.get("late").await.is_some(), "added row removed");
+        assert_eq!(b.get("alpha").await.unwrap().content, edited.content);
+        assert!(b.get("bravo").await.is_none());
+    }
+}
+
+#[tokio::test]
+async fn supersede_mark_keeps_its_first_time() {
+    for b in backends().await {
+        let mut newer = b.atom("newer");
+        newer
+            .metadata
+            .insert("fm_supersedes".into(), b.atom("older").id);
+        let run = |newer: KnowledgeAtom| Fixed(Listing::Complete, vec![b.atom("older"), newer]);
+        b.index(&run(newer.clone()), Arc::new(Vectors::default()))
+            .await
+            .unwrap();
+        let first = b.get("older").await.unwrap().superseded_at.unwrap();
+
+        // Unchanged, then rewritten but still declaring the mark.
+        let mut rewritten = newer.clone();
+        rewritten.content.push_str(" Revised.");
+        for next in [newer, rewritten] {
+            b.index(&run(next), Arc::new(Vectors::default()))
+                .await
+                .unwrap();
+            assert_eq!(b.get("older").await.unwrap().superseded_at, Some(first));
+        }
+    }
+}
+
+/// A SQLite store plus a second connection that counts row writes.
+struct Watched {
+    store: Arc<SqliteVecStore>,
+    conn: rusqlite::Connection,
+    _dir: tempfile::TempDir,
+}
+
+impl Watched {
+    fn new() -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("store.db");
+        let store = Arc::new(SqliteVecStore::open(path.clone(), 4).unwrap());
+        let conn = rusqlite::Connection::open(path).unwrap();
+        conn.execute_batch(
+            "CREATE TABLE writes (id TEXT);
+             CREATE TRIGGER w_ins AFTER INSERT ON knowledge_atoms
+                 BEGIN INSERT INTO writes VALUES (new.id); END;
+             CREATE TRIGGER w_upd AFTER UPDATE ON knowledge_atoms
+                 BEGIN INSERT INTO writes VALUES (new.id); END;
+             CREATE TRIGGER w_del AFTER DELETE ON knowledge_atoms
+                 BEGIN INSERT INTO writes VALUES (old.id); END;",
+        )
+        .unwrap();
+        Self {
+            store,
+            conn,
+            _dir: dir,
+        }
+    }
+
+    /// Row writes since the last call.
+    fn take_writes(&self) -> usize {
+        self.conn.execute("DELETE FROM writes", []).unwrap()
+    }
+
+    fn fts_rows(&self) -> Vec<(i64, String)> {
+        self.conn
+            .prepare("SELECT rowid, id FROM atoms_fts ORDER BY id")
+            .unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+            .unwrap()
+            .collect::<std::result::Result<_, _>>()
+            .unwrap()
+    }
+}
+
+#[tokio::test]
+async fn unchanged_rows_are_not_rewritten() {
+    let root = tempfile::tempdir().unwrap();
+    let note = |name: &str, body: &str| {
+        let text = format!(
+            "---\ntags: [ops, infra]\nowner: team\n---\n# {name}\n\n{body} with enough \
+             operational detail about the service and how to run it safely.\n"
+        );
+        std::fs::write(root.path().join(format!("{name}.md")), text).unwrap();
+    };
+    note("one", "First note");
+    note("two", "Second note");
+    let mut connector = MarkdownConnector::new();
+    let extra = [("root_path", root.path().to_str().unwrap())];
+    connector
+        .init(&config("notes", SourceKind::Markdown, &extra))
+        .await
+        .unwrap();
+
+    let w = Watched::new();
+    let store: Arc<dyn Store> = w.store.clone();
+    let pipeline = IndexPipeline::new(store, Arc::new(Vectors::default()));
+    let index = || pipeline.index_connector("notes", &connector, true);
+    index().await.unwrap();
+    assert_eq!(w.take_writes(), 2);
+    let fts = w.fts_rows();
+
+    index().await.unwrap();
+    assert_eq!(w.take_writes(), 0);
+    assert_eq!(w.fts_rows(), fts);
+
+    note("two", "Second note, revised");
+    index().await.unwrap();
+    // Markdown ids carry the content hash: the old row goes, a new one comes,
+    // and `one` is still not touched.
+    assert_eq!(w.take_writes(), 2);
+    let after = w.fts_rows();
+    assert_eq!(after.len(), 2);
+    assert_eq!(fts.iter().filter(|row| after.contains(row)).count(), 1);
+}
+
+#[tokio::test]
+async fn a_different_embedding_rewrites_the_row() {
+    struct Other;
+    #[async_trait]
+    impl Embedder for Other {
+        fn name(&self) -> &str {
+            "other"
+        }
+        fn dim(&self) -> usize {
+            4
+        }
+        fn is_live(&self) -> bool {
+            true
+        }
+        async fn embed(&self, _text: &str) -> Result<Vec<f32>> {
+            Ok(vec![0.0, 1.0, 0.0, 0.0])
+        }
+        async fn embed_batch(&self, texts: &[&str]) -> Result<Vec<Vec<f32>>> {
+            Ok(vec![vec![0.0, 1.0, 0.0, 0.0]; texts.len()])
+        }
+    }
+    let w = Watched::new();
+    let b = Backend {
+        store: w.store.clone(),
+        tag: "vec".into(),
+        _dir: tempfile::tempdir().unwrap(),
+    };
+    b.full(Listing::Complete, &["alpha"]).await;
+    w.take_writes();
+    let same = Fixed(Listing::Complete, vec![b.atom("alpha")]);
+    b.index(&same, Arc::new(Other)).await.unwrap();
+    assert_eq!(w.take_writes(), 1);
+    let hits = w
+        .store
+        .vector_search_ids(&[0.0, 1.0, 0.0, 0.0], 1, SearchFilter::default())
+        .await
+        .unwrap();
+    assert!((hits[0].1 - 1.0).abs() < 1e-6, "{hits:?}");
+}
+
+#[tokio::test]
+async fn touch_access_does_not_wait_for_another_writer() {
+    let w = Watched::new();
+    let b = Backend {
+        store: w.store.clone(),
+        tag: "touch".into(),
+        _dir: tempfile::tempdir().unwrap(),
+    };
+    b.full(Listing::Complete, &["alpha", "bravo"]).await;
+    let accessed = |name: &str| -> String {
+        w.conn
+            .query_row(
+                "SELECT last_accessed_at FROM knowledge_atoms WHERE id = ?1",
+                [b.atom(name).id],
+                |r| r.get(0),
+            )
+            .unwrap()
+    };
+    let before = accessed("alpha");
+
+    w.conn.execute_batch("BEGIN IMMEDIATE").unwrap();
+    let started = std::time::Instant::now();
+    b.store.touch_access(&b.atom("alpha").id).await.unwrap();
+    b.assert_searchable("alpha").await;
+    let waited = started.elapsed();
+    w.conn.execute_batch("COMMIT").unwrap();
+    assert!(waited.as_secs() < 2, "waited {waited:?}");
+    assert_eq!(accessed("alpha"), before);
+
+    // The held-back touch goes out with the next one.
+    b.store.touch_access(&b.atom("bravo").id).await.unwrap();
+    assert_ne!(accessed("alpha"), before);
+    assert!(b.store.touch_access("missing").await.is_err());
+}

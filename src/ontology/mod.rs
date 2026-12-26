@@ -16,7 +16,8 @@ pub mod document;
 mod extract;
 pub use extract::{
     apply_extracted_edges, drop_chunk_instances, extract_references, extract_supersedes,
-    prune_orphan_stubs, repoint_instance, resolve_supersede_targets,
+    prune_orphan_stubs, repoint_instance, resolve_replacement_supersedes,
+    resolve_supersede_targets,
 };
 
 pub const CLASS_MEMORY: &str = "class:memory";
