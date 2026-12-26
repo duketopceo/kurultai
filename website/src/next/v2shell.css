@@ -32,7 +32,7 @@
 .v2-chain ol { margin: 0; padding-left: 18px; }
 .v2-chain li { color: var(--accent-strong); } /* ember: the selected path only */
 .v2-via { display: block; color: var(--text-3); font: 11px/14px var(--font-mono); }
-.v2-scrim { position: absolute; inset: 0; background: var(--scrim); display: flex; justify-content: center; align-items: flex-start; padding-top: 16vh; z-index: 30; }
+.v2-scrim { position: absolute; inset: 0; background: var(--scrim); display: flex; justify-content: center; align-items: flex-start; padding-top: 16vh; z-index: 50; } /* above .v2-top */
 .v2-palette { width: min(480px, calc(100% - 32px)); background: var(--canvas-3); border: 1px solid var(--line); border-radius: 8px; padding: 8px; }
 .v2-palette input { width: 100%; box-sizing: border-box; }
 .v2-palette pre { margin: 4px 0 8px; white-space: pre-wrap; word-break: break-all; }

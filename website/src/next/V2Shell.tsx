@@ -13,6 +13,7 @@ import type { ThemePref } from '../brain/v2/theme';
 import { AgentConnectModal } from './AgentConnectModal';
 import { AnswerView } from './AnswerView';
 import { isTextEntry } from '../textEntry';
+import { resultsOpenAfter, watchDismiss, type ResultsEvent } from '../searchPopover';
 import type { Answer, FullAtom } from '../types';
 import { errorText } from '../api';
 import './v2shell.css';
@@ -112,6 +113,10 @@ export function V2Shell(p: V2ShellProps) {
   const [asking, setAsking] = useState(false);
   const paletteInput = useRef<HTMLInputElement>(null);
   const menu = useRef<HTMLDivElement>(null);
+  const searchBox = useRef<HTMLDivElement>(null);
+  const [resultsOpen, setResultsOpen] = useState(false);
+  const onResults = useCallback((event: ResultsEvent) => setResultsOpen(resultsOpenAfter(event)), []);
+  const resultsShown = resultsOpen && !!p.results?.length;
   const views = VIEWS.filter((v) => v.key === 'brain' || p.availableViews?.includes(v.key));
 
   useEffect(() => {
@@ -138,6 +143,12 @@ export function V2Shell(p: V2ShellProps) {
     window.addEventListener('pointerdown', onDown, true);
     return () => window.removeEventListener('pointerdown', onDown, true);
   }, [menuOpen]);
+  useEffect(() => {
+    if (!resultsShown) return;
+    return watchDismiss(window, (node) => !!searchBox.current?.contains(node as Node), onResults);
+  }, [resultsShown, onResults]);
+  useEffect(() => { onResults('view'); }, [view, onResults]);
+  useEffect(() => { if (paletteOpen) onResults('palette'); }, [paletteOpen, onResults]);
   const { toast, onDismissToast } = p;
   useEffect(() => {
     if (!toast?.ok) return;
@@ -208,13 +219,15 @@ export function V2Shell(p: V2ShellProps) {
       )}
 
       <div className="v2-top">
-        <div className="v2-search">
+        <div className="v2-search" ref={searchBox}>
           <input
             type="search"
             aria-label="Search memory"
             placeholder="search memory"
             value={p.query}
-            onChange={(e) => p.onQueryChange(e.target.value)}
+            onChange={(e) => { p.onQueryChange(e.target.value); onResults('type'); }}
+            onFocus={() => onResults('focus')}
+            onClick={() => onResults('focus')}
             onKeyDown={(e) => { if (e.key === 'Escape') p.onReset(); }}
           />
           {(p.query || p.results) && (
@@ -225,11 +238,11 @@ export function V2Shell(p: V2ShellProps) {
           {p.searchState === 'loading' && <span className="v2-meta">searching</span>}
           {p.searchError && <span className="v2-meta v2-err" role="alert">search failed: {p.searchError}</span>}
           {p.searchState === 'idle' && p.results?.length === 0 && <span className="v2-meta">no matches</span>}
-          {p.results && p.results.length > 0 && (
+          {resultsShown && p.results && (
             <ul className="v2-results" role="listbox">
               {p.results.slice(0, 8).map((r) => (
                 <li key={r.id}>
-                  <button type="button" role="option" aria-selected="false" onClick={() => p.onSelectResult(r)}>
+                  <button type="button" role="option" aria-selected="false" onClick={() => { onResults('select'); p.onSelectResult(r); }}>
                     {r.title}
                   </button>
                 </li>
