@@ -4878,9 +4878,19 @@ fn parse_ontology_link(raw: OntologyLinkRaw) -> Option<OntologyLink> {
     })
 }
 
+/// Most quoted terms one MATCH expression may AND together. FTS5 cost grows
+/// faster than linearly with the term count, and one query holds a reader.
+const MAX_FTS_TERMS: usize = 32;
+
+/// Most words across all terms: `a-b_c` is a three-word FTS5 phrase.
+const MAX_FTS_WORDS: usize = 64;
+
 /// Build a safe FTS5 MATCH query from free text (AND of quoted tokens).
+///
+/// Queries past [`MAX_FTS_TERMS`] drop repeated terms and then keep the first
+/// ones; [`MAX_FTS_WORDS`] cuts the rest. Shorter queries are left as typed.
 fn sanitize_fts_query(query: &str) -> String {
-    query
+    let mut terms: Vec<String> = query
         .split_whitespace()
         .filter(|t| t.chars().any(|c| c.is_alphanumeric()))
         .filter_map(|t| {
@@ -4891,10 +4901,35 @@ fn sanitize_fts_query(query: &str) -> String {
             if STOPWORDS.contains(&cleaned.to_ascii_lowercase().as_str()) {
                 return None;
             }
-            Some(format!("\"{cleaned}\""))
+            Some(cleaned)
         })
-        .collect::<Vec<_>>()
-        .join(" ")
+        .collect();
+    if terms.len() > MAX_FTS_TERMS {
+        let mut seen = std::collections::HashSet::new();
+        terms.retain(|t| seen.insert(t.to_lowercase()));
+        terms.truncate(MAX_FTS_TERMS);
+    }
+
+    let mut budget = MAX_FTS_WORDS;
+    let mut quoted = Vec::with_capacity(terms.len());
+    for term in &terms {
+        if budget == 0 {
+            break;
+        }
+        let mut end = 0;
+        for piece in term.split_inclusive(['-', '_']) {
+            let word = piece.trim_end_matches(['-', '_']);
+            if !word.is_empty() {
+                if budget == 0 {
+                    break;
+                }
+                budget -= 1;
+            }
+            end += piece.len();
+        }
+        quoted.push(format!("\"{}\"", &term[..end]));
+    }
+    quoted.join(" ")
 }
 
 const STOPWORDS: &[&str] = &[
@@ -5904,6 +5939,41 @@ mod tests {
         let unopenable = dir.path().join("missing").join("store.db");
         let writer = store.lock().unwrap();
         assert!(reader_pool(&writer, &unopenable).is_empty());
+    }
+
+    #[test]
+    fn sanitize_fts_query_leaves_normal_queries_as_typed() {
+        assert_eq!(
+            sanitize_fts_query("the deploy deploy of kt-hammer_v2 (NOT)"),
+            r#""deploy" "deploy" "kt-hammer_v2" "NOT""#
+        );
+    }
+
+    #[test]
+    fn sanitize_fts_query_bounds_term_count() {
+        let repeated = "test Test ".repeat(5_000);
+        assert_eq!(sanitize_fts_query(&repeated), r#""test""#);
+
+        let distinct: Vec<String> = (0..500).map(|i| format!("t{i}")).collect();
+        let out = sanitize_fts_query(&distinct.join(" "));
+        assert_eq!(out.split(' ').count(), MAX_FTS_TERMS);
+        assert!(out.starts_with(r#""t0" "t1""#));
+    }
+
+    #[test]
+    fn sanitize_fts_query_bounds_phrase_words() {
+        let chain = "a-".repeat(1_000) + " tail";
+        let out = sanitize_fts_query(&chain);
+        assert_eq!(out.matches('a').count(), MAX_FTS_WORDS);
+        assert!(!out.contains("tail"));
+
+        let phrases = "é_é_é ".repeat(10) + &"x-y-z ".repeat(30);
+        let out = sanitize_fts_query(&phrases);
+        let words = out
+            .split(['"', ' ', '-', '_'])
+            .filter(|w| !w.is_empty())
+            .count();
+        assert!(words <= MAX_FTS_WORDS, "{words} words in {out}");
     }
 
     #[tokio::test]

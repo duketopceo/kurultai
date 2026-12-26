@@ -3,7 +3,7 @@ index: kurultai/v1
 folder: src/http
 parent: src/INDEX.md
 updated: 2026-12-25
-version: 33
+version: 34
 ---
 
 # `src/http`
@@ -37,7 +37,7 @@ version: 33
 | [`hub_listen.rs`](hub_listen.rs) | Pure bind × auth start-fail (HUB-3) | `src/http/auth.rs` · `src/error` | `src/http/mod.rs` · `src/main.rs` | 2026-09-15 | 2 | 2026-09-15 `resolve_listen_socket_flag` + `resolve_tailscale_ip` for `--bind` (#329) |
 | [`ingest.rs`](ingest.rs) | Opt-in POST /ingest dump; `remote_ingest` flag admits secret-authenticated non-loopback callers | `src/embed` · `src/hashutil` · `src/ingest` · `src/quality` · `src/store` · `src/features` | `src/daemon/mod.rs` · `src/connectors/inbox.rs` · `src/connectors/json.rs` · `src/connectors/markdown.rs` · `src/query/hybrid.rs` | 2026-10-03 | 2 | 2026-10-03 remote_ingest flag + peer audit log · 2026-08-16 indexed (v1 seed) |
 | [`mcp.rs`](mcp.rs) | MCP HTTP/SSE transport — shared secret → read-only; seat token → full surface + stamped WriteContext | `src/mcp` · `src/write_policy` | `src/daemon/mod.rs` · `src/doctor.rs` · `src/http/mod.rs` · `src/mcp/server.rs` | 2026-12-25 | 10 | 2026-12-25 proposals are attributed to the seat label and codename; stdio keeps the `mcp:` prefix · 2026-12-25 seat instance stamps `device_id` only with `provenance_scope` on · 2026-12-22 OAuth access tokens and 401 resource-metadata challenge · 2026-11-09 `mcp_http_enabled()` flag helper · 2026-09-30 `McpAuth` seat-token auth via `resolve_agent_by_key_hash` + `X-Kurultai-*` stamp headers (plan 2026-09-28-001 U4) · 2026-08-16 indexed (v1 seed) |
-| [`mod.rs`](mod.rs) | Axum daemon: /api/*, /ui/, /auth/*, /connect, optional /mcp SSE | `src/brain` · `src/daemon` · `src/error` · `src/mcp` · `src/metrics` · `src/http/agents.rs` · `src/http/hub_listen.rs` · `src/http/device_auth.rs` · `src/http/device.rs` | `src/daemon/mod.rs` | 2026-12-25 | 27 | 2026-12-25 pid in temp store dir names (#615) · 2026-12-25 relations scope before the cap · 2026-12-25 `GET /api/ontology/relations` |
+| [`mod.rs`](mod.rs) | Axum daemon: /api/*, /ui/, /auth/*, /connect, optional /mcp SSE | `src/brain` · `src/daemon` · `src/error` · `src/mcp` · `src/metrics` · `src/http/agents.rs` · `src/http/hub_listen.rs` · `src/http/device_auth.rs` · `src/http/device.rs` | `src/daemon/mod.rs` | 2026-12-25 | 28 | 2026-12-25 `/api/atoms` page capped at 1000 rows (#614) · 2026-12-25 pid in temp store dir names (#615) · 2026-12-25 relations scope before the cap |
 | [`write_guard_tests.rs`](write_guard_tests.rs) | Test-only: admin-write guard, same-origin, `read_only` refusal and `can_write` scenarios | `src/http/auth.rs` · `src/http/cf_access.rs` · `src/http/hey.rs` | `src/http/mod.rs` | 2026-12-25 | 9 | 2026-12-25 model key needs an admin · 2026-12-25 bulk decide guarded under SharedClosed (#540) · 2026-12-25 hub keys refused on activity and note writes, admin token unaffected (#115) · 2026-12-25 hub keys refused on collections routes, admin token unaffected (#115) · 2026-12-25 device approval, hub-key, revoked seat and stale bearer cases |
 | [`provenance_scope_tests.rs`](provenance_scope_tests.rs) | Test-only: two-seat `provenance_scope` REST and `/mcp` cases, flag-off seat write contract | `src/http/mod.rs` · `src/store` · `src/collections` | `src/http/mod.rs` | 2026-12-25 | 4 | 2026-12-25 relations cap under a seat scope · 2026-12-25 seat ontology promotes honour the proposal blocklist · 2026-12-25 proposer provenance takes the header device unless `provenance_scope` is on · 2026-12-25 added |
 | [`ui.rs`](ui.rs) | Embedded ui/ static; `/ui/` serves ui-next (new surface), `brain.html` still reachable | — | `src/daemon/mod.rs` | 2026-09-30 | 2 | 2026-09-30 default route → ui-next.html · 2026-08-16 indexed (v1 seed) |
@@ -47,6 +47,7 @@ version: 33
 
 ## Recent
 
+- 2026-12-25 — `mod.rs`: `/api/atoms` page capped at 1000 rows (#614)
 - 2026-12-25 — `mod.rs`: pid in temp store dir names (#615)
 - 2026-12-25 — `provenance_scope_tests.rs`: relations cap under a seat scope
 - 2026-12-25 — `mod.rs`: relations scope before the cap
@@ -77,7 +78,6 @@ version: 33
 - 2026-12-22 — `collections.rs`: collection schema CRUD + row upsert/query/delete routes; `auth.rs` write guard; `mod.rs` mount
 - 2026-12-13 — `agents.rs` + `mod.rs`: in-UI agent seat token mint/revoke routes and `/api/status` auth/instance metadata
 - 2026-12-03 — `proposals.rs`: bulk human decide endpoint + proposal list filters; `auth.rs` guards `decide-bulk` under SharedClosed
-
 - 2026-11-09 — `mod.rs`: serve marks MCP mounted for onboarding flag
 - 2026-11-09 — `mcp.rs`: `mcp_http_enabled()` for the Connect-an-agent panel
 - 2026-11-09 — `onboarding.rs`: `mcp_http_enabled`/`mcp_path` flags (never the secret)

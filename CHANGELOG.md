@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+**Bounds on expensive requests:**
+
+- **Behaviour change:** `GET /api/atoms` returns at most 1,000 rows per request (was 20,000). A larger `limit` is clamped; use `/api/graph` for large loads.
+- Search, ask and recall read the first 4,096 characters of a query. Full-text matching uses at most 32 terms and 64 words; past 32 terms, repeats are dropped first.
+
 **Hub project filters:**
 
 - A project-scoped search on the Postgres hub no longer fails when one row's metadata contains a NUL escape. Such a row counts as having no project, so project filters leave it out.

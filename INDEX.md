@@ -2,7 +2,7 @@
 index: kurultai/v1
 folder: .
 updated: 2026-12-25
-version: 36
+version: 37
 ---
 
 # `.`
@@ -75,6 +75,7 @@ Live product queue: [`docs/plans/phase-6-next-work-orders.md`](docs/plans/phase-
 
 ## Recent
 
+- 2026-12-25 — query bounds: 4096-char clip, 32-term FTS cap, `/api/atoms` page cap (#614)
 - 2026-12-25 — dead code removed (Rust, website, deploy template); stale index links fixed
 - 2026-12-25 — `src/`, `tests/`: pid in temp store dir names (#615)
 - 2026-12-25 — `postgres.rs`: hub project filters skip rows with unparseable metadata (#612)
@@ -117,10 +118,8 @@ Live product queue: [`docs/plans/phase-6-next-work-orders.md`](docs/plans/phase-
 - 2026-10-04 — U5 nightly consolidation sweep (competitive-sweep finale): `kurultai sweep` folds content-hash dupes into canonical atoms via supersede, prunes stale ontology links/entities, reports tier+quarantine census to Hey `kurultai-sweep` thread; daemon runs it after each nightly full sync
 - 2026-10-03 — `remote_ingest` feature flag: secret-authenticated non-loopback `POST /ingest` (`src/http/ingest.rs` gate + peer audit log, `src/features.rs` catalog, `build_ingest_app` env parity); personal compose enables `KURULTAI_FEATURE_REMOTE_INGEST` for dayflow sync
 - 2026-10-03 — U4 supersede/bi-temporal-lite (sweep): `supersedes:` frontmatter marks atoms at index time; excluded from default search/ask; `--as-of`/`--include-superseded` flags on both; schema v17
-
 - 2026-10-02 — zero-LLM edge extraction (sweep U3): `src/ontology/extract.rs` turns `[[wiki-links]]`/`@mentions`/frontmatter `related:` into `references` edges + entity stubs at index time; new `OntologyLinkType::References`
 - 2026-10-02 — gap-aware ask (sweep U2): `Answer.gaps` + `src/query/gaps.rs` deterministic analyzer (zero/thin/quarantine-only coverage, unmatched salient terms); wired into both ask paths + CLI
-
 - 2026-10-02 — `embed.backend = "perplexity"`: new PerplexityEmbedder (src/embed/perplexity.rs) decodes the API's int8-base64 vectors; verified live on the 208-atom demo corpus at dim 1024
 - 2026-10-01 — demo seed data (`feat/demo-seed`): +9 Meridian fixture atoms, `demo/seed.sh` + `entrypoint.sh` (boot-time Hey thread, ontology entities/links, pending `promote_atom` proposal); `demo/Dockerfile` gains curl + seed entrypoint
 - 2026-10-01 — competitive feature sweep plan (`docs/plans/2026-10-01-001`): pplx-embed backend, gap-aware ask, zero-LLM edge extraction, supersede chains, nightly sweep
