@@ -4,7 +4,7 @@ use chrono::{Duration, TimeZone, Utc};
 use kurultai::eval::metrics::{mean, mrr, ndcg_at_k, precision_at_k, recall_at_k};
 use kurultai::ingest::dump::{atomize_bytes, compute_quality_score, DumpFormat};
 use kurultai::memory::tier::{classify, classify_atom, MemoryTier, TierPolicy, TierRule};
-use kurultai::ontology::extract::{extract_references, extract_supersedes};
+use kurultai::ontology::{extract_references, extract_supersedes};
 use kurultai::query::{analyze_gaps, candidate_limit, fuse_rrf_ids, RRF_K};
 use kurultai::types::{KnowledgeAtom, SearchResult, TrustLane};
 
@@ -285,6 +285,7 @@ fn hit(title: &str, content: &str, lane: TrustLane) -> SearchResult {
         score: 1.0,
         rank: 0,
         matched_by: vec!["fts".into()],
+        degraded: Vec::new(),
     }
 }
 
