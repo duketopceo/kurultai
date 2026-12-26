@@ -15,6 +15,17 @@ pub use late::{maxsim, LateHttpEmbedder, MultiVectorEmbedder, NullMultiVectorEmb
 mod perplexity;
 pub use perplexity::PerplexityEmbedder;
 
+/// The exact text every write path sends to the embedder for an atom. Stores
+/// hash it to tell whether a vector still matches its row.
+pub fn embed_input(atom: &crate::types::KnowledgeAtom) -> String {
+    format!("{}\n{}", atom.title, atom.content)
+}
+
+/// How a vector's maker is recorded: `name@dim`.
+pub fn embed_model_id(embedder: &dyn Embedder) -> String {
+    format!("{}@{}", embedder.name(), embedder.dim())
+}
+
 /// Generates embeddings for text via an API or local model.
 #[async_trait::async_trait]
 pub trait Embedder: Send + Sync {

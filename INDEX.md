@@ -2,7 +2,7 @@
 index: kurultai/v1
 folder: .
 updated: 2026-12-25
-version: 37
+version: 38
 ---
 
 # `.`
@@ -75,6 +75,7 @@ Live product queue: [`docs/plans/phase-6-next-work-orders.md`](docs/plans/phase-
 
 ## Recent
 
+- 2026-12-25 — full index swaps a source atomically (#622)
 - 2026-12-25 — query bounds: 4096-char clip, 32-term FTS cap, `/api/atoms` page cap (#614)
 - 2026-12-25 — dead code removed (Rust, website, deploy template); stale index links fixed
 - 2026-12-25 — `src/`, `tests/`: pid in temp store dir names (#615)

@@ -3,7 +3,7 @@ index: kurultai/v1
 folder: src/pipeline
 parent: src/INDEX.md
 updated: 2026-12-25
-version: 4
+version: 5
 ---
 
 # `src/pipeline`
@@ -19,10 +19,11 @@ _None._
 
 | File | Does | Needs | Touches | Stamp | Ver | Changelog |
 |------|------|-------|---------|-------|-----|-----------|
-| [`mod.rs`](mod.rs) | Index pipeline (hash-skip, embed, upsert, zero-LLM edge extraction) | `src/connectors` · `src/embed` · `src/error` · `src/hashutil` · `src/ontology/extract` · `src/quality` · `src/types` | `src/daemon/mod.rs` | 2026-12-25 | 9 | 2026-12-25 pid in temp store dir names (#615) · 2026-12-25 classification pass, one per run; instance upkeep · 2026-08-16 indexed (v1 seed) |
+| [`mod.rs`](mod.rs) | Index pipeline (hash-skip, embed, upsert, zero-LLM edge extraction) | `src/connectors` · `src/embed` · `src/error` · `src/hashutil` · `src/ontology/extract` · `src/quality` · `src/types` | `src/daemon/mod.rs` | 2026-12-25 | 13 | 2026-12-25 reuse a vector only on matching input and model (#622) · 2026-12-25 full index embeds only new and changed atoms (#622) · 2026-12-25 supersede marks resolved before the swap (#622) |
 
 ## Recent
 
+- 2026-12-25 — `mod.rs`: full index swaps a source atomically (#622)
 - 2026-12-25 — `mod.rs`: pid in temp store dir names (#615)
 - 2026-12-25 — `mod.rs`: `index_each` reports every failure
 - 2026-12-25 — `mod.rs`: a failing source no longer stops the others

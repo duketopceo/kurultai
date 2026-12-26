@@ -12,6 +12,17 @@ use crate::error::Result;
 use crate::types::{KnowledgeAtom, SourceConfig};
 use async_trait::async_trait;
 
+/// What a connector's [`Connector::full_sync`] returns.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Listing {
+    /// Everything the source currently has. A full index drops stored atoms
+    /// that are not in it.
+    Complete,
+    /// A window onto the source (processed files leave it, rows are capped).
+    /// A full index only adds and updates.
+    Partial,
+}
+
 /// Trait every data source connector must implement.
 #[async_trait]
 pub trait Connector: Send + Sync {
@@ -27,4 +38,11 @@ pub trait Connector: Send + Sync {
 
     /// Full re-index: fetch everything this source has.
     async fn full_sync(&self) -> Result<Vec<KnowledgeAtom>>;
+
+    /// Whether [`Connector::full_sync`] may replace the stored source. Partial
+    /// unless a connector really lists everything, so history is never lost by
+    /// default.
+    fn listing(&self) -> Listing {
+        Listing::Partial
+    }
 }

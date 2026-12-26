@@ -273,9 +273,10 @@ async fn ingest_post(
         if atom.trust_lane == TrustLane::Quarantine {
             atom.embedding = None;
         } else if state.embedder.is_live() {
-            let text = format!("{}\n{}", atom.title, atom.content);
+            let text = crate::embed::embed_input(atom);
             if let Ok(emb) = state.embedder.embed(&text).await {
                 atom.embedding = Some(emb);
+                atom.embed_model = Some(crate::embed::embed_model_id(state.embedder.as_ref()));
             }
         }
     }

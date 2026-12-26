@@ -363,6 +363,10 @@ pub struct KnowledgeAtom {
     /// Id of the atom that superseded this one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub superseded_by: Option<String>,
+    /// `name@dim` of the embedder that made `embedding`. Set wherever a vector
+    /// is; a vector written without it is never reused by a full index.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub embed_model: Option<String>,
     /// Exact write/index provenance (schema v18 `provenance_json`).
     #[serde(default)]
     pub provenance: AtomProvenance,
@@ -393,6 +397,7 @@ impl Default for KnowledgeAtom {
             visibility: VisibilityScope::Personal,
             superseded_at: None,
             superseded_by: None,
+            embed_model: None,
             provenance: AtomProvenance::default(),
         }
     }

@@ -19,6 +19,7 @@ use crate::ontology::document::{
 use crate::store::Store;
 use crate::types::{KnowledgeAtom, OntologyEntity, OntologyLink, OntologyLinkType};
 use std::collections::BTreeMap;
+use std::collections::{HashMap, HashSet};
 
 /// Actor prefix of every link the extractor writes. Cleanup may only remove
 /// links carrying it.
@@ -335,6 +336,50 @@ pub async fn resolve_supersede_targets(
     Ok(ids)
 }
 
+/// `(target, by)` supersede marks declared by the atoms about to replace
+/// `source_name`, resolved as [`resolve_supersede_targets`] would resolve them
+/// once the swap has happened.
+pub async fn resolve_replacement_supersedes(
+    store: &dyn Store,
+    atoms: &[KnowledgeAtom],
+    source_name: &str,
+) -> Result<Vec<(String, String)>> {
+    let ids: HashSet<&str> = atoms.iter().map(|a| a.id.as_str()).collect();
+    let mut by_source_id: HashMap<&str, &str> = HashMap::new();
+    for atom in atoms {
+        by_source_id.entry(&atom.source_id).or_insert(&atom.id);
+    }
+    let mut marks = Vec::new();
+    for atom in atoms {
+        let mut targets = Vec::new();
+        for raw in extract_supersedes(atom) {
+            if ids.contains(raw.as_str()) {
+                targets.push(raw);
+                continue;
+            }
+            // A row of this source that is not coming back cannot be a target.
+            if let Some(a) = store.get(&raw).await? {
+                if a.source != source_name {
+                    targets.push(a.id);
+                    continue;
+                }
+            }
+            let slug = slugify(&raw);
+            let found = by_source_id
+                .get(raw.as_str())
+                .or_else(|| by_source_id.get(slug.as_str()));
+            if let Some(id) = found {
+                targets.push(id.to_string());
+            }
+        }
+        targets.retain(|id| id != &atom.id);
+        targets.sort();
+        targets.dedup();
+        marks.extend(targets.into_iter().map(|t| (t, atom.id.clone())));
+    }
+    Ok(marks)
+}
+
 /// Materialize extracted references for one atom as entities + `references`
 /// links, from the instance of the atom's document (`anchor` is its first
 /// chunk). Code files are not scanned: `@name` and `[[x]]` there are syntax.
@@ -434,8 +479,8 @@ pub(super) fn extracted(entity: &OntologyEntity) -> bool {
     entity.attributes.get("auto").and_then(|v| v.as_str()) == Some("extract")
 }
 
-/// Point a document's instance at its current first chunk. A full sync deletes
-/// atoms first, which nulls `atom_id` through the foreign key.
+/// Point a document's instance at its current first chunk. Removing that chunk
+/// nulls `atom_id` through the foreign key.
 pub async fn repoint_instance(store: &dyn Store, anchor: &KnowledgeAtom) -> Result<()> {
     let id = atom_entity_id(anchor);
     let Some(mut entity) = store.get_ontology_entity(&id).await? else {

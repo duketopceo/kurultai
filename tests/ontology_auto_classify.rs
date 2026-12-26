@@ -42,6 +42,13 @@ impl Fixture {
         std::fs::write(path, body).unwrap();
     }
 
+    /// Removes a document, leaving an untagged one behind: a full index
+    /// refuses to empty a source, and quarantined atoms get no proposals.
+    fn remove(&self, path: &str) {
+        std::fs::remove_file(self.dir.path().join("src").join(path)).unwrap();
+        self.write("keeper.md", "untagged placeholder");
+    }
+
     async fn index_with(
         &self,
         config: OntologyConfig,
@@ -386,7 +393,7 @@ async fn human_reference_links_survive_cleanup() {
     kurultai::ontology::create_link(f.store.as_ref(), &id, "class:note", "references", "owner")
         .await
         .unwrap();
-    std::fs::remove_file(f.dir.path().join("src/a.md")).unwrap();
+    f.remove("a.md");
     f.index().await;
     assert!(f.store.get_ontology_entity(&id).await.unwrap().is_some());
 }
@@ -510,7 +517,7 @@ async fn overhead_on_synthetic_corpus() {
 
 /// Removes `a.md` and its instance, so only the stub's own links can keep it.
 async fn forget_mentioning_note(f: &Fixture) {
-    std::fs::remove_file(f.dir.path().join("src/a.md")).unwrap();
+    f.remove("a.md");
     f.store
         .delete_ontology_entity(&document_entity_id("notes", "a.md"))
         .await
@@ -746,7 +753,7 @@ async fn pending_proposals_expire_when_their_document_goes() {
         payload_str(&pending[0], "id"),
         document_entity_id("notes", "b.md")
     );
-    std::fs::remove_file(f.dir.path().join("src/b.md")).unwrap();
+    f.remove("b.md");
     f.index_with(config.clone(), None, SourceKind::Markdown)
         .await;
     assert!(f.proposals(Some("pending")).await.is_empty());

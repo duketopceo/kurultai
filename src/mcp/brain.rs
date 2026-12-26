@@ -1135,9 +1135,10 @@ impl BrainService {
 
         // KTD7: skip embed on quarantine (don't pay / pollute atoms_vec).
         if atom.trust_lane == crate::types::TrustLane::Trusted && self.embedder.is_live() {
-            let text = format!("{}\n{}", atom.title, atom.content);
+            let text = crate::embed::embed_input(&atom);
             if let Ok(emb) = self.embedder.embed(&text).await {
                 atom.embedding = Some(emb);
+                atom.embed_model = Some(crate::embed::embed_model_id(self.embedder.as_ref()));
             }
         } else {
             atom.embedding = None;

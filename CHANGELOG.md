@@ -2,6 +2,18 @@
 
 ## [Unreleased]
 
+**`index --full` no longer empties a source while it runs (#622):**
+
+- New atoms are gated and embedded first, then swapped in with one transaction. The old rows stay searchable until then, and a failed run changes nothing.
+- Rows that did not change are not rewritten, so the write lock is short on a normal run. A full index embeds only atoms whose embedded text changed or whose vector came from another model.
+- **Upgrade note:** vectors written before this release do not record what made them, so the first full index embeds everything once. Schema version 26.
+- A write that changes a title or content without a new vector now removes the old one, so the next run embeds it again.
+- Rows another process indexed after the scan started are kept.
+- Recording an access time never waits for a writer, so search does not stall behind an index run.
+- **Behaviour change:** a full sync that returns no atoms for a source that has some is now an error. If a source really is empty now, its stored atoms stay until it has a document again.
+- **Behaviour change:** `inbox`, `pond` and `dayflow` are never replaced wholesale. A full index adds and updates them, so rows removed upstream stay stored. An edited record whose id derives from its content is stored again under the new id, and the old version is kept.
+- Atoms that keep their id keep their first-indexed time, provenance and last-access time.
+
 **Bounds on expensive requests:**
 
 - **Behaviour change:** `GET /api/atoms` returns at most 1,000 rows per request (was 20,000). A larger `limit` is clamped; use `/api/graph` for large loads.

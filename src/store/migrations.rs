@@ -2,7 +2,7 @@ use crate::error::{KurultaiError, Result};
 use rusqlite::Connection;
 
 /// Bump when schema changes. Migrations run in order on store open.
-pub const CURRENT_SCHEMA_VERSION: i32 = 25;
+pub const CURRENT_SCHEMA_VERSION: i32 = 26;
 
 const MIGRATION_001: &str = r#"
 CREATE TABLE IF NOT EXISTS knowledge_atoms (
@@ -335,7 +335,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_ontology_proposals_classified
  WHERE status = 'pending' AND proposed_by = 'auto-classify';
 "#;
 
-fn column_exists(conn: &Connection, table: &str, column: &str) -> Result<bool> {
+pub(crate) fn column_exists(conn: &Connection, table: &str, column: &str) -> Result<bool> {
     let mut stmt = conn
         .prepare(&format!("PRAGMA table_info({table})"))
         .map_err(|e| KurultaiError::Store(format!("table_info prepare: {e}")))?;
@@ -681,6 +681,14 @@ pub fn migrate(conn: &Connection) -> Result<()> {
             .map_err(|e| KurultaiError::Store(format!("migration 025 record failed: {e}")))?;
     }
 
+    if current < 26 {
+        // What each stored vector was made from, and by which embedder.
+        add_column_if_missing(conn, "knowledge_atoms", "embed_input_hash", "TEXT")?;
+        add_column_if_missing(conn, "knowledge_atoms", "embed_model", "TEXT")?;
+        conn.execute("INSERT INTO schema_migrations (version) VALUES (?1)", [26])
+            .map_err(|e| KurultaiError::Store(format!("migration 026 record failed: {e}")))?;
+    }
+
     tracing::info!(version = CURRENT_SCHEMA_VERSION, "migrations complete");
     Ok(())
 }
@@ -825,7 +833,7 @@ mod tests {
     }
 
     #[test]
-    fn v22_to_v25_apply_on_fresh_v21_v23_and_v24_databases() {
+    fn v22_to_v26_apply_on_fresh_v21_v23_and_v24_databases() {
         crate::store::register_sqlite_vec();
         for from in [None, Some(21), Some(23), Some(24)] {
             let conn = Connection::open_in_memory().unwrap();
@@ -842,7 +850,9 @@ mod tests {
                 .unwrap()
                 .collect::<std::result::Result<_, _>>()
                 .unwrap();
-            assert_eq!(applied, [22, 23, 24, 25], "from {from:?}");
+            assert_eq!(applied, [22, 23, 24, 25, 26], "from {from:?}");
+            conn.prepare("SELECT embed_input_hash, embed_model FROM knowledge_atoms")
+                .unwrap();
             conn.prepare("SELECT entity_id, atom_id FROM ontology_classified")
                 .unwrap();
             conn.prepare("SELECT scope_device_id, scope_agent_id FROM agent_seats")
