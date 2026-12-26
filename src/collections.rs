@@ -1201,9 +1201,12 @@ async fn upsert_row_locked(
     }
     if atom.trust_lane == TrustLane::Trusted {
         if let Some(embedder) = embedder.filter(|e| e.is_live()) {
-            let text = format!("{}\n{}", atom.title, atom.content);
+            let text = crate::embed::embed_input(&atom);
             match embedder.embed(&text).await {
-                Ok(emb) => atom.embedding = Some(emb),
+                Ok(emb) => {
+                    atom.embedding = Some(emb);
+                    atom.embed_model = Some(crate::embed::embed_model_id(embedder));
+                }
                 Err(e) => tracing::warn!(
                     "collection row embedding failed for {collection_slug}/{row_id}: {e}"
                 ),

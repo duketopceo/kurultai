@@ -11,11 +11,15 @@ use kurultai::connectors::json::JsonConnector;
 use kurultai::connectors::markdown::MarkdownConnector;
 use kurultai::connectors::pond::PondConnector;
 use kurultai::connectors::{Connector, Listing};
-use kurultai::embed::{Embedder, NullEmbedder};
+use kurultai::embed::{embed_input, Embedder, NullEmbedder};
 use kurultai::hashutil::sha256_hex;
+use kurultai::mcp::brain::BrainService;
 use kurultai::pipeline::IndexPipeline;
+use kurultai::rerank::NullReranker;
 use kurultai::store::{SearchFilter, SqliteVecStore, Store};
+use kurultai::synthesize::ExtractiveSynthesizer;
 use kurultai::types::{KnowledgeAtom, SourceConfig, SourceKind, TrustLane, VisibilityScope};
+use kurultai::write_policy::{WriteContext, WriteTransport};
 use kurultai::Result;
 
 struct Backend {
@@ -72,7 +76,11 @@ impl Backend {
         assert!(hits.iter().any(|h| h.0 == atom.id), "fts lost {name}");
         assert!(
             self.store
-                .has_fresh_embedding(&atom.id, &sha256_hex(&atom.content))
+                .has_fresh_embedding(
+                    &atom.id,
+                    &sha256_hex(&atom.content),
+                    &sha256_hex(&embed_input(&atom))
+                )
                 .await
                 .unwrap(),
             "vector lost for {name}"
@@ -635,7 +643,7 @@ async fn touch_access_does_not_wait_for_another_writer() {
     // The held-back touch goes out with the next one.
     b.store.touch_access(&b.atom("bravo").id).await.unwrap();
     assert_ne!(accessed("alpha"), before);
-    assert!(b.store.touch_access("missing").await.is_err());
+    b.store.touch_access("missing").await.unwrap();
 }
 
 /// Records every text sent to it, and never returns the same vector twice, as
@@ -731,7 +739,7 @@ async fn full_index_embeds_only_what_changed() {
 }
 
 #[tokio::test]
-async fn poll_with_another_model_makes_the_next_full_index_embed_everything() {
+async fn only_vectors_from_another_model_are_redone() {
     for b in backends().await {
         let first = Jittery::model("model-a");
         let one = Fixed(Listing::Complete, vec![b.atom("alpha")]);
@@ -747,10 +755,10 @@ async fn poll_with_another_model_makes_the_next_full_index_embed_everything() {
             .unwrap();
         assert_eq!(second.take(), [["bravo"]]);
 
-        // Back on the first model, `bravo` holds a vector it did not make.
+        // Back on the first model, only `bravo` holds a vector it did not make.
         first.take();
         b.index(&both, first.clone()).await.unwrap();
-        assert_eq!(first.take(), [["alpha", "bravo"]]);
+        assert_eq!(first.take(), [["bravo"]]);
     }
 }
 
@@ -770,4 +778,139 @@ async fn an_unchanged_reindex_makes_no_calls_and_writes_nothing() {
     b.index(&atoms, embedder.clone()).await.unwrap();
     assert!(embedder.take().is_empty());
     assert_eq!(w.take_writes(), 0);
+}
+
+/// `alpha` under another title, keeping its id and content.
+fn retitled(b: &Backend) -> Fixed {
+    let mut alpha = b.atom("alpha");
+    alpha.title = "renamed".into();
+    Fixed(Listing::Complete, vec![alpha])
+}
+
+async fn poll(b: &Backend, connector: &Fixed, embedder: Arc<dyn Embedder>) {
+    IndexPipeline::new(Arc::clone(&b.store), embedder)
+        .index_connector(&b.source(), connector, false)
+        .await
+        .unwrap();
+}
+
+async fn has_vector(b: &Backend, name: &str) -> bool {
+    b.store
+        .embedded_inputs(&b.source())
+        .await
+        .unwrap()
+        .contains_key(&b.atom(name).id)
+}
+
+#[tokio::test]
+async fn a_retitle_by_poll_is_embedded_again() {
+    for b in backends().await {
+        let embedder = Jittery::model("model-a");
+        let original = Fixed(Listing::Complete, vec![b.atom("alpha")]);
+        b.index(&original, embedder.clone()).await.unwrap();
+        embedder.take();
+
+        // With a live embedder the poll does it, and the full index is quiet.
+        poll(&b, &retitled(&b), embedder.clone()).await;
+        assert_eq!(embedder.take(), [["renamed"]]);
+        b.index(&retitled(&b), embedder.clone()).await.unwrap();
+        assert!(embedder.take().is_empty());
+
+        // Without one the old vector goes, and the full index makes it again.
+        poll(&b, &original, Arc::new(NullEmbedder::new(4))).await;
+        assert!(!has_vector(&b, "alpha").await);
+        b.index(&original, embedder.clone()).await.unwrap();
+        assert_eq!(embedder.take(), [["alpha"]]);
+    }
+}
+
+#[tokio::test]
+async fn fts_only_full_index_drops_a_vector_for_an_old_title() {
+    for b in backends().await {
+        b.full(Listing::Complete, &["alpha"]).await;
+        assert!(has_vector(&b, "alpha").await);
+        b.index(&retitled(&b), Arc::new(NullEmbedder::new(4)))
+            .await
+            .unwrap();
+        assert!(!has_vector(&b, "alpha").await);
+        let atom = b.get("alpha").await.unwrap();
+        assert_eq!(atom.title, "renamed");
+        assert!(!b
+            .store
+            .has_fresh_embedding(
+                &atom.id,
+                &sha256_hex(&atom.content),
+                &sha256_hex(&embed_input(&atom))
+            )
+            .await
+            .unwrap());
+    }
+}
+
+/// A `Partial` source keeps rows a run did not list, with their old vectors.
+#[tokio::test]
+async fn an_old_row_listed_again_after_a_model_change_is_embedded_again() {
+    for b in backends().await {
+        let first = Jittery::model("model-a");
+        let both = Fixed(Listing::Partial, vec![b.atom("alpha"), b.atom("bravo")]);
+        b.index(&both, first).await.unwrap();
+
+        let second = Jittery::model("model-b");
+        let only_bravo = Fixed(Listing::Partial, vec![b.atom("bravo")]);
+        b.index(&only_bravo, second.clone()).await.unwrap();
+        assert_eq!(second.take(), [["bravo"]]);
+
+        b.index(&both, second.clone()).await.unwrap();
+        assert_eq!(second.take(), [["alpha"]]);
+    }
+}
+
+#[tokio::test]
+async fn a_vector_without_provenance_is_embedded_once_more() {
+    let w = Watched::new();
+    let b = Backend {
+        store: w.store.clone(),
+        tag: "legacy".into(),
+        _dir: tempfile::tempdir().unwrap(),
+    };
+    b.full(Listing::Complete, &["alpha"]).await;
+    w.conn
+        .execute(
+            "UPDATE knowledge_atoms SET embed_input_hash = NULL, embed_model = NULL",
+            [],
+        )
+        .unwrap();
+    let embedder = Jittery::model("model-a");
+    let same = Fixed(Listing::Complete, vec![b.atom("alpha")]);
+    b.index(&same, embedder.clone()).await.unwrap();
+    assert_eq!(embedder.take(), [["alpha"]]);
+    b.index(&same, embedder.clone()).await.unwrap();
+    assert!(embedder.take().is_empty());
+}
+
+#[tokio::test]
+async fn remember_records_what_made_its_vector() {
+    let dir = tempfile::tempdir().unwrap();
+    let store: Arc<dyn Store> =
+        Arc::new(SqliteVecStore::open(dir.path().join("store.db"), 4).unwrap());
+    let embedder = Jittery::model("model-a");
+    let brain = BrainService::new(
+        Arc::clone(&store),
+        embedder,
+        Arc::new(NullReranker::new()),
+        Arc::new(ExtractiveSynthesizer::new()),
+    );
+    let ctx = WriteContext::resolve(WriteTransport::Mcp, None, None);
+    let summary = "Operational notes about deployments, migrations, rollbacks, checksums and \
+                   verification steps for the cluster.";
+    let id = brain
+        .remember_with("Runbook", summary, &["ops".into()], &[], &ctx)
+        .await
+        .unwrap();
+    let atom = store.get(&id).await.unwrap().unwrap();
+    let inputs = store.embedded_inputs(&atom.source).await.unwrap();
+    assert_eq!(
+        inputs.get(&id),
+        Some(&(sha256_hex(&embed_input(&atom)), "model-a@4".to_string()))
+    );
 }

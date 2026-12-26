@@ -3411,7 +3411,12 @@ mod tests {
         ) -> crate::Result<Option<crate::types::KnowledgeAtom>> {
             Ok(None)
         }
-        async fn has_fresh_embedding(&self, _id: &str, _content_hash: &str) -> crate::Result<bool> {
+        async fn has_fresh_embedding(
+            &self,
+            _id: &str,
+            _content_hash: &str,
+            _input_hash: &str,
+        ) -> crate::Result<bool> {
             Ok(false)
         }
         async fn find_trusted_by_content_hash(

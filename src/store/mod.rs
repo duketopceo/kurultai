@@ -16,7 +16,6 @@ pub use oauth::{
     OAuthCode, OAuthSeat, RefreshGrant, RefreshOutcome,
 };
 use rusqlite::{params, Connection, OptionalExtension};
-use std::borrow::Cow;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError, TryLockError};
@@ -606,23 +605,11 @@ pub trait Store: Send + Sync {
         ))
     }
 
-    /// `(title, content_hash)` of each atom of `source` that has a vector: what
-    /// the vector was made from. Empty means nothing can be reused.
+    /// `(embed input hash, embed model)` of each vector of `source` that
+    /// records both. Empty means nothing can be reused.
     async fn embedded_inputs(&self, source: &str) -> Result<HashMap<String, (String, String)>> {
         let _ = source;
         Ok(HashMap::new())
-    }
-
-    /// The embedder that made the vectors of `source`, when known.
-    async fn embed_identity(&self, source: &str) -> Result<Option<String>> {
-        let _ = source;
-        Ok(None)
-    }
-
-    /// Record (or with `None` forget) the embedder behind `source`'s vectors.
-    async fn set_embed_identity(&self, source: &str, identity: Option<&str>) -> Result<()> {
-        let _ = (source, identity);
-        Ok(())
     }
 
     /// `(id, source)` of every trusted atom with this content hash.
@@ -684,7 +671,12 @@ pub trait Store: Send + Sync {
     }
 
     /// True when atom `id` already has `content_hash` and a stored vector (hash-skip re-embed).
-    async fn has_fresh_embedding(&self, id: &str, content_hash: &str) -> Result<bool>;
+    async fn has_fresh_embedding(
+        &self,
+        id: &str,
+        content_hash: &str,
+        input_hash: &str,
+    ) -> Result<bool>;
 
     /// Return up to `limit` atoms ordered newest-first.
     async fn list_atoms(&self, limit: usize, filter: SearchFilter) -> Result<Vec<KnowledgeAtom>>;
@@ -1581,11 +1573,6 @@ fn reader_pool(writer: &Connection, path: &std::path::Path) -> Vec<Mutex<Connect
     })
 }
 
-/// `store_meta` key naming the embedder behind a source's vectors.
-fn embed_identity_key(source: &str) -> String {
-    format!("embed_identity:{source}")
-}
-
 /// Rowids that have a vector. Reads no vector data, which vec0 makes costly.
 fn vector_rowids(conn: &Connection) -> rusqlite::Result<std::collections::HashSet<i64>> {
     conn.prepare_cached("SELECT rowid FROM atoms_vec")?
@@ -1633,6 +1620,7 @@ fn replacement_is_noop(
     atom: &KnowledgeAtom,
     stored: &KnowledgeAtom,
     stored_vector: Option<&[f32]>,
+    stored_provenance: (Option<&str>, Option<&str>),
 ) -> bool {
     let same_row = atom.source == stored.source
         && atom.source_id == stored.source_id
@@ -1660,7 +1648,12 @@ fn replacement_is_noop(
     match (&atom.embedding, stored_vector) {
         (None, _) => true,
         (Some(new), None) => embedding_norm(new) < MIN_EMBEDDING_NORM,
-        (Some(new), Some(old)) => same_vector(Some(new), old),
+        // A new vector is also written when the row does not yet say what made it.
+        (Some(new), Some(old)) => {
+            let input_hash = sha256_hex(&crate::embed::embed_input(atom));
+            stored_provenance == (Some(input_hash.as_str()), atom.embed_model.as_deref())
+                && same_vector(Some(new), old)
+        }
     }
 }
 
@@ -2005,9 +1998,15 @@ impl SqliteVecStore {
         with_embeddings: bool,
     ) -> Result<Vec<KnowledgeAtom>> {
         let conn = self.read()?;
+        // A store opened read-only may predate the column.
+        let model = if migrations::column_exists(&conn, "knowledge_atoms", "embed_model")? {
+            "knowledge_atoms.embed_model"
+        } else {
+            "NULL"
+        };
         let select = if with_embeddings {
             format!(
-                "SELECT {}, atoms_vec.embedding FROM knowledge_atoms \
+                "SELECT {}, atoms_vec.embedding, {model} FROM knowledge_atoms \
                  LEFT JOIN atoms_vec ON atoms_vec.rowid = knowledge_atoms.rowid",
                 ATOM_COLUMNS
             )
@@ -2025,6 +2024,7 @@ impl SqliteVecStore {
             if with_embeddings {
                 // ATOM_COLUMNS ends at index 17 (`visibility_labels_json`); embedding is the next select.
                 const EMBEDDING_COL: usize = 18;
+                atom.embed_model = row.get(EMBEDDING_COL + 1)?;
                 let blob: Option<Vec<u8>> = row.get(EMBEDDING_COL)?;
                 if let Some(bytes) = blob {
                     atom.embedding = Some(embedding_f32s_from_blob(&bytes).map_err(|e| {
@@ -2120,15 +2120,19 @@ impl SqliteVecStore {
             .unwrap_or_else(PoisonError::into_inner))
     }
 
-    /// The atoms whose rows a replacement has to write. One whose vector is
-    /// already stored comes back without it, so the vector row is left alone.
+    /// The atoms whose rows a replacement has to write. Read before the write
+    /// lock, which is safe: a row another process adds or rewrites afterwards is
+    /// newer than the scan and left alone, and one it only retags or removes
+    /// keeps that process's state until the next full index.
     fn changed_rows<'a>(
         conn: &Connection,
         atoms: &[&'a KnowledgeAtom],
-    ) -> Result<Vec<Cow<'a, KnowledgeAtom>>> {
+    ) -> Result<Vec<&'a KnowledgeAtom>> {
         let fail = |e: rusqlite::Error| KurultaiError::Store(format!("replace_source diff: {e}"));
-        let mut rowid = conn
-            .prepare_cached("SELECT rowid FROM knowledge_atoms WHERE id = ?1")
+        let mut row = conn
+            .prepare_cached(
+                "SELECT rowid, embed_input_hash, embed_model FROM knowledge_atoms WHERE id = ?1",
+            )
             .map_err(fail)?;
         // By rowid: joined to `knowledge_atoms`, vec0 scans the whole table.
         let mut vector = conn
@@ -2138,16 +2142,18 @@ impl SqliteVecStore {
         let mut changed = Vec::new();
         for atom in atoms {
             let Some(stored) = load_atom_by_id(conn, &atom.id)? else {
-                changed.push(Cow::Borrowed(*atom));
+                changed.push(*atom);
                 continue;
             };
-            let row: i64 = rowid.query_row([&atom.id], |r| r.get(0)).map_err(fail)?;
+            let (rowid, input_hash, model): (i64, Option<String>, Option<String>) = row
+                .query_row([&atom.id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+                .map_err(fail)?;
             // Without a new vector, only whether one is stored matters.
-            let blob: Option<Vec<u8>> = match (&atom.embedding, embedded.contains(&row)) {
+            let blob: Option<Vec<u8>> = match (&atom.embedding, embedded.contains(&rowid)) {
                 (_, false) => None,
                 (None, true) => Some(Vec::new()),
                 (Some(_), true) => vector
-                    .query_row([row], |r| r.get(0))
+                    .query_row([rowid], |r| r.get(0))
                     .optional()
                     .map_err(fail)?,
             };
@@ -2158,20 +2164,10 @@ impl SqliteVecStore {
                     .map(|c| f32::from_le_bytes(*c))
                     .collect()
             });
-            if replacement_is_noop(atom, &stored, stored_vector.as_deref()) {
-                continue;
+            let provenance = (input_hash.as_deref(), model.as_deref());
+            if !replacement_is_noop(atom, &stored, stored_vector.as_deref(), provenance) {
+                changed.push(*atom);
             }
-            let keep_vector = atom.content == stored.content
-                && stored_vector
-                    .as_deref()
-                    .is_some_and(|old| same_vector(atom.embedding.as_deref(), old));
-            changed.push(if keep_vector {
-                let mut atom = (*atom).clone();
-                atom.embedding = None;
-                Cow::Owned(atom)
-            } else {
-                Cow::Borrowed(*atom)
-            });
         }
         Ok(changed)
     }
@@ -2182,7 +2178,7 @@ impl SqliteVecStore {
         conn: &Connection,
         source: &str,
         atoms: &[&KnowledgeAtom],
-        changed: &[Cow<'_, KnowledgeAtom>],
+        changed: &[&KnowledgeAtom],
         replacement: &Replacement<'_>,
         embed_dim: usize,
     ) -> Result<usize> {
@@ -2220,7 +2216,7 @@ impl SqliteVecStore {
         }
         let changed: Vec<&KnowledgeAtom> = changed
             .iter()
-            .map(AsRef::as_ref)
+            .copied()
             .filter(|a| !newer.contains(&a.id))
             .collect();
 
@@ -2380,11 +2376,24 @@ impl SqliteVecStore {
         let metadata_json = serde_json::to_string(&atom.metadata)
             .map_err(|e| KurultaiError::Store(format!("metadata serialize: {e}")))?;
         let content_hash = sha256_hex(&atom.content);
-        let prior_hash: Option<String> = conn
-            .prepare_cached("SELECT content_hash FROM knowledge_atoms WHERE id = ?1")
-            .and_then(|mut s| s.query_row([&atom.id], |r| r.get(0)).optional())
+        let prior: Option<(String, String, Option<String>)> = conn
+            .prepare_cached(
+                "SELECT content_hash, title, embed_input_hash FROM knowledge_atoms WHERE id = ?1",
+            )
+            .and_then(|mut s| {
+                s.query_row([&atom.id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+                    .optional()
+            })
             .map_err(|e| KurultaiError::Store(format!("prior hash lookup: {e}")))?;
-        let hash_unchanged = prior_hash.as_deref() == Some(content_hash.as_str());
+        let input_hash = sha256_hex(&crate::embed::embed_input(atom));
+        // Whether a vector already stored still describes this row. Rows written
+        // before provenance was recorded are judged by title and content.
+        let vector_current = prior.as_ref().is_some_and(|(content, title, made_from)| {
+            made_from.as_ref().map_or_else(
+                || *content == content_hash && *title == atom.title,
+                |made_from| *made_from == input_hash,
+            )
+        });
 
         let trust_lane = atom.trust_lane.as_str();
         let quarantine_reason = atom.quarantine_reason.as_deref();
@@ -2399,6 +2408,16 @@ impl SqliteVecStore {
         } else {
             atom.last_accessed_at
         };
+        // What made the stored vector: set with a new one, kept with an old one.
+        let wrote = atom.trust_lane != TrustLane::Quarantine
+            && atom
+                .embedding
+                .as_ref()
+                .is_some_and(|emb| embedding_norm(emb) >= MIN_EMBEDDING_NORM);
+        let keep_provenance =
+            atom.trust_lane != TrustLane::Quarantine && atom.embedding.is_none() && vector_current;
+        let made_from = wrote.then_some(&input_hash);
+        let made_by = atom.embed_model.as_ref().filter(|_| wrote);
         conn.prepare_cached(
             r#"
             INSERT INTO knowledge_atoms (
@@ -2406,8 +2425,9 @@ impl SqliteVecStore {
                 question, resolution, tags_json,
                 source_updated_at, indexed_at, metadata_json, content_hash,
                 trust_lane, quarantine_reason, last_accessed_at, visibility,
-                corpus_tier, visibility_labels_json, provenance_json
-            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20)
+                corpus_tier, visibility_labels_json, provenance_json,
+                embed_input_hash, embed_model
+            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22)
             ON CONFLICT(id) DO UPDATE SET
                 source = excluded.source,
                 source_id = excluded.source_id,
@@ -2434,6 +2454,14 @@ impl SqliteVecStore {
                     WHEN knowledge_atoms.content_hash = excluded.content_hash
                     THEN knowledge_atoms.provenance_json
                     ELSE excluded.provenance_json
+                END,
+                embed_input_hash = CASE
+                    WHEN ?23 THEN knowledge_atoms.embed_input_hash
+                    ELSE excluded.embed_input_hash
+                END,
+                embed_model = CASE
+                    WHEN ?23 THEN knowledge_atoms.embed_model
+                    ELSE excluded.embed_model
                 END
             "#,
         )
@@ -2458,6 +2486,9 @@ impl SqliteVecStore {
                 corpus_tier,
                 visibility_labels_json,
                 provenance_json,
+                made_from,
+                made_by,
+                keep_provenance,
             ]))
         .map_err(|e| KurultaiError::Store(format!("upsert atom failed: {e}")))?;
 
@@ -2479,7 +2510,7 @@ impl SqliteVecStore {
         .map_err(|e| KurultaiError::Store(format!("fts insert failed: {e}")))?;
 
         // Vector: write when a new embedding is provided; preserve existing when
-        // content_hash is unchanged and caller skipped re-embed (hash-skip).
+        // it still matches the embed input and the caller skipped re-embed (hash-skip).
         // Quarantine always clears vec (KTD7 — don't pollute atoms_vec with junk).
         if atom.trust_lane == TrustLane::Quarantine {
             conn.prepare_cached("DELETE FROM atoms_vec WHERE rowid = ?1")
@@ -2508,7 +2539,7 @@ impl SqliteVecStore {
                         tracing::debug!(id = %atom.id, "skipping near-zero embedding for vec index");
                     }
                 }
-                None if !hash_unchanged => {
+                None if !vector_current => {
                     conn.prepare_cached("DELETE FROM atoms_vec WHERE rowid = ?1")
                         .and_then(|mut s| s.execute([rowid]))
                         .map_err(|e| KurultaiError::Store(format!("vec delete failed: {e}")))?;
@@ -2527,24 +2558,17 @@ impl SqliteVecStore {
     }
 }
 
-/// Write queued access times in one transaction. `false` if `wanted` has no row.
+/// Write queued access times in one transaction. Ids with no row are ignored.
 fn write_touches(
     conn: &Connection,
     batch: &std::collections::HashMap<String, String>,
-    wanted: &str,
-) -> rusqlite::Result<bool> {
+) -> rusqlite::Result<()> {
     let tx = rusqlite::Transaction::new_unchecked(conn, rusqlite::TransactionBehavior::Immediate)?;
-    let mut found = true;
     for (id, at) in batch {
-        let n = tx
-            .prepare_cached("UPDATE knowledge_atoms SET last_accessed_at = ?1 WHERE id = ?2")?
+        tx.prepare_cached("UPDATE knowledge_atoms SET last_accessed_at = ?1 WHERE id = ?2")?
             .execute(params![at, id])?;
-        if n == 0 && id == wanted {
-            found = false;
-        }
     }
-    tx.commit()?;
-    Ok(found)
+    tx.commit()
 }
 
 /// The classifier's proposer name must stay unclaimable by any agent.
@@ -2918,7 +2942,10 @@ impl Store for SqliteVecStore {
         let fail = |e: rusqlite::Error| KurultaiError::Store(format!("embedded_inputs: {e}"));
         let embedded = vector_rowids(&conn).map_err(fail)?;
         let mut stmt = conn
-            .prepare("SELECT rowid, id, title, content_hash FROM knowledge_atoms WHERE source = ?1")
+            .prepare(
+                "SELECT rowid, id, embed_input_hash, embed_model FROM knowledge_atoms
+                 WHERE source = ?1 AND embed_input_hash IS NOT NULL AND embed_model IS NOT NULL",
+            )
             .map_err(fail)?;
         let mut rows = stmt.query([source]).map_err(fail)?;
         let mut out = HashMap::new();
@@ -2931,22 +2958,6 @@ impl Store for SqliteVecStore {
             }
         }
         Ok(out)
-    }
-
-    async fn embed_identity(&self, source: &str) -> Result<Option<String>> {
-        migrations::meta_get(&*self.read()?, &embed_identity_key(source))
-    }
-
-    async fn set_embed_identity(&self, source: &str, identity: Option<&str>) -> Result<()> {
-        let conn = self.lock()?;
-        let key = embed_identity_key(source);
-        match identity {
-            Some(identity) => migrations::meta_set(&conn, &key, identity),
-            None => conn
-                .execute("DELETE FROM store_meta WHERE key = ?1", [key])
-                .map(|_| ())
-                .map_err(|e| KurultaiError::Store(format!("set_embed_identity: {e}"))),
-        }
     }
 
     async fn trusted_by_content_hash(&self, content_hash: &str) -> Result<Vec<(String, String)>> {
@@ -3025,7 +3036,12 @@ impl Store for SqliteVecStore {
         .map_err(|e| KurultaiError::Store(format!("get_by_chunk_meta: {e}")))
     }
 
-    async fn has_fresh_embedding(&self, id: &str, content_hash: &str) -> Result<bool> {
+    async fn has_fresh_embedding(
+        &self,
+        id: &str,
+        content_hash: &str,
+        input_hash: &str,
+    ) -> Result<bool> {
         let conn = self.lock()?;
         let found: Option<i64> = conn
             .query_row(
@@ -3034,9 +3050,10 @@ impl Store for SqliteVecStore {
                 FROM knowledge_atoms a
                 JOIN atoms_vec v ON v.rowid = a.rowid
                 WHERE a.id = ?1 AND a.content_hash = ?2
+                  AND (a.embed_input_hash IS NULL OR a.embed_input_hash = ?3)
                 LIMIT 1
                 "#,
-                params![id, content_hash],
+                params![id, content_hash, input_hash],
                 |r| r.get(0),
             )
             .optional()
@@ -3557,12 +3574,11 @@ impl Store for SqliteVecStore {
         let batch = std::mem::take(&mut *pending());
         let fail = |e: rusqlite::Error| KurultaiError::Store(format!("touch_access: {e}"));
         conn.busy_timeout(std::time::Duration::ZERO).map_err(fail)?;
-        let written = write_touches(&conn, &batch, id);
+        let written = write_touches(&conn, &batch);
         conn.busy_timeout(std::time::Duration::from_millis(busy_timeout_ms().into()))
             .map_err(fail)?;
         match written {
-            Ok(true) => Ok(()),
-            Ok(false) => Err(KurultaiError::Store(format!("atom not found: {id}"))),
+            Ok(()) => Ok(()),
             Err(e)
                 if matches!(
                     e.sqlite_error_code(),
@@ -5811,6 +5827,7 @@ fn row_to_atom(row: &rusqlite::Row<'_>) -> rusqlite::Result<KnowledgeAtom> {
     let last_accessed_at = parse_last_accessed(&last_accessed_raw, indexed);
 
     Ok(KnowledgeAtom {
+        embed_model: None,
         id: row.get(0)?,
         source: row.get(1)?,
         source_id: row.get(2)?,
@@ -6591,20 +6608,34 @@ mod tests {
         );
         store.upsert(&atom).await.unwrap();
         let hash = sha256_hex(&atom.content);
-        assert!(store.has_fresh_embedding("keep", &hash).await.unwrap());
+        assert!(store
+            .has_fresh_embedding("keep", &hash, &sha256_hex("Keep\nstable content"))
+            .await
+            .unwrap());
 
         // Re-upsert same content without embedding — vec must remain searchable.
         let mut again = atom.clone();
         again.embedding = None;
-        again.title = "Keep (retitled)".into();
+        again.tags.push("retagged".into());
         store.upsert(&again).await.unwrap();
-        assert!(store.has_fresh_embedding("keep", &hash).await.unwrap());
+        assert!(store
+            .has_fresh_embedding("keep", &hash, &sha256_hex("Keep\nstable content"))
+            .await
+            .unwrap());
         let hits = store
             .vector_search(&[0.5, 0.5, 0.5, 0.5], 1, SearchFilter::default())
             .await
             .unwrap();
         assert_eq!(hits[0].0.id, "keep");
-        assert_eq!(hits[0].0.title, "Keep (retitled)");
+
+        // The title is part of what was embedded, so a retitle drops the vector.
+        again.title = "Keep (retitled)".into();
+        store.upsert(&again).await.unwrap();
+        let hits = store
+            .vector_search(&[0.5, 0.5, 0.5, 0.5], 1, SearchFilter::default())
+            .await
+            .unwrap();
+        assert!(hits.is_empty(), "vector claims the old title");
     }
 
     #[tokio::test]
@@ -6613,7 +6644,11 @@ mod tests {
         let atom = sample_atom("stale", "Stale", "old body", Some(vec![0.7, 0.1, 0.1, 0.1]));
         store.upsert(&atom).await.unwrap();
         assert!(store
-            .has_fresh_embedding("stale", &sha256_hex("old body"))
+            .has_fresh_embedding(
+                "stale",
+                &sha256_hex("old body"),
+                &sha256_hex("Stale\nold body")
+            )
             .await
             .unwrap());
 
@@ -6623,11 +6658,19 @@ mod tests {
         store.upsert(&changed).await.unwrap();
 
         assert!(!store
-            .has_fresh_embedding("stale", &sha256_hex("old body"))
+            .has_fresh_embedding(
+                "stale",
+                &sha256_hex("old body"),
+                &sha256_hex("Stale\nold body")
+            )
             .await
             .unwrap());
         assert!(!store
-            .has_fresh_embedding("stale", &sha256_hex("new body"))
+            .has_fresh_embedding(
+                "stale",
+                &sha256_hex("new body"),
+                &sha256_hex("Stale\nnew body")
+            )
             .await
             .unwrap());
         let hits = store
