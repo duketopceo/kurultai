@@ -251,8 +251,8 @@
 }
 .k-pill--open {
   color: var(--warn);
-  border-color: color-mix(in srgb, var(--accent) 35%, transparent);
-  background: color-mix(in srgb, var(--accent) 7%, transparent);
+  border-color: var(--warn-border);
+  background: var(--warn-bg);
 }
 
 .k-hint {

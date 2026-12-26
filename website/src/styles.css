@@ -1911,6 +1911,7 @@ header.topbar {
   font-size: .75rem;
 }
 
+.logs-note { margin: 0; color: var(--text-muted); font-size: 11px; }
 .logs-list {
   list-style: none;
   margin: 0;

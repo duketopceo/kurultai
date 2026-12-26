@@ -3,7 +3,7 @@ index: kurultai/v1
 folder: website/src
 parent: website/INDEX.md
 updated: 2026-12-25
-version: 21
+version: 22
 ---
 
 # `website/src`
@@ -34,7 +34,7 @@ version: 21
 | [`repoLattice.test.ts`](repoLattice.test.ts) | Repo lattice unit tests | `website/src/repoLattice.ts` | — | 2026-08-12 | 1 | 2026-08-16 indexed (v1 seed) |
 | [`repoLattice.ts`](repoLattice.ts) | Repo lattice helper | — | `website/src/repoLattice.test.ts` | 2026-08-12 | 1 | 2026-08-16 indexed (v1 seed) |
 | [`state.ts`](state.ts) | App state | `website/src/brain/layout/mode` · `website/src/types` | — | 2026-12-25 | 2 | 2026-12-25 safe storage reads · 2026-08-16 indexed (v1 seed) |
-| [`styles.css`](styles.css) | Dashboard CSS (black/white/purple) + v2 chrome grid | — | — | 2026-12-25 | 13 | 2026-12-25 readable accent text and fills in light, tag chip tokens, dark repo canvas · 2026-12-25 palette now derived from next/tokens.css · 2026-12-25 `.proposals-bulk-failures` (#540) · 2026-12-25 `.onto-*` rules moved to `components/ontology-board.css` (#604) |
+| [`styles.css`](styles.css) | Dashboard CSS (black/white/purple) + v2 chrome grid | — | — | 2026-12-25 | 14 | 2026-12-25 `.logs-note` · 2026-12-25 readable accent text and fills in light, tag chip tokens, dark repo canvas · 2026-12-25 palette now derived from next/tokens.css · 2026-12-25 `.proposals-bulk-failures` (#540) · 2026-12-25 `.onto-*` rules moved to `components/ontology-board.css` (#604) |
 | [`types.ts`](types.ts) | TS types for atoms/graph/ontology | — | `src/brain/mod.rs` · `src/config/loader.rs` · `src/config/mod.rs` · `src/connectors/appflowy.rs` · `src/connectors/dayflow.rs` | 2026-12-25 | 6 | 2026-12-25 `OntologyRelation` · 2026-12-25 setting env/stored · 2026-12-25 settings types · 2026-12-17 OntologyResponse `classes` + `class_counts` (#564) · 2026-08-16 indexed (v1 seed) |
 | [`proposals.ts`](proposals.ts) | O3 proposal type + describeProposal (pure, node-testable) | — | `website/src/api` · `website/src/proposals.test.ts` · `website/src/components/ProposalsPanel` | 2026-12-25 | 7 | 2026-12-25 readable classifier proposals · 2026-12-25 category and memory-link drafts get class and link tiers · 2026-12-25 bulk failure/selection helpers and local-day UTC bounds (#540) · 2026-12-17 memory_link + propose_class summaries (#564) · 2026-09-11 added (#118) |
 | [`proposals.test.ts`](proposals.test.ts) | describeProposal unit tests | `website/src/proposals` | — | 2026-12-25 | 6 | 2026-12-25 category and memory-link drafts get class and link tiers · 2026-12-25 bulk selection, failure and UTC bound cases (#540) · 2026-12-17 propose_memory_link + propose_class describe cases (#564) · 2026-09-11 added (#118) |
@@ -69,6 +69,7 @@ version: 21
 
 ## Recent
 
+- 2026-12-25 — `styles.css`: `.logs-note`
 - 2026-12-25 — design system: `ui/` primitives, tokens for the legacy shell, legacy guards
 - 2026-12-25 — ontology auto-classification at index time (agent-lane proposals), no entities from code, one instance per document
 - 2026-12-25 — `api.ts`: Settings retries after 403 too; `openrouterConnect.ts`: refuses an exchange with no key; `agentConnect.ts`: full client config; `openrouterConnect.test.ts` added

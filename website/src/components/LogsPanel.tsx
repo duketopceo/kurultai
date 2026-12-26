@@ -47,6 +47,7 @@ export function LogsPanel() {
           ))}
         </select>
       </div>
+      <p className="logs-note">Sample lines. Daemon logs are not streamed here yet.</p>
       <ul className="logs-list">
         {filtered.map((entry) => (
           <li key={entry.id} className={`log-line log-${entry.level}`}>
