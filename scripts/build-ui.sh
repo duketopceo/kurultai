@@ -43,4 +43,8 @@ else
 fi
 npm run build
 
+# The OFL requires the licence to travel with the fonts we ship.
+cp "$root/website/src/assets/fonts/OFL-ibm-plex.txt" "$root/ui/assets/OFL-ibm-plex.txt"
+cp "$root/website/src/assets/fonts/OFL.txt" "$root/ui/assets/OFL-pixelify-sans.txt"
+
 echo "Brain UI written to $root/ui/ (embedded on next cargo build)."

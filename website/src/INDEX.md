@@ -3,7 +3,7 @@ index: kurultai/v1
 folder: website/src
 parent: website/INDEX.md
 updated: 2026-12-25
-version: 20
+version: 21
 ---
 
 # `website/src`
@@ -24,8 +24,8 @@ version: 20
 
 | File | Does | Needs | Touches | Stamp | Ver | Changelog |
 |------|------|-------|---------|-------|-----|-----------|
-| [`App.tsx`](App.tsx) | Brain dashboard shell: top pill, brain, floating inspector, right Command rail, bottom Mission Control | `website/src/state` · `website/src/api` · `website/src/perf` · `website/src/components/TopBar` · `website/src/components/BrainStage` · `website/src/components/CommandStrip` · `website/src/components/CommandRail` · `website/src/components/MissionControl` | — | 2026-12-25 | 7 | 2026-12-25 saved tier and layout, /api/repos counts · 2026-09-20 perf wiring: `initPerf`, `setPerfTier`, `tier_load_ms` sample per fetch (#102) · 2026-09-14 pass `onOntologyChanged` to BrainStage board (#316) |
-| [`api.ts`](api.ts) | Fetch wrappers for daemon /api/* | `website/src/types` · `website/src/auth` · `website/src/proposals` | — | 2026-12-25 | 15 | 2026-12-25 `fetchOntologyRelations` · 2026-12-25 agent token calls take a signal · 2026-12-25 Settings retries after 403 too · 2026-12-25 Settings retries without a refused stored key · 2026-12-25 settings calls, seats, source stats · 2026-12-25 `BulkDecideSummary.truncated` (#540) · 2026-12-25 `request` keeps caller headers; `openFile` sends `X-Kurultai-Open` · 2026-12-17 ontology `class_counts` + class instances endpoint (#564) · 2026-09-14 `createOntologyEntity`/`createOntologyLink` human-lane fns (#316) |
+| [`App.tsx`](App.tsx) | Brain dashboard shell: top pill, brain, floating inspector, right Command rail, bottom Mission Control | `website/src/state` · `website/src/api` · `website/src/perf` · `website/src/components/TopBar` · `website/src/components/BrainStage` · `website/src/components/CommandStrip` · `website/src/components/CommandRail` · `website/src/components/MissionControl` | — | 2026-12-25 | 8 | 2026-12-25 repo strip shows load errors, graph fallback · 2026-12-25 saved tier and layout, /api/repos counts · 2026-09-20 perf wiring: `initPerf`, `setPerfTier`, `tier_load_ms` sample per fetch (#102) · 2026-09-14 pass `onOntologyChanged` to BrainStage board (#316) |
+| [`api.ts`](api.ts) | Fetch wrappers for daemon /api/* | `website/src/types` · `website/src/auth` · `website/src/proposals` | — | 2026-12-25 | 16 | 2026-12-25 `loadRepoCounts` falls back to repos atoms · 2026-12-25 `fetchOntologyRelations` · 2026-12-25 agent token calls take a signal · 2026-12-25 Settings retries after 403 too · 2026-12-25 Settings retries without a refused stored key · 2026-12-25 settings calls, seats, source stats · 2026-12-25 `BulkDecideSummary.truncated` (#540) · 2026-12-25 `request` keeps caller headers; `openFile` sends `X-Kurultai-Open` · 2026-12-17 ontology `class_counts` + class instances endpoint (#564) · 2026-09-14 `createOntologyEntity`/`createOntologyLink` human-lane fns (#316) |
 | [`auth.ts`](auth.ts) | Human token storage, probe open/locked, auth events | — | `website/src/main.tsx` · `website/src/api.ts` | 2026-12-25 | 2 | 2026-12-25 caller Authorization replaces the stored token · 2026-09-04 human access probe + settings events |
 | [`openrouterConnect.ts`](openrouterConnect.ts) | Connect OpenRouter: SDK PKCE (dynamic import), posts key to daemon | `website/src/auth` | `website/src/next/App.tsx` | 2026-12-25 | 5 | 2026-12-25 refuses an exchange with no key · 2026-12-25 `postKey` retries without a refused stored key · 2026-12-25 one `fetchConnectInfo` onboarding read · 2026-11-09 `fetchMcpInfo`; no restart copy · 2026-11-07 added |
 | [`assets.d.ts`](assets.d.ts) | Asset module declarations | — | — | 2026-08-12 | 1 | 2026-08-16 indexed (v1 seed) |
@@ -34,7 +34,7 @@ version: 20
 | [`repoLattice.test.ts`](repoLattice.test.ts) | Repo lattice unit tests | `website/src/repoLattice.ts` | — | 2026-08-12 | 1 | 2026-08-16 indexed (v1 seed) |
 | [`repoLattice.ts`](repoLattice.ts) | Repo lattice helper | — | `website/src/repoLattice.test.ts` | 2026-08-12 | 1 | 2026-08-16 indexed (v1 seed) |
 | [`state.ts`](state.ts) | App state | `website/src/brain/layout/mode` · `website/src/types` | — | 2026-12-25 | 2 | 2026-12-25 safe storage reads · 2026-08-16 indexed (v1 seed) |
-| [`styles.css`](styles.css) | Dashboard CSS (black/white/purple) + v2 chrome grid | — | — | 2026-12-25 | 12 | 2026-12-25 palette now derived from next/tokens.css · 2026-12-25 `.proposals-bulk-failures` (#540) · 2026-12-25 `.onto-*` rules moved to `components/ontology-board.css` (#604) |
+| [`styles.css`](styles.css) | Dashboard CSS (black/white/purple) + v2 chrome grid | — | — | 2026-12-25 | 13 | 2026-12-25 readable accent text and fills in light, tag chip tokens, dark repo canvas · 2026-12-25 palette now derived from next/tokens.css · 2026-12-25 `.proposals-bulk-failures` (#540) · 2026-12-25 `.onto-*` rules moved to `components/ontology-board.css` (#604) |
 | [`types.ts`](types.ts) | TS types for atoms/graph/ontology | — | `src/brain/mod.rs` · `src/config/loader.rs` · `src/config/mod.rs` · `src/connectors/appflowy.rs` · `src/connectors/dayflow.rs` | 2026-12-25 | 6 | 2026-12-25 `OntologyRelation` · 2026-12-25 setting env/stored · 2026-12-25 settings types · 2026-12-17 OntologyResponse `classes` + `class_counts` (#564) · 2026-08-16 indexed (v1 seed) |
 | [`proposals.ts`](proposals.ts) | O3 proposal type + describeProposal (pure, node-testable) | — | `website/src/api` · `website/src/proposals.test.ts` · `website/src/components/ProposalsPanel` | 2026-12-25 | 7 | 2026-12-25 readable classifier proposals · 2026-12-25 category and memory-link drafts get class and link tiers · 2026-12-25 bulk failure/selection helpers and local-day UTC bounds (#540) · 2026-12-17 memory_link + propose_class summaries (#564) · 2026-09-11 added (#118) |
 | [`proposals.test.ts`](proposals.test.ts) | describeProposal unit tests | `website/src/proposals` | — | 2026-12-25 | 6 | 2026-12-25 category and memory-link drafts get class and link tiers · 2026-12-25 bulk selection, failure and UTC bound cases (#540) · 2026-12-17 propose_memory_link + propose_class describe cases (#564) · 2026-09-11 added (#118) |
@@ -45,11 +45,11 @@ version: 20
 | [`activity.test.ts`](activity.test.ts) | Activity cursor and Pulse count tests | `website/src/activity` | — | 2026-12-25 | 1 | 2026-12-25 added |
 | [`hey.ts`](hey.ts) | Hey ordering, reaction grouping, presence age (pure) | — | `website/src/next/App.tsx` · `website/src/next/gen/worksurface/worksurface.tsx` | 2026-12-25 | 1 | 2026-12-25 added |
 | [`hey.test.ts`](hey.test.ts) | Hey helper tests | `website/src/hey` | — | 2026-12-25 | 1 | 2026-12-25 added |
-| [`api.test.ts`](api.test.ts) | Client response shapes, rejections and read-only refusals | `website/src/api` · `website/src/auth` | — | 2026-12-25 | 4 | 2026-12-25 agent token signal case · 2026-12-25 403 retry case · 2026-12-25 request header merging · 2026-12-25 added |
+| [`api.test.ts`](api.test.ts) | Client response shapes, rejections and read-only refusals | `website/src/api` · `website/src/auth` | — | 2026-12-25 | 5 | 2026-12-25 legacy repo count fallback · 2026-12-25 agent token signal case · 2026-12-25 403 retry case · 2026-12-25 request header merging · 2026-12-25 added |
 | [`answer.ts`](answer.ts) | Citation link target and confidence label (pure) | `website/src/types` | `website/src/next/AnswerView.tsx` | 2026-12-25 | 1 | 2026-12-25 added |
 | [`memoryTier.ts`](memoryTier.ts) | Memory tier label (pure) | — | — | 2026-12-25 | 1 | 2026-12-25 added |
 | [`repoTree.ts`](repoTree.ts) | Folder listing, breadcrumbs and default repo over the flat repo lists (pure) | `website/src/types` | — | 2026-12-25 | 1 | 2026-12-25 added |
-| [`textEntry.ts`](textEntry.ts) | Whether Escape belongs to the focused field (pure) | — | `website/src/next/V2Shell.tsx` | 2026-12-25 | 1 | 2026-12-25 added |
+| [`textEntry.ts`](textEntry.ts) | Whether Escape belongs to the focused field (pure) | — | `website/src/next/V2Shell.tsx` · `website/src/searchPopover.ts` | 2026-12-25 | 1 | 2026-12-25 added |
 | [`storeQuery.ts`](storeQuery.ts) | Store filters to `/api/db/atoms` params, and row mapping (pure) | `website/src/memoryTier` | `website/src/next/StoreScreen.tsx` · `website/src/next/gen/store-db/store-view.tsx` | 2026-12-25 | 1 | 2026-12-25 added |
 | [`storeQuery.test.ts`](storeQuery.test.ts) | Tests for Store request and row mapping | `website/src/storeQuery` | — | 2026-12-25 | 1 | 2026-12-25 added |
 | [`agents.ts`](agents.ts) | Agent roster: hide revoked, row summary (pure) | `website/src/api` | `website/src/next/AgentConnectModal.tsx` | 2026-12-25 | 3 | 2026-12-25 `regrantSeat` · 2026-12-25 roster shows revoked agents · 2026-12-25 added |
@@ -63,6 +63,9 @@ version: 20
 | [`since.ts`](since.ts) | Legacy timeline filter | — | `website/src/App.tsx` | 2026-12-25 | 1 | 2026-12-25 added |
 | [`claims.ts`](claims.ts) | Match Hey claims to a repo, tolerating missing fields | — | `website/src/components/RepoBrain.tsx` | 2026-12-25 | 1 | 2026-12-25 added |
 | [`legacy.test.ts`](legacy.test.ts) | Tests for storage, since and claims | `website/src/storage.ts` | — | 2026-12-25 | 1 | 2026-12-25 added |
+| [`searchPopover.ts`](searchPopover.ts) | When the search results list closes (pure) | `website/src/textEntry` | `website/src/next/V2Shell.tsx` | 2026-12-25 | 1 | 2026-12-25 added |
+| [`searchPopover.test.ts`](searchPopover.test.ts) | Search results dismiss tests | `website/src/searchPopover` | — | 2026-12-25 | 1 | 2026-12-25 added |
+| [`contrast.test.ts`](contrast.test.ts) | Accent contrast tokens and stylesheet checks | `website/src/next/tokens.css` | — | 2026-12-25 | 1 | 2026-12-25 added |
 
 ## Recent
 
