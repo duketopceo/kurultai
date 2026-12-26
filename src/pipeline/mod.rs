@@ -567,7 +567,8 @@ mod tests {
         );
 
         let db_dir = std::env::temp_dir().join(format!(
-            "kurultai-pipe-{}",
+            "kurultai-pipe-{}-{}",
+            std::process::id(),
             Utc::now().timestamp_nanos_opt().unwrap_or(0)
         ));
         std::fs::create_dir_all(&db_dir).unwrap();
@@ -611,7 +612,8 @@ mod tests {
         );
 
         let db_dir = std::env::temp_dir().join(format!(
-            "kurultai-pipe-scope-{}",
+            "kurultai-pipe-scope-{}-{}",
+            std::process::id(),
             Utc::now().timestamp_nanos_opt().unwrap_or(0)
         ));
         std::fs::create_dir_all(&db_dir).unwrap();
@@ -701,7 +703,8 @@ mod tests {
     async fn hash_skip_avoids_second_embed_batch() {
         let fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/vault");
         let db_dir = std::env::temp_dir().join(format!(
-            "kurultai-hashskip-{}",
+            "kurultai-hashskip-{}-{}",
+            std::process::id(),
             Utc::now().timestamp_nanos_opt().unwrap_or(0)
         ));
         std::fs::create_dir_all(&db_dir).unwrap();
@@ -749,7 +752,8 @@ mod tests {
     async fn live_embedder_writes_vectors_searchable() {
         let fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/vault");
         let db_dir = std::env::temp_dir().join(format!(
-            "kurultai-live-vec-{}",
+            "kurultai-live-vec-{}-{}",
+            std::process::id(),
             Utc::now().timestamp_nanos_opt().unwrap_or(0)
         ));
         std::fs::create_dir_all(&db_dir).unwrap();

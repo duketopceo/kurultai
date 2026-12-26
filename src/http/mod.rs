@@ -3761,7 +3761,8 @@ mod tests {
         use chrono::Utc;
 
         let dir = std::env::temp_dir().join(format!(
-            "kurultai-http-lanes-{}",
+            "kurultai-http-lanes-{}-{}",
+            std::process::id(),
             chrono::Utc::now().timestamp_nanos_opt().unwrap_or(0)
         ));
         std::fs::create_dir_all(&dir).unwrap();

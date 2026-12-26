@@ -72,7 +72,8 @@ async fn fixture_brain() -> BrainService {
 async fn empty_brain() -> BrainService {
     static N: AtomicU64 = AtomicU64::new(0);
     let dir = std::env::temp_dir().join(format!(
-        "khan251-http-empty-{}-{}",
+        "khan251-http-empty-{}-{}-{}",
+        std::process::id(),
         Utc::now().timestamp_nanos_opt().unwrap_or(0),
         N.fetch_add(1, Ordering::Relaxed)
     ));
