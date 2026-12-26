@@ -45,7 +45,7 @@ impl ActivityLog {
             seq,
             ts_unix,
             tool: tool.to_string(),
-            query: query.to_string(),
+            query: crate::query::clip_query(query).to_string(),
             atom_ids,
             detail,
         });

@@ -18,6 +18,18 @@ const SOFT_LABEL_BOOST_ALPHA: f64 = 0.5;
 /// Light post-RRF quality boost: `score * (1 + α * quality_score)` for trusted atoms.
 const QUALITY_BOOST_ALPHA: f64 = 0.15;
 
+/// Characters of a query that retrieval reads; the rest is ignored. Bounds the
+/// cost of FTS, embedding, rerank and label matching for oversized input.
+pub(crate) const MAX_QUERY_CHARS: usize = 4_096;
+
+/// `query` cut to [`MAX_QUERY_CHARS`] on a character boundary.
+pub(crate) fn clip_query(query: &str) -> &str {
+    query
+        .char_indices()
+        .nth(MAX_QUERY_CHARS)
+        .map_or(query, |(end, _)| &query[..end])
+}
+
 /// True when the query mentions a soft label name or alias (case-insensitive substring).
 fn query_matches_soft_label(query_lc: &str, atom: &KnowledgeAtom) -> Option<f32> {
     let mut best: Option<f32> = None;
@@ -147,6 +159,7 @@ pub async fn hybrid_search_outcome(
     limit: usize,
     mut filter: SearchFilter,
 ) -> Result<HybridOutcome> {
+    let query = clip_query(query);
     if query.trim().is_empty() {
         return Ok(HybridOutcome::default());
     }
@@ -281,6 +294,13 @@ pub fn stamp_degraded(results: &mut [SearchResult], degraded: &[String]) {
 mod tests {
     use super::*;
     use crate::types::{KnowledgeAtom, SoftLabel};
+
+    #[test]
+    fn clip_query_cuts_on_a_char_boundary() {
+        assert_eq!(clip_query("short é"), "short é");
+        let long = "é".repeat(MAX_QUERY_CHARS + 10);
+        assert_eq!(clip_query(&long).chars().count(), MAX_QUERY_CHARS);
+    }
 
     #[test]
     fn soft_label_boost_reorders_when_query_matches() {

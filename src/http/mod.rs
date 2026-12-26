@@ -610,7 +610,9 @@ async fn api_status(
 }
 
 /// Full-atom list ceiling — large Brain loads must use `/api/graph` tiers instead.
-const ATOMS_LIST_CEILING: usize = 20_000;
+/// Each row carries the atom's content, so a whole-corpus page holds a reader
+/// for seconds and returns tens of megabytes.
+const ATOMS_LIST_CEILING: usize = 1_000;
 /// Lean graph node ceiling for max-mode progressive loads.
 const GRAPH_LIST_CEILING: usize = 20_000;
 
@@ -3265,7 +3267,8 @@ mod tests {
         assert_eq!(parse_graph_limit(Some("2500")), 2500);
         assert_eq!(parse_graph_limit(Some("999999")), 50_000);
         assert_eq!(parse_atoms_limit(Some("max")), 500);
-        assert_eq!(parse_atoms_limit(Some("9000")), 9000);
+        assert_eq!(parse_atoms_limit(Some("100000")), ATOMS_LIST_CEILING);
+        assert_eq!(parse_atoms_limit(Some("1000")), 1000);
         assert_eq!(parse_atoms_limit(Some("12")), 12);
     }
 

@@ -3,7 +3,7 @@ index: kurultai/v1
 folder: src
 parent: INDEX.md
 updated: 2026-12-25
-version: 24
+version: 25
 ---
 
 # `src`
@@ -42,7 +42,7 @@ version: 24
 
 | File | Does | Needs | Touches | Stamp | Ver | Changelog |
 |------|------|-------|---------|-------|-----|-----------|
-| [`activity.rs`](activity.rs) | In-memory activity events for Brain UI / status | — | `src/mcp/brain.rs` | 2026-07-25 | 1 | 2026-08-16 indexed (v1 seed) |
+| [`activity.rs`](activity.rs) | In-memory activity events for Brain UI / status | — | `src/mcp/brain.rs` | 2026-12-25 | 2 | 2026-12-25 recorded query is clipped (#614) · 2026-08-16 indexed (v1 seed) |
 | [`art.rs`](art.rs) | Yurt terminal banner art | — | `src/config/file.rs` · `src/config/loader.rs` | 2026-07-26 | 1 | 2026-08-16 indexed (v1 seed) |
 | [`collections.rs`](collections.rs) | Typed collections: schema validation, property coercion, collection/row CRUD on atoms, relation links, visibility, query | `src/embed` · `src/error` · `src/hashutil` · `src/provenance` · `src/store` · `src/types` · `src/write_policy` | `src/export/mod.rs` · `src/http/collections.rs` · `src/mcp/server.rs` | 2026-12-22 | 1 | 2026-12-22 added — typed collections U1 |
 | [`doctor.rs`](doctor.rs) | kurultai doctor PASS/FAIL/WARN diagnostics | `src/config` · `src/embed` · `src/environment` · `src/error` · `src/mcp` | — | 2026-08-13 | 1 | 2026-08-16 indexed (v1 seed) |
@@ -69,6 +69,7 @@ version: 24
 
 ## Recent
 
+- 2026-12-25 — query bounds: 4096-char clip, 32-term FTS cap, `/api/atoms` page cap (#614)
 - 2026-12-25 — dead code: unused Rust items removed; stale `distill/` link dropped
 - 2026-12-25 — `connectors/`, `pipeline/`, `http/`: pid in temp store dir names (#615)
 - 2026-12-25 — `postgres.rs`: hub project filters skip rows with unparseable metadata (#612)
@@ -84,10 +85,8 @@ version: 24
 - 2026-12-25 — `http/`, `store/`: admin-only device approval; unknown bearers are 401 on Postgres
 - 2026-12-25 — `http/`: `/api/remember` guarded under SharedClosed: admin or agent key (quarantined), `agent_id` bound to the key, unknown bearer 401
 - 2026-12-25 — `connect.rs`: a Cloudflare Access login redirect fails with a hint to use the API host instead of a JSON parse error (#362)
-
 - 2026-10-02 — U3 zero-LLM edge extraction: `ontology/extract.rs` (`[[links]]`/`@mentions`/frontmatter rels → `references` edges + entity stubs post-upsert); `types.rs`: `OntologyLinkType::References`
 - 2026-10-02 — `types.rs`: `Answer.gaps` (serde skip-if-empty, no wire break); `main.rs`: ask prints gaps
-
 - 2026-09-30 — `main.rs`: `daemon --demo` flag + `demo_config_path()` (KURULTAI_DEMO_CONFIG or ./demo/config.toml); demo forces loopback bind, ignores `--bind`
 - 2026-09-30 — device broker U1–U3 (plan 2026-09-28-001): `src/broker/` (loopback daemon, `sess_*` SQLite registry, `/mcp` relay w/ `X-Kurultai-*` stamps); `http/mcp.rs` seat-token auth → full surface vs secret → read-only; `mcp --broker` stdio relay; `Config.broker` + `security::read_agent_key`
 - 2026-09-23 — prepared `/api/graph` payload (#324): `Store::atom_epoch` mutation counter + `http::graph_cache` serve param-keyed snapshots byte-for-byte; Postgres hub (untrackable epoch) assembles live

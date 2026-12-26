@@ -3,7 +3,7 @@ index: kurultai/v1
 folder: src/store
 parent: src/INDEX.md
 updated: 2026-12-25
-version: 17
+version: 18
 ---
 
 # `src/store`
@@ -21,11 +21,12 @@ _None._
 |------|------|-------|---------|-------|-----|-----------|
 | [`oauth.rs`](oauth.rs) | OAuth clients, single-use codes and rotating hashed tokens (SQLite) | `src/error` · `rusqlite` | `src/store/mod.rs` · `src/http/oauth/token.rs` · `src/http/oauth/authorize.rs` | 2026-12-25 | 6 | 2026-12-25 revoked codes stay dead test · 2026-12-25 list and delete OAuth clients · 2026-12-22 indexed |
 | [`migrations.rs`](migrations.rs) | SQLite schema migrations + `ensure_multivec_table` (lazy `atoms_multivec`) | `src/error` | `src/export/mod.rs` · `src/http/ingest.rs` · `src/ontology/mod.rs` · `src/quality/gate.rs` · `src/quality/near_dupe.rs` | 2026-12-25 | 15 | 2026-12-25 v25 marks extractor links and dedupes classifier proposals · 2026-12-25 v25 `ontology_classified` · 2026-12-25 v22-v24 upgrade test · 2026-12-25 settings_overrides is v24 · 2026-12-25 v24 settings_overrides · 2026-12-25 `ensure_chunk_index` expression index (no schema bump) · 2026-12-22 schema v21 `oauth_clients`/`oauth_codes`/`oauth_tokens` · 2026-10-07 `ensure_multivec_table` (lazy, no schema bump) (#424) · schema v17 `superseded_at`/`superseded_by` + idx · 2026-09-16 v16 `agent_seats` + `device_flows.instance_id` · 2026-12-22 schema v20 `collections` table |
-| [`mod.rs`](mod.rs) | Store trait, open_store, SqliteVecStore, multivec lane | `src/error` · `src/hashutil` · `src/memory` · `src/types` | `src/export/mod.rs` · `src/http/ingest.rs` · `src/ontology/mod.rs` · `src/quality/gate.rs` · `src/app/context.rs` · `src/http/device_auth.rs` · `src/http/device.rs` · `src/collections.rs` | 2026-12-25 | 28 | 2026-12-25 remove unused `load_embedding_sync` · 2026-12-25 insert-if-absent link, capped proposal insert, reserved codename · 2026-12-25 classification markers |
+| [`mod.rs`](mod.rs) | Store trait, open_store, SqliteVecStore, multivec lane | `src/error` · `src/hashutil` · `src/memory` · `src/types` | `src/export/mod.rs` · `src/http/ingest.rs` · `src/ontology/mod.rs` · `src/quality/gate.rs` · `src/app/context.rs` · `src/http/device_auth.rs` · `src/http/device.rs` · `src/collections.rs` | 2026-12-25 | 29 | 2026-12-25 FTS MATCH bounded to 32 terms and 64 words (#614) · 2026-12-25 remove unused `load_embedding_sync` · 2026-12-25 insert-if-absent link, capped proposal insert, reserved codename |
 | [`postgres.rs`](postgres.rs) | Optional PostgresStore (--features postgres) | `src/error` · `src/hashutil` · `src/hub/activity.rs` · `src/memory` · `src/types` | `src/export/mod.rs` · `src/http/ingest.rs` · `src/ontology/mod.rs` · `src/quality/gate.rs` · `src/quality/near_dupe.rs` | 2026-12-25 | 18 | 2026-12-25 project filters skip rows with unparseable metadata (#612) · 2026-12-25 `settings_apply` transaction · 2026-12-25 settings_overrides |
 
 ## Recent
 
+- 2026-12-25 — `mod.rs`: FTS MATCH bounded to 32 terms and 64 words (#614)
 - 2026-12-25 — dead code: unused `load_embedding_sync` removed
 - 2026-12-25 — `postgres.rs`: hub project filters skip rows with unparseable metadata (#612)
 - 2026-12-25 — `mod.rs`: insert-if-absent link, capped proposal insert, reserved codename
@@ -43,9 +44,7 @@ _None._
 - 2026-12-25 — `mod.rs`: superseded repo chunk coverage
 - 2026-12-22 — MCP OAuth server (`feat/mcp-oauth`): per-approver seats, stable grace refresh, DCR cap eviction, Cursor callback
 - 2026-12-22 — `migrations.rs` schema v20 `collections` table; `mod.rs` collection upsert/get/list/delete + `list_atoms_by_source`
-
 - 2026-10-03 — `mod.rs`/`postgres.rs`/`migrations.rs`: bi-temporal-lite (U4) — schema v17 superseded_at/by, SearchFilter as_of+include_superseded, mark_superseded, supersede predicates in fts+vector search
-
 - 2026-09-23 — `mod.rs`: `Store::atom_epoch()` + `SqliteVecStore.atom_epoch` counter bumped on upsert/batch/delete/lane/auto-merge (not `touch_access`); default `u64::MAX` = untrackable store → always-live assembly (#324)
 - 2026-12-25 — `db_rows`/`db_count` merged into `Store::db_page`; `source_chunks` takes optional `source_id` bounds
 - 2026-09-19 — `mod.rs`: `get_thread(id)` added (trait + SqliteVecStore) for id-vs-name collision resolution; regression test `get_thread_prefers_id_over_colliding_name`
@@ -57,4 +56,3 @@ _None._
 - 2026-09-06 — v14 `device_flows` migration; `Store` device-flow + `issue_agent_token` methods
 - 2026-08-31 — review fixes: reject team atoms missing team_id, use shared hub_activity DDL
 - 2026-08-29 — `database_url_from_env` (`KURULTAI_DATABASE_URL` then `DATABASE_URL`)
-
