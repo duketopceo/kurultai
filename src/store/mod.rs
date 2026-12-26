@@ -606,6 +606,25 @@ pub trait Store: Send + Sync {
         ))
     }
 
+    /// `(title, content_hash)` of each atom of `source` that has a vector: what
+    /// the vector was made from. Empty means nothing can be reused.
+    async fn embedded_inputs(&self, source: &str) -> Result<HashMap<String, (String, String)>> {
+        let _ = source;
+        Ok(HashMap::new())
+    }
+
+    /// The embedder that made the vectors of `source`, when known.
+    async fn embed_identity(&self, source: &str) -> Result<Option<String>> {
+        let _ = source;
+        Ok(None)
+    }
+
+    /// Record (or with `None` forget) the embedder behind `source`'s vectors.
+    async fn set_embed_identity(&self, source: &str, identity: Option<&str>) -> Result<()> {
+        let _ = (source, identity);
+        Ok(())
+    }
+
     /// `(id, source)` of every trusted atom with this content hash.
     async fn trusted_by_content_hash(&self, content_hash: &str) -> Result<Vec<(String, String)>> {
         let _ = content_hash;
@@ -1562,6 +1581,18 @@ fn reader_pool(writer: &Connection, path: &std::path::Path) -> Vec<Mutex<Connect
     })
 }
 
+/// `store_meta` key naming the embedder behind a source's vectors.
+fn embed_identity_key(source: &str) -> String {
+    format!("embed_identity:{source}")
+}
+
+/// Rowids that have a vector. Reads no vector data, which vec0 makes costly.
+fn vector_rowids(conn: &Connection) -> rusqlite::Result<std::collections::HashSet<i64>> {
+    conn.prepare_cached("SELECT rowid FROM atoms_vec")?
+        .query_map([], |r| r.get(0))?
+        .collect()
+}
+
 /// What a full index hands to [`Store::replace_source`].
 pub struct Replacement<'a> {
     pub atoms: &'a [KnowledgeAtom],
@@ -2103,6 +2134,7 @@ impl SqliteVecStore {
         let mut vector = conn
             .prepare_cached("SELECT embedding FROM atoms_vec WHERE rowid = ?1")
             .map_err(fail)?;
+        let embedded = vector_rowids(conn).map_err(fail)?;
         let mut changed = Vec::new();
         for atom in atoms {
             let Some(stored) = load_atom_by_id(conn, &atom.id)? else {
@@ -2110,10 +2142,15 @@ impl SqliteVecStore {
                 continue;
             };
             let row: i64 = rowid.query_row([&atom.id], |r| r.get(0)).map_err(fail)?;
-            let blob: Option<Vec<u8>> = vector
-                .query_row([row], |r| r.get(0))
-                .optional()
-                .map_err(fail)?;
+            // Without a new vector, only whether one is stored matters.
+            let blob: Option<Vec<u8>> = match (&atom.embedding, embedded.contains(&row)) {
+                (_, false) => None,
+                (None, true) => Some(Vec::new()),
+                (Some(_), true) => vector
+                    .query_row([row], |r| r.get(0))
+                    .optional()
+                    .map_err(fail)?,
+            };
             let stored_vector: Option<Vec<f32>> = blob.map(|b| {
                 b.as_chunks::<4>()
                     .0
@@ -2874,6 +2911,42 @@ impl Store for SqliteVecStore {
             "source replaced"
         );
         Ok(())
+    }
+
+    async fn embedded_inputs(&self, source: &str) -> Result<HashMap<String, (String, String)>> {
+        let conn = self.read()?;
+        let fail = |e: rusqlite::Error| KurultaiError::Store(format!("embedded_inputs: {e}"));
+        let embedded = vector_rowids(&conn).map_err(fail)?;
+        let mut stmt = conn
+            .prepare("SELECT rowid, id, title, content_hash FROM knowledge_atoms WHERE source = ?1")
+            .map_err(fail)?;
+        let mut rows = stmt.query([source]).map_err(fail)?;
+        let mut out = HashMap::new();
+        while let Some(row) = rows.next().map_err(fail)? {
+            if embedded.contains(&row.get::<_, i64>(0).map_err(fail)?) {
+                out.insert(
+                    row.get(1).map_err(fail)?,
+                    (row.get(2).map_err(fail)?, row.get(3).map_err(fail)?),
+                );
+            }
+        }
+        Ok(out)
+    }
+
+    async fn embed_identity(&self, source: &str) -> Result<Option<String>> {
+        migrations::meta_get(&*self.read()?, &embed_identity_key(source))
+    }
+
+    async fn set_embed_identity(&self, source: &str, identity: Option<&str>) -> Result<()> {
+        let conn = self.lock()?;
+        let key = embed_identity_key(source);
+        match identity {
+            Some(identity) => migrations::meta_set(&conn, &key, identity),
+            None => conn
+                .execute("DELETE FROM store_meta WHERE key = ?1", [key])
+                .map(|_| ())
+                .map_err(|e| KurultaiError::Store(format!("set_embed_identity: {e}"))),
+        }
     }
 
     async fn trusted_by_content_hash(&self, content_hash: &str) -> Result<Vec<(String, String)>> {

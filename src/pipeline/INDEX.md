@@ -19,7 +19,7 @@ _None._
 
 | File | Does | Needs | Touches | Stamp | Ver | Changelog |
 |------|------|-------|---------|-------|-----|-----------|
-| [`mod.rs`](mod.rs) | Index pipeline (hash-skip, embed, upsert, zero-LLM edge extraction) | `src/connectors` · `src/embed` · `src/error` · `src/hashutil` · `src/ontology/extract` · `src/quality` · `src/types` | `src/daemon/mod.rs` | 2026-12-25 | 11 | 2026-12-25 supersede marks resolved before the swap (#622) · 2026-12-25 full index swaps a source atomically (#622) · 2026-12-25 pid in temp store dir names (#615) |
+| [`mod.rs`](mod.rs) | Index pipeline (hash-skip, embed, upsert, zero-LLM edge extraction) | `src/connectors` · `src/embed` · `src/error` · `src/hashutil` · `src/ontology/extract` · `src/quality` · `src/types` | `src/daemon/mod.rs` | 2026-12-25 | 12 | 2026-12-25 full index embeds only new and changed atoms (#622) · 2026-12-25 supersede marks resolved before the swap (#622) · 2026-12-25 full index swaps a source atomically (#622) |
 
 ## Recent
 

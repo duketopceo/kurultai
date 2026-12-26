@@ -97,6 +97,16 @@ impl PostgresStore {
 
         exec_ddl(
             conn,
+            "CREATE TABLE IF NOT EXISTS embed_identities (
+                source TEXT PRIMARY KEY,
+                identity TEXT NOT NULL
+            )",
+            "create embed_identities",
+        )
+        .await?;
+
+        exec_ddl(
+            conn,
             "CREATE EXTENSION IF NOT EXISTS vector",
             "create extension vector",
         )
@@ -1074,16 +1084,21 @@ impl Store for PostgresStore {
             let atom = Self::atom_from_row(&row)?;
             stored.insert(atom.id.clone(), atom);
         }
-        let vectors: HashMap<String, Vector> = sqlx::query_as(
-            "SELECT v.atom_id, v.embedding FROM atoms_vec v
-             JOIN knowledge_atoms a ON a.id = v.atom_id WHERE a.source = $1",
-        )
-        .bind(source)
-        .fetch_all(&mut *tx)
-        .await
-        .map_err(fail)?
-        .into_iter()
-        .collect();
+        // Only a new vector needs the stored one to compare against; a
+        // quarantined atom must have none.
+        let compared: Vec<&str> = atoms
+            .iter()
+            .filter(|a| a.embedding.is_some() || a.trust_lane == TrustLane::Quarantine)
+            .map(|a| a.id.as_str())
+            .collect();
+        let vectors: HashMap<String, Vector> =
+            sqlx::query_as("SELECT atom_id, embedding FROM atoms_vec WHERE atom_id = ANY($1)")
+                .bind(&compared)
+                .fetch_all(&mut *tx)
+                .await
+                .map_err(fail)?
+                .into_iter()
+                .collect();
         let vectors: HashMap<String, Vec<f32>> = vectors
             .into_iter()
             .map(|(id, v)| (id, v.to_vec()))
@@ -1191,6 +1206,48 @@ impl Store for PostgresStore {
             .map_err(fail)?;
         }
         tx.commit().await.map_err(fail)
+    }
+
+    async fn embedded_inputs(&self, source: &str) -> Result<HashMap<String, (String, String)>> {
+        let rows: Vec<(String, String, String)> = sqlx::query_as(
+            "SELECT a.id, a.title, a.content_hash FROM knowledge_atoms a
+             JOIN atoms_vec v ON v.atom_id = a.id WHERE a.source = $1",
+        )
+        .bind(source)
+        .fetch_all(&self.pool)
+        .await
+        .map_err(|e| KurultaiError::Store(format!("embedded_inputs: {e}")))?;
+        Ok(rows
+            .into_iter()
+            .map(|(id, title, hash)| (id, (title, hash)))
+            .collect())
+    }
+
+    async fn embed_identity(&self, source: &str) -> Result<Option<String>> {
+        let row: Option<(String,)> =
+            sqlx::query_as("SELECT identity FROM embed_identities WHERE source = $1")
+                .bind(source)
+                .fetch_optional(&self.pool)
+                .await
+                .map_err(|e| KurultaiError::Store(format!("embed_identity: {e}")))?;
+        Ok(row.map(|r| r.0))
+    }
+
+    async fn set_embed_identity(&self, source: &str, identity: Option<&str>) -> Result<()> {
+        let query = match identity {
+            Some(identity) => sqlx::query(
+                "INSERT INTO embed_identities (source, identity) VALUES ($1, $2)
+                 ON CONFLICT (source) DO UPDATE SET identity = excluded.identity",
+            )
+            .bind(source)
+            .bind(identity),
+            None => sqlx::query("DELETE FROM embed_identities WHERE source = $1").bind(source),
+        };
+        query
+            .execute(&self.pool)
+            .await
+            .map_err(|e| KurultaiError::Store(format!("set_embed_identity: {e}")))?;
+        Ok(())
     }
 
     async fn trusted_by_content_hash(&self, content_hash: &str) -> Result<Vec<(String, String)>> {

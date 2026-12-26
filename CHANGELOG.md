@@ -5,7 +5,7 @@
 **`index --full` no longer empties a source while it runs (#622):**
 
 - New atoms are gated and embedded first, then swapped in with one transaction. The old rows stay searchable until then, and a failed run changes nothing.
-- Rows that did not change are not rewritten, so the write lock is short on a normal run. A change of embedding model still rewrites every row.
+- Rows that did not change are not rewritten, so the write lock is short on a normal run. A full index embeds only new and changed atoms, and every atom after a change of embedding model. The first full index after upgrading embeds everything once, to record the model.
 - Rows another process indexed after the scan started are kept.
 - Recording an access time never waits for a writer, so search does not stall behind an index run.
 - **Behaviour change:** a full sync that returns no atoms for a source that has some is now an error. If a source really is empty now, its stored atoms stay until it has a document again.

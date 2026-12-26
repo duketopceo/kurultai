@@ -366,7 +366,19 @@ impl IndexPipeline {
         }
 
         let mut skipped_embed = 0usize;
+        // Set when this run's vectors come from an embedder not yet on record.
+        let mut new_identity = None;
         if self.embedder.is_live() {
+            let identity = format!("{}@{}", self.embedder.name(), self.embedder.dim());
+            let recorded = self.store.embed_identity(source_name).await?;
+            let same_embedder = recorded.as_deref() == Some(identity.as_str());
+            // A full index keeps a stored vector only when this embedder made it
+            // from the same input, so unchanged atoms cost no API call.
+            let stored = if full && same_embedder {
+                self.store.embedded_inputs(source_name).await?
+            } else {
+                HashMap::new()
+            };
             // Embed trusted atoms only. Hash-skip: unchanged content_hash + existing
             // vector → leave embedding None so upsert preserves the stored vec row.
             let mut pending_idx = Vec::new();
@@ -379,8 +391,14 @@ impl IndexPipeline {
                     continue;
                 }
                 let hash = sha256_hex(&atom.content);
-                // A full index re-embeds everything, e.g. after a model change.
-                if !full && self.store.has_fresh_embedding(&atom.id, &hash).await? {
+                let fresh = if full {
+                    stored
+                        .get(&atom.id)
+                        .is_some_and(|(title, was)| *title == atom.title && *was == hash)
+                } else {
+                    self.store.has_fresh_embedding(&atom.id, &hash).await?
+                };
+                if fresh {
                     skipped_embed += 1;
                     continue;
                 }
@@ -388,13 +406,28 @@ impl IndexPipeline {
                 pending_texts.push(format!("{}\n{}", atom.title, atom.content));
             }
             if !pending_texts.is_empty() {
+                // Vectors from two embedders are about to mix: forget the record
+                // until a full index has replaced them all.
+                if recorded.is_some() && !same_embedder {
+                    self.store.set_embed_identity(source_name, None).await?;
+                }
                 let refs: Vec<&str> = pending_texts.iter().map(String::as_str).collect();
                 let vectors = self.embedder.embed_batch(&refs).await.map_err(|e| {
                     KurultaiError::Embed(format!("batch embed failed for {source_name}: {e}"))
                 })?;
+                if vectors.len() != pending_idx.len() {
+                    return Err(KurultaiError::Embed(format!(
+                        "embedder returned {} vectors for {} texts from {source_name}",
+                        vectors.len(),
+                        pending_idx.len()
+                    )));
+                }
                 for (i, emb) in pending_idx.into_iter().zip(vectors) {
                     enriched[i].embedding = Some(emb);
                 }
+            }
+            if full && !same_embedder {
+                new_identity = Some(identity);
             }
             if skipped_embed > 0 {
                 tracing::debug!(
@@ -432,6 +465,12 @@ impl IndexPipeline {
                     .upsert_batch(&enriched)
                     .await
                     .map_err(|e| KurultaiError::Store(format!("upsert_batch failed: {e}")))?;
+            }
+
+            if let Some(identity) = &new_identity {
+                self.store
+                    .set_embed_identity(source_name, Some(identity))
+                    .await?;
             }
 
             // A replacement applies these inside its own transaction.

@@ -637,3 +637,137 @@ async fn touch_access_does_not_wait_for_another_writer() {
     assert_ne!(accessed("alpha"), before);
     assert!(b.store.touch_access("missing").await.is_err());
 }
+
+/// Records every text sent to it, and never returns the same vector twice, as
+/// an embedding API with jitter would.
+#[derive(Default)]
+struct Jittery {
+    model: &'static str,
+    calls: Mutex<Vec<Vec<String>>>,
+}
+
+impl Jittery {
+    fn model(model: &'static str) -> Arc<Self> {
+        Arc::new(Self {
+            model,
+            ..Default::default()
+        })
+    }
+
+    /// Titles embedded per call since the last look.
+    fn take(&self) -> Vec<Vec<String>> {
+        std::mem::take(&mut self.calls.lock().unwrap())
+    }
+}
+
+#[async_trait]
+impl Embedder for Jittery {
+    fn name(&self) -> &str {
+        self.model
+    }
+    fn dim(&self) -> usize {
+        4
+    }
+    fn is_live(&self) -> bool {
+        true
+    }
+    async fn embed(&self, text: &str) -> Result<Vec<f32>> {
+        Ok(self.embed_batch(&[text]).await?.remove(0))
+    }
+    async fn embed_batch(&self, texts: &[&str]) -> Result<Vec<Vec<f32>>> {
+        let mut calls = self.calls.lock().unwrap();
+        let titles = texts.iter().map(|t| t.lines().next().unwrap().to_string());
+        calls.push(titles.collect());
+        let jitter = calls.len() as f32 * 0.01;
+        Ok(vec![vec![1.0, jitter, 0.0, 0.0]; texts.len()])
+    }
+}
+
+#[tokio::test]
+async fn full_index_embeds_only_what_changed() {
+    for listing in [Listing::Complete, Listing::Partial] {
+        for b in backends().await {
+            let embedder = Jittery::model("model-a");
+            let atoms = |edit: &str, title: &str| {
+                let mut alpha = b.atom("alpha");
+                alpha.content.push_str(edit);
+                let mut bravo = b.atom("bravo");
+                bravo.title = title.into();
+                Fixed(listing, vec![alpha, bravo])
+            };
+            b.index(&atoms("", "bravo"), embedder.clone())
+                .await
+                .unwrap();
+            assert_eq!(embedder.take(), [["alpha", "bravo"]]);
+
+            b.index(&atoms("", "bravo"), embedder.clone())
+                .await
+                .unwrap();
+            assert!(embedder.take().is_empty(), "{listing:?}");
+            b.assert_searchable("alpha").await;
+
+            b.index(&atoms(" Edited.", "bravo"), embedder.clone())
+                .await
+                .unwrap();
+            assert_eq!(embedder.take(), [["alpha"]]);
+
+            // The title is part of what is embedded.
+            b.index(&atoms(" Edited.", "renamed"), embedder.clone())
+                .await
+                .unwrap();
+            assert_eq!(embedder.take(), [["renamed"]]);
+
+            let other = Jittery::model("model-b");
+            b.index(&atoms(" Edited.", "renamed"), other.clone())
+                .await
+                .unwrap();
+            assert_eq!(other.take(), [["alpha", "renamed"]]);
+            b.index(&atoms(" Edited.", "renamed"), other.clone())
+                .await
+                .unwrap();
+            assert!(other.take().is_empty());
+        }
+    }
+}
+
+#[tokio::test]
+async fn poll_with_another_model_makes_the_next_full_index_embed_everything() {
+    for b in backends().await {
+        let first = Jittery::model("model-a");
+        let one = Fixed(Listing::Complete, vec![b.atom("alpha")]);
+        b.index(&one, first.clone()).await.unwrap();
+
+        // A poll still skips unchanged content, whatever the model.
+        let second = Jittery::model("model-b");
+        let pipeline = IndexPipeline::new(Arc::clone(&b.store), second.clone());
+        let both = Fixed(Listing::Complete, vec![b.atom("alpha"), b.atom("bravo")]);
+        pipeline
+            .index_connector(&b.source(), &both, false)
+            .await
+            .unwrap();
+        assert_eq!(second.take(), [["bravo"]]);
+
+        // Back on the first model, `bravo` holds a vector it did not make.
+        first.take();
+        b.index(&both, first.clone()).await.unwrap();
+        assert_eq!(first.take(), [["alpha", "bravo"]]);
+    }
+}
+
+#[tokio::test]
+async fn an_unchanged_reindex_makes_no_calls_and_writes_nothing() {
+    let w = Watched::new();
+    let b = Backend {
+        store: w.store.clone(),
+        tag: "quiet".into(),
+        _dir: tempfile::tempdir().unwrap(),
+    };
+    let embedder = Jittery::model("model-a");
+    let atoms = Fixed(Listing::Complete, vec![b.atom("alpha"), b.atom("bravo")]);
+    b.index(&atoms, embedder.clone()).await.unwrap();
+    embedder.take();
+    w.take_writes();
+    b.index(&atoms, embedder.clone()).await.unwrap();
+    assert!(embedder.take().is_empty());
+    assert_eq!(w.take_writes(), 0);
+}
