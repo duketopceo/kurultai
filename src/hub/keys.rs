@@ -4,8 +4,9 @@ use crate::error::{KurultaiError, Result};
 use crate::hashutil::sha256_hex;
 use crate::hub::activity::HubActivityStore;
 use crate::hub::role::HubRole;
+use crate::store::postgres::{ensure_ddl, Schema};
 use chrono::Utc;
-use sqlx::postgres::PgPoolOptions;
+use sqlx::postgres::{PgConnection, PgPoolOptions};
 use sqlx::{PgPool, Row};
 use uuid::Uuid;
 
@@ -17,16 +18,6 @@ pub(crate) const HUB_KEYS_ADD_ROLE_SQL: &str =
 /// mints a key during a mixed-version window omits `role` and must not get admin.
 pub(crate) const HUB_KEYS_ROLE_DEFAULT_SQL: &str =
     "ALTER TABLE hub_api_keys ALTER COLUMN role SET DEFAULT 'viewer'";
-
-/// Concurrent first-time DDL (parallel test processes, multiple daemons booting
-/// together) can lose a catalog race that is harmless: the other side created it.
-pub(crate) fn tolerate_catalog_race(err: sqlx::Error) -> std::result::Result<(), sqlx::Error> {
-    if crate::store::postgres::is_benign_catalog_race(&err) {
-        Ok(())
-    } else {
-        Err(err)
-    }
-}
 
 /// Authenticated hub caller resolved from a bearer token.
 #[derive(Debug, Clone)]
@@ -72,7 +63,19 @@ impl HubKeyStore {
     }
 
     async fn migrate(&self) -> Result<()> {
-        sqlx::query(
+        let mut conn = self
+            .pool
+            .acquire()
+            .await
+            .map_err(|e| KurultaiError::Store(format!("hub keys acquire: {e}")))?;
+        Self::migrate_conn(&mut conn).await
+    }
+
+    /// Also run by the hub store's own setup.
+    pub(crate) async fn migrate_conn(conn: &mut PgConnection) -> Result<()> {
+        ensure_ddl(
+            conn,
+            Schema::Table("hub_api_keys"),
             r#"
             CREATE TABLE IF NOT EXISTS hub_api_keys (
                 id BIGSERIAL PRIMARY KEY,
@@ -85,34 +88,34 @@ impl HubKeyStore {
                 revoked_at TEXT
             )
             "#,
+            "hub_api_keys ddl",
         )
-        .execute(&self.pool)
-        .await
-        .map(|_| ())
-        .or_else(tolerate_catalog_race)
-        .map_err(|e| KurultaiError::Store(format!("hub_api_keys ddl: {e}")))?;
+        .await?;
 
         // #115: keys issued before roles existed could do everything, so they
         // backfill as `admin`; `issue` always sets the role explicitly.
-        sqlx::query(HUB_KEYS_ADD_ROLE_SQL)
-            .execute(&self.pool)
-            .await
-            .map(|_| ())
-            .or_else(tolerate_catalog_race)
-            .map_err(|e| KurultaiError::Store(format!("hub_api_keys role ddl: {e}")))?;
-        sqlx::query(HUB_KEYS_ROLE_DEFAULT_SQL)
-            .execute(&self.pool)
-            .await
-            .map_err(|e| KurultaiError::Store(format!("hub_api_keys role default: {e}")))?;
+        ensure_ddl(
+            conn,
+            Schema::Column("hub_api_keys", "role"),
+            HUB_KEYS_ADD_ROLE_SQL,
+            "hub_api_keys role ddl",
+        )
+        .await?;
+        ensure_ddl(
+            conn,
+            Schema::Default("hub_api_keys", "role", "'viewer'::text"),
+            HUB_KEYS_ROLE_DEFAULT_SQL,
+            "hub_api_keys role default",
+        )
+        .await?;
 
-        sqlx::query("CREATE INDEX IF NOT EXISTS idx_hub_api_keys_hash ON hub_api_keys(key_hash)")
-            .execute(&self.pool)
-            .await
-            .map(|_| ())
-            .or_else(tolerate_catalog_race)
-            .map_err(|e| KurultaiError::Store(format!("hub_api_keys idx: {e}")))?;
-
-        Ok(())
+        ensure_ddl(
+            conn,
+            Schema::Index("hub_api_keys", "idx_hub_api_keys_hash"),
+            "CREATE INDEX IF NOT EXISTS idx_hub_api_keys_hash ON hub_api_keys(key_hash)",
+            "hub_api_keys idx",
+        )
+        .await
     }
 
     pub async fn has_active_keys(&self) -> Result<bool> {

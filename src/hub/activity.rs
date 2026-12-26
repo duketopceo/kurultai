@@ -1,7 +1,7 @@
 //! Append-only hub write activity log (HUB-4).
 
 use crate::error::{KurultaiError, Result};
-use crate::hub::keys::tolerate_catalog_race;
+use crate::store::postgres::{ensure_ddl, run_ddl, Schema};
 use chrono::Utc;
 use sqlx::{PgPool, Row};
 
@@ -35,7 +35,9 @@ impl HubActivityStore {
     }
 
     pub async fn migrate_conn(conn: &mut sqlx::postgres::PgConnection) -> Result<()> {
-        sqlx::query(
+        ensure_ddl(
+            conn,
+            Schema::Table("hub_activity"),
             r#"
             CREATE TABLE IF NOT EXISTS hub_activity (
                 id BIGSERIAL PRIMARY KEY,
@@ -48,27 +50,34 @@ impl HubActivityStore {
                 atom_id TEXT
             )
             "#,
+            "hub_activity ddl",
         )
-        .execute(&mut *conn)
-        .await
-        .map(|_| ())
-        .or_else(tolerate_catalog_race)
-        .map_err(|e| KurultaiError::Store(format!("hub_activity ddl: {e}")))?;
+        .await?;
 
-        sqlx::query("DROP INDEX IF EXISTS idx_hub_activity_at")
-            .execute(&mut *conn)
-            .await
-            .map_err(|e| KurultaiError::Store(format!("hub_activity drop old idx: {e}")))?;
-        sqlx::query(
+        // An earlier release built this index ascending, under the same name.
+        let ascending: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM pg_index
+             WHERE indexrelid = to_regclass('idx_hub_activity_at')
+               AND pg_get_indexdef(indexrelid) NOT LIKE '%(at DESC, id DESC)')",
+        )
+        .fetch_one(&mut *conn)
+        .await
+        .map_err(|e| KurultaiError::Store(format!("hub_activity idx lookup: {e}")))?;
+        if ascending {
+            run_ddl(
+                conn,
+                "DROP INDEX IF EXISTS idx_hub_activity_at",
+                "hub_activity drop old idx",
+            )
+            .await?;
+        }
+        ensure_ddl(
+            conn,
+            Schema::Index("hub_activity", "idx_hub_activity_at"),
             "CREATE INDEX IF NOT EXISTS idx_hub_activity_at ON hub_activity(at DESC, id DESC)",
+            "hub_activity idx",
         )
-        .execute(&mut *conn)
         .await
-        .map(|_| ())
-        .or_else(tolerate_catalog_race)
-        .map_err(|e| KurultaiError::Store(format!("hub_activity idx: {e}")))?;
-
-        Ok(())
     }
 
     pub async fn append(

@@ -16,8 +16,8 @@ use crate::types::{
 };
 use chrono::{DateTime, Utc};
 use pgvector::Vector;
-use sqlx::postgres::{PgPool, PgPoolOptions, PgRow};
-use sqlx::{Row, Transaction};
+use sqlx::postgres::{PgConnection, PgPool, PgPoolOptions, PgRow};
+use sqlx::{Connection, Row, Transaction};
 use std::collections::{HashMap, HashSet};
 
 const ATOM_SELECT: &str = "id, source, source_id, title, summary, content, question, resolution, \
@@ -86,8 +86,9 @@ impl PostgresStore {
     }
 
     async fn migrate_locked(&self, conn: &mut sqlx::postgres::PgConnection) -> Result<()> {
-        exec_ddl(
+        ensure_ddl(
             conn,
+            Schema::Table("settings_overrides"),
             "CREATE TABLE IF NOT EXISTS settings_overrides (
                 key TEXT PRIMARY KEY,
                 value TEXT NOT NULL,
@@ -98,15 +99,17 @@ impl PostgresStore {
         )
         .await?;
 
-        exec_ddl(
+        ensure_ddl(
             conn,
+            Schema::Extension("vector"),
             "CREATE EXTENSION IF NOT EXISTS vector",
             "create extension vector",
         )
         .await?;
 
-        exec_ddl(
+        ensure_ddl(
             conn,
+            Schema::Table("knowledge_atoms"),
             r#"
             CREATE TABLE IF NOT EXISTS knowledge_atoms (
                 id TEXT PRIMARY KEY,
@@ -136,8 +139,9 @@ impl PostgresStore {
         )
         .await?;
 
-        exec_ddl(
+        ensure_ddl(
             conn,
+            Schema::Index("knowledge_atoms", "idx_hub_atoms_source"),
             "CREATE INDEX IF NOT EXISTS idx_hub_atoms_source ON knowledge_atoms(source)",
             "idx source",
         )
@@ -147,24 +151,26 @@ impl PostgresStore {
             "CREATE INDEX IF NOT EXISTS idx_hub_atoms_chunk \
              ON knowledge_atoms(source, ({METADATA_JSONB}->>'rel_path'))"
         );
-        if let Err(err) = exec_ddl(conn, &chunk_index, "idx chunk").await {
+        let probe = Schema::Index("knowledge_atoms", "idx_hub_atoms_chunk");
+        if let Err(err) = ensure_ddl(conn, probe, &chunk_index, "idx chunk").await {
             tracing::warn!(error = %err, "chunk index not created; search will be slow");
         }
-        exec_ddl(
+        ensure_ddl(
             conn,
+            Schema::Index("knowledge_atoms", "idx_hub_atoms_visibility"),
             "CREATE INDEX IF NOT EXISTS idx_hub_atoms_visibility ON knowledge_atoms(visibility)",
             "idx visibility",
         )
         .await?;
-        exec_ddl(
-            conn,
+        ensure_ddl(
+            conn, Schema::Index("knowledge_atoms", "idx_hub_atoms_hash_trusted"),
             "CREATE INDEX IF NOT EXISTS idx_hub_atoms_hash_trusted ON knowledge_atoms(content_hash) WHERE trust_lane = 'trusted'",
             "idx hash",
         )
         .await?;
 
-        exec_ddl(
-            conn,
+        ensure_ddl(
+            conn, Schema::Column("knowledge_atoms", "search_tsv"),
             r#"
             ALTER TABLE knowledge_atoms
             ADD COLUMN IF NOT EXISTS search_tsv tsvector
@@ -175,45 +181,48 @@ impl PostgresStore {
             "search_tsv column",
         )
         .await?;
-        exec_ddl(
-            conn,
+        ensure_ddl(
+            conn, Schema::Index("knowledge_atoms", "idx_hub_atoms_fts"),
             "CREATE INDEX IF NOT EXISTS idx_hub_atoms_fts ON knowledge_atoms USING GIN (search_tsv)",
             "fts gin",
         )
         .await?;
 
-        exec_ddl(
-            conn,
+        ensure_ddl(
+            conn, Schema::Column("knowledge_atoms", "corpus_tier"),
             "ALTER TABLE knowledge_atoms ADD COLUMN IF NOT EXISTS corpus_tier TEXT NOT NULL DEFAULT 'public'",
             "corpus_tier column",
         )
         .await?;
-        exec_ddl(
-            conn,
+        ensure_ddl(
+            conn, Schema::Column("knowledge_atoms", "visibility_labels_json"),
             "ALTER TABLE knowledge_atoms ADD COLUMN IF NOT EXISTS visibility_labels_json TEXT NOT NULL DEFAULT '[]'",
             "visibility_labels_json column",
         )
         .await?;
-        exec_ddl(
+        ensure_ddl(
             conn,
+            Schema::Column("knowledge_atoms", "superseded_at"),
             "ALTER TABLE knowledge_atoms ADD COLUMN IF NOT EXISTS superseded_at TEXT",
             "superseded_at column",
         )
         .await?;
-        exec_ddl(
+        ensure_ddl(
             conn,
+            Schema::Column("knowledge_atoms", "superseded_by"),
             "ALTER TABLE knowledge_atoms ADD COLUMN IF NOT EXISTS superseded_by TEXT",
             "superseded_by column",
         )
         .await?;
-        exec_ddl(
+        ensure_ddl(
             conn,
+            Schema::Index("knowledge_atoms", "idx_hub_atoms_superseded"),
             "CREATE INDEX IF NOT EXISTS idx_hub_atoms_superseded ON knowledge_atoms(superseded_at)",
             "idx superseded",
         )
         .await?;
-        exec_ddl(
-            conn,
+        ensure_ddl(
+            conn, Schema::Column("knowledge_atoms", "provenance_json"),
             "ALTER TABLE knowledge_atoms ADD COLUMN IF NOT EXISTS provenance_json TEXT NOT NULL DEFAULT '{}'",
             "provenance_json column",
         )
@@ -229,11 +238,18 @@ impl PostgresStore {
             "#,
             embed_dim = self.embed_dim
         );
-        exec_ddl(conn, &vec_sql, "create atoms_vec").await?;
+        ensure_ddl(
+            conn,
+            Schema::Table("atoms_vec"),
+            &vec_sql,
+            "create atoms_vec",
+        )
+        .await?;
         // What each vector was made from, and by which embedder.
         for column in ["embed_input_hash", "embed_model"] {
             let ddl = format!("ALTER TABLE atoms_vec ADD COLUMN IF NOT EXISTS {column} TEXT");
-            exec_ddl(conn, &ddl, "atoms_vec provenance").await?;
+            let probe = Schema::Column("atoms_vec", column);
+            ensure_ddl(conn, probe, &ddl, "atoms_vec provenance").await?;
         }
 
         let (vec_type,): (String,) = sqlx::query_as(
@@ -251,8 +267,9 @@ impl PostgresStore {
             )));
         }
 
-        exec_ddl(
+        ensure_ddl(
             conn,
+            Schema::Table("quality_audit"),
             r#"
             CREATE TABLE IF NOT EXISTS quality_audit (
                 id BIGSERIAL PRIMARY KEY,
@@ -267,8 +284,9 @@ impl PostgresStore {
         )
         .await?;
 
-        exec_ddl(
+        ensure_ddl(
             conn,
+            Schema::Table("merge_candidates"),
             r#"
             CREATE TABLE IF NOT EXISTS merge_candidates (
                 id BIGSERIAL PRIMARY KEY,
@@ -284,8 +302,9 @@ impl PostgresStore {
         )
         .await?;
 
-        exec_ddl(
+        ensure_ddl(
             conn,
+            Schema::Table("ingestion_jobs"),
             r#"
             CREATE TABLE IF NOT EXISTS ingestion_jobs (
                 id BIGSERIAL PRIMARY KEY,
@@ -303,42 +322,7 @@ impl PostgresStore {
         )
         .await?;
 
-        exec_ddl(
-            conn,
-            r#"
-            CREATE TABLE IF NOT EXISTS hub_api_keys (
-                id BIGSERIAL PRIMARY KEY,
-                key_hash TEXT NOT NULL UNIQUE,
-                key_prefix TEXT NOT NULL,
-                agent_id TEXT NOT NULL,
-                team_id TEXT NOT NULL,
-                role TEXT NOT NULL DEFAULT 'admin',
-                created_at TEXT NOT NULL,
-                revoked_at TEXT
-            )
-            "#,
-            "hub_api_keys",
-        )
-        .await?;
-        exec_ddl(
-            conn,
-            crate::hub::keys::HUB_KEYS_ADD_ROLE_SQL,
-            "hub_api_keys role",
-        )
-        .await?;
-        exec_ddl(
-            conn,
-            crate::hub::keys::HUB_KEYS_ROLE_DEFAULT_SQL,
-            "hub_api_keys role default",
-        )
-        .await?;
-        exec_ddl(
-            conn,
-            "CREATE INDEX IF NOT EXISTS idx_hub_api_keys_hash ON hub_api_keys(key_hash)",
-            "idx hub_api_keys hash",
-        )
-        .await?;
-
+        crate::hub::HubKeyStore::migrate_conn(conn).await?;
         HubActivityStore::migrate_conn(conn).await?;
 
         Ok(())
@@ -690,12 +674,102 @@ fn parse_dt(s: &str) -> DateTime<Utc> {
         .unwrap_or_else(|_| Utc::now())
 }
 
-async fn exec_ddl(conn: &mut sqlx::postgres::PgConnection, sql: &str, ctx: &str) -> Result<()> {
-    match sqlx::query(sql).execute(&mut *conn).await {
-        Ok(_) => Ok(()),
+/// Longest a schema statement waits for a table lock. A queued `ALTER TABLE`
+/// blocks every later statement on the table, so setup gives up instead.
+const DDL_LOCK_TIMEOUT: &str = "5s";
+
+/// What a schema statement creates, as looked up in the catalog.
+pub(crate) enum Schema<'a> {
+    Extension(&'a str),
+    /// In the current schema, where `CREATE TABLE` would put it.
+    Table(&'a str),
+    Column(&'a str, &'a str),
+    /// Table, then index: an index lives in its table's schema.
+    Index(&'a str, &'a str),
+    /// Table, column, and the default as `pg_get_expr` prints it.
+    Default(&'a str, &'a str, &'a str),
+}
+
+impl Schema<'_> {
+    async fn exists(&self, conn: &mut PgConnection) -> std::result::Result<bool, sqlx::Error> {
+        let (sql, args) = match *self {
+            Self::Extension(name) => (
+                "SELECT EXISTS (SELECT 1 FROM pg_extension WHERE extname = $1)",
+                vec![name],
+            ),
+            Self::Table(table) => (
+                "SELECT to_regclass(format('%I.%I', current_schema(), $1::text)) IS NOT NULL",
+                vec![table],
+            ),
+            Self::Column(table, column) => (
+                "SELECT EXISTS (SELECT 1 FROM pg_attribute
+                 WHERE attrelid = to_regclass($1) AND attname = $2 AND NOT attisdropped)",
+                vec![table, column],
+            ),
+            Self::Index(table, index) => (
+                "SELECT EXISTS (SELECT 1 FROM pg_class t
+                 JOIN pg_class i ON i.relnamespace = t.relnamespace
+                 WHERE t.oid = to_regclass($1) AND i.relname = $2)",
+                vec![table, index],
+            ),
+            Self::Default(table, column, default) => (
+                "SELECT EXISTS (SELECT 1 FROM pg_attribute a
+                 JOIN pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum
+                 WHERE a.attrelid = to_regclass($1) AND a.attname = $2
+                   AND pg_get_expr(d.adbin, d.adrelid) = $3)",
+                vec![table, column, default],
+            ),
+        };
+        let mut query = sqlx::query_scalar(sql);
+        for arg in args {
+            query = query.bind(arg);
+        }
+        query.fetch_one(conn).await
+    }
+}
+
+/// Run `sql` unless `object` is already there. `IF NOT EXISTS` is not enough:
+/// Postgres locks the table before it looks.
+pub(crate) async fn ensure_ddl(
+    conn: &mut PgConnection,
+    object: Schema<'_>,
+    sql: &str,
+    ctx: &str,
+) -> Result<()> {
+    let exists = object
+        .exists(conn)
+        .await
+        .map_err(|e| KurultaiError::Store(format!("{ctx}: catalog lookup: {e}")))?;
+    if exists {
+        return Ok(());
+    }
+    run_ddl(conn, sql, ctx).await
+}
+
+/// Run one schema statement in its own transaction under [`DDL_LOCK_TIMEOUT`].
+pub(crate) async fn run_ddl(conn: &mut PgConnection, sql: &str, ctx: &str) -> Result<()> {
+    let run = async {
+        let mut tx = conn.begin().await?;
+        sqlx::query(&format!("SET LOCAL lock_timeout = '{DDL_LOCK_TIMEOUT}'"))
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query(sql).execute(&mut *tx).await?;
+        tx.commit().await
+    };
+    match run.await {
+        Ok(()) => Ok(()),
         Err(e) if is_benign_catalog_race(&e) => Ok(()),
+        Err(e) if is_lock_timeout(&e) => Err(KurultaiError::Store(format!(
+            "{ctx}: schema setup waited {DDL_LOCK_TIMEOUT} for a lock held by another \
+             transaction; retry once it ends ({e})"
+        ))),
         Err(e) => Err(KurultaiError::Store(format!("{ctx}: {e}"))),
     }
+}
+
+fn is_lock_timeout(err: &sqlx::Error) -> bool {
+    err.as_database_error()
+        .is_some_and(|db| db.code().as_deref() == Some("55P03"))
 }
 
 pub(crate) fn is_benign_catalog_race(err: &sqlx::Error) -> bool {
@@ -1904,6 +1978,198 @@ mod tests {
         }
     }
 
+    /// A database of its own, for tests that change the schema.
+    async fn own_database(shared: &PostgresStore) -> (String, String) {
+        let name = format!("schema_{}", uuid::Uuid::new_v4().simple());
+        sqlx::query(&format!("CREATE DATABASE {name}"))
+            .execute(&shared.pool)
+            .await
+            .unwrap();
+        let base = std::env::var("KURULTAI_TEST_DATABASE_URL").unwrap();
+        let (server, database) = base.rsplit_once('/').expect("database url");
+        let params = database.find('?').map_or("", |i| &database[i..]);
+        let url = format!("{server}/{name}{params}");
+        (name, url)
+    }
+
+    async fn drop_database(shared: &PostgresStore, name: &str) {
+        sqlx::query(&format!("DROP DATABASE {name} WITH (FORCE)"))
+            .execute(&shared.pool)
+            .await
+            .unwrap();
+    }
+
+    async fn run_all(pool: &PgPool, statements: &[&str]) {
+        for sql in statements {
+            sqlx::query(sql).execute(pool).await.unwrap();
+        }
+    }
+
+    /// Record every DDL statement the database runs from here on.
+    async fn record_ddl(pool: &PgPool) {
+        run_all(
+            pool,
+            &[
+                "CREATE TABLE ddl_log (tag TEXT)",
+                "CREATE FUNCTION log_ddl() RETURNS event_trigger LANGUAGE plpgsql AS
+                 $$ BEGIN INSERT INTO ddl_log VALUES (tg_tag); END $$",
+                "CREATE EVENT TRIGGER log_ddl ON ddl_command_start EXECUTE FUNCTION log_ddl()",
+            ],
+        )
+        .await;
+    }
+
+    async fn recorded_ddl(pool: &PgPool) -> Vec<String> {
+        sqlx::query_scalar("SELECT tag FROM ddl_log")
+            .fetch_all(pool)
+            .await
+            .unwrap()
+    }
+
+    async fn connect_all(url: &str) -> Result<()> {
+        PostgresStore::connect(url, 4).await?;
+        crate::hub::HubKeyStore::connect(url).await?;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn connect_to_a_current_schema_runs_no_ddl_and_waits_for_no_writer() {
+        let Some(shared) = test_store().await else {
+            return;
+        };
+        let (name, url) = own_database(&shared).await;
+        connect_all(&url).await.unwrap();
+        let store = PostgresStore::connect(&url, 4).await.unwrap();
+        record_ddl(&store.pool).await;
+
+        let atom = sample_team("held", "Held", "body", Some(vec![1.0, 0.0, 0.0, 0.0]));
+        let mut writer = store.pool.begin().await.unwrap();
+        PostgresStore::upsert_in_tx(&mut writer, &atom, 4, None)
+            .await
+            .unwrap();
+        for sql in [
+            "UPDATE hub_api_keys SET role = role",
+            "INSERT INTO hub_activity (at, agent_id, team_id, namespace, transport)
+             VALUES ('now', 'a', 't', 'n', 'x')",
+        ] {
+            sqlx::query(sql).execute(&mut *writer).await.unwrap();
+        }
+
+        tokio::time::timeout(std::time::Duration::from_secs(4), connect_all(&url))
+            .await
+            .expect("connect waited on the writer")
+            .unwrap();
+        tokio::time::timeout(
+            std::time::Duration::from_secs(2),
+            sqlx::query("SELECT count(*) FROM knowledge_atoms, atoms_vec").execute(&store.pool),
+        )
+        .await
+        .expect("read was blocked")
+        .unwrap();
+        writer.rollback().await.unwrap();
+        assert_eq!(recorded_ddl(&store.pool).await, Vec::<String>::new());
+        // The log does record DDL.
+        run_all(&store.pool, &["CREATE TABLE probe (id INT)"]).await;
+        assert_eq!(recorded_ddl(&store.pool).await, ["CREATE TABLE"]);
+
+        store.pool.close().await;
+        drop_database(&shared, &name).await;
+    }
+
+    #[tokio::test]
+    async fn connect_adds_what_an_older_schema_lacks() {
+        let Some(shared) = test_store().await else {
+            return;
+        };
+        let (name, url) = own_database(&shared).await;
+        // A fresh database gets the whole schema.
+        connect_all(&url).await.unwrap();
+        let store = PostgresStore::connect(&url, 4).await.unwrap();
+        const SHAPE: &str = "SELECT table_name || '.' || column_name || ' ' ||
+                 coalesce(column_default, '')
+             FROM information_schema.columns WHERE table_schema = 'public'
+             UNION ALL SELECT indexdef FROM pg_indexes WHERE schemaname = 'public'
+             ORDER BY 1";
+        let shape = || async {
+            sqlx::query_scalar::<_, String>(SHAPE)
+                .fetch_all(&store.pool)
+                .await
+                .unwrap()
+        };
+        let fresh = shape().await;
+        for expected in [
+            "atoms_vec.embed_input_hash",
+            "atoms_vec.embed_model",
+            "idx_hub_atoms_chunk",
+            "idx_hub_atoms_fts",
+            "idx_hub_api_keys_hash",
+            "hub_api_keys.role 'viewer'::text",
+            "(at DESC, id DESC)",
+        ] {
+            assert!(fresh.iter().any(|l| l.contains(expected)), "{expected}");
+        }
+
+        run_all(
+            &store.pool,
+            &[
+                "ALTER TABLE atoms_vec DROP COLUMN embed_input_hash, DROP COLUMN embed_model",
+                "ALTER TABLE knowledge_atoms DROP COLUMN superseded_by, DROP COLUMN search_tsv",
+                "ALTER TABLE hub_api_keys DROP COLUMN role",
+                "DROP INDEX idx_hub_activity_at",
+                "CREATE INDEX idx_hub_activity_at ON hub_activity(at)",
+            ],
+        )
+        .await;
+        connect_all(&url).await.unwrap();
+        assert_eq!(shape().await, fresh);
+
+        store.pool.close().await;
+        drop_database(&shared, &name).await;
+    }
+
+    #[tokio::test]
+    async fn blocked_schema_setup_gives_up_and_releases_the_queue() {
+        let Some(shared) = test_store().await else {
+            return;
+        };
+        let (name, url) = own_database(&shared).await;
+        let store = PostgresStore::connect(&url, 4).await.unwrap();
+        run_all(
+            &store.pool,
+            &["ALTER TABLE atoms_vec DROP COLUMN embed_model"],
+        )
+        .await;
+
+        let mut writer = store.pool.begin().await.unwrap();
+        sqlx::query("LOCK TABLE atoms_vec IN ROW EXCLUSIVE MODE")
+            .execute(&mut *writer)
+            .await
+            .unwrap();
+        let err = tokio::time::timeout(
+            std::time::Duration::from_secs(30),
+            PostgresStore::connect(&url, 4),
+        )
+        .await
+        .expect("setup waited without limit")
+        .err()
+        .expect("setup cannot alter a locked table")
+        .to_string();
+        assert!(err.contains("waited 5s for a lock"), "{err}");
+        // Nothing is left queued ahead of readers.
+        tokio::time::timeout(
+            std::time::Duration::from_secs(2),
+            sqlx::query("SELECT count(*) FROM atoms_vec").execute(&store.pool),
+        )
+        .await
+        .expect("read was blocked")
+        .unwrap();
+        writer.rollback().await.unwrap();
+        PostgresStore::connect(&url, 4).await.unwrap();
+
+        store.pool.close().await;
+        drop_database(&shared, &name).await;
+    }
+
     /// Two daemons booting together can both pass `IF NOT EXISTS`; the loser
     /// gets `duplicate_table` (42P07), which also covers indexes.
     #[tokio::test]
@@ -2225,10 +2491,14 @@ mod tests {
         };
         touch().await;
 
-        // A process booting now migrates. Its ALTER TABLE waits for `tx`, and
-        // every later writer of the table queues behind it.
-        let url = std::env::var("KURULTAI_TEST_DATABASE_URL").unwrap();
-        let booting = tokio::spawn(async move { PostgresStore::connect(&url, 4).await });
+        // Schema work waits for `tx`, and every later writer of the table
+        // queues behind it.
+        let pool = store.pool.clone();
+        let altering = tokio::spawn(async move {
+            sqlx::query("ALTER TABLE knowledge_atoms ADD COLUMN IF NOT EXISTS superseded_by TEXT")
+                .execute(&pool)
+                .await
+        });
         let queued = || async {
             let (waiting,): (bool,) = sqlx::query_as(
                 "SELECT EXISTS (SELECT 1 FROM pg_locks WHERE NOT granted
@@ -2246,11 +2516,11 @@ mod tests {
             }
         })
         .await
-        .expect("migration never queued for the table");
+        .expect("ALTER never queued for the table");
         touch().await;
 
         tx.rollback().await.unwrap();
-        booting.await.unwrap().unwrap();
+        altering.await.unwrap().unwrap();
         store.delete_source(&src).await.unwrap();
     }
 

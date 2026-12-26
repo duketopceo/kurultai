@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+**Hub schema setup no longer stalls traffic (#624):**
+
+- Connecting to a Postgres hub whose schema is current runs no DDL, so it does not queue a table lock behind open transactions.
+- A schema change that does have to run waits at most 5 seconds for its lock, then the connect fails with a message saying so. Retry once the long transaction ends.
+- The hub activity index is no longer dropped and rebuilt on every connect.
+- Opening a SQLite store whose vector table is already set up writes nothing for it.
+
 **`index --full` no longer empties a source while it runs (#622):**
 
 - New atoms are gated and embedded first, then swapped in with one transaction. The old rows stay searchable until then, and a failed run changes nothing.
