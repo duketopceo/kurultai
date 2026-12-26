@@ -69,6 +69,7 @@ version: 29
 
 ## Recent
 
+- 2026-12-25 — `src/`, `tests/`, `docs/`: hub scoping review follow-up (#606)
 - 2026-12-25 — `src/`, `tests/`, `docs/`: hub team read scoping (#606)
 - 2026-12-25 — serialised hub schema setup, lock-timeout retries (#624)
 - 2026-12-25 — `store/`, `hub/`: no schema DDL on connect when already applied (#624)

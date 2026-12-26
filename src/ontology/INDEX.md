@@ -4,7 +4,7 @@ folder: src/ontology
 parent: src/INDEX.md
 updated: 2026-12-25
 updated: 2026-12-25
-version: 16
+version: 17
 ---
 
 # `src/ontology`
@@ -22,11 +22,12 @@ _None._
 |------|------|-------|---------|-------|-----|-----------|
 | [`document.rs`](document.rs) | Document identity, code detection, readable titles | `src/hashutil` · `src/types` | `src/ontology/extract.rs` · `src/connectors/github.rs` · `src/ingest/dump.rs` | 2026-12-25 | 1 | 2026-12-25 added |
 | [`classify.rs`](classify.rs) | Classifies indexed documents and queues agent-lane proposals, capped and marked per document | `src/security` · `src/store` · `src/types` · `src/ontology/mod.rs` | `src/pipeline/mod.rs` · `src/app/context.rs` | 2026-12-25 | 2 | 2026-12-25 atomic cap, expiry of proposals for gone documents · 2026-12-25 added |
-| [`mod.rs`](mod.rs) | Entity/Link helpers + O3 proposal queue (submit/decide/bulk) + human-lane direct writes + re-exports `extract` | `src/error` · `src/store` · `src/types` · `src/ontology/extract.rs` | `src/mcp/server.rs` · `src/http/proposals.rs` · `src/http/ontology_write.rs` · `src/pipeline/mod.rs` | 2026-12-25 | 21 | 2026-12-25 `ScopedView` follows the hub team lane and limits after filtering (#606) · 2026-12-25 re-export `resolve_replacement_supersedes` (#622) · 2026-12-25 `draft_proposal` split from submit · 2026-12-25 document instances hidden without a live atom; approval resolves edited documents |
+| [`mod.rs`](mod.rs) | Entity/Link helpers + O3 proposal queue (submit/decide/bulk) + human-lane direct writes + re-exports `extract` | `src/error` · `src/store` · `src/types` · `src/ontology/extract.rs` | `src/mcp/server.rs` · `src/http/proposals.rs` · `src/http/ontology_write.rs` · `src/pipeline/mod.rs` | 2026-12-25 | 22 | 2026-12-25 restricted lists scan at most `SCOPED_SCAN_CAP` rows (#606) · 2026-12-25 `ScopedView` follows the hub team lane and limits after filtering (#606) · 2026-12-25 re-export `resolve_replacement_supersedes` (#622) · 2026-12-25 `draft_proposal` split from submit · 2026-12-25 document instances hidden without a live atom; approval resolves edited documents |
 | [`extract.rs`](extract.rs) | Zero-LLM edge extraction: `[[wiki-links]]`, `@mentions`, frontmatter `related:`/`depends_on:` → `references` links + entity stubs at index time | `src/error` · `src/store` · `src/types` | `src/pipeline/mod.rs` | 2026-12-25 | 7 | 2026-12-25 `resolve_replacement_supersedes` (#622) · 2026-12-25 comment on removed chunks (#622) · 2026-12-25 links marked `extract:`, insert-only; sourceless instances pruned |
 
 ## Recent
 
+- 2026-12-25 — `mod.rs`: scan cap on restricted lists (#606)
 - 2026-12-25 — `mod.rs`: hub team lane in ontology views (#606)
 - 2026-12-25 — `extract.rs`: comment on removed chunks (#622)
 - 2026-12-25 — `mod.rs`: `draft_proposal` split from submit
