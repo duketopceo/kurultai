@@ -3,7 +3,7 @@ index: kurultai/v1
 folder: src
 parent: INDEX.md
 updated: 2026-12-25
-version: 27
+version: 28
 ---
 
 # `src`
@@ -69,6 +69,7 @@ version: 27
 
 ## Recent
 
+- 2026-12-25 — serialised hub schema setup, lock-timeout retries (#624)
 - 2026-12-25 — `store/`, `hub/`: no schema DDL on connect when already applied (#624)
 - 2026-12-25 — full index swaps a source atomically (#622)
 - 2026-12-25 — query bounds: 4096-char clip, 32-term FTS cap, `/api/atoms` page cap (#614)
@@ -109,4 +110,3 @@ version: 27
 - 2026-08-31 — `main.rs`: `init --doctor` diagnostic toggle reuses `doctor` spine
 - 2026-08-31 — review fixes: auth DB 500s, reason length, team atom validation, shared hub DDL
 - 2026-08-31 — HUB-4: ensure hub_activity table migrates alongside hub_api_keys
-- 2026-08-31 — HUB-4: `src/hub/` issued keys, AE5 filter, write activity log

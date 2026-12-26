@@ -4,7 +4,7 @@ use crate::error::{KurultaiError, Result};
 use crate::hashutil::sha256_hex;
 use crate::hub::activity::HubActivityStore;
 use crate::hub::role::HubRole;
-use crate::store::postgres::{ensure_ddl, Schema};
+use crate::store::postgres::{ensure_ddl, lock_schema_setup, unlock_schema_setup, Schema};
 use chrono::Utc;
 use sqlx::postgres::{PgConnection, PgPoolOptions};
 use sqlx::{PgPool, Row};
@@ -68,10 +68,13 @@ impl HubKeyStore {
             .acquire()
             .await
             .map_err(|e| KurultaiError::Store(format!("hub keys acquire: {e}")))?;
-        Self::migrate_conn(&mut conn).await
+        lock_schema_setup(&mut conn).await?;
+        let result = Self::migrate_conn(&mut conn).await;
+        unlock_schema_setup(&mut conn).await;
+        result
     }
 
-    /// Also run by the hub store's own setup.
+    /// Also run by the hub store's own setup. The caller holds the setup lock.
     pub(crate) async fn migrate_conn(conn: &mut PgConnection) -> Result<()> {
         ensure_ddl(
             conn,

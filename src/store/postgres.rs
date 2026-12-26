@@ -74,14 +74,9 @@ impl PostgresStore {
             .acquire()
             .await
             .map_err(|e| KurultaiError::Store(format!("acquire for migrate: {e}")))?;
-        sqlx::query("SELECT pg_advisory_lock(87231401)")
-            .execute(&mut *conn)
-            .await
-            .map_err(|e| KurultaiError::Store(format!("advisory lock: {e}")))?;
+        lock_schema_setup(&mut conn).await?;
         let result = self.migrate_locked(&mut conn).await;
-        let _ = sqlx::query("SELECT pg_advisory_unlock(87231401)")
-            .execute(&mut *conn)
-            .await;
+        unlock_schema_setup(&mut conn).await;
         result
     }
 
@@ -678,6 +673,32 @@ fn parse_dt(s: &str) -> DateTime<Utc> {
 /// blocks every later statement on the table, so setup gives up instead.
 const DDL_LOCK_TIMEOUT: &str = "5s";
 
+/// Advisory lock every schema setup on a hub database holds.
+const SCHEMA_SETUP_LOCK: i64 = 87_231_401;
+
+/// Tries for a schema statement that cannot get its table lock.
+const DDL_ATTEMPTS: u32 = 3;
+
+/// Serialise schema setup across processes, until [`unlock_schema_setup`].
+pub(crate) async fn lock_schema_setup(conn: &mut PgConnection) -> Result<()> {
+    sqlx::query("SELECT pg_advisory_lock($1)")
+        .bind(SCHEMA_SETUP_LOCK)
+        .execute(conn)
+        .await
+        .map_err(|e| KurultaiError::Store(format!("advisory lock: {e}")))?;
+    Ok(())
+}
+
+pub(crate) async fn unlock_schema_setup(conn: &mut PgConnection) {
+    if let Err(err) = sqlx::query("SELECT pg_advisory_unlock($1)")
+        .bind(SCHEMA_SETUP_LOCK)
+        .execute(conn)
+        .await
+    {
+        tracing::warn!(error = %err, "schema setup lock not released");
+    }
+}
+
 /// What a schema statement creates, as looked up in the catalog.
 pub(crate) enum Schema<'a> {
     Extension(&'a str),
@@ -746,25 +767,50 @@ pub(crate) async fn ensure_ddl(
     run_ddl(conn, sql, ctx).await
 }
 
-/// Run one schema statement in its own transaction under [`DDL_LOCK_TIMEOUT`].
+/// Run one schema statement in its own transaction under [`DDL_LOCK_TIMEOUT`],
+/// trying again after a pause when the table stays locked.
+///
+/// Inside a `sqlx` transaction, `begin` is a savepoint, so the caller's
+/// transaction stays open. One opened with a raw `BEGIN` is invisible to `sqlx`
+/// and would be committed here.
 pub(crate) async fn run_ddl(conn: &mut PgConnection, sql: &str, ctx: &str) -> Result<()> {
-    let run = async {
-        let mut tx = conn.begin().await?;
-        sqlx::query(&format!("SET LOCAL lock_timeout = '{DDL_LOCK_TIMEOUT}'"))
-            .execute(&mut *tx)
-            .await?;
-        sqlx::query(sql).execute(&mut *tx).await?;
-        tx.commit().await
-    };
-    match run.await {
-        Ok(()) => Ok(()),
-        Err(e) if is_benign_catalog_race(&e) => Ok(()),
-        Err(e) if is_lock_timeout(&e) => Err(KurultaiError::Store(format!(
-            "{ctx}: schema setup waited {DDL_LOCK_TIMEOUT} for a lock held by another \
-             transaction; retry once it ends ({e})"
-        ))),
-        Err(e) => Err(KurultaiError::Store(format!("{ctx}: {e}"))),
+    let mut attempt = 1;
+    loop {
+        let err = match try_ddl(conn, sql).await {
+            Ok(()) => return Ok(()),
+            Err(e) if is_benign_catalog_race(&e) => return Ok(()),
+            Err(e) => e,
+        };
+        if !is_lock_timeout(&err) {
+            return Err(KurultaiError::Store(format!("{ctx}: {err}")));
+        }
+        if attempt == DDL_ATTEMPTS {
+            return Err(KurultaiError::Store(format!(
+                "{ctx}: schema setup waited {DDL_LOCK_TIMEOUT} for a lock held by another \
+                 transaction, {DDL_ATTEMPTS} times; retry once it ends ({err})"
+            )));
+        }
+        // The pause lets statements queued behind this one through.
+        let pause =
+            std::time::Duration::from_millis(u64::from(attempt) * 500 + rand::random_range(0..500));
+        tracing::warn!(
+            ctx,
+            attempt,
+            ?pause,
+            "schema setup blocked by a lock; retrying"
+        );
+        tokio::time::sleep(pause).await;
+        attempt += 1;
     }
+}
+
+async fn try_ddl(conn: &mut PgConnection, sql: &str) -> std::result::Result<(), sqlx::Error> {
+    let mut tx = conn.begin().await?;
+    sqlx::query(&format!("SET LOCAL lock_timeout = '{DDL_LOCK_TIMEOUT}'"))
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query(sql).execute(&mut *tx).await?;
+    tx.commit().await
 }
 
 fn is_lock_timeout(err: &sqlx::Error) -> bool {
@@ -775,8 +821,13 @@ fn is_lock_timeout(err: &sqlx::Error) -> bool {
 pub(crate) fn is_benign_catalog_race(err: &sqlx::Error) -> bool {
     match err {
         sqlx::Error::Database(db) => {
-            // unique_violation, duplicate_object, duplicate_table (also indexes).
-            matches!(db.code().as_deref(), Some("23505" | "42710" | "42P07"))
+            match db.code().as_deref() {
+                // duplicate_column, duplicate_object, duplicate_table (also indexes).
+                Some("42701" | "42710" | "42P07") => true,
+                // unique_violation, on a system catalog only.
+                Some("23505") => db.constraint().is_some_and(|c| c.starts_with("pg_")),
+                _ => false,
+            }
         }
         _ => {
             let msg = err.to_string();
@@ -2146,7 +2197,7 @@ mod tests {
             .await
             .unwrap();
         let err = tokio::time::timeout(
-            std::time::Duration::from_secs(30),
+            std::time::Duration::from_secs(40),
             PostgresStore::connect(&url, 4),
         )
         .await
@@ -2155,6 +2206,7 @@ mod tests {
         .expect("setup cannot alter a locked table")
         .to_string();
         assert!(err.contains("waited 5s for a lock"), "{err}");
+        assert!(err.contains("3 times"), "{err}");
         // Nothing is left queued ahead of readers.
         tokio::time::timeout(
             std::time::Duration::from_secs(2),
@@ -2168,6 +2220,118 @@ mod tests {
 
         store.pool.close().await;
         drop_database(&shared, &name).await;
+    }
+
+    #[tokio::test]
+    async fn blocked_schema_setup_succeeds_on_a_later_attempt() {
+        let Some(shared) = test_store().await else {
+            return;
+        };
+        let (name, url) = own_database(&shared).await;
+        let store = PostgresStore::connect(&url, 4).await.unwrap();
+        run_all(
+            &store.pool,
+            &["ALTER TABLE atoms_vec DROP COLUMN embed_model"],
+        )
+        .await;
+
+        let mut writer = store.pool.begin().await.unwrap();
+        sqlx::query("LOCK TABLE atoms_vec IN ROW EXCLUSIVE MODE")
+            .execute(&mut *writer)
+            .await
+            .unwrap();
+        let target = url.clone();
+        let started = std::time::Instant::now();
+        let booting = tokio::spawn(async move { PostgresStore::connect(&target, 4).await });
+        // Hold on until the first attempt has queued and then given up.
+        let queued = || async {
+            sqlx::query_scalar::<_, bool>(
+                "SELECT EXISTS (SELECT 1 FROM pg_locks WHERE NOT granted
+                    AND mode = 'AccessExclusiveLock'
+                    AND relation = 'atoms_vec'::regclass)",
+            )
+            .fetch_one(&store.pool)
+            .await
+            .unwrap()
+        };
+        tokio::time::timeout(std::time::Duration::from_secs(30), async {
+            for waiting in [true, false] {
+                while queued().await != waiting {
+                    tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+                }
+            }
+        })
+        .await
+        .expect("first attempt never timed out");
+        writer.rollback().await.unwrap();
+
+        booting.await.unwrap().unwrap();
+        assert!(started.elapsed() >= std::time::Duration::from_secs(5));
+        store.pool.close().await;
+        drop_database(&shared, &name).await;
+    }
+
+    #[tokio::test]
+    async fn concurrent_setups_both_succeed_and_replace_the_old_index_once() {
+        let Some(shared) = test_store().await else {
+            return;
+        };
+        let (name, url) = own_database(&shared).await;
+        connect_all(&url).await.unwrap();
+        let store = PostgresStore::connect(&url, 4).await.unwrap();
+        for _ in 0..3 {
+            run_all(
+                &store.pool,
+                &[
+                    "DROP EVENT TRIGGER IF EXISTS log_ddl",
+                    "DROP FUNCTION IF EXISTS log_ddl",
+                    "DROP TABLE IF EXISTS ddl_log",
+                    "ALTER TABLE atoms_vec DROP COLUMN embed_model",
+                    "ALTER TABLE hub_api_keys DROP COLUMN role",
+                    "DROP INDEX idx_hub_activity_at",
+                    "CREATE INDEX idx_hub_activity_at ON hub_activity(at)",
+                ],
+            )
+            .await;
+            record_ddl(&store.pool).await;
+
+            let keys = || crate::hub::HubKeyStore::connect(&url);
+            let (a, b, c, d) = tokio::join!(connect_all(&url), connect_all(&url), keys(), keys());
+            a.unwrap();
+            b.unwrap();
+            c.unwrap();
+            d.unwrap();
+
+            let ddl = recorded_ddl(&store.pool).await;
+            for tag in ["DROP INDEX", "CREATE INDEX"] {
+                assert_eq!(
+                    ddl.iter().filter(|t| *t == tag).count(),
+                    1,
+                    "{tag}: {ddl:?}"
+                );
+            }
+        }
+        store.pool.close().await;
+        drop_database(&shared, &name).await;
+    }
+
+    #[tokio::test]
+    async fn run_ddl_leaves_an_outer_transaction_open() {
+        let Some(store) = test_store().await else {
+            return;
+        };
+        let table = format!("nested_{}", uuid::Uuid::new_v4().simple());
+        let mut tx = store.pool.begin().await.unwrap();
+        run_ddl(&mut tx, &format!("CREATE TABLE {table} (id INT)"), "nested")
+            .await
+            .unwrap();
+        tx.rollback().await.unwrap();
+        let kept: bool = sqlx::query_scalar("SELECT to_regclass($1) IS NOT NULL")
+            .bind(&table)
+            .fetch_one(&store.pool)
+            .await
+            .unwrap();
+        assert!(!kept, "run_ddl committed the outer transaction");
     }
 
     /// Two daemons booting together can both pass `IF NOT EXISTS`; the loser

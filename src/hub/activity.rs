@@ -1,7 +1,7 @@
 //! Append-only hub write activity log (HUB-4).
 
 use crate::error::{KurultaiError, Result};
-use crate::store::postgres::{ensure_ddl, run_ddl, Schema};
+use crate::store::postgres::{ensure_ddl, lock_schema_setup, run_ddl, unlock_schema_setup, Schema};
 use chrono::Utc;
 use sqlx::{PgPool, Row};
 
@@ -17,6 +17,10 @@ pub struct HubActivityEntry {
     pub atom_id: Option<String>,
 }
 
+const STALE_INDEX: &str = "EXISTS (SELECT 1 FROM pg_index
+     WHERE indexrelid = to_regclass('idx_hub_activity_at')
+       AND pg_get_indexdef(indexrelid) NOT LIKE '%(at DESC, id DESC)')";
+
 pub struct HubActivityStore {
     pool: PgPool,
 }
@@ -31,7 +35,10 @@ impl HubActivityStore {
             .acquire()
             .await
             .map_err(|e| KurultaiError::Store(format!("hub activity acquire: {e}")))?;
-        Self::migrate_conn(&mut conn).await
+        lock_schema_setup(&mut conn).await?;
+        let result = Self::migrate_conn(&mut conn).await;
+        unlock_schema_setup(&mut conn).await;
+        result
     }
 
     pub async fn migrate_conn(conn: &mut sqlx::postgres::PgConnection) -> Result<()> {
@@ -55,21 +62,19 @@ impl HubActivityStore {
         .await?;
 
         // An earlier release built this index ascending, under the same name.
-        let ascending: bool = sqlx::query_scalar(
-            "SELECT EXISTS (SELECT 1 FROM pg_index
-             WHERE indexrelid = to_regclass('idx_hub_activity_at')
-               AND pg_get_indexdef(indexrelid) NOT LIKE '%(at DESC, id DESC)')",
-        )
-        .fetch_one(&mut *conn)
-        .await
-        .map_err(|e| KurultaiError::Store(format!("hub_activity idx lookup: {e}")))?;
-        if ascending {
-            run_ddl(
-                conn,
-                "DROP INDEX IF EXISTS idx_hub_activity_at",
-                "hub_activity drop old idx",
-            )
-            .await?;
+        let stale: bool = sqlx::query_scalar(&format!("SELECT {STALE_INDEX}"))
+            .fetch_one(&mut *conn)
+            .await
+            .map_err(|e| KurultaiError::Store(format!("hub_activity idx lookup: {e}")))?;
+        if stale {
+            // One statement, so the check, drop and rebuild share a transaction.
+            let replace = format!(
+                "DO $$ BEGIN IF {STALE_INDEX} THEN
+                     DROP INDEX idx_hub_activity_at;
+                     CREATE INDEX idx_hub_activity_at ON hub_activity(at DESC, id DESC);
+                 END IF; END $$"
+            );
+            run_ddl(conn, &replace, "hub_activity replace old idx").await?;
         }
         ensure_ddl(
             conn,

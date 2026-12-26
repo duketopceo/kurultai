@@ -5,7 +5,8 @@
 **Hub schema setup no longer stalls traffic (#624):**
 
 - Connecting to a Postgres hub whose schema is current runs no DDL, so it does not queue a table lock behind open transactions.
-- A schema change that does have to run waits at most 5 seconds for its lock, then the connect fails with a message saying so. Retry once the long transaction ends.
+- A schema change that does have to run waits at most 5 seconds for its lock and is tried 3 times, then the connect fails with a message saying so. Retry once the long transaction ends.
+- Schema setup by the hub store, key store and activity log is serialised by one advisory lock.
 - The hub activity index is no longer dropped and rebuilt on every connect.
 - Opening a SQLite store whose vector table is already set up writes nothing for it.
 

@@ -3,7 +3,7 @@ index: kurultai/v1
 folder: src/store
 parent: src/INDEX.md
 updated: 2026-12-25
-version: 20
+version: 21
 ---
 
 # `src/store`
@@ -22,10 +22,11 @@ _None._
 | [`oauth.rs`](oauth.rs) | OAuth clients, single-use codes and rotating hashed tokens (SQLite) | `src/error` · `rusqlite` | `src/store/mod.rs` · `src/http/oauth/token.rs` · `src/http/oauth/authorize.rs` | 2026-12-25 | 6 | 2026-12-25 revoked codes stay dead test · 2026-12-25 list and delete OAuth clients · 2026-12-22 indexed |
 | [`migrations.rs`](migrations.rs) | SQLite schema migrations + `ensure_multivec_table` (lazy `atoms_multivec`) | `src/error` | `src/export/mod.rs` · `src/http/ingest.rs` · `src/ontology/mod.rs` · `src/quality/gate.rs` · `src/quality/near_dupe.rs` | 2026-12-25 | 17 | 2026-12-25 a set-up vector table is not rewritten on open (#624) · 2026-12-25 migration 26: vector provenance (#622) · 2026-12-25 v25 marks extractor links and dedupes classifier proposals |
 | [`mod.rs`](mod.rs) | Store trait, open_store, SqliteVecStore, multivec lane | `src/error` · `src/hashutil` · `src/memory` · `src/types` | `src/export/mod.rs` · `src/http/ingest.rs` · `src/ontology/mod.rs` · `src/quality/gate.rs` · `src/app/context.rs` · `src/http/device_auth.rs` · `src/http/device.rs` · `src/collections.rs` | 2026-12-25 | 33 | 2026-12-25 per-vector provenance replaces the per-source record (#622) · 2026-12-25 `embedded_inputs` and per-source embedder record (#622) · 2026-12-25 swap writes only changed rows; `touch_access` never waits (#622) |
-| [`postgres.rs`](postgres.rs) | Optional PostgresStore (--features postgres) | `src/error` · `src/hashutil` · `src/hub/activity.rs` · `src/memory` · `src/types` | `src/export/mod.rs` · `src/http/ingest.rs` · `src/ontology/mod.rs` · `src/quality/gate.rs` · `src/quality/near_dupe.rs` | 2026-12-25 | 23 | 2026-12-25 schema DDL only when missing, under a 5s lock timeout (#624) · 2026-12-25 locked replace, per-vector provenance, bounded touch (#622) · 2026-12-25 `embed_identities` table and `embedded_inputs` (#622) |
+| [`postgres.rs`](postgres.rs) | Optional PostgresStore (--features postgres) | `src/error` · `src/hashutil` · `src/hub/activity.rs` · `src/memory` · `src/types` | `src/export/mod.rs` · `src/http/ingest.rs` · `src/ontology/mod.rs` · `src/quality/gate.rs` · `src/quality/near_dupe.rs` | 2026-12-25 | 24 | 2026-12-25 shared setup lock; blocked DDL retried 3 times (#624) · 2026-12-25 schema DDL only when missing, under a 5s lock timeout (#624) · 2026-12-25 locked replace, per-vector provenance, bounded touch (#622) |
 
 ## Recent
 
+- 2026-12-25 — serialised hub schema setup, lock-timeout retries (#624)
 - 2026-12-25 — `postgres.rs`/`migrations.rs`: setup writes nothing when the schema is current (#624)
 - 2026-12-25 — `mod.rs`/`postgres.rs`: `replace_source` (#622)
 - 2026-12-25 — `mod.rs`: FTS MATCH bounded to 32 terms and 64 words (#614)
@@ -56,4 +57,3 @@ _None._
 - 2026-09-11 — schema v15 `ontology_proposals`; Store: `insert/get/list/decide_ontology_proposal` (decide guarded to pending-only transitions); postgres stubs (#118)
 - 2026-09-08 — `Store::db_rows` + `SqliteVecStore::db_rows_sync`: read-only whitelisted browse (atoms table / derived shared-tag links) for the /ui/db view
 - 2026-09-06 — v14 `device_flows` migration; `Store` device-flow + `issue_agent_token` methods
-- 2026-08-31 — review fixes: reject team atoms missing team_id, use shared hub_activity DDL
