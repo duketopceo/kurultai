@@ -137,7 +137,8 @@ mod tests {
     #[tokio::test]
     async fn full_sync_indexes_fixture_files() {
         let dir = std::env::temp_dir().join(format!(
-            "kurultai-md-{}",
+            "kurultai-md-{}-{}",
+            std::process::id(),
             Utc::now().timestamp_nanos_opt().unwrap_or(0)
         ));
         fs::create_dir_all(dir.join("sub")).unwrap();
