@@ -2274,6 +2274,15 @@ impl Store for SqliteVecStore {
         }
         let (sup_pred, sup_ts) = filter.supersede_predicate(if project.is_some() { 4 } else { 3 });
         predicates.push_str(&sup_pred);
+        let team = filter.hub_team_scope();
+        if team.is_some() {
+            let n = 3 + usize::from(project.is_some()) + usize::from(sup_ts.is_some());
+            predicates.push_str(&format!(
+                " AND (a.visibility = 'company' OR (a.visibility = 'team' \
+                 AND CASE WHEN json_valid(a.metadata_json) \
+                 THEN json_extract(a.metadata_json, '$.team_id') END = ?{n}))"
+            ));
+        }
         let sql = format!(
             r#"
                 SELECT a.id, bm25(atoms_fts) AS score
@@ -2296,6 +2305,9 @@ impl Store for SqliteVecStore {
         }
         if let Some(ts) = sup_ts {
             pvals.push(Box::new(ts));
+        }
+        if let Some(t) = team {
+            pvals.push(Box::new(t));
         }
         let rows = stmt
             .query_map(rusqlite::params_from_iter(pvals.iter()), row_map)
@@ -2345,7 +2357,8 @@ impl Store for SqliteVecStore {
             limit
         };
         let project = filter.project_scope();
-        if project.is_some() {
+        let team = filter.hub_team_scope();
+        if project.is_some() || team.is_some() {
             k = k.saturating_mul(VECTOR_PROJECT_OVERFETCH).min(VECTOR_K_CAP);
         }
 
@@ -2355,7 +2368,9 @@ impl Store for SqliteVecStore {
                 r#"
                 SELECT a.id, v.distance, a.trust_lane,
                        COALESCE(json_extract(a.metadata_json, '$.project_id'), 'default'),
-                       a.indexed_at, a.superseded_at
+                       a.indexed_at, a.superseded_at, a.visibility,
+                       CASE WHEN json_valid(a.metadata_json)
+                            THEN json_extract(a.metadata_json, '$.team_id') END
                 FROM atoms_vec v
                 JOIN knowledge_atoms a ON a.rowid = v.rowid
                 WHERE v.embedding MATCH ?1 AND k = ?2
@@ -2373,14 +2388,32 @@ impl Store for SqliteVecStore {
                     r.get::<_, String>(3)?,
                     r.get::<_, String>(4)?,
                     r.get::<_, Option<String>>(5)?,
+                    r.get::<_, String>(6)?,
+                    // A non-string `team_id` matches no team.
+                    r.get::<_, String>(7).ok(),
                 ))
             })
             .map_err(|e| KurultaiError::Store(format!("vector_search_ids query: {e}")))?;
 
         let mut out = Vec::new();
         for row in rows {
-            let (id, distance, lane, atom_project, indexed_raw, superseded_raw) =
-                row.map_err(|e| KurultaiError::Store(format!("vector_search_ids row: {e}")))?;
+            let (
+                id,
+                distance,
+                lane,
+                atom_project,
+                indexed_raw,
+                superseded_raw,
+                visibility,
+                atom_team,
+            ) = row.map_err(|e| KurultaiError::Store(format!("vector_search_ids row: {e}")))?;
+            if let Some(t) = team {
+                let admitted = visibility == "company"
+                    || (visibility == "team" && atom_team.as_deref() == Some(t));
+                if !admitted {
+                    continue;
+                }
+            }
             if filter.trusted_only && lane != "trusted" {
                 continue;
             }
@@ -6025,6 +6058,41 @@ mod tests {
         assert_eq!(atoms[0].title, "Migration Guide");
         let missing = store.get_many(&["no-such-id".into()]).await.unwrap();
         assert!(missing.is_empty());
+    }
+
+    /// The KNN window is widened for a team caller, so another team's closer
+    /// neighbours do not push its own atom out.
+    #[tokio::test]
+    async fn vector_search_team_lane_survives_crowding() {
+        let store = temp_store(4);
+        let team_atom = |id: &str, team: &str, emb: [f32; 4]| {
+            let mut atom = sample_atom(id, id, "vector lane", Some(emb.to_vec()));
+            atom.visibility = VisibilityScope::Team;
+            atom.metadata.insert("team_id".into(), team.into());
+            atom
+        };
+        for i in 0..20 {
+            let near = 0.9 - i as f32 * 0.001;
+            store
+                .upsert(&team_atom(&format!("sales-{i}"), "sales", [near; 4]))
+                .await
+                .unwrap();
+        }
+        store
+            .upsert(&team_atom("eng-far", "eng", [0.2; 4]))
+            .await
+            .unwrap();
+
+        let hits = store
+            .vector_search_ids(
+                &[0.9; 4],
+                2,
+                SearchFilter::default().with_hub_team(Some("eng")),
+            )
+            .await
+            .unwrap();
+        let ids: Vec<&str> = hits.iter().map(|(id, _)| id.as_str()).collect();
+        assert_eq!(ids, ["eng-far"]);
     }
 
     #[tokio::test]

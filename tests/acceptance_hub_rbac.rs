@@ -27,7 +27,10 @@ use kurultai::rerank::NullReranker;
 use kurultai::store::postgres::PostgresStore;
 use kurultai::store::{SqliteVecStore, Store};
 use kurultai::synthesize::ExtractiveSynthesizer;
-use kurultai::types::{KnowledgeAtom, VisibilityScope};
+use kurultai::types::{
+    KnowledgeAtom, OntologyEntity, OntologyLink, OntologyLinkType, OntologyProposal,
+    VisibilityScope,
+};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use tower::ServiceExt;
@@ -606,6 +609,247 @@ async fn no_principal_sees_everything_and_is_never_role_checked() {
     assert!(body.contains(SALES_ID), "solo cite unscoped: {body}");
 }
 
+// ── Remaining read paths (#606) ───────────────────────────────────────────────
+
+/// Ontology rows and board content for both teams, seeded through the store.
+async fn seeded_brain() -> BrainService {
+    let brain = brain().await;
+    let store = brain.store();
+    let entity = |id: &str, kind: &str, name: &str, atom: Option<&str>| OntologyEntity {
+        id: id.into(),
+        kind: kind.into(),
+        name: name.into(),
+        atom_id: atom.map(str::to_string),
+        attributes: serde_json::json!({}),
+    };
+    for e in [
+        entity("ent:eng-1", "instance", "Eng instance", Some(ENG_ID)),
+        entity("ent:sales-1", "instance", "SALESENTITY", Some(SALES_ID)),
+        entity("manual:loose", "instance", "SALESMANUAL", None),
+    ] {
+        store.upsert_ontology_entity(&e).await.unwrap();
+    }
+    for from in ["ent:eng-1", "ent:sales-1", "manual:loose"] {
+        store
+            .upsert_ontology_link(&OntologyLink {
+                id: format!("link:{from}"),
+                from_id: from.into(),
+                to_id: "class:note".into(),
+                rel: OntologyLinkType::InstanceOf,
+                confidence: 1.0,
+                status: "approved".into(),
+                actor: "test".into(),
+            })
+            .await
+            .unwrap();
+    }
+    for (kind, payload) in [
+        (
+            "promote_atom",
+            serde_json::json!({"atom_id": SALES_ID, "class_id": "class:note"}),
+        ),
+        (
+            "propose_class",
+            serde_json::json!({"id": "class:x", "name": "SALESCLASS"}),
+        ),
+        (
+            "promote_atom",
+            serde_json::json!({"atom_id": ENG_ID, "class_id": "class:note"}),
+        ),
+    ] {
+        store
+            .insert_ontology_proposal(&OntologyProposal {
+                id: format!("prop-{}-{}", kind, payload),
+                kind: kind.into(),
+                payload,
+                status: "pending".into(),
+                proposed_by: "agent".into(),
+                reason: None,
+                created_at: "2026-01-01 00:00:00".into(),
+                decided_by: None,
+                decided_at: None,
+                proposer_provenance: Default::default(),
+            })
+            .await
+            .unwrap();
+    }
+    let thread = store.create_thread("sales-room", None, None).await.unwrap();
+    assert!(!thread.id.is_empty());
+    brain
+}
+
+#[tokio::test]
+async fn ontology_reads_respect_team_lane() {
+    let app = app_over(seeded_brain().await, key("eng", HubRole::Admin));
+    for uri in [
+        "/api/ontology",
+        "/api/ontology/class/class:note/instances",
+        "/api/ontology/proposals",
+    ] {
+        let (s, body) = call(&app, Method::GET, uri, None).await;
+        assert_eq!(s, StatusCode::OK, "{uri}: {body}");
+        assert!(body.contains(ENG_ID), "{uri} own rows: {body}");
+        for hidden in [SALES_ID, "SALESENTITY", "SALESMANUAL", "SALESCLASS"] {
+            assert!(!body.contains(hidden), "{uri} shows {hidden}: {body}");
+        }
+    }
+    let (_, body) = call(&app, Method::GET, "/api/ontology", None).await;
+    let json: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(json["class_counts"]["class:note"], 1, "{body}");
+}
+
+#[tokio::test]
+async fn operator_still_reads_all_ontology_rows() {
+    let app = app_over(seeded_brain().await, None);
+    let (_, body) = call(&app, Method::GET, "/api/ontology", None).await;
+    for shown in [ENG_ID, "SALESENTITY", "SALESMANUAL"] {
+        assert!(body.contains(shown), "{shown}: {body}");
+    }
+    let json: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(json["class_counts"]["class:note"], 3, "{body}");
+    let (_, body) = call(&app, Method::GET, "/api/ontology/proposals", None).await;
+    assert!(
+        body.contains(SALES_ID) && body.contains("SALESCLASS"),
+        "{body}"
+    );
+}
+
+/// Another team's rows that sort first must not use up a list's limit.
+#[tokio::test]
+async fn ontology_limits_apply_after_the_team_lane() {
+    let brain = seeded_brain().await;
+    let store = brain.store();
+    // More than the 500-entity cap, all sorting ahead of `ent:eng-1`.
+    for i in 0..510 {
+        let id = format!("aaa:{i:03}");
+        store
+            .upsert_ontology_entity(&OntologyEntity {
+                id: id.clone(),
+                kind: "instance".into(),
+                name: format!("SALESCROWD {i}"),
+                atom_id: Some(SALES_ID.into()),
+                attributes: serde_json::json!({}),
+            })
+            .await
+            .unwrap();
+        store
+            .upsert_ontology_link(&OntologyLink {
+                id: format!("link:{id}"),
+                from_id: id,
+                to_id: "class:note".into(),
+                rel: OntologyLinkType::InstanceOf,
+                confidence: 1.0,
+                status: "approved".into(),
+                actor: "test".into(),
+            })
+            .await
+            .unwrap();
+    }
+    // Newest first, so these sort ahead of the eng proposal.
+    for i in 0..3 {
+        store
+            .insert_ontology_proposal(&OntologyProposal {
+                id: format!("newer-{i}"),
+                kind: "promote_atom".into(),
+                payload: serde_json::json!({"atom_id": SALES_ID, "class_id": "class:note"}),
+                status: "pending".into(),
+                proposed_by: "agent".into(),
+                reason: None,
+                created_at: "2026-02-01 00:00:00".into(),
+                decided_by: None,
+                decided_at: None,
+                proposer_provenance: Default::default(),
+            })
+            .await
+            .unwrap();
+    }
+    let app = app_over(brain, key("eng", HubRole::Viewer));
+    for uri in [
+        "/api/ontology",
+        "/api/ontology/class/class:note/instances?limit=1",
+        "/api/ontology/proposals?limit=1",
+    ] {
+        let (s, body) = call(&app, Method::GET, uri, None).await;
+        assert_eq!(s, StatusCode::OK, "{uri}: {body}");
+        assert!(body.contains(ENG_ID), "{uri} own rows crowded out: {body}");
+        assert!(!body.contains("SALESCROWD"), "{uri}: {body}");
+        assert!(!body.contains(SALES_ID), "{uri}: {body}");
+    }
+}
+
+/// Surfaces whose rows carry no team are closed to team keys and open to the
+/// operator.
+#[tokio::test]
+async fn unteamed_reads_are_closed_to_team_keys() {
+    let uris = [
+        "/api/activity",
+        "/api/ontology/relations?id=ent:eng-1",
+        "/api/hey/threads",
+        "/api/hey/threads/sales-room/messages",
+        "/api/hey/unread",
+        "/api/hey/presence",
+        "/api/onboarding",
+        "/api/metrics",
+        "/api/agents",
+        "/api/collections",
+    ];
+    let eng = app_over(seeded_brain().await, key("eng", HubRole::Admin));
+    for uri in uris {
+        let (s, body) = call(&eng, Method::GET, uri, None).await;
+        assert_eq!(s, StatusCode::FORBIDDEN, "{uri}: {body}");
+        assert!(!body.contains("turn_cap"), "{uri} returned rows: {body}");
+    }
+    let operator = app_over(seeded_brain().await, None);
+    for uri in [
+        "/api/activity",
+        "/api/hey/threads",
+        "/api/hey/threads/sales-room/messages",
+    ] {
+        let (s, body) = call(&operator, Method::GET, uri, None).await;
+        assert_eq!(s, StatusCode::OK, "{uri}: {body}");
+    }
+}
+
+#[tokio::test]
+async fn status_omits_instance_totals_for_team_keys() {
+    let eng = app_as(key("eng", HubRole::Viewer)).await;
+    let (s, body) = call(&eng, Method::GET, "/api/status", None).await;
+    assert_eq!(s, StatusCode::OK, "{body}");
+    let json: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert!(json["atoms"].is_null() && json["brain"].is_null(), "{body}");
+    let (_, body) = call(&app_as(None).await, Method::GET, "/api/status", None).await;
+    let json: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(json["atoms"], 4, "{body}");
+}
+
+/// Other teams' rows must not use up the result limit before the lane applies.
+#[tokio::test]
+async fn sqlite_lane_applies_before_the_search_limit() {
+    let mut extra: Vec<KnowledgeAtom> = (0..60)
+        .map(|i| {
+            atom(
+                &format!("crowd-{i}"),
+                VisibilityScope::Team,
+                Some("sales"),
+                &[],
+                "okapi okapi okapi",
+            )
+        })
+        .collect();
+    extra.push(atom(
+        "eng-okapi",
+        VisibilityScope::Team,
+        Some("eng"),
+        &[],
+        "a much longer engineering note that mentions okapi only once among many words",
+    ));
+    let app = app_over(brain_with(extra).await, key("eng", HubRole::Viewer));
+    let (s, body) = call(&app, Method::GET, "/api/search?q=okapi&limit=3", None).await;
+    assert_eq!(s, StatusCode::OK);
+    assert!(body.contains("eng-okapi"), "own hit crowded out: {body}");
+    assert!(!body.contains("crowd-"), "{body}");
+}
+
 // ── Real bearer auth on a Postgres hub (needs KURULTAI_TEST_DATABASE_URL) ─────
 
 fn database_url() -> Option<String> {
@@ -728,4 +972,50 @@ async fn postgres_hub_mcp_refuses_hub_keys_and_unknown_bearers() {
     }
     keys.revoke_by_id(key_id).await.unwrap();
     assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// MCP tools have no team scope: with team keys active the shared secret and
+/// agent seat tokens are refused. With hub auth off it behaves as before.
+#[tokio::test]
+async fn mcp_is_closed_while_team_keys_are_active() {
+    let Some(url) = database_url() else {
+        return;
+    };
+    let keys = Arc::new(HubKeyStore::connect(&url).await.unwrap());
+    let (_, key_id) = keys
+        .issue("mcp-gate", "eng", HubRole::Viewer)
+        .await
+        .unwrap();
+    let mut got = Vec::new();
+    for auth in [HubAuth::ApiKey, HubAuth::None] {
+        let hub = HubGate {
+            auth,
+            key_store: Some(Arc::clone(&keys)),
+            ..HubGate::default()
+        };
+        let brain = brain().await;
+        let (_, seat) = brain.store().register_agent("seat-agent").await.unwrap();
+        let app = build_app_with_mcp(
+            brain,
+            Arc::new(DaemonStatus::default()),
+            hub,
+            Some("shared-secret".into()),
+            None,
+        );
+        for token in ["shared-secret", seat.as_str()] {
+            let req = Request::builder()
+                .method(Method::POST)
+                .uri("/mcp")
+                .header("authorization", format!("Bearer {token}"))
+                .header("content-type", "application/json")
+                .body(Body::from(
+                    r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#,
+                ))
+                .unwrap();
+            got.push(app.clone().oneshot(req).await.unwrap().status());
+        }
+    }
+    keys.revoke_by_id(key_id).await.unwrap();
+    let (closed, open) = (StatusCode::FORBIDDEN, StatusCode::OK);
+    assert_eq!(got, [closed, closed, open, open]);
 }
