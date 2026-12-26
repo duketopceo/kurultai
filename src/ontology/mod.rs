@@ -134,8 +134,15 @@ fn payload_str<'a>(payload: &'a serde_json::Value, key: &str) -> Result<&'a str>
         .ok_or_else(|| KurultaiError::Store(format!("ontology_propose: payload.{key} required")))
 }
 
-/// Drops ontology rows that point at atoms outside a seat's provenance scope.
-/// A filter without a scope passes everything through.
+/// Most rows one restricted list request reads from the store.
+pub const SCOPED_SCAN_CAP: usize = 10_000;
+
+/// Drops ontology rows that point at atoms outside a seat's provenance scope or
+/// a hub caller's team lane. A filter with neither passes everything through.
+///
+/// Ontology rows carry no team of their own. For a team caller, a row is visible
+/// only through an atom it can see; classes are the shared vocabulary (name
+/// only, attributes dropped).
 pub struct ScopedView<'a> {
     store: &'a dyn Store,
     filter: SearchFilter,
@@ -147,7 +154,22 @@ impl<'a> ScopedView<'a> {
     }
 
     fn unrestricted(&self) -> bool {
-        self.filter.provenance_scope.is_none()
+        self.filter.provenance_scope.is_none() && !self.team_scoped()
+    }
+
+    fn team_scoped(&self) -> bool {
+        self.filter.hub_team_scope().is_some()
+    }
+
+    /// Row limit to ask the store for. A restricted view over-fetches up to
+    /// [`SCOPED_SCAN_CAP`] and truncates after filtering, so hidden rows do not
+    /// use up the limit until more than that many sort ahead.
+    pub fn fetch_limit(&self, limit: usize) -> usize {
+        if self.unrestricted() {
+            limit
+        } else {
+            limit.max(SCOPED_SCAN_CAP)
+        }
     }
 
     async fn atom_hidden(&self, atom_id: &str) -> Result<bool> {
@@ -159,19 +181,23 @@ impl<'a> ScopedView<'a> {
         if let Some(entity) = self.store.get_ontology_entity(entity_id).await? {
             return match entity.atom_id {
                 Some(atom_id) => self.atom_hidden(&atom_id).await,
+                None if self.team_scoped() => Ok(entity.kind != "class"),
                 None => Ok(entity_id.starts_with(document::DOCUMENT_ID_PREFIX)),
             };
         }
         // A queued document instance is judged by the payload's `atom_id`.
         if entity_id.starts_with(document::DOCUMENT_ID_PREFIX) {
-            return Ok(false);
+            return Ok(self.team_scoped());
         }
         // No entity row yet: `ent:{atom_id}` still names an atom.
         let Some(atom_id) = entity_id.strip_prefix("ent:") else {
-            return Ok(false);
+            return Ok(self.team_scoped());
         };
         let atom = self.store.get(atom_id).await?;
-        Ok(atom.is_some_and(|a| !self.filter.atom_visible(&a)))
+        Ok(match atom {
+            Some(a) => !self.filter.atom_visible(&a),
+            None => self.team_scoped(),
+        })
     }
 
     /// Whether a proposal payload references anything outside the scope.
@@ -186,6 +212,11 @@ impl<'a> ScopedView<'a> {
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
         };
+        // Text that names no atom or entity cannot be tied to a team.
+        const REFS: [&str; 5] = ["atom_id", "from_atom_id", "to_atom_id", "from_id", "to_id"];
+        if self.team_scoped() && !REFS.iter().any(|key| field(key).is_some()) {
+            return Ok(true);
+        }
         for key in ["atom_id", "from_atom_id", "to_atom_id"] {
             if let Some(id) = field(key) {
                 if self.atom_hidden(id).await? {
@@ -204,16 +235,33 @@ impl<'a> ScopedView<'a> {
     }
 
     pub async fn entities(&self, rows: Vec<OntologyEntity>) -> Result<Vec<OntologyEntity>> {
+        self.entities_up_to(rows, usize::MAX).await
+    }
+
+    /// The first `limit` visible rows.
+    pub async fn entities_up_to(
+        &self,
+        mut rows: Vec<OntologyEntity>,
+        limit: usize,
+    ) -> Result<Vec<OntologyEntity>> {
         if self.unrestricted() {
+            rows.truncate(limit);
             return Ok(rows);
         }
-        let mut kept = Vec::with_capacity(rows.len());
-        for row in rows {
+        let mut kept = Vec::new();
+        for mut row in rows {
+            if kept.len() == limit {
+                break;
+            }
             let hidden = match &row.atom_id {
                 Some(atom_id) => self.atom_hidden(atom_id).await?,
+                None if self.team_scoped() => row.kind != "class",
                 None => row.id.starts_with(document::DOCUMENT_ID_PREFIX),
             };
             if !hidden {
+                if self.team_scoped() && row.kind == "class" {
+                    row.attributes = serde_json::json!({});
+                }
                 kept.push(row);
             }
         }
@@ -234,11 +282,24 @@ impl<'a> ScopedView<'a> {
     }
 
     pub async fn proposals(&self, rows: Vec<OntologyProposal>) -> Result<Vec<OntologyProposal>> {
+        self.proposals_up_to(rows, usize::MAX).await
+    }
+
+    /// The first `limit` visible rows.
+    pub async fn proposals_up_to(
+        &self,
+        mut rows: Vec<OntologyProposal>,
+        limit: usize,
+    ) -> Result<Vec<OntologyProposal>> {
         if self.unrestricted() {
+            rows.truncate(limit);
             return Ok(rows);
         }
-        let mut kept = Vec::with_capacity(rows.len());
+        let mut kept = Vec::new();
         for row in rows {
+            if kept.len() == limit {
+                break;
+            }
             if !self.payload_hidden(&row.payload).await? {
                 kept.push(row);
             }
@@ -1220,6 +1281,16 @@ pub async fn create_link(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn restricted_views_scan_a_capped_number_of_rows() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = crate::store::SqliteVecStore::open(dir.path().join("s.db"), 4).unwrap();
+        let open = ScopedView::new(&store, SearchFilter::default());
+        assert_eq!(open.fetch_limit(500), 500);
+        let team = ScopedView::new(&store, SearchFilter::default().with_hub_team(Some("eng")));
+        assert_eq!(team.fetch_limit(500), SCOPED_SCAN_CAP);
+    }
     use crate::store::{migrations, SearchFilter, SqliteVecStore};
     use crate::types::{KnowledgeAtom, OntologyLinkType};
     use chrono::Utc;

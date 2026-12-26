@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+**Hub team scoping ([#606](https://github.com/duketopceo/kurultai/issues/606)):**
+
+- Issued hub keys can `GET` only team-scoped routes. Other reads, including the message board and `/api/metrics`, return `403`. A scraper that uses an issued key for `/api/metrics` stops working.
+- Ontology views and proposals follow the key's team. `/api/status` returns only team-safe fields for keys.
+- `/mcp` is closed (`403`) while issued keys are active.
+- SQLite search applies the team lane before the result limit (the vector arm over-fetches, then filters). Ontology lists filter before their limit too.
+
 **Bounds on expensive requests:**
 
 - **Behaviour change:** `GET /api/atoms` returns at most 1,000 rows per request (was 20,000). A larger `limit` is clamped; use `/api/graph` for large loads.

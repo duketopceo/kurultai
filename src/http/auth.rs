@@ -308,6 +308,33 @@ pub async fn hub_api_auth(
     ))
 }
 
+/// Read routes that are team-scoped for issued hub keys (#606). A `GET` route
+/// absent from this list is closed to them, so a new route stays closed until
+/// its handler applies the caller's team and it is added here.
+#[cfg(feature = "postgres")]
+fn hub_key_may_read(path: &str) -> bool {
+    const EXACT: &[&str] = &[
+        "/",
+        "/health",
+        "/api/status",
+        "/api/atoms",
+        "/api/search",
+        "/search",
+        "/api/ask",
+        "/ask",
+        "/api/ontology",
+        "/api/ontology/proposals",
+        "/api/hub/activity",
+    ];
+    let one_segment = |s: &str| !s.is_empty() && !s.contains('/');
+    EXACT.contains(&path)
+        || path.strip_prefix("/api/atoms/").is_some_and(one_segment)
+        || path
+            .strip_prefix("/api/ontology/class/")
+            .and_then(|rest| rest.strip_suffix("/instances"))
+            .is_some_and(one_segment)
+}
+
 /// Per-route role check for issued hub keys (#115).
 ///
 /// Runs after [`hub_api_auth`] has resolved the bearer into a [`HubPrincipal`].
@@ -332,6 +359,23 @@ pub async fn hub_role_guard(req: Request, next: Next) -> Response {
                     "error": "forbidden",
                     "role": principal.role.as_str(),
                     "required_role": needed.as_str(),
+                })),
+            )
+                .into_response();
+        }
+        let is_read = matches!(
+            *req.method(),
+            axum::http::Method::GET | axum::http::Method::HEAD
+        );
+        if is_read && !hub_key_may_read(req.uri().path()) {
+            return (
+                StatusCode::FORBIDDEN,
+                axum::Json(serde_json::json!({
+                    "ok": false,
+                    "error": format!(
+                        "{} is not available to team-scoped hub keys",
+                        req.uri().path()
+                    ),
                 })),
             )
                 .into_response();

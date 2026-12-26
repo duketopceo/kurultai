@@ -3,7 +3,7 @@ index: kurultai/v1
 folder: src/store
 parent: src/INDEX.md
 updated: 2026-12-25
-version: 18
+version: 20
 ---
 
 # `src/store`
@@ -21,11 +21,13 @@ _None._
 |------|------|-------|---------|-------|-----|-----------|
 | [`oauth.rs`](oauth.rs) | OAuth clients, single-use codes and rotating hashed tokens (SQLite) | `src/error` · `rusqlite` | `src/store/mod.rs` · `src/http/oauth/token.rs` · `src/http/oauth/authorize.rs` | 2026-12-25 | 6 | 2026-12-25 revoked codes stay dead test · 2026-12-25 list and delete OAuth clients · 2026-12-22 indexed |
 | [`migrations.rs`](migrations.rs) | SQLite schema migrations + `ensure_multivec_table` (lazy `atoms_multivec`) | `src/error` | `src/export/mod.rs` · `src/http/ingest.rs` · `src/ontology/mod.rs` · `src/quality/gate.rs` · `src/quality/near_dupe.rs` | 2026-12-25 | 15 | 2026-12-25 v25 marks extractor links and dedupes classifier proposals · 2026-12-25 v25 `ontology_classified` · 2026-12-25 v22-v24 upgrade test · 2026-12-25 settings_overrides is v24 · 2026-12-25 v24 settings_overrides · 2026-12-25 `ensure_chunk_index` expression index (no schema bump) · 2026-12-22 schema v21 `oauth_clients`/`oauth_codes`/`oauth_tokens` · 2026-10-07 `ensure_multivec_table` (lazy, no schema bump) (#424) · schema v17 `superseded_at`/`superseded_by` + idx · 2026-09-16 v16 `agent_seats` + `device_flows.instance_id` · 2026-12-22 schema v20 `collections` table |
-| [`mod.rs`](mod.rs) | Store trait, open_store, SqliteVecStore, multivec lane | `src/error` · `src/hashutil` · `src/memory` · `src/types` | `src/export/mod.rs` · `src/http/ingest.rs` · `src/ontology/mod.rs` · `src/quality/gate.rs` · `src/app/context.rs` · `src/http/device_auth.rs` · `src/http/device.rs` · `src/collections.rs` | 2026-12-25 | 29 | 2026-12-25 FTS MATCH bounded to 32 terms and 64 words (#614) · 2026-12-25 remove unused `load_embedding_sync` · 2026-12-25 insert-if-absent link, capped proposal insert, reserved codename |
+| [`mod.rs`](mod.rs) | Store trait, open_store, SqliteVecStore, multivec lane | `src/error` · `src/hashutil` · `src/memory` · `src/types` | `src/export/mod.rs` · `src/http/ingest.rs` · `src/ontology/mod.rs` · `src/quality/gate.rs` · `src/app/context.rs` · `src/http/device_auth.rs` · `src/http/device.rs` · `src/collections.rs` | 2026-12-25 | 31 | 2026-12-25 team vector search widens the KNN window up to the cap (#606) · 2026-12-25 SQLite team lane applies before the search limit (#606) · 2026-12-25 FTS MATCH bounded to 32 terms and 64 words (#614) |
 | [`postgres.rs`](postgres.rs) | Optional PostgresStore (--features postgres) | `src/error` · `src/hashutil` · `src/hub/activity.rs` · `src/memory` · `src/types` | `src/export/mod.rs` · `src/http/ingest.rs` · `src/ontology/mod.rs` · `src/quality/gate.rs` · `src/quality/near_dupe.rs` | 2026-12-25 | 18 | 2026-12-25 project filters skip rows with unparseable metadata (#612) · 2026-12-25 `settings_apply` transaction · 2026-12-25 settings_overrides |
 
 ## Recent
 
+- 2026-12-25 — `mod.rs`: widening team KNN window (#606)
+- 2026-12-25 — `mod.rs`: SQLite team lane before the search limit (#606)
 - 2026-12-25 — `mod.rs`: FTS MATCH bounded to 32 terms and 64 words (#614)
 - 2026-12-25 — dead code: unused `load_embedding_sync` removed
 - 2026-12-25 — `postgres.rs`: hub project filters skip rows with unparseable metadata (#612)
