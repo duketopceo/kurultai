@@ -2,8 +2,8 @@
 index: kurultai/v1
 folder: src/store
 parent: src/INDEX.md
-updated: 2026-12-25
-version: 23
+updated: 2026-12-27
+version: 24
 ---
 
 # `src/store`
@@ -21,11 +21,12 @@ _None._
 |------|------|-------|---------|-------|-----|-----------|
 | [`oauth.rs`](oauth.rs) | OAuth clients, single-use codes and rotating hashed tokens (SQLite) | `src/error` · `rusqlite` | `src/store/mod.rs` · `src/http/oauth/token.rs` · `src/http/oauth/authorize.rs` | 2026-12-25 | 6 | 2026-12-25 revoked codes stay dead test · 2026-12-25 list and delete OAuth clients · 2026-12-22 indexed |
 | [`migrations.rs`](migrations.rs) | SQLite schema migrations + `ensure_multivec_table` (lazy `atoms_multivec`) | `src/error` | `src/export/mod.rs` · `src/http/ingest.rs` · `src/ontology/mod.rs` · `src/quality/gate.rs` · `src/quality/near_dupe.rs` | 2026-12-25 | 17 | 2026-12-25 a set-up vector table is not rewritten on open (#624) · 2026-12-25 migration 26: vector provenance (#622) · 2026-12-25 v25 marks extractor links and dedupes classifier proposals |
-| [`mod.rs`](mod.rs) | Store trait, open_store, SqliteVecStore, multivec lane | `src/error` · `src/hashutil` · `src/memory` · `src/types` | `src/export/mod.rs` · `src/http/ingest.rs` · `src/ontology/mod.rs` · `src/quality/gate.rs` · `src/app/context.rs` · `src/http/device_auth.rs` · `src/http/device.rs` · `src/collections.rs` | 2026-12-25 | 35 | 2026-12-25 team vector search widens the KNN window up to the cap (#606) · 2026-12-25 SQLite team lane applies before the search limit (#606) · 2026-12-25 per-vector provenance replaces the per-source record (#622) · 2026-12-25 `embedded_inputs` and per-source embedder record (#622) · 2026-12-25 swap writes only changed rows; `touch_access` never waits (#622) |
-| [`postgres.rs`](postgres.rs) | Optional PostgresStore (--features postgres) | `src/error` · `src/hashutil` · `src/hub/activity.rs` · `src/memory` · `src/types` | `src/export/mod.rs` · `src/http/ingest.rs` · `src/ontology/mod.rs` · `src/quality/gate.rs` · `src/quality/near_dupe.rs` | 2026-12-25 | 24 | 2026-12-25 shared setup lock; blocked DDL retried 3 times (#624) · 2026-12-25 schema DDL only when missing, under a 5s lock timeout (#624) · 2026-12-25 locked replace, per-vector provenance, bounded touch (#622) |
+| [`mod.rs`](mod.rs) | Store trait, open_store, SqliteVecStore, multivec lane | `src/error` · `src/hashutil` · `src/memory` · `src/types` | `src/export/mod.rs` · `src/http/ingest.rs` · `src/ontology/mod.rs` · `src/quality/gate.rs` · `src/app/context.rs` · `src/http/device_auth.rs` · `src/http/device.rs` · `src/collections.rs` | 2026-12-27 | 36 | 2026-12-27 `scan_root` / `record_scan_root` (#607) · 2026-12-25 team vector search widens the KNN window up to the cap (#606) · 2026-12-25 SQLite team lane applies before the search limit (#606) |
+| [`postgres.rs`](postgres.rs) | Optional PostgresStore (--features postgres) | `src/error` · `src/hashutil` · `src/hub/activity.rs` · `src/memory` · `src/types` | `src/export/mod.rs` · `src/http/ingest.rs` · `src/ontology/mod.rs` · `src/quality/gate.rs` · `src/quality/near_dupe.rs` | 2026-12-27 | 25 | 2026-12-27 `store_meta` table and scan root (#607) · 2026-12-25 shared setup lock; blocked DDL retried 3 times (#624) · 2026-12-25 schema DDL only when missing, under a 5s lock timeout (#624) |
 
 ## Recent
 
+- 2026-12-27 — `mod.rs`, `postgres.rs`: folder source root identity (#607)
 - 2026-12-25 — `mod.rs`: widening team KNN window (#606)
 - 2026-12-25 — `mod.rs`: SQLite team lane before the search limit (#606)
 - 2026-12-25 — serialised hub schema setup, lock-timeout retries (#624)
@@ -37,7 +38,6 @@ _None._
 - 2026-12-25 — `mod.rs`: insert-if-absent link, capped proposal insert, reserved codename
 - 2026-12-25 — `migrations.rs`: v25 marks extractor links and dedupes classifier proposals
 - 2026-12-25 — `migrations.rs`: v22-v24 upgrade test
-| - 2026-12-25 — `mod.rs`, `migrations.rs`, `postgres.rs`: search latency — chunk expression index and SQLite read pool |
 - 2026-12-25 — ontology auto-classification at index time (agent-lane proposals), no entities from code, one instance per document
 - 2026-12-25 — `mod.rs`, `migrations.rs`, `postgres.rs`: search latency — chunk expression index and SQLite read pool
 - 2026-12-25 — with `provenance_scope` off, seat writes keep the header device and stored codename

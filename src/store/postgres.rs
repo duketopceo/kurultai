@@ -96,6 +96,17 @@ impl PostgresStore {
 
         ensure_ddl(
             conn,
+            Schema::Table("store_meta"),
+            "CREATE TABLE IF NOT EXISTS store_meta (
+                key TEXT PRIMARY KEY,
+                value TEXT NOT NULL
+            )",
+            "create store_meta",
+        )
+        .await?;
+
+        ensure_ddl(
+            conn,
             Schema::Extension("vector"),
             "CREATE EXTENSION IF NOT EXISTS vector",
             "create extension vector",
@@ -1398,6 +1409,26 @@ impl Store for PostgresStore {
         .fetch_all(&self.pool)
         .await
         .map_err(|e| KurultaiError::Store(format!("trusted_by_content_hash: {e}")))
+    }
+
+    async fn scan_root(&self, source: &str) -> Result<Option<String>> {
+        sqlx::query_scalar("SELECT value FROM store_meta WHERE key = $1")
+            .bind(crate::store::scan_root_key(source))
+            .fetch_optional(&self.pool)
+            .await
+            .map_err(|e| KurultaiError::Store(format!("scan_root: {e}")))
+    }
+
+    async fn record_scan_root(&self, source: &str, identity: &str) -> Result<()> {
+        sqlx::query(
+            "INSERT INTO store_meta (key, value) VALUES ($1, $2) ON CONFLICT (key) DO NOTHING",
+        )
+        .bind(crate::store::scan_root_key(source))
+        .bind(identity)
+        .execute(&self.pool)
+        .await
+        .map_err(|e| KurultaiError::Store(format!("record_scan_root: {e}")))?;
+        Ok(())
     }
 
     async fn count_atoms_by_source(&self, source: &str) -> Result<usize> {

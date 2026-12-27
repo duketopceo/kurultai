@@ -3,7 +3,7 @@
 //! Indexes a checkout on disk (one directory per repo). No GitHub API —
 //! name matches the Phase 4 roadmap “GitHub/Code” source.
 
-use crate::connectors::{Connector, Listing};
+use crate::connectors::{Connector, Listing, Manifest, Scan};
 use crate::error::{KurultaiError, Result};
 use crate::hashutil::{atom_id_from_hash, sha256_hex};
 use crate::ontology::document::record_document;
@@ -190,11 +190,7 @@ impl GitHubConnector {
             .map_err(|e| KurultaiError::connector("github", format!("lock: {e}")))
     }
 
-    async fn sync_atoms(
-        &self,
-        since: Option<SystemTime>,
-        full: bool,
-    ) -> Result<Vec<KnowledgeAtom>> {
+    async fn sync_atoms(&self, since: Option<SystemTime>, full: bool) -> Result<Scan> {
         let scan_start = SystemTime::now();
         // Coarse FS mtimes (1s) can round edits to at/before scan_start; overlap re-scan.
         let since = since.map(|t| t.checked_sub(Duration::from_secs(2)).unwrap_or(t));
@@ -207,7 +203,7 @@ impl GitHubConnector {
         let max_file_bytes = self.max_file_bytes;
         let repos = self.effective_repos()?;
 
-        let atoms = tokio::task::spawn_blocking(move || {
+        let scan = tokio::task::spawn_blocking(move || {
             collect_atoms(
                 source_name,
                 root,
@@ -226,7 +222,7 @@ impl GitHubConnector {
             .lock()
             .map_err(|e| KurultaiError::connector("github", format!("lock: {e}")))? =
             Some(scan_start);
-        Ok(atoms)
+        Ok(scan)
     }
 }
 
@@ -271,13 +267,17 @@ impl Connector for GitHubConnector {
         let repos = self.effective_repos()?;
         let changed = self.applied()?.as_ref().is_some_and(|prev| *prev != repos);
         let since = if changed { None } else { since };
-        let atoms = self.sync_atoms(since, false).await?;
+        let atoms = self.sync_atoms(since, false).await?.atoms;
         // Only a successful pass counts, so a failed one is retried in full.
         *self.applied()? = Some(repos);
         Ok(atoms)
     }
 
     async fn full_sync(&self) -> Result<Vec<KnowledgeAtom>> {
+        Ok(self.scan().await?.atoms)
+    }
+
+    async fn scan(&self) -> Result<Scan> {
         self.sync_atoms(None, true).await
     }
 }
@@ -290,7 +290,8 @@ fn collect_atoms(
     repos: Option<HashSet<String>>,
     since: Option<SystemTime>,
     full: bool,
-) -> Result<Vec<KnowledgeAtom>> {
+) -> Result<Scan> {
+    let mut manifest = Manifest::begin(&root);
     let mut by_source_id: HashMap<String, KnowledgeAtom> = HashMap::new();
     let mut matched_repo = false;
     let mut keep_dir = |dir: &Path| {
@@ -315,7 +316,13 @@ fn collect_atoms(
         }
     };
     walk_code_files(&root, &extensions, &mut keep_dir, &mut |path| {
+        let rel = path
+            .strip_prefix(&root)
+            .unwrap_or(path)
+            .to_string_lossy()
+            .replace('\\', "/");
         let Some((mut file, meta)) = open_regular_nofollow(path)? else {
+            manifest.skipped_paths.insert(rel);
             return Ok(());
         };
         let len = meta.len();
@@ -326,6 +333,7 @@ fn collect_atoms(
                 max = max_file_bytes,
                 "github: skip oversized file"
             );
+            manifest.skipped_paths.insert(rel);
             return Ok(());
         }
         let mtime = meta.modified().ok();
@@ -343,22 +351,24 @@ fn collect_atoms(
             Ok(t) => t,
             Err(_) => {
                 tracing::debug!(path = %path.display(), "github: skip non-utf8 file");
+                manifest.skipped_paths.insert(rel);
                 return Ok(());
             }
         };
-
-        let rel = path
-            .strip_prefix(&root)
-            .unwrap_or(path)
-            .to_string_lossy()
-            .replace('\\', "/");
 
         let updated = mtime
             .and_then(|t| t.duration_since(SystemTime::UNIX_EPOCH).ok())
             .map(|d| DateTime::from_timestamp(d.as_secs() as i64, 0).unwrap_or_else(Utc::now))
             .unwrap_or_else(Utc::now);
 
-        for atom in file_to_atoms(&source_name, &rel, &text, updated) {
+        let atoms = file_to_atoms(&source_name, &rel, &text, updated);
+        // Content that yields nothing (minified) is skipped; an empty file is not.
+        if atoms.is_empty() && !text.trim().is_empty() {
+            manifest.skipped_paths.insert(rel);
+        } else {
+            manifest.present_paths.insert(rel);
+        }
+        for atom in atoms {
             by_source_id.insert(atom.source_id.clone(), atom);
         }
         Ok(())
@@ -376,7 +386,11 @@ fn collect_atoms(
         ));
     }
 
-    Ok(by_source_id.into_values().collect())
+    manifest.finish(&root);
+    Ok(Scan {
+        atoms: by_source_id.into_values().collect(),
+        manifest: Some(manifest),
+    })
 }
 
 /// Open a regular file without following symlinks. Returns `Ok(None)` to skip.

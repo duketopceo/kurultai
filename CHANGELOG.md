@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+**Folder scans report what they saw ([#607](https://github.com/duketopceo/kurultai/issues/607), first step):**
+
+- A full index of a `markdown`, `json` or `github` source records which files were read or skipped, and the root's path and device. Indexing and removal behave as before.
+- Postgres hubs gain a `store_meta` table on the next connect.
+
 **Hub team scoping ([#606](https://github.com/duketopceo/kurultai/issues/606)):**
 
 - Issued hub keys can `GET` only team-scoped routes. Other reads, including the message board and `/api/metrics`, return `403`. A scraper that uses an issued key for `/api/metrics` stops working.

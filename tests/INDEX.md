@@ -2,8 +2,8 @@
 index: kurultai/v1
 folder: tests
 parent: INDEX.md
-updated: 2026-12-25
-version: 16
+updated: 2026-12-27
+version: 17
 ---
 
 # `tests`
@@ -19,6 +19,7 @@ version: 16
 
 | File | Does | Needs | Touches | Stamp | Ver | Changelog |
 |------|------|-------|---------|-------|-----|-----------|
+| [`scan_manifest.rs`](scan_manifest.rs) | Folder scan manifests and root identity, on SQLite and Postgres | `src/connectors` · `src/pipeline` · `src/store` | — | 2026-12-27 | 1 | 2026-12-27 add (#607) |
 | [`acceptance_mcp_oauth.rs`](acceptance_mcp_oauth.rs) | Acceptance tests: MCP OAuth discovery, registration, consent, tokens and `/mcp` bearer validation | `src/http/oauth` · `src/store/oauth.rs` | — | 2026-12-22 | 1 | 2026-12-22 indexed |
 | [`acceptance_concurrency.rs`](acceptance_concurrency.rs) | Acceptance tests — multi-process SQLite safety (Track A: shared crew brain). | — | — | 2026-08-14 | 1 | 2026-08-16 indexed (v1 seed) |
 | [`acceptance_hub_rbac.rs`](acceptance_hub_rbac.rs) | Acceptance tests — hub RBAC roles + lane scoping on search/ask/list/recall/cite (#115). | — | — | 2026-12-25 | 5 | 2026-12-25 status allowlist and absent-atom cases (#606) · 2026-12-25 team read paths: ontology, board, activity, status, `/mcp` (#606) · 2026-12-25 ontology promote scope, blank-team 401, Postgres `/mcp` 401 (#115) |
@@ -49,6 +50,7 @@ version: 16
 
 ## Recent
 
+- 2026-12-27 — `scan_manifest.rs` added (#607)
 - 2026-12-25 — `acceptance_hub_rbac.rs`: status allowlist, absent atom (#606)
 - 2026-12-25 — `acceptance_hub_rbac.rs`: team read paths (#606)
 - 2026-12-25 — `full_index_replace.rs` added (#622)

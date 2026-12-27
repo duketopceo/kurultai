@@ -1,4 +1,4 @@
-use crate::connectors::{ConnectorRegistry, Listing};
+use crate::connectors::{ConnectorRegistry, DeletionBlock, Listing, Manifest, RootIdentity, Scan};
 use crate::embed::{embed_input, embed_model_id, Embedder, MultiVectorEmbedder};
 use crate::error::{KurultaiError, Result};
 use crate::hashutil::sha256_hex;
@@ -248,6 +248,43 @@ impl IndexPipeline {
         }
     }
 
+    /// Why `manifest` must not be used to remove anything, if it must not. The
+    /// first complete, non-empty scan of a source records its root identity;
+    /// later scans never replace it.
+    pub async fn deletion_block(
+        &self,
+        source_name: &str,
+        manifest: &Manifest,
+    ) -> Option<DeletionBlock> {
+        let baseline = match self.store.scan_root(source_name).await {
+            Ok(stored) => match stored.map(|s| serde_json::from_str::<RootIdentity>(&s)) {
+                None => None,
+                Some(Ok(identity)) => Some(identity),
+                Some(Err(e)) => {
+                    tracing::warn!(source = %source_name, error = %e, "stored scan root unreadable");
+                    return Some(DeletionBlock::BaselineUnavailable);
+                }
+            },
+            Err(e) => {
+                tracing::warn!(source = %source_name, error = %e, "scan root lookup failed");
+                return Some(DeletionBlock::BaselineUnavailable);
+            }
+        };
+        let block = manifest.deletion_block(baseline.as_ref());
+        if block != Some(DeletionBlock::NoBaseline) {
+            return block;
+        }
+        let recorded = match serde_json::to_string(&manifest.root) {
+            Ok(value) => self.store.record_scan_root(source_name, &value).await,
+            Err(e) => Err(KurultaiError::Store(format!("encode scan root: {e}"))),
+        };
+        if let Err(e) = recorded {
+            tracing::warn!(source = %source_name, error = %e, "scan root not recorded");
+            return Some(DeletionBlock::BaselineUnavailable);
+        }
+        block
+    }
+
     async fn index_source(
         &self,
         source_name: &str,
@@ -259,19 +296,38 @@ impl IndexPipeline {
         tracing::info!(source = %source_name, full, "index started");
 
         let scan_started = chrono::Utc::now();
-        let mut atoms = if full {
-            connector.full_sync().await.map_err(|e| {
+        let Scan {
+            mut atoms,
+            manifest,
+        } = if full {
+            connector.scan().await.map_err(|e| {
                 KurultaiError::connector(source_name, format!("full_sync failed: {e}"))
             })?
         } else {
-            connector
+            let atoms = connector
                 .poll()
                 .await
-                .map_err(|e| KurultaiError::connector(source_name, format!("poll failed: {e}")))?
+                .map_err(|e| KurultaiError::connector(source_name, format!("poll failed: {e}")))?;
+            Scan {
+                atoms,
+                manifest: None,
+            }
         };
 
         let fetched = atoms.len();
         tracing::debug!(source = %source_name, atoms = fetched, "connector returned atoms");
+
+        if let Some(manifest) = &manifest {
+            let block = self.deletion_block(source_name, manifest).await;
+            tracing::debug!(
+                source = %source_name,
+                present = manifest.present_paths.len(),
+                skipped = manifest.skipped_paths.len(),
+                incomplete = manifest.incomplete.len(),
+                deletion_block = ?block,
+                "scan manifest"
+            );
+        }
 
         // Nothing is removed until the new atoms are gated and embedded: the
         // old rows stay searchable, and a failure leaves them in place.

@@ -2,8 +2,8 @@
 index: kurultai/v1
 folder: docs/plans
 parent: docs/INDEX.md
-updated: 2026-12-25
-version: 17
+updated: 2026-12-27
+version: 18
 ---
 
 # `docs/plans`
@@ -19,6 +19,7 @@ _None._
 
 | File | Does | Needs | Touches | Stamp | Ver | Changelog |
 |------|------|-------|---------|-------|-----|-----------|
+| [`2026-12-27-001-feat-scan-manifest-plan.md`](2026-12-27-001-feat-scan-manifest-plan.md) | U1 of deleted-file reconcile: folder scans report present and skipped paths plus root identity | #607 | `src/connectors` · `src/pipeline` · `src/store` | 2026-12-27 | 1 | 2026-12-27 add |
 | [`2026-12-25-002-feat-design-system-plan.md`](2026-12-25-002-feat-design-system-plan.md) | PR4 of 4: self-hosted fonts, one token set, shared components, legacy fixes | — | `website/src` · `docs/design` | 2026-12-25 | 1 | 2026-12-25 add |
 | [`2026-12-24-001-chore-deps-consolidate-plan.md`](2026-12-24-001-chore-deps-consolidate-plan.md) | Clear audit failures, consolidate dependency bumps, group weekly Dependabot PRs | — | Cargo · website · web · launch · .github | 2026-12-24 | 1 | 2026-12-24 add |
 | [`2026-12-22-001-feat-notion-appflowy-into-kurultai-plan.md`](2026-12-22-001-feat-notion-appflowy-into-kurultai-plan.md) | Notion/AppFlowy features into typed kurultai collections, then deprecate both silos (U1 typed collections core shipped in #576) | Notion + AppFlowy exports (U2) | src/store · src/http · src/mcp · website/src | 2026-12-22 | 1 | 2026-12-22 add |
@@ -122,6 +123,7 @@ _None._
 
 ## Recent
 
+- 2026-12-27 — `2026-12-27-001`: scan manifest plan (#607 U1)
 - 2026-12-25 — design system plan
 - 2026-12-25 — ontology auto-classify plan
 - 2026-12-25 — `2026-12-25-001-feat-settings-page-plan.md` added

@@ -2,10 +2,12 @@ pub mod dayflow;
 pub mod github;
 pub mod inbox;
 pub mod json;
+pub mod manifest;
 pub mod markdown;
 pub mod pond;
 pub mod registry;
 
+pub use manifest::{DeletionBlock, Manifest, RootIdentity, Scan};
 pub use registry::ConnectorRegistry;
 
 use crate::error::Result;
@@ -38,6 +40,15 @@ pub trait Connector: Send + Sync {
 
     /// Full re-index: fetch everything this source has.
     async fn full_sync(&self) -> Result<Vec<KnowledgeAtom>>;
+
+    /// [`Connector::full_sync`], plus which files it saw. No manifest unless
+    /// the connector reads files.
+    async fn scan(&self) -> Result<Scan> {
+        Ok(Scan {
+            atoms: self.full_sync().await?,
+            manifest: None,
+        })
+    }
 
     /// Whether [`Connector::full_sync`] may replace the stored source. Partial
     /// unless a connector really lists everything, so history is never lost by
