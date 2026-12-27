@@ -87,10 +87,7 @@ async fn import_creates_collection_and_is_idempotent_by_receipt_id() {
         .iter()
         .find(|r| r.row_id.starts_with("tsb_01AAAA"))
         .unwrap();
-    assert_eq!(
-        pin_row.properties.get("harness").unwrap(),
-        "claude-code"
-    );
+    assert_eq!(pin_row.properties.get("harness").unwrap(), "claude-code");
     assert_eq!(pin_row.properties.get("token_count").unwrap(), 412);
     assert!(pin_row.content.contains("pin budget capped"));
 }

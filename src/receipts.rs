@@ -20,9 +20,7 @@
 //! Sync is file/HTTP first: `POST /api/collections/context_tombstone/receipts/import`
 //! with `{"receipts": [...]}`. Re-import is idempotent by receipt id.
 
-use crate::collections::{
-    self, Collection, CollectionsError, PropertyDef, PropertyType, RowInput,
-};
+use crate::collections::{self, Collection, CollectionsError, PropertyDef, PropertyType, RowInput};
 use crate::embed::Embedder;
 use crate::store::Store;
 use crate::write_policy::WriteContext;
