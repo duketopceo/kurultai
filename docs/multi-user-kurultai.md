@@ -66,11 +66,17 @@ A role never turns a hub key into an agent key or a human. Hub keys cannot remem
 
 Keys issued before roles existed keep their old all-access behavior (migrated as `admin`); new keys default to `contributor`. Unknown stored roles resolve to `viewer`. Any new mutating route defaults to `contributor`.
 
-**Lane scoping.** A key's reads are limited to `company` atoms plus `team` atoms whose `team_id` matches the key's team; `personal` atoms are never returned. This is enforced in SQL (Postgres) **and** re-checked in Rust on every hit, including ask's multi-hop second pass, list, recall, cite and who_knows. By-id mutations (`touch`, `promote`, `ontology/promote`) treat out-of-lane ids as `404`. `/api/graph`, `/api/db/*`, `/api/repos*`, `/api/collections*` and `/api/activity` are not team-aware yet and return `403` for issued keys. `/api/hub/activity` shows only the caller's team.
+**Lane scoping.** A key's reads are limited to `company` atoms plus `team` atoms whose `team_id` matches the key's team; `personal` atoms are never returned. This is enforced in SQL (Postgres, and SQLite full-text search) **and** re-checked in Rust on every hit, including ask's multi-hop second pass, list, recall, cite and who_knows. By-id mutations (`touch`, `promote`, `ontology/promote`) treat out-of-lane ids as `404`. `/api/hub/activity` shows only the caller's team. The SQLite vector arm cannot filter inside the nearest-neighbour query: it over-fetches, filters afterwards and doubles the window until the result is full (at most 2000 neighbours), so a very crowded index can return fewer hits, never another team's.
 
-`KURULTAI_MCP_HTTP_SECRET` is an operator secret, not a team credential: it reads every team through `/mcp` and must never be given to team users. Issued hub keys do not work on `/mcp` (`401`).
+**Read routes are closed by default.** An issued key, whatever its role, may `GET` only `/api/atoms`, `/api/atoms/{id}`, `/api/search`, `/api/ask`, `/api/status`, `/api/ontology`, `/api/ontology/class/{id}/instances`, `/api/ontology/proposals` and `/api/hub/activity` (plus the unprefixed aliases, `/` and `/health`). Every other `GET` returns `403`, including activity, graph, db, repos, collections, ontology relations and the message board. A new route stays closed until it is team-scoped and listed in `hub_key_may_read`.
 
-**Not yet (tracked on #115):** remember for hub keys, personal→shared promote API with actor audit, company-tier org boundaries, `/mcp` scoping for hub keys, team-aware graph/db/repo/collections/activity browse, and scoping for ontology and proposal reads, the message board and `/api/status` counts, which today show every team.
+**Ontology and status.** Ontology rows carry no team. A key sees an instance, link or proposal only through atoms in its lane, plus class names (without attributes). Proposals that name no atom or entity are hidden, and `class_counts` counts visible links. A list scans at most 10,000 rows, so rows beyond that behind other teams' rows are not returned. `/api/status` returns only an allowlist of team-safe fields.
+
+**MCP.** MCP tools are not team-scoped, so `/mcp` returns `403` to every credential while any issued key is active (`KURULTAI_HUB_AUTH=api_key`). Issued hub keys themselves get `401` there.
+
+**Operator access.** Callers without an issued key (static keys before any key is issued, Cloudflare Access, the operator paths) are not team-scoped. `admin` is a role within one team and does not cross teams.
+
+**Not yet (tracked on #115):** remember for hub keys, personal→shared promote API with actor audit, company-tier org boundaries, team-scoped `/mcp`, and team-aware graph/db/repo/collections/activity/message-board views.
 
 ## Three layers
 

@@ -260,7 +260,7 @@ pub async fn serve_with(
             "mcp HTTP/SSE disabled (set KURULTAI_MCP_HTTP_SECRET, [runtime].mcp_http_secret, or configure OAuth)"
         );
     }
-    let mut app = mount_mcp(app, Arc::clone(&brain), mcp_secret, oauth);
+    let mut app = mount_mcp(app, Arc::clone(&brain), hub.clone(), mcp_secret, oauth);
     if let Some(secret) = resolve_ingest_secret() {
         let remote = ingest::resolve_ingest_remote();
         if remote {
@@ -300,6 +300,7 @@ pub async fn serve_with(
 fn mount_mcp(
     app: Router,
     brain: Arc<BrainService>,
+    hub: HubGate,
     secret: Option<String>,
     oauth: Option<Arc<OAuthConfig>>,
 ) -> Router {
@@ -307,7 +308,9 @@ fn mount_mcp(
         return app;
     }
     app.merge(mcp::routes(
-        mcp::McpHttpState::new(brain, secret).with_oauth(oauth),
+        mcp::McpHttpState::new(brain, secret)
+            .with_oauth(oauth)
+            .with_hub(hub),
     ))
 }
 
@@ -425,9 +428,14 @@ pub fn build_app_with_mcp(
 ) -> Router {
     let brain = Arc::new(brain);
     let oauth = oauth.map(Arc::new);
-    let mut state = app_state(Arc::clone(&brain), status, MetricsRegistry::shared(), hub);
+    let mut state = app_state(
+        Arc::clone(&brain),
+        status,
+        MetricsRegistry::shared(),
+        hub.clone(),
+    );
     state.oauth = oauth.clone();
-    mount_mcp(router(state), brain, mcp_secret, oauth)
+    mount_mcp(router(state), brain, hub, mcp_secret, oauth)
 }
 
 async fn issued_key_count(hub: &HubGate) -> usize {
@@ -519,6 +527,22 @@ async fn api_metrics_client(
     )
 }
 
+/// `/api/status` fields an issued hub key may see. Everything else is dropped,
+/// so a new instance-wide field stays hidden until listed here.
+const TEAM_STATUS_FIELDS: &[&str] = &[
+    "ok",
+    "service",
+    "version",
+    "instance",
+    "auth",
+    "can_write",
+    "can_post",
+    "uptime_secs",
+    "api_url",
+    "synthesizer",
+    "request_id",
+];
+
 async fn api_status(
     State(state): State<AppState>,
     principal: MaybeHubPrincipal,
@@ -559,7 +583,7 @@ async fn api_status(
                 let can_write =
                     auth::can_write(&state.hub, &write_config, &headers, is_agent).await;
                 let can_post = hey::can_post(&state, &headers, peer, &write_config).await;
-                Ok(Json(serde_json::json!({
+                let mut body = serde_json::json!({
                     "ok": true,
                     "service": "kurultai",
                     "version": env!("CARGO_PKG_VERSION"),
@@ -585,7 +609,13 @@ async fn api_status(
                     "memory": memory,
                     "scheduler": state.status.snapshot(),
                     "metrics": state.metrics.summary_json(),
-                })))
+                });
+                if principal.is_hub_key() {
+                    if let Some(fields) = body.as_object_mut() {
+                        fields.retain(|name, _| TEAM_STATUS_FIELDS.contains(&name.as_str()));
+                    }
+                }
+                Ok(Json(body))
             }
             Err(e) => Err(json_error(
                 StatusCode::SERVICE_UNAVAILABLE,
@@ -593,6 +623,11 @@ async fn api_status(
                 &request_id,
             )),
         },
+        Err(e) if principal.is_hub_key() => Err(json_error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            e.to_string(),
+            &request_id,
+        )),
         Err(e) => Err((
             StatusCode::SERVICE_UNAVAILABLE,
             Json(serde_json::json!({
@@ -778,7 +813,8 @@ async fn api_ontology(
     let _span = tracing::info_span!("api_ontology", request_id=%request_id);
     state.status.touch_client_activity();
     let store = state.brain.store();
-    let entities = match store.list_ontology_entities(500).await {
+    let view = scoped_ontology(&state, &principal, &caller_ctx);
+    let entities = match store.list_ontology_entities(view.fetch_limit(500)).await {
         Ok(v) => v,
         Err(e) => {
             return Err(json_error(
@@ -823,7 +859,6 @@ async fn api_ontology(
             ));
         }
     };
-    let view = scoped_ontology(&state, &principal, &caller_ctx);
     let internal = |e: KurultaiError| {
         json_error(
             StatusCode::INTERNAL_SERVER_ERROR,
@@ -831,9 +866,21 @@ async fn api_ontology(
             &request_id,
         )
     };
-    let entities = view.entities(entities).await.map_err(internal)?;
+    let entities = view.entities_up_to(entities, 500).await.map_err(internal)?;
     let links = view.links(links).await.map_err(internal)?;
     let classes = view.entities(classes).await.map_err(internal)?;
+    // The store's totals span every team; a hub key counts its visible links.
+    let class_counts = if principal.is_hub_key() {
+        let mut counts = std::collections::BTreeMap::new();
+        for link in &links {
+            if link.rel == crate::types::OntologyLinkType::InstanceOf {
+                *counts.entry(link.to_id.clone()).or_insert(0usize) += 1;
+            }
+        }
+        counts
+    } else {
+        class_counts
+    };
     Ok(Json(serde_json::json!({
         "ok": true,
         "request_id": &request_id,
@@ -866,8 +913,9 @@ async fn api_ontology_class_instances(
     state.status.touch_client_activity();
     let limit = q.limit.clamp(1, 500);
     let store = state.brain.store();
+    let view = scoped_ontology(&state, &principal, &caller_ctx);
     let instances = match store
-        .list_ontology_instances_of_class(&class_id, limit)
+        .list_ontology_instances_of_class(&class_id, view.fetch_limit(limit))
         .await
     {
         Ok(v) => v,
@@ -879,16 +927,13 @@ async fn api_ontology_class_instances(
             ));
         }
     };
-    let instances = scoped_ontology(&state, &principal, &caller_ctx)
-        .entities(instances)
-        .await
-        .map_err(|e| {
-            json_error(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                e.to_string(),
-                &request_id,
-            )
-        })?;
+    let instances = view.entities_up_to(instances, limit).await.map_err(|e| {
+        json_error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            e.to_string(),
+            &request_id,
+        )
+    })?;
     Ok(Json(serde_json::json!({
         "ok": true,
         "request_id": &request_id,

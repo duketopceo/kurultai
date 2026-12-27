@@ -3,7 +3,7 @@ index: kurultai/v1
 folder: src
 parent: INDEX.md
 updated: 2026-12-25
-version: 28
+version: 29
 ---
 
 # `src`
@@ -69,6 +69,8 @@ version: 28
 
 ## Recent
 
+- 2026-12-25 — `src/`, `tests/`, `docs/`: hub scoping review follow-up (#606)
+- 2026-12-25 — `src/`, `tests/`, `docs/`: hub team read scoping (#606)
 - 2026-12-25 — serialised hub schema setup, lock-timeout retries (#624)
 - 2026-12-25 — `store/`, `hub/`: no schema DDL on connect when already applied (#624)
 - 2026-12-25 — full index swaps a source atomically (#622)

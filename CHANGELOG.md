@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+**Hub team scoping ([#606](https://github.com/duketopceo/kurultai/issues/606)):**
+
+- Issued hub keys can `GET` only team-scoped routes. Other reads, including the message board and `/api/metrics`, return `403`. A scraper that uses an issued key for `/api/metrics` stops working.
+- Ontology views and proposals follow the key's team. `/api/status` returns only team-safe fields for keys.
+- `/mcp` is closed (`403`) while issued keys are active.
+- SQLite search applies the team lane before the result limit (the vector arm over-fetches, then filters). Ontology lists filter before their limit too.
+
 **Hub schema setup no longer stalls traffic (#624):**
 
 - Connecting to a Postgres hub whose schema is current runs no DDL, so it does not queue a table lock behind open transactions.

@@ -119,7 +119,13 @@ async fn hub() -> Hub {
         MetricsRegistry::shared(),
         gate,
     ));
-    let app = mount_mcp(app, brain, Some("shared-secret".into()), None);
+    let app = mount_mcp(
+        app,
+        brain,
+        HubGate::default(),
+        Some("shared-secret".into()),
+        None,
+    );
     Hub {
         app,
         store,
