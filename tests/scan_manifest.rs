@@ -152,6 +152,28 @@ async fn unresolved_link_makes_a_dump_scan_incomplete() {
     );
 }
 
+#[cfg(unix)]
+#[tokio::test]
+async fn github_links_are_skipped_not_absent() {
+    use std::os::unix::fs::symlink;
+    let dir = tempfile::tempdir().unwrap();
+    let elsewhere = tempfile::tempdir().unwrap();
+    fs::write(elsewhere.path().join("a.rs"), "fn a() {}\n").unwrap();
+    fs::write(dir.path().join("kept.rs"), "fn kept() {}\n").unwrap();
+    symlink(elsewhere.path(), dir.path().join("docs")).unwrap();
+    symlink(elsewhere.path().join("a.rs"), dir.path().join("linked.rs")).unwrap();
+    symlink("/nonexistent/volume", dir.path().join("gone")).unwrap();
+    symlink(elsewhere.path(), dir.path().join("node_modules")).unwrap();
+    symlink(elsewhere.path().join("a.rs"), dir.path().join("linked.csv")).unwrap();
+
+    let seen = manifest(&github(dir.path(), &[]).await).await;
+    assert_eq!(paths(&seen.present_paths), ["kept.rs"]);
+    assert_eq!(paths(&seen.skipped_paths), ["docs", "gone", "linked.rs"]);
+    assert!(seen.is_skipped("docs/deep/a.rs"));
+    assert!(seen.is_skipped("linked.rs"));
+    assert!(!seen.is_skipped("docs.rs"));
+}
+
 #[tokio::test]
 async fn missing_root_fails_the_scan() {
     let dir = tempfile::tempdir().unwrap();

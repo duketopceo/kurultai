@@ -21,7 +21,9 @@ A full scan of a folder source says which files it saw, so a later unit can tell
 - `markdown`, `json` and `github` return `Manifest { present_paths, skipped_paths, root, incomplete }`.
   - `present_paths`: in scope and read. An empty file is present with no atoms.
   - `skipped_paths`: in scope, exists, content not turned into atoms (oversize,
-    non-UTF-8, minified, not a regular file). Stored atoms should be kept.
+    non-UTF-8, minified, a link the code walk does not follow, not a regular
+    file). Stored atoms should be kept. An entry may be a directory, so later
+    units use `Manifest::is_skipped`.
   - Filter-excluded files are in neither list.
   - Directory and stat errors keep failing the scan. Entries the dump walk used to
     pass over in silence (unresolvable symlinks) mark the manifest incomplete.
@@ -37,6 +39,15 @@ A full scan of a folder source says which files it saw, so a later unit can tell
   Postgres gets the same key/value table through `ensure_ddl`.
 - The pipeline calls `scan()` on full runs, logs counts and the block reason at
   debug level, and otherwise behaves as before.
+
+## Limits left to later units
+
+- A mount inside the root that is unmounted leaves an empty directory, and the
+  root identity does not change.
+- The identity has no host part, so two hosts sharing one Postgres store under one
+  source name can look alike. This matters before Postgres reconcile is enabled.
+- Device ids can change across a remount. The block is then permanent until the
+  owner reset exists, and is only logged at debug level.
 
 ## Tests
 

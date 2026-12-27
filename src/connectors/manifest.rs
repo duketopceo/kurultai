@@ -25,12 +25,26 @@ pub struct Manifest {
     /// Read in full. A file with no content is present and has no atoms.
     pub present_paths: BTreeSet<String>,
     /// There, but not turned into atoms (too large, unreadable as text,
-    /// minified). Stored atoms of these files stay.
+    /// minified, a link that is not followed). Stored atoms of these stay. An
+    /// entry may be a directory, so ask [`Manifest::is_skipped`].
     pub skipped_paths: BTreeSet<String>,
     /// `None` when the root could not be identified.
     pub root: Option<RootIdentity>,
     /// Why the two sets may be missing files. Empty for a complete scan.
     pub incomplete: Vec<String>,
+    /// Root inode when the walk began, to notice a directory swapped in.
+    inode: Option<u64>,
+}
+
+fn inode(root: &Path) -> Option<u64> {
+    let meta = std::fs::metadata(root).ok()?;
+    #[cfg(unix)]
+    return Some(std::os::unix::fs::MetadataExt::ino(&meta));
+    #[cfg(not(unix))]
+    {
+        let _ = meta;
+        None
+    }
 }
 
 /// Which directory on which device a scan walked.
@@ -81,16 +95,25 @@ impl Manifest {
     pub fn begin(root: &Path) -> Self {
         Self {
             root: RootIdentity::observe(root).ok(),
+            inode: inode(root),
             ..Default::default()
         }
     }
 
     /// Close the walk: a root that changed underneath it may have hidden files.
     pub fn finish(&mut self, root: &Path) {
-        if RootIdentity::observe(root).ok() != self.root {
+        if RootIdentity::observe(root).ok() != self.root || inode(root) != self.inode {
             self.incomplete
                 .push(format!("root changed during scan: {}", root.display()));
         }
+    }
+
+    /// Whether `path` is a skipped entry or lies under one.
+    pub fn is_skipped(&self, path: &str) -> bool {
+        self.skipped_paths.contains(path)
+            || path
+                .match_indices('/')
+                .any(|(i, _)| self.skipped_paths.contains(&path[..i]))
     }
 
     /// `None` when absences in this manifest can be trusted, given the root
@@ -155,4 +178,22 @@ pub(crate) fn scan_dump_root(source: &str, root: &Path, since: Option<SystemTime
         atoms,
         manifest: Some(manifest),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn a_directory_swapped_during_the_walk_is_incomplete() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("notes");
+        std::fs::create_dir(&root).unwrap();
+        let mut manifest = Manifest::begin(&root);
+        std::fs::rename(&root, dir.path().join("old")).unwrap();
+        std::fs::create_dir(&root).unwrap();
+        manifest.finish(&root);
+        assert_eq!(manifest.incomplete.len(), 1);
+    }
 }
