@@ -2,8 +2,8 @@
 index: kurultai/v1
 folder: docs
 parent: INDEX.md
-updated: 2026-12-25
-version: 19
+updated: 2026-12-27
+version: 20
 ---
 
 # `docs`
@@ -45,6 +45,7 @@ version: 19
 
 ## Recent
 
+- 2026-12-27 — plans/ added hot cache and search/recall hard abstain plan
 - 2026-12-25 — `multi-user-kurultai.md`: scan cap, status allowlist (#606)
 - 2026-12-25 — `multi-user-kurultai.md`: hub team read scoping (#606)
 - 2026-12-25 — dead code: removed-function references and broken links fixed

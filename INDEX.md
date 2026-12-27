@@ -1,8 +1,8 @@
 ---
 index: kurultai/v1
 folder: .
-updated: 2026-12-25
-version: 41
+updated: 2026-12-27
+version: 42
 ---
 
 # `.`
@@ -75,6 +75,7 @@ Live product queue: [`docs/plans/phase-6-next-work-orders.md`](docs/plans/phase-
 
 ## Recent
 
+- 2026-12-27 — `docs/plans/2026-12-27-001`: hot cache and search/recall hard abstain plan
 - 2026-12-25 — `src/`, `tests/`, `docs/`: hub scoping review follow-up (#606)
 - 2026-12-25 — `src/`, `tests/`, `docs/`: hub team read scoping (#606)
 - 2026-12-25 — serialised hub schema setup, lock-timeout retries (#624)

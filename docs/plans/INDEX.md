@@ -2,8 +2,8 @@
 index: kurultai/v1
 folder: docs/plans
 parent: docs/INDEX.md
-updated: 2026-12-25
-version: 17
+updated: 2026-12-27
+version: 18
 ---
 
 # `docs/plans`
@@ -19,6 +19,7 @@ _None._
 
 | File | Does | Needs | Touches | Stamp | Ver | Changelog |
 |------|------|-------|---------|-------|-----|-----------|
+| [`2026-12-27-001-feat-hot-cache-hard-abstain-plan.md`](2026-12-27-001-feat-hot-cache-hard-abstain-plan.md) | Plan: sweep-built cited hot cache and search/recall relevance floor | `CONCEPTS.md` · `src/query` · `src/sweep.rs` | `src/mcp` · `src/http` · `skills/kurultai-brain` | 2026-12-27 | 1 | 2026-12-27 add |
 | [`2026-12-25-002-feat-design-system-plan.md`](2026-12-25-002-feat-design-system-plan.md) | PR4 of 4: self-hosted fonts, one token set, shared components, legacy fixes | — | `website/src` · `docs/design` | 2026-12-25 | 1 | 2026-12-25 add |
 | [`2026-12-24-001-chore-deps-consolidate-plan.md`](2026-12-24-001-chore-deps-consolidate-plan.md) | Clear audit failures, consolidate dependency bumps, group weekly Dependabot PRs | — | Cargo · website · web · launch · .github | 2026-12-24 | 1 | 2026-12-24 add |
 | [`2026-12-22-001-feat-notion-appflowy-into-kurultai-plan.md`](2026-12-22-001-feat-notion-appflowy-into-kurultai-plan.md) | Notion/AppFlowy features into typed kurultai collections, then deprecate both silos (U1 typed collections core shipped in #576) | Notion + AppFlowy exports (U2) | src/store · src/http · src/mcp · website/src | 2026-12-22 | 1 | 2026-12-22 add |
@@ -122,6 +123,7 @@ _None._
 
 ## Recent
 
+- 2026-12-27 — hot cache and search/recall hard abstain plan
 - 2026-12-25 — design system plan
 - 2026-12-25 — ontology auto-classify plan
 - 2026-12-25 — `2026-12-25-001-feat-settings-page-plan.md` added
@@ -129,5 +131,3 @@ _None._
 - 2026-12-22 — MCP OAuth server (`feat/mcp-oauth`): per-approver seats, stable grace refresh, DCR cap eviction, Cursor callback
 - 2026-11-07 — every plan now carries `status:` front matter (`completed` with `merged_prs`, `superseded`, `reference`, or `unverified` where no merged PR was found)
 - 2026-10-05 — `2026-10-05-001`: program roadmap plan (U1-U21) classifying every dated plan; `ROADMAP.md` links it first
-- 2026-10-03 — `2026-10-02-001`: supersede/bi-temporal-lite plan (U4) — written and implemented in one pass
-- 2026-09-30 — `2026-09-28-001` device-broker plan U1–U3 landed: `src/broker/` daemon + `sess_*` registry + `/mcp` relay; upstream `/mcp` accepts seat tokens (full surface); `mcp --broker` stdio relay
