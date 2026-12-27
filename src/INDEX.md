@@ -2,8 +2,8 @@
 index: kurultai/v1
 folder: src
 parent: INDEX.md
-updated: 2026-12-25
-version: 29
+updated: 2026-12-27
+version: 30
 ---
 
 # `src`
@@ -45,6 +45,7 @@ version: 29
 | [`activity.rs`](activity.rs) | In-memory activity events for Brain UI / status | — | `src/mcp/brain.rs` | 2026-12-25 | 2 | 2026-12-25 recorded query is clipped (#614) · 2026-08-16 indexed (v1 seed) |
 | [`art.rs`](art.rs) | Yurt terminal banner art | — | `src/config/file.rs` · `src/config/loader.rs` | 2026-07-26 | 1 | 2026-08-16 indexed (v1 seed) |
 | [`collections.rs`](collections.rs) | Typed collections: schema validation, property coercion, collection/row CRUD on atoms, relation links, visibility, query | `src/embed` · `src/error` · `src/hashutil` · `src/provenance` · `src/store` · `src/types` · `src/write_policy` | `src/export/mod.rs` · `src/http/collections.rs` · `src/mcp/server.rs` | 2026-12-25 | 2 | 2026-12-25 row vectors record their model (#622) · 2026-12-22 added — typed collections U1 |
+| [`receipts.rs`](receipts.rs) | Keep Receipts receiving side: `context_tombstone` preset schema, bulk receipt import, privacy guard (no secret/verbatim sync) | `src/collections` · `src/embed` · `src/store` · `src/write_policy` | `src/http/collections.rs` | 2026-12-27 | 1 | 2026-12-27 added — Keep Receipts tombstone receipt sync |
 | [`doctor.rs`](doctor.rs) | kurultai doctor PASS/FAIL/WARN diagnostics | `src/config` · `src/embed` · `src/environment` · `src/error` · `src/mcp` | — | 2026-08-13 | 1 | 2026-08-16 indexed (v1 seed) |
 | [`environment.rs`](environment.rs) | KURULTAI_ENV paths (dev/staging/prod store locations) | `src/error` | `src/app/context.rs` · `src/config/loader.rs` · `src/doctor.rs` · `src/logging.rs` · `src/types.rs` | 2026-12-25 | 2 | 2026-12-25 remove unused `requires_embed_api_key` · 2026-08-16 indexed (v1 seed) |
 | [`error.rs`](error.rs) | KurultaiError and Result | — | `src/app/context.rs` · `src/config/loader.rs` · `src/config/mod.rs` · `src/connectors/appflowy.rs` · `src/connectors/dayflow.rs` | 2026-07-18 | 1 | 2026-08-16 indexed (v1 seed) |
@@ -69,6 +70,7 @@ version: 29
 
 ## Recent
 
+- 2026-12-27 — `receipts.rs` added: Keep Receipts tombstone receipt sync into `context_tombstone` collection
 - 2026-12-25 — `src/`, `tests/`, `docs/`: hub scoping review follow-up (#606)
 - 2026-12-25 — `src/`, `tests/`, `docs/`: hub team read scoping (#606)
 - 2026-12-25 — serialised hub schema setup, lock-timeout retries (#624)

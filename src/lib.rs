@@ -30,6 +30,7 @@ pub mod pipeline;
 pub mod project;
 pub mod provenance;
 pub mod quality;
+pub mod receipts;
 pub mod query;
 pub mod rerank;
 pub mod security;

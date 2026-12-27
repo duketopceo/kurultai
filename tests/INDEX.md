@@ -2,8 +2,8 @@
 index: kurultai/v1
 folder: tests
 parent: INDEX.md
-updated: 2026-12-25
-version: 16
+updated: 2026-12-27
+version: 17
 ---
 
 # `tests`
@@ -33,6 +33,7 @@ version: 16
 | [`acceptance_provenance_scope.rs`](acceptance_provenance_scope.rs) | Legacy atom visibility under `atom_matches_scope` (prod scope rules) | `src/provenance.rs` | — | 2026-12-17 | 1 | 2026-12-17 legacy backfill stays visible for owner agent |
 | [`acceptance_write_policy.rs`](acceptance_write_policy.rs) | Acceptance tests — shared-store write containment (Track A / A2). | — | — | 2026-12-25 | 2 | 2026-12-25 `/api/remember` in the write-route cases · 2026-08-16 indexed (v1 seed) |
 | [`collections.rs`](collections.rs) | Typed collections integration: schema validation, coercion, idempotent/partial upsert, concurrency, containment, visibility delete scope, entity-backed relations, sweep, export, HTTP + MCP tools | `kurultai::collections` · `kurultai::store` · `kurultai::http` · `kurultai::mcp` | — | 2026-12-22 | 1 | 2026-12-22 added — typed collections U1 |
+| [`keep_receipts.rs`](keep_receipts.rs) | Keep Receipts receiving side: import idempotence, privacy guard rejections, ensure-collection | `kurultai::receipts` · `kurultai::collections` · `kurultai::store` | — | 2026-12-27 | 1 | 2026-12-27 added |
 | [`chaos.rs`](chaos.rs) | Chaos tests — SIGKILL mid-write WAL recovery, cold-start bound, disk pressure (ignored) — hermetic scratch DBs | spawned daemon subprocess | tmp dirs | 2026-09-30 | 1 | plan 2026-09-30-001 U4 |
 | [`cli_smoke.rs`](cli_smoke.rs) | Phase 1 CLI smoke (#5 / #23) — binary against fixture vault. | — | — | 2026-08-29 | 2 | 2026-08-29 unset ambient hub flag in bin() · 2026-08-16 indexed (v1 seed) |
 | [`inbox_adapter_test.rs`](inbox_adapter_test.rs) | Inbox tray + dump format parity + gate heuristics (AE1–AE7). | — | — | 2026-08-14 | 1 | 2026-08-16 indexed (v1 seed) |
@@ -49,6 +50,7 @@ version: 16
 
 ## Recent
 
+- 2026-12-27 — `keep_receipts.rs`: receipt import + privacy guard coverage
 - 2026-12-25 — `acceptance_hub_rbac.rs`: status allowlist, absent atom (#606)
 - 2026-12-25 — `acceptance_hub_rbac.rs`: team read paths (#606)
 - 2026-12-25 — `full_index_replace.rs` added (#622)
