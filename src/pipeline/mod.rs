@@ -317,18 +317,6 @@ impl IndexPipeline {
         let fetched = atoms.len();
         tracing::debug!(source = %source_name, atoms = fetched, "connector returned atoms");
 
-        if let Some(manifest) = &manifest {
-            let block = self.deletion_block(source_name, manifest).await;
-            tracing::debug!(
-                source = %source_name,
-                present = manifest.present_paths.len(),
-                skipped = manifest.skipped_paths.len(),
-                incomplete = manifest.incomplete.len(),
-                deletion_block = ?block,
-                "scan manifest"
-            );
-        }
-
         // Nothing is removed until the new atoms are gated and embedded: the
         // old rows stay searchable, and a failure leaves them in place.
         let replace = full && connector.listing() == Listing::Complete;
@@ -344,6 +332,20 @@ impl IndexPipeline {
                 ));
             }
         }
+        // Recorded only after the empty-scan refusal, so a rejected scan never
+        // becomes the root baseline.
+        if let Some(manifest) = &manifest {
+            let block = self.deletion_block(source_name, manifest).await;
+            tracing::debug!(
+                source = %source_name,
+                present = manifest.present_paths.len(),
+                skipped = manifest.skipped_paths.len(),
+                incomplete = manifest.incomplete.len(),
+                deletion_block = ?block,
+                "scan manifest"
+            );
+        }
+
         if full {
             // Connectors list in no fixed order. Sorting keeps the same copy of
             // duplicated content trusted from one run to the next.
