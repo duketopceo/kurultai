@@ -20,10 +20,15 @@ use crate::collections::{
     self, Collection, CollectionUpdate, CollectionsError, Row, RowFilter, RowInput, RowQuery,
     RowQueryResult,
 };
+use crate::receipts::{self, ReceiptImportReport, ReceiptInput, CONTEXT_TOMBSTONE_SLUG};
 
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/api/collections", get(list).post(create))
+        .route(
+            "/api/collections/context_tombstone/receipts/import",
+            axum::routing::post(import_receipts),
+        )
         .route(
             "/api/collections/{slug}",
             get(get_one).patch(update).delete(delete_one),
@@ -287,4 +292,43 @@ async fn delete_row(
         "collection": slug,
         "row_id": row_id
     })))
+}
+
+/// Keep Receipts sync: bulk-import tombstone receipts into the
+/// `context_tombstone` collection (created on first import).
+/// Receipts only; the privacy guard in `crate::receipts` refuses
+/// secret and verbatim-sized summaries per receipt.
+#[derive(Deserialize)]
+struct ReceiptImportBody {
+    receipts: Vec<ReceiptInput>,
+}
+
+async fn import_receipts(
+    State(state): State<AppState>,
+    principal: MaybeHubPrincipal,
+    HubCallerContext(caller_ctx): HubCallerContext,
+    headers: HeaderMap,
+    Json(body): Json<ReceiptImportBody>,
+) -> Result<Json<ReceiptImportReport>, ApiError> {
+    let request_id = Uuid::new_v4().to_string();
+    refuse_hub_key_unscoped(&principal, "collections", &request_id)?;
+    refuse_scoped_seat(&caller_ctx, "collection rows", &request_id)?;
+    let _span = tracing::info_span!(
+        "api_receipts_import",
+        request_id = %request_id,
+        slug = CONTEXT_TOMBSTONE_SLUG
+    );
+    state.status.touch_client_activity();
+    let ctx = super::http_write_context(&principal, &headers, None);
+    let embedder = state.brain.embedder();
+    let report = receipts::import_receipts(
+        state.brain.store().as_ref(),
+        Some(embedder.as_ref()),
+        &ctx,
+        principal.team_id(),
+        body.receipts,
+    )
+    .await
+    .map_err(|e| map_err(e, &request_id))?;
+    Ok(Json(report))
 }
