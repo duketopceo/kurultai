@@ -31,6 +31,7 @@ pub mod project;
 pub mod provenance;
 pub mod quality;
 pub mod query;
+pub mod receipts;
 pub mod rerank;
 pub mod security;
 pub mod selfhost;

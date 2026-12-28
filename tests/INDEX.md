@@ -3,7 +3,7 @@ index: kurultai/v1
 folder: tests
 parent: INDEX.md
 updated: 2026-12-28
-version: 23
+version: 24
 ---
 
 # `tests`
@@ -36,6 +36,7 @@ version: 23
 | [`acceptance_provenance_scope.rs`](acceptance_provenance_scope.rs) | Legacy atom visibility under `atom_matches_scope` (prod scope rules) | `src/provenance.rs` | — | 2026-12-17 | 1 | 2026-12-17 legacy backfill stays visible for owner agent |
 | [`acceptance_write_policy.rs`](acceptance_write_policy.rs) | Acceptance tests — shared-store write containment (Track A / A2). | — | — | 2026-12-25 | 2 | 2026-12-25 `/api/remember` in the write-route cases · 2026-08-16 indexed (v1 seed) |
 | [`collections.rs`](collections.rs) | Typed collections integration: schema validation, coercion, idempotent/partial upsert, concurrency, containment, visibility delete scope, entity-backed relations, sweep, export, HTTP + MCP tools | `kurultai::collections` · `kurultai::store` · `kurultai::http` · `kurultai::mcp` | — | 2026-12-22 | 1 | 2026-12-22 added — typed collections U1 |
+| [`keep_receipts.rs`](keep_receipts.rs) | Keep Receipts receiving side: import idempotence, privacy guard rejections, ensure-collection | `kurultai::receipts` · `kurultai::collections` · `kurultai::store` | — | 2026-12-27 | 1 | 2026-12-27 added |
 | [`chaos.rs`](chaos.rs) | Chaos tests — SIGKILL mid-write WAL recovery, cold-start bound, disk pressure (ignored) — hermetic scratch DBs | spawned daemon subprocess | tmp dirs | 2026-09-30 | 1 | plan 2026-09-30-001 U4 |
 | [`cli_smoke.rs`](cli_smoke.rs) | Phase 1 CLI smoke (#5 / #23) — binary against fixture vault. | — | — | 2026-12-28 | 4 | 2026-12-28 unknown reconcile source names (#607) · 2026-12-27 dry run and reconcile commands (#607) · 2026-08-29 unset ambient hub flag in bin() |
 | [`inbox_adapter_test.rs`](inbox_adapter_test.rs) | Inbox tray + dump format parity + gate heuristics (AE1–AE7). | — | — | 2026-08-14 | 1 | 2026-08-16 indexed (v1 seed) |
@@ -54,6 +55,7 @@ version: 23
 
 - 2026-12-28 — review fixes for batched reconcile steps: lock strength, no idle write lock, stale input hash (#607 U4)
 - 2026-12-28 — batched duplicate and pending steps, unchanged atoms unwritten on full index (#607 U4)
+- 2026-12-27 — `keep_receipts.rs`: receipt import + privacy guard coverage
 - 2026-12-28 — reconcile follow-ups: kept paths, restored rows, config merge (#607 U5)
 - 2026-12-27 — reconcile surface: per-source mode, dry run, archive commands, status (#607 U5)
 - 2026-12-27 — deleted-file reconcile, off by default (#607)

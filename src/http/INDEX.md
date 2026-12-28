@@ -2,8 +2,8 @@
 index: kurultai/v1
 folder: src/http
 parent: src/INDEX.md
-updated: 2026-12-27
-version: 38
+updated: 2026-12-28
+version: 39
 ---
 
 # `src/http`
@@ -25,7 +25,7 @@ version: 38
 | [`auth.rs`](auth.rs) | Hub API-key / admin token gate + CF Access fallback | `src/hashutil` · `src/hub/keys.rs` · `src/http/cf_access.rs` | `src/daemon/mod.rs` | 2026-12-25 | 20 | 2026-12-25 team keys: closed-by-default reads, `/mcp` gate, limits after the lane (#606) · 2026-12-25 model-key routes use the Settings gate · 2026-12-25 settings write routes, self-gated; cross-origin check |
 | [`cf_access.rs`](cf_access.rs) | Verify Cloudflare Access JWTs (`CF_Authorization` cookie / `Cf-Access-Jwt-Assertion`) for human browser auth | `jsonwebtoken` · `reqwest` | `src/http/auth.rs` | 2026-12-25 | 5 | 2026-12-25 test helper temp dirs are unique across parallel tests · 2026-12-25 require `exp`/`iss`/`aud`; 10s certs fetch timeout · 2026-12-22 test helper signs for a chosen email |
 | [`device.rs`](device.rs) | `kurultai connect` endpoints: `POST /api/device/code`, `/api/device/token`, `GET/POST /connect` approval page (admin-only approval: admin token, Access admin, or zero-auth loopback) | `src/http` · `src/store` · `src/hashutil` | `src/http/mod.rs` · `src/http/agents.rs` | 2026-12-25 | 8 | 2026-12-25 `auto-classify` reserved · 2026-12-25 device flow lowercases the codename · 2026-12-25 only an admin approves a device flow · 2026-12-25 literal admin-token compare |
-| [`collections.rs`](collections.rs) | Collections REST (`/api/collections`, schema CRUD, row upsert/query/delete) | `src/collections` · `src/error` · `src/write_policy` · `src/brain` | `src/http/mod.rs` · `src/http/auth.rs` | 2026-12-25 | 3 | 2026-12-25 row routes refused to scoped seats · 2026-12-25 refuse hub keys on every route (#115) · 2026-12-22 added — typed collections U1 |
+| [`collections.rs`](collections.rs) | Collections REST (`/api/collections`, schema CRUD, row upsert/query/delete, Keep Receipts import) | `src/collections` · `src/error` · `src/write_policy` · `src/brain` | `src/http/mod.rs` · `src/http/auth.rs` | 2026-12-25 | 3 | 2026-12-25 row routes refused to scoped seats · 2026-12-25 refuse hub keys on every route (#115) · 2026-12-22 added — typed collections U1 |
 | [`repos.rs`](repos.rs) | Read-only repo index (`GET /api/repos`, `/api/repos/tree`, `/api/repos/file`) over `source = "repos"` atoms | `src/store` · `src/types` | `src/http/mod.rs` | 2026-12-25 | 3 | 2026-12-25 refuse team-scoped hub keys (#115) · 2026-12-25 added — repo list, tree and file chunks |
 | [`device_auth.rs`](device_auth.rs) | Device-code login endpoints (`/auth/device/*`) for hosted agent tokens | `src/http` · `src/store` · `src/hashutil` | `src/http/mod.rs` | 2026-12-25 | 6 | 2026-12-25 approval takes the same admin rule as `/connect` · 2026-12-25 approver comes from a verified identity, as on `/connect` · 2026-09-16 `create_device_flow` gains `instance_id`; `human_base_url` shared with `device.rs` |
 | [`hey.rs`](hey.rs) | Multi-agent message board REST (`/api/hey/...`) | `src/store` · `src/brain` · `src/error` | `src/daemon/mod.rs` · `src/http/mod.rs` · `src/http/proposals.rs` · `src/http/ontology_write.rs` | 2026-12-25 | 6 | 2026-12-25 `can_post` dry-runs the writer rule; `is_agent_caller` shared with human-only lanes · 2026-09-19 `resolve_thread_id` prefers `get_thread(id)` over name — path ids no longer hop to threads named with that UUID · 2026-09-17 zero-auth solo path: `require_writer` posts as `luke`/local when no auth surface configured |
