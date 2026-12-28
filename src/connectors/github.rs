@@ -3,9 +3,10 @@
 //! Indexes a checkout on disk (one directory per repo). No GitHub API —
 //! name matches the Phase 4 roadmap “GitHub/Code” source.
 
-use crate::connectors::{Connector, Listing};
+use crate::connectors::{Connector, Listing, Manifest, Scan};
 use crate::error::{KurultaiError, Result};
 use crate::hashutil::{atom_id_from_hash, sha256_hex};
+use crate::ingest::dump;
 use crate::ontology::document::record_document;
 use crate::security::validate_readable_path;
 use crate::types::{KnowledgeAtom, SourceConfig};
@@ -190,11 +191,7 @@ impl GitHubConnector {
             .map_err(|e| KurultaiError::connector("github", format!("lock: {e}")))
     }
 
-    async fn sync_atoms(
-        &self,
-        since: Option<SystemTime>,
-        full: bool,
-    ) -> Result<Vec<KnowledgeAtom>> {
+    async fn sync_atoms(&self, since: Option<SystemTime>, full: bool) -> Result<Scan> {
         let scan_start = SystemTime::now();
         // Coarse FS mtimes (1s) can round edits to at/before scan_start; overlap re-scan.
         let since = since.map(|t| t.checked_sub(Duration::from_secs(2)).unwrap_or(t));
@@ -207,7 +204,7 @@ impl GitHubConnector {
         let max_file_bytes = self.max_file_bytes;
         let repos = self.effective_repos()?;
 
-        let atoms = tokio::task::spawn_blocking(move || {
+        let scan = tokio::task::spawn_blocking(move || {
             collect_atoms(
                 source_name,
                 root,
@@ -226,7 +223,7 @@ impl GitHubConnector {
             .lock()
             .map_err(|e| KurultaiError::connector("github", format!("lock: {e}")))? =
             Some(scan_start);
-        Ok(atoms)
+        Ok(scan)
     }
 }
 
@@ -271,13 +268,17 @@ impl Connector for GitHubConnector {
         let repos = self.effective_repos()?;
         let changed = self.applied()?.as_ref().is_some_and(|prev| *prev != repos);
         let since = if changed { None } else { since };
-        let atoms = self.sync_atoms(since, false).await?;
+        let atoms = self.sync_atoms(since, false).await?.atoms;
         // Only a successful pass counts, so a failed one is retried in full.
         *self.applied()? = Some(repos);
         Ok(atoms)
     }
 
     async fn full_sync(&self) -> Result<Vec<KnowledgeAtom>> {
+        Ok(self.scan().await?.atoms)
+    }
+
+    async fn scan(&self) -> Result<Scan> {
         self.sync_atoms(None, true).await
     }
 }
@@ -290,7 +291,8 @@ fn collect_atoms(
     repos: Option<HashSet<String>>,
     since: Option<SystemTime>,
     full: bool,
-) -> Result<Vec<KnowledgeAtom>> {
+) -> Result<Scan> {
+    let mut manifest = Manifest::begin(&root);
     let mut by_source_id: HashMap<String, KnowledgeAtom> = HashMap::new();
     let mut matched_repo = false;
     let mut keep_dir = |dir: &Path| {
@@ -314,55 +316,69 @@ fn collect_atoms(
             _ => true,
         }
     };
-    walk_code_files(&root, &extensions, &mut keep_dir, &mut |path| {
-        let Some((mut file, meta)) = open_regular_nofollow(path)? else {
-            return Ok(());
-        };
-        let len = meta.len();
-        if len > max_file_bytes {
-            tracing::debug!(
-                path = %path.display(),
-                len,
-                max = max_file_bytes,
-                "github: skip oversized file"
-            );
-            return Ok(());
-        }
-        let mtime = meta.modified().ok();
-        if let (Some(since), Some(mtime)) = (since, mtime) {
-            if mtime <= since {
+    let mut unfollowed = Vec::new();
+    let mut keep_unfollowed = |path: &Path| unfollowed.push(dump::relative_path(&root, path));
+    walk_code_files(
+        &root,
+        &extensions,
+        &mut keep_dir,
+        &mut keep_unfollowed,
+        &mut |path| {
+            let rel = dump::relative_path(&root, path);
+            let Some((mut file, meta)) = open_regular_nofollow(path)? else {
+                manifest.skipped_paths.insert(rel);
+                return Ok(());
+            };
+            let len = meta.len();
+            if len > max_file_bytes {
+                tracing::debug!(
+                    path = %path.display(),
+                    len,
+                    max = max_file_bytes,
+                    "github: skip oversized file"
+                );
+                manifest.skipped_paths.insert(rel);
                 return Ok(());
             }
-        }
-
-        let mut bytes = Vec::with_capacity(len as usize);
-        file.read_to_end(&mut bytes).map_err(|e| {
-            KurultaiError::connector("github", format!("read {}: {e}", path.display()))
-        })?;
-        let text = match String::from_utf8(bytes) {
-            Ok(t) => t,
-            Err(_) => {
-                tracing::debug!(path = %path.display(), "github: skip non-utf8 file");
-                return Ok(());
+            let mtime = meta.modified().ok();
+            if let (Some(since), Some(mtime)) = (since, mtime) {
+                if mtime <= since {
+                    return Ok(());
+                }
             }
-        };
 
-        let rel = path
-            .strip_prefix(&root)
-            .unwrap_or(path)
-            .to_string_lossy()
-            .replace('\\', "/");
+            let mut bytes = Vec::with_capacity(len as usize);
+            file.read_to_end(&mut bytes).map_err(|e| {
+                KurultaiError::connector("github", format!("read {}: {e}", path.display()))
+            })?;
+            let text = match String::from_utf8(bytes) {
+                Ok(t) => t,
+                Err(_) => {
+                    tracing::debug!(path = %path.display(), "github: skip non-utf8 file");
+                    manifest.skipped_paths.insert(rel);
+                    return Ok(());
+                }
+            };
 
-        let updated = mtime
-            .and_then(|t| t.duration_since(SystemTime::UNIX_EPOCH).ok())
-            .map(|d| DateTime::from_timestamp(d.as_secs() as i64, 0).unwrap_or_else(Utc::now))
-            .unwrap_or_else(Utc::now);
+            let updated = mtime
+                .and_then(|t| t.duration_since(SystemTime::UNIX_EPOCH).ok())
+                .map(|d| DateTime::from_timestamp(d.as_secs() as i64, 0).unwrap_or_else(Utc::now))
+                .unwrap_or_else(Utc::now);
 
-        for atom in file_to_atoms(&source_name, &rel, &text, updated) {
-            by_source_id.insert(atom.source_id.clone(), atom);
-        }
-        Ok(())
-    })?;
+            let atoms = file_to_atoms(&source_name, &rel, &text, updated);
+            // Content that yields nothing (minified) is skipped; an empty file is not.
+            if atoms.is_empty() && !text.trim().is_empty() {
+                manifest.skipped_paths.insert(rel);
+            } else {
+                manifest.present_paths.insert(rel);
+            }
+            for atom in atoms {
+                by_source_id.insert(atom.source_id.clone(), atom);
+            }
+            Ok(())
+        },
+    )?;
+    manifest.skipped_paths.extend(unfollowed);
 
     // A full index drops whatever is not returned, so an allowlist that
     // matches nothing is named here rather than reported as an empty set.
@@ -376,7 +392,11 @@ fn collect_atoms(
         ));
     }
 
-    Ok(by_source_id.into_values().collect())
+    manifest.finish(&root);
+    Ok(Scan {
+        atoms: by_source_id.into_values().collect(),
+        manifest: Some(manifest),
+    })
 }
 
 /// Open a regular file without following symlinks. Returns `Ok(None)` to skip.
@@ -428,10 +448,13 @@ fn should_skip_dir(name: &str) -> bool {
     name.starts_with('.') || SKIP_DIRS.contains(&name)
 }
 
+/// `unfollowed` gets every entry in scope that is not walked or visited because
+/// it is a link or not a regular file.
 fn walk_code_files(
     root: &Path,
     extensions: &HashSet<String>,
     keep_dir: &mut dyn FnMut(&Path) -> bool,
+    unfollowed: &mut dyn FnMut(&Path),
     visit: &mut dyn FnMut(&Path) -> Result<()>,
 ) -> Result<()> {
     let entries = fs::read_dir(root).map_err(|e| {
@@ -443,26 +466,34 @@ fn walk_code_files(
             .file_type()
             .map_err(|e| KurultaiError::connector("github", e.to_string()))?;
         let path = entry.path();
+        let name = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or_default();
+        let in_scope_file = path
+            .extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(|e| extensions.contains(&e.to_ascii_lowercase()))
+            && !is_generated_file(&path);
         if file_type.is_symlink() {
+            // A link to a directory, or to nothing, may stand where files were.
+            let may_be_dir = fs::metadata(&path).map_or(true, |m| m.is_dir());
+            if in_scope_file || (may_be_dir && !should_skip_dir(name)) {
+                unfollowed(&path);
+            }
             continue;
         }
         if file_type.is_dir() {
-            let name = path
-                .file_name()
-                .and_then(|n| n.to_str())
-                .unwrap_or_default();
             if should_skip_dir(name) || !keep_dir(&path) {
                 continue;
             }
-            walk_code_files(&path, extensions, keep_dir, visit)?;
-        } else if file_type.is_file()
-            && path
-                .extension()
-                .and_then(|e| e.to_str())
-                .is_some_and(|e| extensions.contains(&e.to_ascii_lowercase()))
-            && !is_generated_file(&path)
-        {
-            visit(&path)?;
+            walk_code_files(&path, extensions, keep_dir, unfollowed, visit)?;
+        } else if in_scope_file {
+            if file_type.is_file() {
+                visit(&path)?;
+            } else {
+                unfollowed(&path);
+            }
         }
     }
     Ok(())

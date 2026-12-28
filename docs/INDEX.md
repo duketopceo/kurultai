@@ -2,8 +2,8 @@
 index: kurultai/v1
 folder: docs
 parent: INDEX.md
-updated: 2026-12-25
-version: 19
+updated: 2026-12-27
+version: 20
 ---
 
 # `docs`
@@ -45,6 +45,7 @@ version: 19
 
 ## Recent
 
+- 2026-12-27 — `plans/`: scan manifest plan (#607)
 - 2026-12-25 — `multi-user-kurultai.md`: scan cap, status allowlist (#606)
 - 2026-12-25 — `multi-user-kurultai.md`: hub team read scoping (#606)
 - 2026-12-25 — dead code: removed-function references and broken links fixed
@@ -73,4 +74,3 @@ version: 19
 - 2026-09-01 — HUB-5 ✅ (#250) · HUB-6 ✅; final stretch to v0.5.0 plan added
 - 2026-08-29 — `deploy/` HUB-3 Railway recipe; multi-user hosted-hub row
 - 2026-08-16 — `agent-index.md` protocol for the repo-wide map
-

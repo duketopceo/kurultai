@@ -859,6 +859,22 @@ pub trait Store: Send + Sync {
         ))
     }
 
+    /// Root identity recorded for a folder source, as stored.
+    async fn scan_root(&self, source: &str) -> Result<Option<String>> {
+        let _ = source;
+        Err(KurultaiError::Store(
+            "scan_root is not supported on this store".into(),
+        ))
+    }
+
+    /// Record a folder source's root identity unless one is already stored.
+    async fn record_scan_root(&self, source: &str, identity: &str) -> Result<()> {
+        let _ = (source, identity);
+        Err(KurultaiError::Store(
+            "record_scan_root is not supported on this store".into(),
+        ))
+    }
+
     async fn count_atoms_by_source(&self, source: &str) -> Result<usize> {
         let _ = source;
         Err(KurultaiError::Store(
@@ -2629,6 +2645,11 @@ impl SqliteVecStore {
     }
 }
 
+/// Meta key of a folder source's root identity.
+pub(crate) fn scan_root_key(source: &str) -> String {
+    format!("scan_root:{source}")
+}
+
 #[async_trait::async_trait]
 impl Store for SqliteVecStore {
     async fn upsert(&self, atom: &KnowledgeAtom) -> Result<()> {
@@ -3862,6 +3883,21 @@ impl Store for SqliteVecStore {
             .collect::<std::result::Result<Vec<_>, _>>()
             .map_err(|e| KurultaiError::Store(format!("list_atoms_by_source collect: {e}")))?;
         Ok(atoms)
+    }
+
+    async fn scan_root(&self, source: &str) -> Result<Option<String>> {
+        let conn = self.read()?;
+        migrations::meta_get(&conn, &scan_root_key(source))
+    }
+
+    async fn record_scan_root(&self, source: &str, identity: &str) -> Result<()> {
+        let conn = self.lock()?;
+        conn.execute(
+            "INSERT INTO store_meta(key, value) VALUES (?1, ?2) ON CONFLICT(key) DO NOTHING",
+            [scan_root_key(source).as_str(), identity],
+        )
+        .map_err(|e| KurultaiError::Store(format!("record_scan_root: {e}")))?;
+        Ok(())
     }
 
     async fn count_atoms_by_source(&self, source: &str) -> Result<usize> {

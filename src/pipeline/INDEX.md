@@ -2,8 +2,8 @@
 index: kurultai/v1
 folder: src/pipeline
 parent: src/INDEX.md
-updated: 2026-12-25
-version: 5
+updated: 2026-12-27
+version: 6
 ---
 
 # `src/pipeline`
@@ -19,21 +19,18 @@ _None._
 
 | File | Does | Needs | Touches | Stamp | Ver | Changelog |
 |------|------|-------|---------|-------|-----|-----------|
-| [`mod.rs`](mod.rs) | Index pipeline (hash-skip, embed, upsert, zero-LLM edge extraction) | `src/connectors` · `src/embed` · `src/error` · `src/hashutil` · `src/ontology/extract` · `src/quality` · `src/types` | `src/daemon/mod.rs` | 2026-12-25 | 13 | 2026-12-25 reuse a vector only on matching input and model (#622) · 2026-12-25 full index embeds only new and changed atoms (#622) · 2026-12-25 supersede marks resolved before the swap (#622) |
+| [`mod.rs`](mod.rs) | Index pipeline (hash-skip, embed, upsert, zero-LLM edge extraction) | `src/connectors` · `src/embed` · `src/error` · `src/hashutil` · `src/ontology/extract` · `src/quality` · `src/types` | `src/daemon/mod.rs` | 2026-12-27 | 14 | 2026-12-27 full index scans and checks the root identity (#607) · 2026-12-25 reuse a vector only on matching input and model (#622) · 2026-12-25 full index embeds only new and changed atoms (#622) |
 
 ## Recent
 
+- 2026-12-27 — `mod.rs`: scan manifest and root identity check (#607)
 - 2026-12-25 — `mod.rs`: full index swaps a source atomically (#622)
 - 2026-12-25 — `mod.rs`: pid in temp store dir names (#615)
 - 2026-12-25 — `mod.rs`: `index_each` reports every failure
 - 2026-12-25 — `mod.rs`: a failing source no longer stops the others
 - 2026-12-25 — ontology auto-classification at index time (agent-lane proposals), no entities from code, one instance per document
 - 2026-10-07 — `mod.rs`: `with_late_embedder` — trusted atoms get `embed_document` → `store.upsert_multivecs` after `upsert_batch` (FK order), best-effort (#424)
-
 - 2026-10-03 — U4: `resolve_supersede_targets` + `mark_superseded` post-upsert; non-fatal
-
 - 2026-10-02 — U3: `apply_extracted_edges` after `upsert_batch` — `[[wiki-links]]`/`@mentions`/frontmatter rels → `references` ontology links; extraction failure logged, never fatal
-
 - 2026-09-01 — `mod.rs`: HUB-5 apply per-source `default_visibility_scope` at ingest
 - 2026-08-16 — indexed this folder (v1 seed)
-

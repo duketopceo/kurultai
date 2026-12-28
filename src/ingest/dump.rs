@@ -11,7 +11,7 @@ use chrono::{DateTime, Utc};
 use serde_json::Value;
 use std::collections::HashMap;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// Metadata key for retrieval quality boost (`0.0`–`1.0` as decimal string).
 pub const QUALITY_SCORE_KEY: &str = "quality_score";
@@ -96,12 +96,16 @@ pub fn atomize_path(
     })?;
     let text = fs::read_to_string(path)
         .map_err(|e| KurultaiError::connector(source, format!("read {}: {e}", path.display())))?;
-    let rel = path
-        .strip_prefix(root)
+    let rel = relative_path(root, path);
+    atomize_bytes(source, &rel, text.as_bytes(), format, source_updated_at)
+}
+
+/// `path` as atoms name it: relative to `root`, with `/` separators.
+pub fn relative_path(root: &Path, path: &Path) -> String {
+    path.strip_prefix(root)
         .unwrap_or(path)
         .to_string_lossy()
-        .replace('\\', "/");
-    atomize_bytes(source, &rel, text.as_bytes(), format, source_updated_at)
+        .replace('\\', "/")
 }
 
 /// Atomize raw bytes with an explicit format (webhook / tests).
@@ -647,26 +651,51 @@ fn title_from_path(rel: &str) -> String {
 
 /// Walk a directory for dump files, skipping hidden dirs and optional exclude names
 /// (e.g. `processed`, `failed` for inbox).
+///
+/// Returns the entries that could not be resolved, such as a link whose target
+/// is not mounted. Files behind them were not visited.
 pub fn walk_dump_files(
     root: &Path,
     exclude_dir_names: &[&str],
     visit: &mut dyn FnMut(&Path) -> Result<()>,
+) -> Result<Vec<PathBuf>> {
+    let mut unresolved = Vec::new();
+    walk_dir(root, exclude_dir_names, visit, &mut unresolved)?;
+    Ok(unresolved)
+}
+
+fn walk_dir(
+    dir: &Path,
+    exclude_dir_names: &[&str],
+    visit: &mut dyn FnMut(&Path) -> Result<()>,
+    unresolved: &mut Vec<PathBuf>,
 ) -> Result<()> {
-    let entries = fs::read_dir(root).map_err(|e| {
-        KurultaiError::connector("dump", format!("read_dir {}: {e}", root.display()))
+    let entries = fs::read_dir(dir).map_err(|e| {
+        KurultaiError::connector("dump", format!("read_dir {}: {e}", dir.display()))
     })?;
     for entry in entries {
         let entry = entry.map_err(|e| KurultaiError::connector("dump", e.to_string()))?;
         let path = entry.path();
-        if path.is_dir() {
-            let name = path
-                .file_name()
-                .and_then(|n| n.to_str())
-                .unwrap_or_default();
+        let name = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or_default();
+        let is_dir = match fs::metadata(&path) {
+            Ok(meta) => meta.is_dir(),
+            Err(e) => {
+                // It may be a directory. A hidden one is not walked anyway.
+                if !name.starts_with('.') {
+                    tracing::debug!(path = %path.display(), error = %e, "unresolved entry");
+                    unresolved.push(path.clone());
+                }
+                false
+            }
+        };
+        if is_dir {
             if name.starts_with('.') || exclude_dir_names.contains(&name) {
                 continue;
             }
-            walk_dump_files(&path, exclude_dir_names, visit)?;
+            walk_dir(&path, exclude_dir_names, visit, unresolved)?;
         } else if is_dump_file(&path) {
             visit(&path)?;
         }
