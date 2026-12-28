@@ -12,6 +12,7 @@ use kurultai::mcp::{
     ensure_default_config, ensure_default_config_at, init_walkthrough, provision_docs, wire_agent,
     AgentRead, AgentTarget, BrainService,
 };
+use kurultai::pipeline::{clear_reconcile, reconcile_overview, ReconcileMode, ReconcileReport};
 use kurultai::write_policy::{WriteContext, WriteTransport};
 use std::io::IsTerminal;
 use std::path::PathBuf;
@@ -22,7 +23,7 @@ use std::sync::Arc;
     name = "kurultai",
     version,
     about = "Assemble what you know, from wherever it lives.",
-    after_help = "Setup        kurultai init --docs  ·  init --agent <cursor|claude|codex|hermes|all|none>  ·  init --doctor\nAuth         kurultai connect <instance-url> [--codename <name>]  ·  login --base-url … --codename <name>\nKnowledge    index [--full]  ·  search  ·  ask  ·  who-knows  ·  status  ·  promote\nServe        webui  ·  mcp  ·  daemon [--port 8421 --bind tailscale]    Brain UI → http://127.0.0.1:8421/ui/\nPacks        export  ·  import\nMaintenance  prune --generated  ·  doctor"
+    after_help = "Setup        kurultai init --docs  ·  init --agent <cursor|claude|codex|hermes|all|none>  ·  init --doctor\nAuth         kurultai connect <instance-url> [--codename <name>]  ·  login --base-url … --codename <name>\nKnowledge    index [--full]  ·  search  ·  ask  ·  who-knows  ·  status  ·  promote\nServe        webui  ·  mcp  ·  daemon [--port 8421 --bind tailscale]    Brain UI → http://127.0.0.1:8421/ui/\nPacks        export  ·  import\nMaintenance  prune --generated  ·  doctor  ·  reconcile"
 )]
 struct Cli {
     /// Log filter (overrides KURULTAI_LOG). Example: kurultai=trace,info
@@ -76,6 +77,17 @@ enum Commands {
         /// Full re-index instead of incremental
         #[arg(long)]
         full: bool,
+        /// Print what reconcile would do to each folder source; index nothing
+        #[arg(long, requires = "full")]
+        dry_run: bool,
+        /// Let this run remove more of a source than the caps allow (repeatable)
+        #[arg(long, value_name = "SOURCE", requires = "full")]
+        allow_mass_delete: Vec<String>,
+    },
+    /// Deleted-file reconcile: root baseline, held rows and the archive
+    Reconcile {
+        #[command(subcommand)]
+        command: ReconcileCommands,
     },
     /// Search the knowledge base
     Search {
@@ -347,6 +359,33 @@ enum Commands {
 }
 
 #[derive(Subcommand)]
+enum ReconcileCommands {
+    /// Forget the recorded root of a source, after moving or remounting it
+    ResetRoot { source: String },
+    /// Stop keeping the rows apply mode held; the next full index in off or
+    /// report mode deletes them without archiving
+    Clear { source: String },
+    /// Atoms purged by reconcile, kept for 30 days
+    Archive {
+        #[command(subcommand)]
+        command: ArchiveCommands,
+    },
+    /// Archive a restored atom again
+    DropRestored { id: String },
+}
+
+#[derive(Subcommand)]
+enum ArchiveCommands {
+    /// List archived atoms, newest first
+    List {
+        #[arg(long)]
+        source: Option<String>,
+    },
+    /// Put an archived atom back
+    Restore { id: String },
+}
+
+#[derive(Subcommand)]
 enum ProvenanceCommands {
     /// Dry-run: list atoms hidden when `KURULTAI_FEATURE_PROVENANCE_SCOPE=1` (read-only).
     ScopeAudit {
@@ -559,8 +598,28 @@ async fn main() -> Result<()> {
             );
             kurultai::mcp::run_stdio_with(brain, ctx).await?;
         }
-        Commands::Index { full } => {
-            let app = bootstrap_app(&cli).await?;
+        Commands::Index {
+            full,
+            dry_run,
+            ref allow_mass_delete,
+        } => {
+            let mut app = bootstrap_app(&cli).await?;
+            for source in allow_mass_delete {
+                if app.connectors.get(source).is_none() {
+                    return Err(kurultai::KurultaiError::config(format!(
+                        "--allow-mass-delete: no enabled source named {source}"
+                    )));
+                }
+                if app.pipeline.reconcile_mode(source) != ReconcileMode::Apply {
+                    eprintln!(
+                        "note: {source} is not in apply mode; --allow-mass-delete changes only its report"
+                    );
+                }
+                app.pipeline.allow_mass_delete(source);
+            }
+            if dry_run {
+                return print_preview(&app).await;
+            }
             println!(
                 "Kurultai {}  (embedded UI {})",
                 env!("CARGO_PKG_VERSION"),
@@ -573,6 +632,9 @@ async fn main() -> Result<()> {
                     "  {} — fetched {}, indexed {} ({}ms)",
                     s.source, s.atoms_fetched, s.atoms_indexed, s.duration_ms
                 );
+                if let Some(r) = &s.reconcile {
+                    println!("    reconcile {}", describe_report(r));
+                }
             }
             if report.into_result()?.is_empty() {
                 println!(
@@ -793,6 +855,10 @@ async fn main() -> Result<()> {
             .await?;
             println!("{}", report.summary());
         }
+        Commands::Reconcile { ref command } => {
+            let app = bootstrap_app(&cli).await?;
+            run_reconcile(&app, command).await?;
+        }
         Commands::Status { metrics, port } => {
             let app = bootstrap_app(&cli).await?;
             let _ = print_banner_stdout(ArtVariant::Compact, app.config.banner, plain, no_color);
@@ -882,6 +948,46 @@ async fn main() -> Result<()> {
                 }
                 println!("  Inbox pending: {}", pending);
                 println!("  Inbox failed: {}", failed);
+            }
+
+            let modes = app.pipeline.reconcile_modes(&app.connectors);
+            let sources = reconcile_overview(app.store.as_ref(), &modes).await?;
+            if !sources.is_empty() {
+                println!("  Reconcile:");
+                for s in &sources {
+                    println!(
+                        "    - {} [{}] pending {}, kept documents {}, archived {}",
+                        s.source,
+                        s.mode.as_str(),
+                        s.pending,
+                        s.kept_documents,
+                        s.archived
+                    );
+                    if let Some(last) = &s.last {
+                        println!(
+                            "      last {} ({}): blocked {}, refused {}, absent {}/{}, held {}, marked {}, purged {}{}",
+                            last.at.format("%Y-%m-%d %H:%M UTC"),
+                            last.mode,
+                            last.blocked.as_deref().unwrap_or("no"),
+                            last.refused,
+                            last.absent_documents,
+                            last.documents,
+                            last.held_documents,
+                            last.marked,
+                            last.purged,
+                            last.error
+                                .as_ref()
+                                .map(|e| format!(", error: {e}"))
+                                .unwrap_or_default()
+                        );
+                    }
+                    if s.mode != ReconcileMode::Apply && (s.pending > 0 || s.kept_documents > 0) {
+                        println!(
+                            "      warning: rows held by apply mode are kept until mode is apply or `kurultai reconcile clear {}`",
+                            s.source
+                        );
+                    }
+                }
             }
 
             if metrics {
@@ -1605,6 +1711,122 @@ fn brain_from_app(app: &App) -> BrainService {
         kurultai::settings::Overrides::global(),
     )))
     .with_config(Arc::new(app.config.clone()))
+}
+
+fn describe_report(r: &ReconcileReport) -> String {
+    format!(
+        "{}: blocked {}, refused {}, absent documents {}/{}, {} {}, purged {}{}",
+        r.mode.as_str(),
+        r.blocked.as_deref().unwrap_or("no"),
+        r.refused,
+        r.absent_documents,
+        r.documents,
+        if r.mode == ReconcileMode::Apply {
+            "marked"
+        } else {
+            "would mark"
+        },
+        r.marked,
+        r.purged,
+        r.error
+            .as_ref()
+            .map(|e| format!(", error: {e}"))
+            .unwrap_or_default()
+    )
+}
+
+async fn print_preview(app: &App) -> Result<()> {
+    println!("Dry run: nothing is indexed, marked, purged or recorded.");
+    let previews = app.pipeline.preview(&app.connectors).await;
+    if previews.is_empty() {
+        println!("No folder sources configured.");
+    }
+    let mut failed = None;
+    for (source, preview) in previews {
+        let p = match preview {
+            Ok(p) => p,
+            Err(e) => {
+                println!("  {source}: {e}");
+                failed = Some(e);
+                continue;
+            }
+        };
+        let r = &p.report;
+        println!("  {source} [{}]", r.mode.as_str());
+        println!("    blocked: {}", r.blocked.as_deref().unwrap_or("no"));
+        println!(
+            "    refused: {} ({} of {} documents absent)",
+            r.refused, r.absent_documents, r.documents
+        );
+        println!("    would mark (apply): {}", r.marked);
+        println!("    would purge to archive (apply): {}", p.would_purge);
+        println!("    rows a full index would delete now: {}", p.would_remove);
+        if p.kept > 0 {
+            println!("    rows kept from apply mode: {}", p.kept);
+        }
+        if p.refused_empty {
+            println!("    a full index would refuse this scan: no atoms, but some are stored");
+        }
+    }
+    failed.map_or(Ok(()), Err)
+}
+
+async fn run_reconcile(app: &App, command: &ReconcileCommands) -> Result<()> {
+    let store = app.store.as_ref();
+    match command {
+        ReconcileCommands::ResetRoot { source } => {
+            if store.clear_scan_root(source).await? {
+                println!(
+                    "Root baseline of {source} removed. The next full index records a new one and removes nothing in apply mode."
+                );
+            } else {
+                println!("No root baseline recorded for {source}.");
+            }
+        }
+        ReconcileCommands::Clear { source } => {
+            let marks = clear_reconcile(store, source).await?;
+            println!(
+                "Cleared {marks} pending mark(s) and the kept paths of {source}. In off or report mode the next full index deletes those rows without archiving them."
+            );
+        }
+        ReconcileCommands::Archive {
+            command: ArchiveCommands::List { source },
+        } => {
+            let rows = store.list_archived(source.as_deref()).await?;
+            if rows.is_empty() {
+                println!("Archive is empty.");
+            }
+            for row in rows {
+                println!(
+                    "  {}  {}  {}  {}  {}",
+                    row.id,
+                    row.source,
+                    row.archived_at,
+                    row.rel_path.as_deref().unwrap_or("-"),
+                    row.title
+                );
+            }
+        }
+        ReconcileCommands::Archive {
+            command: ArchiveCommands::Restore { id },
+        } => {
+            if !store.restore_archived(id).await? {
+                return Err(kurultai::KurultaiError::config(format!(
+                    "no archived atom {id}"
+                )));
+            }
+            println!("Restored {id}.");
+        }
+        ReconcileCommands::DropRestored { id } => {
+            if !store.drop_restored(id, chrono::Utc::now()).await? {
+                return Err(kurultai::KurultaiError::config(format!(
+                    "no restored atom {id} (its file may have been read again)"
+                )));
+            }
+            println!("Archived {id} again.");
+        }
+    }
+    Ok(())
 }
 
 async fn bootstrap_app(cli: &Cli) -> Result<App> {

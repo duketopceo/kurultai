@@ -2,8 +2,8 @@
 index: kurultai/v1
 folder: src/app
 parent: src/INDEX.md
-updated: 2026-12-25
-version: 3
+updated: 2026-12-27
+version: 4
 ---
 
 # `src/app`
@@ -19,11 +19,12 @@ _None._
 
 | File | Does | Needs | Touches | Stamp | Ver | Changelog |
 |------|------|-------|---------|-------|-----|-----------|
-| [`context.rs`](context.rs) | AppContext: config + store + embedder wiring | `src/config` · `src/connectors` · `src/embed` · `src/environment` · `src/error` · `src/store` | — | 2026-12-25 | 7 | 2026-12-25 wires classification · 2026-12-25 load stored settings; live reranker · 2026-11-09 one global `KeyHolder` shared by embedder/reranker/synthesizer · 2026-10-02 `perplexity` embed backend → PerplexityEmbedder via PERPLEXITY_API_KEY |
+| [`context.rs`](context.rs) | AppContext: config + store + embedder wiring | `src/config` · `src/connectors` · `src/embed` · `src/environment` · `src/error` · `src/store` | — | 2026-12-27 | 8 | 2026-12-27 per-source reconcile mode applied to every pipeline (#607) · 2026-12-25 wires classification · 2026-12-25 load stored settings; live reranker |
 | [`mod.rs`](mod.rs) | CLI App orchestration (index/search/ask/status) | — | — | 2026-08-13 | 1 | 2026-08-16 indexed (v1 seed) |
 
 ## Recent
 
+- 2026-12-27 — reconcile surface: per-source mode, dry run, archive commands, status (#607 U5)
 - 2026-12-25 — `context.rs`: load stored settings; live reranker
 - 2026-11-09 — `context.rs`: all three OpenRouter clients share one `KeyHolder` (live OpenRouter key reload)
 - 2026-10-07 — `context.rs`: `build_late_embedder` (`off|http|local`); live lane swaps reranker to `LateInteractionReranker`, attaches to pipeline (#424)

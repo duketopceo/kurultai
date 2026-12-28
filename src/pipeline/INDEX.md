@@ -3,7 +3,7 @@ index: kurultai/v1
 folder: src/pipeline
 parent: src/INDEX.md
 updated: 2026-12-27
-version: 8
+version: 9
 ---
 
 # `src/pipeline`
@@ -19,11 +19,12 @@ _None._
 
 | File | Does | Needs | Touches | Stamp | Ver | Changelog |
 |------|------|-------|---------|-------|-----|-----------|
-| [`reconcile.rs`](reconcile.rs) | Plan what a full scan may remove: caps, settings, report | `src/connectors` · `src/store` | `src/pipeline/mod.rs` | 2026-12-27 | 1 | 2026-12-27 add (#607) |
-| [`mod.rs`](mod.rs) | Index pipeline (hash-skip, embed, upsert, zero-LLM edge extraction) | `src/connectors` · `src/embed` · `src/error` · `src/hashutil` · `src/ontology/extract` · `src/quality` · `src/types` | `src/daemon/mod.rs` | 2026-12-27 | 16 | 2026-12-27 reconcile marks, releases and purges (#607) · 2026-12-27 only a trusted, current copy claims a hash within a batch (#607) · 2026-12-27 full index scans and checks the root identity (#607) · 2026-12-25 reuse a vector only on matching input and model (#622) |
+| [`reconcile.rs`](reconcile.rs) | Plan what a full scan may remove: caps, settings, report | `src/connectors` · `src/store` | `src/pipeline/mod.rs` | 2026-12-27 | 2 | 2026-12-27 mode parsing, preview, status and clear (#607) · 2026-12-27 add (#607) |
+| [`mod.rs`](mod.rs) | Index pipeline (hash-skip, embed, upsert, zero-LLM edge extraction) | `src/connectors` · `src/embed` · `src/error` · `src/hashutil` · `src/ontology/extract` · `src/quality` · `src/types` | `src/daemon/mod.rs` | 2026-12-27 | 17 | 2026-12-27 reconcile config, preview, rows kept after leaving apply (#607) · 2026-12-27 reconcile marks, releases and purges (#607) · 2026-12-27 only a trusted, current copy claims a hash within a batch (#607) |
 
 ## Recent
 
+- 2026-12-27 — reconcile surface: per-source mode, dry run, archive commands, status (#607 U5)
 - 2026-12-27 — deleted-file reconcile, off by default (#607)
 - 2026-12-27 — `mod.rs`: batch hash claimed by trusted copies only (#607)
 - 2026-12-27 — `mod.rs`: scan manifest and root identity check (#607)

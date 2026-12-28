@@ -2,6 +2,15 @@
 
 ## [Unreleased]
 
+**Deleted-file reconcile settings and commands ([#607](https://github.com/duketopceo/kurultai/issues/607), fourth step):**
+
+- New source key `reconcile = off|report|apply`. `markdown`, `json` and `github` sources on the local store now default to `report`: rows are removed as before, and what apply mode would do is recorded. Postgres hubs default to `off`. An unknown value is a config error.
+- `index --full --dry-run` previews without writing atoms, marks or reports. `--allow-mass-delete <source>` lifts the caps for one run.
+- `kurultai reconcile reset-root|clear|archive list|archive restore|drop-restored`.
+- `status`, and `/api/status` for callers who may write, show each source's mode, pending, kept and archived counts and the last report. Team hub keys do not get it.
+- Rows apply mode kept are no longer deleted when the mode is changed to `off` or `report`; `reconcile clear` releases them.
+- Fixed: deleting both a file and the file it supersedes no longer makes the replaced text searchable again before the purge.
+
 **Deleted-file reconcile, off by default ([#607](https://github.com/duketopceo/kurultai/issues/607), third step):**
 
 - Nothing changes until a source is switched on; no setting does that yet.

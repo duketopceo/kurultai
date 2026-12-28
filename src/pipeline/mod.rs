@@ -1,5 +1,8 @@
 mod reconcile;
-pub use reconcile::{Hold, ReconcileMode, ReconcileReport, ReconcileSettings};
+pub use reconcile::{
+    clear as clear_reconcile, overview as reconcile_overview, Hold, LastReport, Preview,
+    ReconcileMode, ReconcileReport, ReconcileSettings, SourceReconcile,
+};
 
 use crate::connectors::{ConnectorRegistry, DeletionBlock, Listing, Manifest, RootIdentity, Scan};
 use crate::embed::{embed_input, embed_model_id, Embedder, MultiVectorEmbedder};
@@ -99,6 +102,178 @@ impl IndexPipeline {
     pub fn with_reconcile(&mut self, source: &str, settings: ReconcileSettings) -> &mut Self {
         self.reconcile.insert(source.to_string(), settings);
         self
+    }
+
+    /// Give each source the mode its config names, or the default for its kind
+    /// and store.
+    pub fn configure_reconcile(
+        &mut self,
+        configs: &[SourceConfig],
+        shared_store: bool,
+    ) -> Result<()> {
+        for config in configs {
+            let mode = ReconcileMode::for_source(config, shared_store)?;
+            self.with_reconcile(
+                &config.name,
+                ReconcileSettings {
+                    mode,
+                    ..Default::default()
+                },
+            );
+        }
+        Ok(())
+    }
+
+    pub fn reconcile_mode(&self, source: &str) -> ReconcileMode {
+        self.reconcile
+            .get(source)
+            .map(|s| s.mode)
+            .unwrap_or_default()
+    }
+
+    /// The mode of each registered connector, by name.
+    pub fn reconcile_modes(&self, registry: &ConnectorRegistry) -> Vec<(String, ReconcileMode)> {
+        let mut names = registry.names();
+        names.sort_unstable();
+        names
+            .into_iter()
+            .map(|name| (name.to_string(), self.reconcile_mode(name)))
+            .collect()
+    }
+
+    /// Skip the mass-removal caps of `source` for this pipeline.
+    pub fn allow_mass_delete(&mut self, source: &str) {
+        self.reconcile
+            .entry(source.to_string())
+            .or_default()
+            .allow_mass_delete = true;
+    }
+
+    /// Warn about sources whose mode is not apply but that still hold rows
+    /// apply mode kept.
+    pub async fn warn_retained(&self) {
+        for (source, settings) in &self.reconcile {
+            if settings.mode == ReconcileMode::Apply {
+                continue;
+            }
+            let held = async {
+                let (pending, _) = self.store.reconcile_counts(source).await?;
+                let kept = reconcile::kept_paths(self.store.as_ref(), source).await?;
+                Result::Ok((pending, kept.len()))
+            };
+            match held.await {
+                Ok((0, 0)) => {}
+                Ok((pending, kept)) => tracing::warn!(
+                    source = %source,
+                    pending,
+                    kept_documents = kept,
+                    mode = settings.mode.as_str(),
+                    "rows held by apply mode are kept; set reconcile = \"apply\" or run \
+                     `kurultai reconcile clear {source}`"
+                ),
+                Err(e) => tracing::warn!(source = %source, error = %e, "reconcile check failed"),
+            }
+        }
+    }
+
+    /// What a full index of each source that lists everything would do.
+    /// Writes nothing: no atoms, marks, root baseline or report.
+    pub async fn preview(&self, registry: &ConnectorRegistry) -> Vec<(String, Result<Preview>)> {
+        let mut names = registry.names();
+        names.sort_unstable();
+        let mut out = Vec::new();
+        for name in names {
+            let Some(connector) = registry.get(name) else {
+                continue;
+            };
+            if connector.listing() != Listing::Complete {
+                continue;
+            }
+            out.push((name.to_string(), self.preview_source(name, connector).await));
+        }
+        out
+    }
+
+    async fn preview_source(
+        &self,
+        source_name: &str,
+        connector: &dyn crate::connectors::Connector,
+    ) -> Result<Preview> {
+        let scan_started = chrono::Utc::now();
+        let Scan { atoms, manifest } = connector
+            .scan()
+            .await
+            .map_err(|e| KurultaiError::connector(source_name, format!("full_sync failed: {e}")))?;
+        let settings = self.reconcile.get(source_name).copied().unwrap_or_default();
+        let scan_time = settings.now.unwrap_or(scan_started);
+        let incoming: HashSet<String> = atoms.iter().map(|a| a.id.clone()).collect();
+        let rows = self.store.source_rows(source_name).await?;
+        let block = match &manifest {
+            Some(manifest) => self.baseline_block(source_name, manifest).await,
+            None => Some(DeletionBlock::Incomplete),
+        };
+        let held = self.reconcile_hold(source_name).await?;
+        let none = Manifest::default();
+        let plan = reconcile::plan(
+            &rows,
+            manifest.as_ref().unwrap_or(&none),
+            &incoming,
+            scan_started,
+            block.as_ref(),
+            settings.allow_mass_delete,
+            held,
+        );
+        let mut report = plan.report.clone();
+        report.mode = settings.mode;
+        report.at = scan_time;
+
+        let refused_empty = atoms.is_empty() && !rows.is_empty();
+        let mut kept = 0;
+        let would_remove = if refused_empty {
+            0
+        } else if settings.mode == ReconcileMode::Apply {
+            plan.removable.len()
+        } else {
+            let retained = self
+                .retained_rows(source_name, &rows, manifest.as_ref(), &incoming)
+                .await?;
+            kept = retained.len();
+            rows.iter()
+                .filter(|r| {
+                    !incoming.contains(&r.id)
+                        && !retained.contains(&r.id)
+                        && !r.restored
+                        && r.indexed_at < scan_started
+                })
+                .count()
+        };
+        let missing: Vec<String> = plan.missing.iter().cloned().collect();
+        let would_purge = if refused_empty {
+            0
+        } else {
+            self.store.pending_would_purge(&missing, scan_time).await?
+        };
+        Ok(Preview {
+            report,
+            would_remove,
+            would_purge,
+            kept,
+            refused_empty,
+        })
+    }
+
+    async fn retained_rows(
+        &self,
+        source_name: &str,
+        rows: &[crate::store::SourceRow],
+        manifest: Option<&Manifest>,
+        incoming: &HashSet<String>,
+    ) -> Result<HashSet<String>> {
+        let kept = reconcile::kept_paths(self.store.as_ref(), source_name).await?;
+        let pending = self.store.pending_removal_ids().await?;
+        Ok(reconcile::retained(
+            rows, manifest, incoming, &pending, &kept,
+        ))
     }
 
     /// Attach a late-interaction embedder (multi-vector rerank lane).
@@ -271,6 +446,27 @@ impl IndexPipeline {
         source_name: &str,
         manifest: &Manifest,
     ) -> Option<DeletionBlock> {
+        let block = self.baseline_block(source_name, manifest).await;
+        if block != Some(DeletionBlock::NoBaseline) {
+            return block;
+        }
+        let recorded = match serde_json::to_string(&manifest.root) {
+            Ok(value) => self.store.record_scan_root(source_name, &value).await,
+            Err(e) => Err(KurultaiError::Store(format!("encode scan root: {e}"))),
+        };
+        if let Err(e) = recorded {
+            tracing::warn!(source = %source_name, error = %e, "scan root not recorded");
+            return Some(DeletionBlock::BaselineUnavailable);
+        }
+        block
+    }
+
+    /// [`Self::deletion_block`] without recording a first baseline.
+    async fn baseline_block(
+        &self,
+        source_name: &str,
+        manifest: &Manifest,
+    ) -> Option<DeletionBlock> {
         let baseline = match self.store.scan_root(source_name).await {
             Ok(stored) => match stored.map(|s| serde_json::from_str::<RootIdentity>(&s)) {
                 None => None,
@@ -285,19 +481,7 @@ impl IndexPipeline {
                 return Some(DeletionBlock::BaselineUnavailable);
             }
         };
-        let block = manifest.deletion_block(baseline.as_ref());
-        if block != Some(DeletionBlock::NoBaseline) {
-            return block;
-        }
-        let recorded = match serde_json::to_string(&manifest.root) {
-            Ok(value) => self.store.record_scan_root(source_name, &value).await,
-            Err(e) => Err(KurultaiError::Store(format!("encode scan root: {e}"))),
-        };
-        if let Err(e) = recorded {
-            tracing::warn!(source = %source_name, error = %e, "scan root not recorded");
-            return Some(DeletionBlock::BaselineUnavailable);
-        }
-        block
+        manifest.deletion_block(baseline.as_ref())
     }
 
     /// The refusal recorded by the last reconcile, if one still stands.
@@ -593,6 +777,30 @@ impl IndexPipeline {
             }
             _ => None,
         };
+        // Rows apply mode held on to stay when the mode is changed, until the
+        // owner clears them. Everything else is replaced as usual.
+        let guard = if replace && mode != ReconcileMode::Apply {
+            let rows = self.store.source_rows(source_name).await?;
+            let absent = self
+                .retained_rows(source_name, &rows, manifest.as_ref(), &incoming)
+                .await?;
+            (!absent.is_empty()).then(|| {
+                tracing::warn!(
+                    source = %source_name,
+                    rows = absent.len(),
+                    mode = mode.as_str(),
+                    "rows held by apply mode are kept; run `kurultai reconcile clear {source_name}` to drop them"
+                );
+                let removable: HashSet<String> = rows
+                    .into_iter()
+                    .map(|r| r.id)
+                    .filter(|id| !absent.contains(id))
+                    .collect();
+                (removable, absent)
+            })
+        } else {
+            None
+        };
         let no_standing = HashSet::new();
         let replaced = full.then(|| Replaced {
             source: replace.then_some(source_name),
@@ -791,19 +999,34 @@ impl IndexPipeline {
             }
         }
 
+        // Also before the replacement, so a later change of mode cannot delete
+        // what this run keeps.
+        if let Some(plan) = plan.as_ref().filter(|_| mode == ReconcileMode::Apply) {
+            let mut kept = std::collections::BTreeSet::new();
+            for row in self.store.source_rows(source_name).await? {
+                if plan.absent.contains(&row.id) {
+                    kept.extend(row.rel_path);
+                }
+            }
+            let json = serde_json::to_string(&kept)
+                .map_err(|e| KurultaiError::Store(format!("encode reconcile kept: {e}")))?;
+            self.store.record_reconcile_kept(source_name, &json).await?;
+        }
+
         if !enriched.is_empty() {
             if replace {
                 let replacement = Replacement {
                     atoms: &enriched,
                     scan_started,
                     supersedes: &supersedes,
-                    retain: plan
-                        .as_ref()
-                        .filter(|_| mode == ReconcileMode::Apply)
-                        .map(|p| Retention {
+                    retain: match (&plan, &guard) {
+                        (Some(p), _) if mode == ReconcileMode::Apply => Some(Retention {
                             removable: &p.removable,
                             absent: &p.absent,
                         }),
+                        (_, Some((removable, absent))) => Some(Retention { removable, absent }),
+                        _ => None,
+                    },
                 };
                 self.store
                     .replace_source(source_name, &replacement)
@@ -898,6 +1121,14 @@ impl IndexPipeline {
                     links = edge_links,
                     "extracted references edges"
                 );
+            }
+        }
+
+        // As in apply mode, a kept copy of text another file holds is not shown
+        // twice.
+        if let Some((_, absent)) = &guard {
+            for id in absent {
+                self.demote_duplicate(id, absent).await?;
             }
         }
 

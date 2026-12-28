@@ -3,7 +3,7 @@ index: kurultai/v1
 folder: docs/plans
 parent: docs/INDEX.md
 updated: 2026-12-27
-version: 20
+version: 21
 ---
 
 # `docs/plans`
@@ -19,6 +19,7 @@ _None._
 
 | File | Does | Needs | Touches | Stamp | Ver | Changelog |
 |------|------|-------|---------|-------|-----|-----------|
+| [`2026-12-27-004-feat-reconcile-surface-plan.md`](2026-12-27-004-feat-reconcile-surface-plan.md) | U5 of deleted-file reconcile: per-source mode, dry run, mass-delete flag, archive CLI, status | #607 | `src/app` · `src/pipeline` · `src/store` · `src/http` | 2026-12-27 | 1 | 2026-12-27 add |
 | [`2026-12-27-003-feat-reconcile-deletions-plan.md`](2026-12-27-003-feat-reconcile-deletions-plan.md) | U3 of deleted-file reconcile: capped mark, 24h purge to archive, restore; off by default | #607 | `src/pipeline` · `src/store` · `src/quality` | 2026-12-27 | 1 | 2026-12-27 add |
 | [`2026-12-27-002-feat-dedupe-pending-plan.md`](2026-12-27-002-feat-dedupe-pending-plan.md) | U2 of deleted-file reconcile: pending-removal table and one deterministic keeper per content hash | #607 | `src/store` · `src/quality` · `src/pipeline` | 2026-12-27 | 1 | 2026-12-27 add |
 | [`2026-12-27-001-feat-scan-manifest-plan.md`](2026-12-27-001-feat-scan-manifest-plan.md) | U1 of deleted-file reconcile: folder scans report present and skipped paths plus root identity | #607 | `src/connectors` · `src/pipeline` · `src/store` | 2026-12-27 | 1 | 2026-12-27 add |
@@ -125,6 +126,7 @@ _None._
 
 ## Recent
 
+- 2026-12-27 — `2026-12-27-004`: reconcile surface plan (#607 U5)
 - 2026-12-27 — `2026-12-27-002`: duplicate handling plan (#607 U2)
 - 2026-12-27 — `2026-12-27-001`: scan manifest plan (#607 U1)
 - 2026-12-25 — design system plan

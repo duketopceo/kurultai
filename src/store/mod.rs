@@ -633,6 +633,54 @@ pub trait Store: Send + Sync {
         Ok(None)
     }
 
+    /// Forget the root a source was first scanned at. False when none was
+    /// recorded.
+    async fn clear_scan_root(&self, source: &str) -> Result<bool> {
+        let _ = source;
+        Err(KurultaiError::Store(
+            "clear_scan_root is not supported on this store".into(),
+        ))
+    }
+
+    /// Archived atoms, newest first.
+    async fn list_archived(&self, source: Option<&str>) -> Result<Vec<ArchivedAtom>> {
+        let _ = source;
+        Ok(Vec::new())
+    }
+
+    /// Archive a restored row again. False when no live row with this id is
+    /// still as restored.
+    async fn drop_restored(&self, id: &str, now: DateTime<Utc>) -> Result<bool> {
+        let _ = (id, now);
+        Err(KurultaiError::Store(
+            "drop_restored is not supported on this store".into(),
+        ))
+    }
+
+    /// `(pending, archived)` rows of a source.
+    async fn reconcile_counts(&self, source: &str) -> Result<(u64, u64)> {
+        let _ = source;
+        Ok((0, 0))
+    }
+
+    /// How many of `ids` a scan at `now` that misses them again would purge.
+    async fn pending_would_purge(&self, ids: &[String], now: DateTime<Utc>) -> Result<u64> {
+        let _ = (ids, now);
+        Ok(0)
+    }
+
+    /// Keep the paths apply mode is holding on to after their files went.
+    async fn record_reconcile_kept(&self, source: &str, paths: &str) -> Result<()> {
+        let _ = (source, paths);
+        Ok(())
+    }
+
+    /// The paths apply mode last held on to, as a JSON array.
+    async fn reconcile_kept(&self, source: &str) -> Result<Option<String>> {
+        let _ = source;
+        Ok(None)
+    }
+
     /// For each stored atom of `source`: whether it is superseded, its content
     /// hash, and its `indexed_at` if it is trusted. A batch is gated in this order so it keeps
     /// the same keeper as a one-at-a-time write. Default empty for stubs.
@@ -1731,6 +1779,16 @@ pub struct SourceRow {
 /// rewrites the metadata without it.
 const RESTORED_KEY: &str = "reconcile_restored";
 
+/// A row in the archive.
+#[derive(Debug, Clone)]
+pub struct ArchivedAtom {
+    pub id: String,
+    pub source: String,
+    pub archived_at: String,
+    pub title: String,
+    pub rel_path: Option<String>,
+}
+
 /// A pending row old enough and confirmed often enough to purge.
 #[derive(Debug, Clone)]
 pub struct DueRemoval {
@@ -1754,6 +1812,11 @@ const DUPLICATE_QUARANTINED: &str = "trust_lane = 'quarantine' AND superseded_at
 /// `meta` key of a source's last reconcile report.
 fn reconcile_status_key(source: &str) -> String {
     format!("reconcile:{source}")
+}
+
+/// `meta` key of the paths apply mode is holding on to.
+fn reconcile_kept_key(source: &str) -> String {
+    format!("reconcile_kept:{source}")
 }
 
 /// Lane a restored row takes, given the one it was archived with and whether
@@ -3630,7 +3693,8 @@ impl Store for SqliteVecStore {
         }
         tx.execute(
             "UPDATE knowledge_atoms SET superseded_at = NULL, superseded_by = NULL
-             WHERE superseded_by IN (SELECT atom_id FROM atom_pending_removal)",
+             WHERE superseded_by IN (SELECT atom_id FROM atom_pending_removal)
+               AND id NOT IN (SELECT atom_id FROM atom_pending_removal)",
             [],
         )
         .map_err(fail)?;
@@ -3798,6 +3862,131 @@ impl Store for SqliteVecStore {
     async fn reconcile_status(&self, source: &str) -> Result<Option<String>> {
         let conn = self.read()?;
         migrations::meta_get(&conn, &reconcile_status_key(source))
+    }
+
+    async fn clear_scan_root(&self, source: &str) -> Result<bool> {
+        let dropped = self
+            .lock()?
+            .execute(
+                "DELETE FROM store_meta WHERE key = ?1",
+                [scan_root_key(source)],
+            )
+            .map_err(|e| KurultaiError::Store(format!("clear_scan_root: {e}")))?;
+        Ok(dropped > 0)
+    }
+
+    async fn list_archived(&self, source: Option<&str>) -> Result<Vec<ArchivedAtom>> {
+        let fail = |e: rusqlite::Error| KurultaiError::Store(format!("list_archived: {e}"));
+        let conn = self.read()?;
+        let mut stmt = conn
+            .prepare(
+                "SELECT atom_id, source, archived_at,
+                        COALESCE(json_extract(row_json, '$.title'), ''),
+                        json_extract(json_extract(row_json, '$.metadata_json'), '$.rel_path')
+                 FROM atom_archive WHERE ?1 IS NULL OR source = ?1
+                 ORDER BY archived_at DESC, atom_id",
+            )
+            .map_err(fail)?;
+        let rows = stmt
+            .query_map([source], |r| {
+                Ok(ArchivedAtom {
+                    id: r.get(0)?,
+                    source: r.get(1)?,
+                    archived_at: r.get(2)?,
+                    title: r.get(3)?,
+                    rel_path: r.get(4)?,
+                })
+            })
+            .map_err(fail)?
+            .collect::<std::result::Result<_, _>>()
+            .map_err(fail)?;
+        Ok(rows)
+    }
+
+    async fn drop_restored(&self, id: &str, now: DateTime<Utc>) -> Result<bool> {
+        let fail = |e: rusqlite::Error| KurultaiError::Store(format!("drop_restored: {e}"));
+        let conn = self.lock()?;
+        let tx =
+            rusqlite::Transaction::new_unchecked(&conn, rusqlite::TransactionBehavior::Immediate)
+                .map_err(fail)?;
+        let row: Option<(String, Option<String>)> = tx
+            .query_row(
+                &format!(
+                    "SELECT source, json_extract(metadata_json, '$.rel_path')
+                     FROM knowledge_atoms WHERE id = ?1
+                       AND json_extract(metadata_json, '$.{RESTORED_KEY}') IS NOT NULL"
+                ),
+                [id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()
+            .map_err(fail)?;
+        let Some((source, rel_path)) = row else {
+            return Ok(false);
+        };
+        let detail = serde_json::json!({
+            "source": source,
+            "rel_path": rel_path,
+            "reason": "drop_restored",
+        });
+        tx.execute(
+            "UPDATE knowledge_atoms SET superseded_at = NULL, superseded_by = NULL
+             WHERE superseded_by = ?1
+               AND id NOT IN (SELECT atom_id FROM atom_pending_removal)",
+            [id],
+        )
+        .map_err(fail)?;
+        archive_atom(&tx, id, now, &detail)?;
+        tx.commit().map_err(fail)?;
+        self.bump_atom_epoch();
+        Ok(true)
+    }
+
+    async fn reconcile_counts(&self, source: &str) -> Result<(u64, u64)> {
+        let (pending, archived): (i64, i64) = self
+            .read()?
+            .query_row(
+                "SELECT
+                    (SELECT COUNT(*) FROM atom_pending_removal p
+                       JOIN knowledge_atoms a ON a.id = p.atom_id WHERE a.source = ?1),
+                    (SELECT COUNT(*) FROM atom_archive WHERE source = ?1)",
+                [source],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .map_err(|e| KurultaiError::Store(format!("reconcile_counts: {e}")))?;
+        Ok((pending as u64, archived as u64))
+    }
+
+    async fn pending_would_purge(&self, ids: &[String], now: DateTime<Utc>) -> Result<u64> {
+        let cutoff = (now - chrono::Duration::hours(PURGE_MIN_AGE_HOURS)).to_rfc3339();
+        let conn = self.read()?;
+        let mut stmt = conn
+            .prepare(
+                "SELECT COUNT(*) FROM atom_pending_removal
+                 WHERE atom_id = ?1 AND first_missing_at <= ?2
+                   AND scans + (COALESCE(last_scan_at, '') < ?3) >= ?4",
+            )
+            .map_err(|e| KurultaiError::Store(format!("pending_would_purge: {e}")))?;
+        let mut due = 0i64;
+        for id in ids {
+            due += stmt
+                .query_row(
+                    params![id, cutoff, now.to_rfc3339(), PURGE_MIN_SCANS],
+                    |r| r.get::<_, i64>(0),
+                )
+                .map_err(|e| KurultaiError::Store(format!("pending_would_purge: {e}")))?;
+        }
+        Ok(due as u64)
+    }
+
+    async fn record_reconcile_kept(&self, source: &str, paths: &str) -> Result<()> {
+        let conn = self.lock()?;
+        migrations::meta_set(&conn, &reconcile_kept_key(source), paths)
+    }
+
+    async fn reconcile_kept(&self, source: &str) -> Result<Option<String>> {
+        let conn = self.read()?;
+        migrations::meta_get(&conn, &reconcile_kept_key(source))
     }
 
     async fn gate_standing(&self, source: &str) -> Result<HashMap<String, GateStanding>> {
