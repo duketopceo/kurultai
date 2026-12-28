@@ -2,6 +2,45 @@
 
 ## [Unreleased]
 
+**Deleted-file reconcile performance ([#607](https://github.com/duketopceo/kurultai/issues/607)):**
+
+- Quarantining and restoring duplicate copies, clearing pending marks and counting what a dry run would purge now work in batches.
+- Apply mode reads a source's rows once per full index.
+- A full index of a source that keeps history (inbox, pond) no longer rewrites unchanged atoms, as full indexes of folder sources already did not.
+- Duplicate demotion and restore take the database write lock only when a row has to change. On Postgres they run in one transaction, retried if it is picked to end a deadlock.
+
+**Deleted-file reconcile settings and commands ([#607](https://github.com/duketopceo/kurultai/issues/607), fourth step):**
+
+- New source key `reconcile = off|report|apply`. `markdown`, `json` and `github` sources on the local store now default to `report`: rows are removed as before, and what apply mode would do is recorded. Postgres hubs default to `off`. An unknown value is a config error.
+- `index --full --dry-run` previews without writing atoms, marks or reports. `--allow-mass-delete <source>` lifts the caps for one run.
+- `kurultai reconcile reset-root|clear|archive list|archive restore|drop-restored`.
+- `status`, and `/api/status` for callers who may write, show each source's mode, pending, kept and archived counts and the last report. Team hub keys do not get it.
+- A kept path is released when its file is seen again, by a full or an incremental index.
+- `drop-restored` trusts a duplicate the dropped row was holding back. `clear` and `reset-root` reject unknown source names.
+- `deploy/server-001/sync-and-reindex-repos.sh` keeps an existing `reconcile` line in `[sources.repos]`.
+- Rows apply mode kept are no longer deleted when the mode is changed to `off` or `report`; `reconcile clear` releases them.
+- Fixed: deleting both a file and the file it supersedes no longer makes the replaced text searchable again before the purge.
+
+**Deleted-file reconcile, off by default ([#607](https://github.com/duketopceo/kurultai/issues/607), third step):**
+
+- Nothing changes until a source is switched on; no setting does that yet.
+- In apply mode a file that is gone is marked, then moved to an archive after two full scans and 24 hours. Archived atoms can be restored for 30 days.
+- A source missing more than 10% of its documents (floor 20), or half of them, is left untouched.
+- SQLite schema version 28 adds `atom_archive`; Postgres hubs gain it on the next connect.
+- On Postgres, a superseded mark can no longer be made against an atom that is being marked for removal at the same moment.
+
+**Duplicate handling ahead of deleted-file cleanup ([#607](https://github.com/duketopceo/kurultai/issues/607), second step):**
+
+- A superseded atom no longer counts as the trusted copy of its content, so another copy of the same text can be trusted at its next index and appear in search.
+- Every run picks the same trusted copy: the earliest indexed one, or the lowest id among new ones. Superseded rows are gated last, and within one index or ingest batch a quarantined copy no longer blocks the next one.
+- The near-duplicate pass leaves superseded atoms alone.
+- New table `atom_pending_removal` (SQLite schema version 27; Postgres hubs gain it on the next connect). Nothing writes to it yet and nothing new is removed.
+
+**Folder scans report what they saw ([#607](https://github.com/duketopceo/kurultai/issues/607), first step):**
+
+- A full index of a `markdown`, `json` or `github` source records which files were read or skipped, and the root's path and device. Indexing and removal behave as before.
+- Postgres hubs gain a `store_meta` table on the next connect.
+
 **Hub team scoping ([#606](https://github.com/duketopceo/kurultai/issues/606)):**
 
 - Issued hub keys can `GET` only team-scoped routes. Other reads, including the message board and `/api/metrics`, return `403`. A scraper that uses an issued key for `/api/metrics` stops working.

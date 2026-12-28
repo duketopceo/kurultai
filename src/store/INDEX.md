@@ -2,8 +2,8 @@
 index: kurultai/v1
 folder: src/store
 parent: src/INDEX.md
-updated: 2026-12-25
-version: 23
+updated: 2026-12-28
+version: 29
 ---
 
 # `src/store`
@@ -19,13 +19,19 @@ _None._
 
 | File | Does | Needs | Touches | Stamp | Ver | Changelog |
 |------|------|-------|---------|-------|-----|-----------|
-| [`oauth.rs`](oauth.rs) | OAuth clients, single-use codes and rotating hashed tokens (SQLite) | `src/error` · `rusqlite` | `src/store/mod.rs` · `src/http/oauth/token.rs` · `src/http/oauth/authorize.rs` | 2026-12-25 | 6 | 2026-12-25 revoked codes stay dead test · 2026-12-25 list and delete OAuth clients · 2026-12-22 indexed |
-| [`migrations.rs`](migrations.rs) | SQLite schema migrations + `ensure_multivec_table` (lazy `atoms_multivec`) | `src/error` | `src/export/mod.rs` · `src/http/ingest.rs` · `src/ontology/mod.rs` · `src/quality/gate.rs` · `src/quality/near_dupe.rs` | 2026-12-25 | 17 | 2026-12-25 a set-up vector table is not rewritten on open (#624) · 2026-12-25 migration 26: vector provenance (#622) · 2026-12-25 v25 marks extractor links and dedupes classifier proposals |
-| [`mod.rs`](mod.rs) | Store trait, open_store, SqliteVecStore, multivec lane | `src/error` · `src/hashutil` · `src/memory` · `src/types` | `src/export/mod.rs` · `src/http/ingest.rs` · `src/ontology/mod.rs` · `src/quality/gate.rs` · `src/app/context.rs` · `src/http/device_auth.rs` · `src/http/device.rs` · `src/collections.rs` | 2026-12-25 | 35 | 2026-12-25 team vector search widens the KNN window up to the cap (#606) · 2026-12-25 SQLite team lane applies before the search limit (#606) · 2026-12-25 per-vector provenance replaces the per-source record (#622) · 2026-12-25 `embedded_inputs` and per-source embedder record (#622) · 2026-12-25 swap writes only changed rows; `touch_access` never waits (#622) |
-| [`postgres.rs`](postgres.rs) | Optional PostgresStore (--features postgres) | `src/error` · `src/hashutil` · `src/hub/activity.rs` · `src/memory` · `src/types` | `src/export/mod.rs` · `src/http/ingest.rs` · `src/ontology/mod.rs` · `src/quality/gate.rs` · `src/quality/near_dupe.rs` | 2026-12-25 | 24 | 2026-12-25 shared setup lock; blocked DDL retried 3 times (#624) · 2026-12-25 schema DDL only when missing, under a 5s lock timeout (#624) · 2026-12-25 locked replace, per-vector provenance, bounded touch (#622) |
+| [`oauth.rs`](oauth.rs) | OAuth clients, single-use codes and rotating hashed tokens (SQLite) | `src/error` · `rusqlite` | `src/store/mod.rs` · `src/http/oauth/token.rs` · `src/http/oauth/authorize.rs` | 2026-12-27 | 8 | 2026-12-27 schema 28 expectation (#607) · 2026-12-27 migration test expects schema 27 · 2026-12-25 revoked codes stay dead test · 2026-12-25 list and delete OAuth clients |
+| [`migrations.rs`](migrations.rs) | SQLite schema migrations + `ensure_multivec_table` (lazy `atoms_multivec`) | `src/error` | `src/export/mod.rs` · `src/http/ingest.rs` · `src/ontology/mod.rs` · `src/quality/gate.rs` · `src/quality/near_dupe.rs` | 2026-12-27 | 19 | 2026-12-27 migration 28 atom_archive (#607) · 2026-12-27 migration 27 `atom_pending_removal` (#607) · 2026-12-25 a set-up vector table is not rewritten on open (#624) · 2026-12-25 migration 26: vector provenance (#622) |
+| [`mod.rs`](mod.rs) | Store trait, open_store, SqliteVecStore, multivec lane | `src/error` · `src/hashutil` · `src/memory` · `src/types` | `src/export/mod.rs` · `src/http/ingest.rs` · `src/ontology/mod.rs` · `src/quality/gate.rs` · `src/app/context.rs` · `src/http/device_auth.rs` · `src/http/device.rs` · `src/collections.rs` | 2026-12-28 | 41 | 2026-12-28 no write lock when nothing changes; stale input hash is written (#607) · 2026-12-28 batched demote, restore and pending queries; `upsert_changed` (#607) · 2026-12-27 archive list, drop restored, counts, kept paths; marks on pending targets stay (#607) |
+| [`postgres.rs`](postgres.rs) | Optional PostgresStore (--features postgres) | `src/error` · `src/hashutil` · `src/hub/activity.rs` · `src/memory` · `src/types` | `src/export/mod.rs` · `src/http/ingest.rs` · `src/ontology/mod.rs` · `src/quality/gate.rs` · `src/quality/near_dupe.rs` | 2026-12-28 | 30 | 2026-12-28 weaker row lock, pending lock first, deadlock retry (#607) · 2026-12-28 batched demote and restore; `upsert_changed` (#607) · 2026-12-27 archive list, drop restored, counts, kept paths; marks on pending targets stay (#607) |
 
 ## Recent
 
+- 2026-12-28 — review fixes for batched reconcile steps: lock strength, no idle write lock, stale input hash (#607 U4)
+- 2026-12-28 — batched duplicate and pending steps, unchanged atoms unwritten on full index (#607 U4)
+- 2026-12-27 — reconcile surface: per-source mode, dry run, archive commands, status (#607 U5)
+- 2026-12-27 — deleted-file reconcile, off by default (#607)
+- 2026-12-27 — `atom_pending_removal` and deterministic hash keeper (#607)
+- 2026-12-27 — `mod.rs`, `postgres.rs`: folder source root identity (#607)
 - 2026-12-25 — `mod.rs`: widening team KNN window (#606)
 - 2026-12-25 — `mod.rs`: SQLite team lane before the search limit (#606)
 - 2026-12-25 — serialised hub schema setup, lock-timeout retries (#624)
@@ -37,7 +43,6 @@ _None._
 - 2026-12-25 — `mod.rs`: insert-if-absent link, capped proposal insert, reserved codename
 - 2026-12-25 — `migrations.rs`: v25 marks extractor links and dedupes classifier proposals
 - 2026-12-25 — `migrations.rs`: v22-v24 upgrade test
-| - 2026-12-25 — `mod.rs`, `migrations.rs`, `postgres.rs`: search latency — chunk expression index and SQLite read pool |
 - 2026-12-25 — ontology auto-classification at index time (agent-lane proposals), no entities from code, one instance per document
 - 2026-12-25 — `mod.rs`, `migrations.rs`, `postgres.rs`: search latency — chunk expression index and SQLite read pool
 - 2026-12-25 — with `provenance_scope` off, seat writes keep the header device and stored codename
@@ -57,5 +62,3 @@ _None._
 - 2026-09-15 — `mod.rs`/`postgres.rs`: tier paths use `classify_atom` so `TierPolicy.rules` apply (#325)
 - 2026-09-15 — `delete_ontology_entity` (cascades links) + `delete_ontology_link` on Store trait; SQLite impl, Postgres stubs (#320)
 - 2026-09-11 — schema v15 `ontology_proposals`; Store: `insert/get/list/decide_ontology_proposal` (decide guarded to pending-only transitions); postgres stubs (#118)
-- 2026-09-08 — `Store::db_rows` + `SqliteVecStore::db_rows_sync`: read-only whitelisted browse (atoms table / derived shared-tag links) for the /ui/db view
-- 2026-09-06 — v14 `device_flows` migration; `Store` device-flow + `issue_agent_token` methods

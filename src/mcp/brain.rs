@@ -365,6 +365,14 @@ impl BrainService {
         self.store.count().await
     }
 
+    /// Reconcile state of each source (status).
+    pub async fn reconcile_overview(
+        &self,
+        modes: &[(String, crate::pipeline::ReconcileMode)],
+    ) -> Result<Vec<crate::pipeline::SourceReconcile>> {
+        crate::pipeline::reconcile_overview(self.store.as_ref(), modes).await
+    }
+
     pub async fn lane_counts(&self) -> Result<(u64, u64, u64)> {
         let trusted = self
             .store

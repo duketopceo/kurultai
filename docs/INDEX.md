@@ -2,8 +2,8 @@
 index: kurultai/v1
 folder: docs
 parent: INDEX.md
-updated: 2026-12-27
-version: 20
+updated: 2026-12-28
+version: 24
 ---
 
 # `docs`
@@ -40,12 +40,17 @@ version: 20
 | [`mac-dev.md`](mac-dev.md) | macOS dev setup | — | — | 2026-10-19 | 2 | 2026-10-19 install tag v0.4.1 → v0.7.0 · 2026-08-16 indexed (v1 seed) |
 | [`multi-user-kurultai.md`](multi-user-kurultai.md) | Multi-user / hub product notes | — | — | 2026-12-25 | 7 | 2026-12-25 list scan cap and status allowlist (#606) · 2026-12-25 hub team read scoping (#606) · 2026-12-25 hub keys cannot remember; activity refused; MCP shared secret is operator-only (#115) |
 | [`upstream-inspiration.md`](upstream-inspiration.md) | Upstream inspiration notes | — | — | 2026-07-21 | 1 | 2026-08-16 indexed (v1 seed) |
+| [`keep-receipts.md`](keep-receipts.md) | Keep Receipts integration: tombstone receipt sync into `context_tombstone`, privacy contract, restore second hop | — | `src/receipts.rs` · `src/http/collections.rs` | 2026-12-27 | 1 | 2026-12-27 added |
 | [`openrouter-connect.md`](openrouter-connect.md) | OpenRouter Connect: CLI, hosted flow, key storage, expiry handling | — | `src/openrouter_connect.rs` | 2026-11-07 | 2 | 2026-11-07 browser flow via @openrouter/sdk · 2026-11-07 added |
 | [`provenance-scope-audit.md`](provenance-scope-audit.md) | Operator dry-run: `kurultai provenance scope-audit` before enabling provenance scope on a DB copy | `src/provenance/audit.rs` | `src/main.rs` | 2026-12-17 | 1 | 2026-12-17 added for Foundry-inspired scope ship |
 
 ## Recent
 
 - 2026-12-27 — plans/ added hot cache and search/recall hard abstain plan
+- 2026-12-27 — `keep-receipts.md` added: tombstone receipt sync + privacy contract
+- 2026-12-27 — deleted-file reconcile, off by default (#607)
+- 2026-12-27 — duplicate handling for pending and superseded rows (#607 U2)
+- 2026-12-27 — `plans/`: scan manifest plan (#607)
 - 2026-12-25 — `multi-user-kurultai.md`: scan cap, status allowlist (#606)
 - 2026-12-25 — `multi-user-kurultai.md`: hub team read scoping (#606)
 - 2026-12-25 — dead code: removed-function references and broken links fixed
@@ -74,4 +79,3 @@ version: 20
 - 2026-09-01 — HUB-5 ✅ (#250) · HUB-6 ✅; final stretch to v0.5.0 plan added
 - 2026-08-29 — `deploy/` HUB-3 Railway recipe; multi-user hosted-hub row
 - 2026-08-16 — `agent-index.md` protocol for the repo-wide map
-

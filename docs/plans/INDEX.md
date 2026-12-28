@@ -3,7 +3,7 @@ index: kurultai/v1
 folder: docs/plans
 parent: docs/INDEX.md
 updated: 2026-12-27
-version: 18
+version: 22
 ---
 
 # `docs/plans`
@@ -20,6 +20,10 @@ _None._
 | File | Does | Needs | Touches | Stamp | Ver | Changelog |
 |------|------|-------|---------|-------|-----|-----------|
 | [`2026-12-27-001-feat-hot-cache-hard-abstain-plan.md`](2026-12-27-001-feat-hot-cache-hard-abstain-plan.md) | Plan: sweep-built cited hot cache and search/recall relevance floor | `CONCEPTS.md` · `src/query` · `src/sweep.rs` | `src/mcp` · `src/http` · `skills/kurultai-brain` | 2026-12-27 | 1 | 2026-12-27 add |
+| [`2026-12-27-004-feat-reconcile-surface-plan.md`](2026-12-27-004-feat-reconcile-surface-plan.md) | U5 of deleted-file reconcile: per-source mode, dry run, mass-delete flag, archive CLI, status | #607 | `src/app` · `src/pipeline` · `src/store` · `src/http` | 2026-12-27 | 1 | 2026-12-27 add |
+| [`2026-12-27-003-feat-reconcile-deletions-plan.md`](2026-12-27-003-feat-reconcile-deletions-plan.md) | U3 of deleted-file reconcile: capped mark, 24h purge to archive, restore; off by default | #607 | `src/pipeline` · `src/store` · `src/quality` | 2026-12-27 | 1 | 2026-12-27 add |
+| [`2026-12-27-002-feat-dedupe-pending-plan.md`](2026-12-27-002-feat-dedupe-pending-plan.md) | U2 of deleted-file reconcile: pending-removal table and one deterministic keeper per content hash | #607 | `src/store` · `src/quality` · `src/pipeline` | 2026-12-27 | 1 | 2026-12-27 add |
+| [`2026-12-27-001-feat-scan-manifest-plan.md`](2026-12-27-001-feat-scan-manifest-plan.md) | U1 of deleted-file reconcile: folder scans report present and skipped paths plus root identity | #607 | `src/connectors` · `src/pipeline` · `src/store` | 2026-12-27 | 1 | 2026-12-27 add |
 | [`2026-12-25-002-feat-design-system-plan.md`](2026-12-25-002-feat-design-system-plan.md) | PR4 of 4: self-hosted fonts, one token set, shared components, legacy fixes | — | `website/src` · `docs/design` | 2026-12-25 | 1 | 2026-12-25 add |
 | [`2026-12-24-001-chore-deps-consolidate-plan.md`](2026-12-24-001-chore-deps-consolidate-plan.md) | Clear audit failures, consolidate dependency bumps, group weekly Dependabot PRs | — | Cargo · website · web · launch · .github | 2026-12-24 | 1 | 2026-12-24 add |
 | [`2026-12-22-001-feat-notion-appflowy-into-kurultai-plan.md`](2026-12-22-001-feat-notion-appflowy-into-kurultai-plan.md) | Notion/AppFlowy features into typed kurultai collections, then deprecate both silos (U1 typed collections core shipped in #576) | Notion + AppFlowy exports (U2) | src/store · src/http · src/mcp · website/src | 2026-12-22 | 1 | 2026-12-22 add |
@@ -124,6 +128,9 @@ _None._
 ## Recent
 
 - 2026-12-27 — hot cache and search/recall hard abstain plan
+- 2026-12-27 — `2026-12-27-004`: reconcile surface plan (#607 U5)
+- 2026-12-27 — `2026-12-27-002`: duplicate handling plan (#607 U2)
+- 2026-12-27 — `2026-12-27-001`: scan manifest plan (#607 U1)
 - 2026-12-25 — design system plan
 - 2026-12-25 — ontology auto-classify plan
 - 2026-12-25 — `2026-12-25-001-feat-settings-page-plan.md` added

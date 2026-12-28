@@ -51,6 +51,8 @@ pub struct Replaced<'a> {
     pub source: Option<&'a str>,
     /// Ids of the incoming atoms.
     pub ids: &'a HashSet<String>,
+    /// Rows of `source` that stay, so still count.
+    pub standing: &'a HashSet<String>,
 }
 
 /// Evaluate the sync quality gate (no embed / near-dupe / LLM).
@@ -78,7 +80,8 @@ pub async fn evaluate_replacing(
             .await?
             .into_iter()
             .find(|(id, source)| {
-                replaced.source != Some(source.as_str()) && !replaced.ids.contains(id)
+                (replaced.source != Some(source.as_str()) || replaced.standing.contains(id))
+                    && !replaced.ids.contains(id)
             })
             .map(|(id, _)| id),
     };

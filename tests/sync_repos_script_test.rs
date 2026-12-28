@@ -204,3 +204,27 @@ fn container_restarts_only_when_the_repos_line_changes() {
         assert_eq!(host.read("data/index.log"), expected, "{list:?}");
     }
 }
+
+/// The owner's reconcile mode survives the rewrite of the managed section.
+#[test]
+fn an_existing_reconcile_line_is_kept() {
+    let host = Host::new();
+    ok(&host.run(Some("acme/alpha\n")));
+    let path = host.path("data/.config/kurultai/config.toml");
+    let edited = host.read("data/.config/kurultai/config.toml").replace(
+        "kind = \"github\"",
+        "kind = \"github\"\nreconcile = \"apply\"",
+    );
+    fs::write(path, edited).unwrap();
+
+    for list in [Some("acme/alpha\n"), Some("acme/alpha\nacme/beta\n"), None] {
+        ok(&host.run(list));
+        let sources = &host.config()["sources"];
+        assert_eq!(
+            sources["repos"]["reconcile"].as_str(),
+            Some("apply"),
+            "{list:?}"
+        );
+        assert!(sources["pond"].get("reconcile").is_none());
+    }
+}

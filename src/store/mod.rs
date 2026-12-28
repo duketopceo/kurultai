@@ -16,7 +16,7 @@ pub use oauth::{
     OAuthCode, OAuthSeat, RefreshGrant, RefreshOutcome,
 };
 use rusqlite::{params, Connection, OptionalExtension};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError, TryLockError};
 use zerocopy::AsBytes;
@@ -551,6 +551,182 @@ pub trait Store: Send + Sync {
         Ok(0)
     }
 
+    /// Record that the full scan started at `ts` did not find these atoms (one
+    /// count per scan time), and in the same
+    /// transaction clear superseded marks that point at any pending atom, so
+    /// the surviving copies show again. Unknown ids are skipped. Returns the
+    /// atoms recorded.
+    async fn mark_pending_removal(&self, ids: &[String], ts: DateTime<Utc>) -> Result<u64> {
+        let _ = (ids, ts);
+        Err(KurultaiError::Store(
+            "mark_pending_removal is not supported on this store".into(),
+        ))
+    }
+
+    /// Every stored row of `source` with its `rel_path`.
+    async fn source_rows(&self, source: &str) -> Result<Vec<SourceRow>> {
+        let _ = source;
+        Err(KurultaiError::Store(
+            "source_rows is not supported on this store".into(),
+        ))
+    }
+
+    /// Clear supersede marks on these atoms made by atoms that no longer exist.
+    async fn clear_dangling_marks(&self, ids: &[String]) -> Result<()> {
+        let _ = ids;
+        Ok(())
+    }
+
+    /// Drop the pending mark of these atoms. Returns those that had one.
+    async fn clear_pending_removal(&self, ids: &[String]) -> Result<Vec<String>> {
+        let _ = ids;
+        Ok(Vec::new())
+    }
+
+    /// Those of `ids` that have been missed by enough scans, for long enough,
+    /// to purge at `now`.
+    async fn pending_due(&self, ids: &[String], now: DateTime<Utc>) -> Result<Vec<DueRemoval>> {
+        let _ = (ids, now);
+        Ok(Vec::new())
+    }
+
+    /// Quarantined copies of this content that are held back only as
+    /// duplicates, in keeper order.
+    async fn duplicate_quarantined(&self, content_hash: &str) -> Result<Vec<String>> {
+        let _ = content_hash;
+        Ok(Vec::new())
+    }
+
+    /// Move the due atoms of `ids` to the archive, with an audit row each, in
+    /// one transaction. Atoms that are not due stay. Returns the ids moved.
+    async fn archive_pending(&self, ids: &[String], now: DateTime<Utc>) -> Result<Vec<String>> {
+        let _ = (ids, now);
+        Err(KurultaiError::Store(
+            "archive_pending is not supported on this store".into(),
+        ))
+    }
+
+    /// Put an archived atom back. False when the archive has no such atom; an
+    /// error when a live atom has the id. Late-interaction vectors are not kept.
+    async fn restore_archived(&self, id: &str) -> Result<bool> {
+        let _ = id;
+        Err(KurultaiError::Store(
+            "restore_archived is not supported on this store".into(),
+        ))
+    }
+
+    /// Drop archive rows archived before `before`. Returns how many.
+    async fn expire_archive(&self, before: DateTime<Utc>) -> Result<u64> {
+        let _ = before;
+        Ok(0)
+    }
+
+    /// Keep the last reconcile report of a source.
+    async fn record_reconcile_status(&self, source: &str, report: &str) -> Result<()> {
+        let _ = (source, report);
+        Ok(())
+    }
+
+    /// The last reconcile report of a source, as JSON.
+    async fn reconcile_status(&self, source: &str) -> Result<Option<String>> {
+        let _ = source;
+        Ok(None)
+    }
+
+    /// Forget the root a source was first scanned at. False when none was
+    /// recorded.
+    async fn clear_scan_root(&self, source: &str) -> Result<bool> {
+        let _ = source;
+        Err(KurultaiError::Store(
+            "clear_scan_root is not supported on this store".into(),
+        ))
+    }
+
+    /// Archived atoms, newest first.
+    async fn list_archived(&self, source: Option<&str>) -> Result<Vec<ArchivedAtom>> {
+        let _ = source;
+        Ok(Vec::new())
+    }
+
+    /// Archive a restored row again. False when no live row with this id is
+    /// still as restored.
+    async fn drop_restored(&self, id: &str, now: DateTime<Utc>) -> Result<bool> {
+        let _ = (id, now);
+        Err(KurultaiError::Store(
+            "drop_restored is not supported on this store".into(),
+        ))
+    }
+
+    /// `(pending, archived)` rows of a source.
+    async fn reconcile_counts(&self, source: &str) -> Result<(u64, u64)> {
+        let _ = source;
+        Ok((0, 0))
+    }
+
+    /// How many of `ids` a scan at `now` that misses them again would purge.
+    async fn pending_would_purge(&self, ids: &[String], now: DateTime<Utc>) -> Result<u64> {
+        let _ = (ids, now);
+        Ok(0)
+    }
+
+    /// Keep the paths apply mode is holding on to after their files went.
+    async fn record_reconcile_kept(&self, source: &str, paths: &str) -> Result<()> {
+        let _ = (source, paths);
+        Ok(())
+    }
+
+    /// The paths apply mode last held on to, as a JSON array.
+    async fn reconcile_kept(&self, source: &str) -> Result<Option<String>> {
+        let _ = source;
+        Ok(None)
+    }
+
+    /// For each stored atom of `source`: whether it is superseded, its content
+    /// hash, and its `indexed_at` if it is trusted. A batch is gated in this order so it keeps
+    /// the same keeper as a one-at-a-time write. Default empty for stubs.
+    async fn gate_standing(&self, source: &str) -> Result<HashMap<String, GateStanding>> {
+        let _ = source;
+        Ok(HashMap::new())
+    }
+
+    /// Ids of the atoms waiting for removal. Default empty for stubs.
+    async fn pending_removal_ids(&self) -> Result<HashSet<String>> {
+        Ok(HashSet::new())
+    }
+
+    /// [`Self::pending_removal_ids`], at least for the rows of `source`.
+    async fn pending_removal_ids_for(&self, source: &str) -> Result<HashSet<String>> {
+        let _ = source;
+        self.pending_removal_ids().await
+    }
+
+    /// Quarantine each trusted atom of `absent` whose text a live atom outside
+    /// `absent` holds, as `pending_duplicate:<holder>`.
+    async fn demote_duplicates(&self, absent: &HashSet<String>) -> Result<()> {
+        if absent.is_empty() {
+            return Ok(());
+        }
+        Err(KurultaiError::Store(
+            "demote_duplicates is not supported on this store".into(),
+        ))
+    }
+
+    /// Undo [`Self::demote_duplicates`] for each of `ids`, in order, whose text
+    /// no trusted atom holds by then.
+    async fn restore_demoted(&self, ids: &[String]) -> Result<()> {
+        if ids.is_empty() {
+            return Ok(());
+        }
+        Err(KurultaiError::Store(
+            "restore_demoted is not supported on this store".into(),
+        ))
+    }
+
+    /// [`Self::upsert_batch`], leaving rows it would not change unwritten.
+    async fn upsert_changed(&self, atoms: &[KnowledgeAtom]) -> Result<()> {
+        self.upsert_batch(atoms).await
+    }
+
     /// Replace an atom's late-interaction token vectors (multi-vector lane).
     /// `vecs` is the per-token matrix; empty clears the rows. Default no-op
     /// for stores without a multivec table.
@@ -567,9 +743,10 @@ pub trait Store: Send + Sync {
         Ok(std::collections::HashMap::new())
     }
 
-    /// Content-hash groups having >1 trusted, non-superseded atom (sweep U5).
-    /// Each entry is `(content_hash, ids)` ordered by `indexed_at` ascending —
-    /// `ids[0]` is the canonical survivor. Default empty for stubs.
+    /// Content-hash groups having >1 trusted atom that is neither superseded
+    /// nor pending removal (sweep U5). Each entry is `(content_hash, ids)`
+    /// ordered by `indexed_at`, then id — `ids[0]` is the keeper. Default empty
+    /// for stubs.
     async fn duplicate_content_groups(&self) -> Result<Vec<(String, Vec<String>)>> {
         Ok(Vec::new())
     }
@@ -612,7 +789,8 @@ pub trait Store: Send + Sync {
         Ok(HashMap::new())
     }
 
-    /// `(id, source)` of every trusted atom with this content hash.
+    /// `(id, source)` of every trusted atom with this content hash that is
+    /// neither superseded nor pending removal, keeper first.
     async fn trusted_by_content_hash(&self, content_hash: &str) -> Result<Vec<(String, String)>> {
         let _ = content_hash;
         Err(KurultaiError::Store(
@@ -723,7 +901,8 @@ pub trait Store: Send + Sync {
         patterns: &[&str],
     ) -> Result<Vec<KnowledgeAtom>>;
 
-    /// First trusted atom id with this content hash (exact-dupe gate).
+    /// The keeper of this content hash: the first of
+    /// [`Store::trusted_by_content_hash`] (exact-dupe gate).
     async fn find_trusted_by_content_hash(&self, content_hash: &str) -> Result<Option<String>>;
 
     /// Update trust lane + optional quarantine reason.
@@ -760,7 +939,8 @@ pub trait Store: Send + Sync {
         Ok(())
     }
 
-    /// Quarantine + recently indexed atoms for near-dupe scan.
+    /// Quarantine + recently indexed atoms for near-dupe scan. Superseded and
+    /// pending-removal rows are left out.
     async fn list_near_dupe_candidates(&self, limit: usize) -> Result<Vec<KnowledgeAtom>>;
 
     /// Bump `last_accessed_at` (search / cite / UI focus).
@@ -856,6 +1036,22 @@ pub trait Store: Send + Sync {
         let _ = (source, limit);
         Err(KurultaiError::Store(
             "list_atoms_by_source is not supported on this store".into(),
+        ))
+    }
+
+    /// Root identity recorded for a folder source, as stored.
+    async fn scan_root(&self, source: &str) -> Result<Option<String>> {
+        let _ = source;
+        Err(KurultaiError::Store(
+            "scan_root is not supported on this store".into(),
+        ))
+    }
+
+    /// Record a folder source's root identity unless one is already stored.
+    async fn record_scan_root(&self, source: &str, identity: &str) -> Result<()> {
+        let _ = (source, identity);
+        Err(KurultaiError::Store(
+            "record_scan_root is not supported on this store".into(),
         ))
     }
 
@@ -1588,7 +1784,108 @@ pub struct Replacement<'a> {
     pub scan_started: DateTime<Utc>,
     /// `(target, by)` supersede marks the new atoms declare.
     pub supersedes: &'a [(String, String)],
+    /// `None` removes every row that is not in the set.
+    pub retain: Option<Retention<'a>>,
 }
+
+/// Which absent rows a reconciling replacement touches.
+#[derive(Debug, Clone, Copy)]
+pub struct Retention<'a> {
+    /// The only rows that may be deleted.
+    pub removable: &'a HashSet<String>,
+    /// Kept rows whose file is gone. Marks they made are dropped, as if they
+    /// had been removed; marks on them stay.
+    pub absent: &'a HashSet<String>,
+}
+
+/// One stored row of a source, as a reconcile needs it.
+#[derive(Debug, Clone)]
+pub struct SourceRow {
+    pub id: String,
+    pub rel_path: Option<String>,
+    pub indexed_at: DateTime<Utc>,
+    /// Put back from the archive, and not read from its file since.
+    pub restored: bool,
+}
+
+/// Metadata key `restore_archived` leaves on a row. Reading the file again
+/// rewrites the metadata without it.
+const RESTORED_KEY: &str = "reconcile_restored";
+
+/// A row in the archive.
+#[derive(Debug, Clone)]
+pub struct ArchivedAtom {
+    pub id: String,
+    pub source: String,
+    pub archived_at: String,
+    pub title: String,
+    pub rel_path: Option<String>,
+}
+
+/// A pending row old enough and confirmed often enough to purge.
+#[derive(Debug, Clone)]
+pub struct DueRemoval {
+    pub id: String,
+    pub content_hash: String,
+}
+
+/// Complete scans that must miss a row before it is purged.
+pub const PURGE_MIN_SCANS: i64 = 2;
+/// Time a row must have been missing before it is purged.
+pub const PURGE_MIN_AGE_HOURS: i64 = 24;
+/// How long a purged row can still be restored.
+pub const ARCHIVE_KEEP_DAYS: i64 = 30;
+
+/// Quarantine reasons of a copy held back only because another has its text.
+const DUPLICATE_QUARANTINED: &str = "trust_lane = 'quarantine' AND superseded_at IS NULL \
+     AND (quarantine_reason LIKE 'exact_duplicate:%' \
+          OR quarantine_reason LIKE 'pending_duplicate:%') \
+     AND NOT EXISTS (SELECT 1 FROM atom_pending_removal p WHERE p.atom_id = knowledge_atoms.id)";
+
+/// `meta` key of a source's last reconcile report.
+fn reconcile_status_key(source: &str) -> String {
+    format!("reconcile:{source}")
+}
+
+/// `meta` key of the paths apply mode is holding on to.
+fn reconcile_kept_key(source: &str) -> String {
+    format!("reconcile_kept:{source}")
+}
+
+/// Lane a restored row takes, given the one it was archived with and whether
+/// another live row holds its content.
+fn restored_lane<'a>(
+    reason: Option<&'a str>,
+    lane: &'a str,
+    holder: Option<&str>,
+) -> (String, Option<String>) {
+    match holder {
+        Some(holder) if lane == "trusted" => (
+            "quarantine".into(),
+            Some(format!("exact_duplicate:{holder}")),
+        ),
+        None if reason.is_some_and(|r| r.starts_with("pending_duplicate:")) => {
+            ("trusted".into(), None)
+        }
+        _ => (lane.into(), reason.map(str::to_string)),
+    }
+}
+
+/// What [`Store::gate_standing`] reports about a stored atom.
+#[derive(Debug, Clone, Default)]
+pub struct GateStanding {
+    pub superseded: bool,
+    /// Rewritten content does not keep the row's age.
+    pub content_hash: String,
+    pub trusted_since: Option<String>,
+}
+
+const GATE_STANDING_COLUMNS: &str = "id, superseded_at IS NOT NULL,
+     CASE WHEN trust_lane = 'trusted' THEN indexed_at END, content_hash";
+
+/// Rows of `knowledge_atoms` that may hold a content hash against other copies.
+const TRUSTED_HOLDER: &str = "trust_lane = 'trusted' AND superseded_at IS NULL \
+     AND NOT EXISTS (SELECT 1 FROM atom_pending_removal p WHERE p.atom_id = knowledge_atoms.id)";
 
 /// The atoms a `replace_source` writes: all from `source`, one per id (the
 /// last wins, as repeated upserts would).
@@ -1599,14 +1896,89 @@ fn replacement_set<'a>(source: &str, atoms: &'a [KnowledgeAtom]) -> Result<Vec<&
             atom.id, atom.source
         )));
     }
-    let mut seen = std::collections::HashSet::new();
+    Ok(last_per_id(atoms))
+}
+
+/// Most values bound in one `IN` list.
+const IN_CHUNK: usize = 500;
+
+/// The part of a row that decides a duplicate demotion or its undoing.
+struct LaneRow {
+    id: String,
+    lane: TrustLane,
+    reason: Option<String>,
+    content_hash: String,
+    /// Superseded or pending rows hold no content hash against other copies.
+    holds_when_trusted: bool,
+}
+
+/// `(id, reason)` for each row to quarantine. `holders` lists, per content
+/// hash, the trusted holders oldest first.
+fn demotions(
+    rows: &[LaneRow],
+    holders: &HashMap<String, Vec<String>>,
+    absent: &HashSet<String>,
+) -> Vec<(String, String)> {
+    rows.iter()
+        .filter(|row| row.lane == TrustLane::Trusted)
+        .filter_map(|row| {
+            let holder = holders
+                .get(&row.content_hash)?
+                .iter()
+                .find(|holder| **holder != row.id && !absent.contains(*holder))?;
+            Some((row.id.clone(), format!("pending_duplicate:{holder}")))
+        })
+        .collect()
+}
+
+/// The ids to trust again, taken in `ids` order so that of two copies only the
+/// first is restored once it holds their text.
+fn restorations(
+    ids: &[String],
+    rows: &[LaneRow],
+    holders: &HashMap<String, Vec<String>>,
+) -> Vec<String> {
+    let rows: HashMap<&str, &LaneRow> = rows.iter().map(|r| (r.id.as_str(), r)).collect();
+    let mut held: HashSet<&str> = holders.keys().map(String::as_str).collect();
+    let mut restored = HashSet::new();
+    let mut out = Vec::new();
+    for id in ids {
+        let Some(row) = rows.get(id.as_str()) else {
+            continue;
+        };
+        let demoted = row
+            .reason
+            .as_deref()
+            .is_some_and(|r| r.starts_with("pending_duplicate:"));
+        if !demoted || restored.contains(id) || held.contains(row.content_hash.as_str()) {
+            continue;
+        }
+        if row.holds_when_trusted {
+            held.insert(row.content_hash.as_str());
+        }
+        restored.insert(id);
+        out.push(id.clone());
+    }
+    out
+}
+
+/// Whether an upsert that brings no vector would also leave the stored one,
+/// which `made_from` another embed input it would not.
+fn upsert_keeps_vector(atom: &KnowledgeAtom, made_from: Option<&str>) -> bool {
+    atom.embedding.is_some()
+        || made_from.is_none_or(|was| was == sha256_hex(&crate::embed::embed_input(atom)))
+}
+
+/// One atom per id, the last winning, as repeated upserts would.
+fn last_per_id(atoms: &[KnowledgeAtom]) -> Vec<&KnowledgeAtom> {
+    let mut seen = HashSet::new();
     let mut out: Vec<&KnowledgeAtom> = atoms
         .iter()
         .rev()
         .filter(|a| seen.insert(a.id.as_str()))
         .collect();
     out.reverse();
-    Ok(out)
+    out
 }
 
 /// Largest per-component difference still read as the same embedding. An
@@ -2120,6 +2492,91 @@ impl SqliteVecStore {
             .unwrap_or_else(PoisonError::into_inner))
     }
 
+    /// `?` placeholders for an `IN` list of `n` values.
+    fn placeholders(n: usize) -> String {
+        vec!["?"; n].join(",")
+    }
+
+    /// The rows of `ids` that `only` selects.
+    fn lane_rows(conn: &Connection, ids: &[String], only: &str) -> rusqlite::Result<Vec<LaneRow>> {
+        let mut out = Vec::new();
+        for chunk in ids.chunks(IN_CHUNK) {
+            let mut stmt = conn.prepare_cached(&format!(
+                "SELECT id, trust_lane, quarantine_reason, content,
+                        superseded_at IS NULL AND NOT EXISTS
+                            (SELECT 1 FROM atom_pending_removal p WHERE p.atom_id = knowledge_atoms.id)
+                 FROM knowledge_atoms WHERE {only} AND id IN ({})",
+                Self::placeholders(chunk.len())
+            ))?;
+            let rows = stmt.query_map(rusqlite::params_from_iter(chunk), |r| {
+                Ok(LaneRow {
+                    id: r.get(0)?,
+                    lane: TrustLane::parse(&r.get::<_, String>(1)?),
+                    reason: r.get(2)?,
+                    content_hash: sha256_hex(&r.get::<_, String>(3)?),
+                    holds_when_trusted: r.get(4)?,
+                })
+            })?;
+            for row in rows {
+                out.push(row?);
+            }
+        }
+        Ok(out)
+    }
+
+    /// Trusted holders of the content of `rows`, oldest first per hash.
+    fn holders(
+        conn: &Connection,
+        rows: &[LaneRow],
+    ) -> rusqlite::Result<HashMap<String, Vec<String>>> {
+        let mut hashes: Vec<&str> = rows.iter().map(|r| r.content_hash.as_str()).collect();
+        hashes.sort_unstable();
+        hashes.dedup();
+        let mut out: HashMap<String, Vec<String>> = HashMap::new();
+        for chunk in hashes.chunks(IN_CHUNK) {
+            let mut stmt = conn.prepare_cached(&format!(
+                "SELECT content_hash, id FROM knowledge_atoms
+                 WHERE content_hash IN ({}) AND {TRUSTED_HOLDER}
+                 ORDER BY indexed_at, id",
+                Self::placeholders(chunk.len())
+            ))?;
+            let found = stmt.query_map(rusqlite::params_from_iter(chunk), |r| {
+                Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+            })?;
+            for row in found {
+                let (hash, id) = row?;
+                out.entry(hash).or_default().push(id);
+            }
+        }
+        Ok(out)
+    }
+
+    /// What [`Store::demote_duplicates`] has to write.
+    fn planned_demotions(
+        conn: &Connection,
+        ids: &[String],
+        absent: &HashSet<String>,
+    ) -> rusqlite::Result<Vec<(String, String)>> {
+        let rows = Self::lane_rows(conn, ids, "trust_lane = 'trusted'")?;
+        Ok(demotions(&rows, &Self::holders(conn, &rows)?, absent))
+    }
+
+    /// What [`Store::restore_demoted`] has to write.
+    fn planned_restorations(conn: &Connection, ids: &[String]) -> rusqlite::Result<Vec<String>> {
+        let mut rows = Self::lane_rows(
+            conn,
+            ids,
+            "quarantine_reason LIKE 'pending\\_duplicate:%' ESCAPE '\\'",
+        )?;
+        // `LIKE` ignores case.
+        rows.retain(|r| {
+            r.reason
+                .as_deref()
+                .is_some_and(|r| r.starts_with("pending_duplicate:"))
+        });
+        Ok(restorations(ids, &rows, &Self::holders(conn, &rows)?))
+    }
+
     /// The atoms whose rows a replacement has to write. Read before the write
     /// lock, which is safe: a row another process adds or rewrites afterwards is
     /// newer than the scan and left alone, and one it only retags or removes
@@ -2193,7 +2650,9 @@ impl SqliteVecStore {
         {
             let mut stmt = conn
                 .prepare_cached(
-                    "SELECT rowid, id, indexed_at >= ?2 FROM knowledge_atoms WHERE source = ?1",
+                    "SELECT rowid, id, indexed_at >= ?2,
+                            json_extract(metadata_json, '$.reconcile_restored') IS NOT NULL
+                     FROM knowledge_atoms WHERE source = ?1",
                 )
                 .map_err(fail)?;
             let rows = stmt
@@ -2202,14 +2661,19 @@ impl SqliteVecStore {
                         r.get::<_, i64>(0)?,
                         r.get::<_, String>(1)?,
                         r.get::<_, bool>(2)?,
+                        r.get::<_, bool>(3)?,
                     ))
                 })
                 .map_err(fail)?;
             for row in rows {
-                let (rowid, id, is_newer) = row.map_err(fail)?;
+                // A restored row has no archive copy left, so only its file replaces it.
+                let (rowid, id, is_newer, restored) = row.map_err(fail)?;
                 if is_newer {
                     newer.insert(id);
-                } else if !incoming.contains(id.as_str()) {
+                } else if !incoming.contains(id.as_str())
+                    && !restored
+                    && replacement.retain.is_none_or(|r| r.removable.contains(&id))
+                {
                     removed.push((rowid, id));
                 }
             }
@@ -2240,6 +2704,9 @@ impl SqliteVecStore {
         // A mark made by a removed or rewritten atom, or on rewritten content,
         // is stale unless declared again.
         let mut stale_by: HashSet<&str> = removed.iter().map(|(_, id)| id.as_str()).collect();
+        if let Some(retain) = replacement.retain {
+            stale_by.extend(retain.absent.iter().map(String::as_str));
+        }
         let mut rewritten_content: HashSet<&str> = HashSet::new();
         for atom in &changed {
             let prior: Option<String> = conn
@@ -2257,7 +2724,11 @@ impl SqliteVecStore {
         }
         for (target, (_, by)) in &marks {
             let stale = stale_by.contains(by.as_str()) && !declared.contains(&(target, by));
-            if stale || rewritten_content.contains(target.as_str()) {
+            // Deleted text stays hidden while it waits to be purged.
+            let gone = replacement
+                .retain
+                .is_some_and(|r| r.absent.contains(target));
+            if (stale && !gone) || rewritten_content.contains(target.as_str()) {
                 conn.prepare_cached(
                     "UPDATE knowledge_atoms SET superseded_at = NULL, superseded_by = NULL
                      WHERE id = ?1",
@@ -2341,6 +2812,27 @@ impl SqliteVecStore {
 
         for atom in &changed {
             Self::upsert_sync(conn, atom, embed_dim, true)?;
+        }
+        // Seen again. Before the marks below, which a pending atom cannot make.
+        for atom in atoms {
+            conn.prepare_cached("DELETE FROM atom_pending_removal WHERE atom_id = ?1")
+                .map_err(fail)?
+                .execute([&atom.id])
+                .map_err(fail)?;
+        }
+
+        // A kept mark can outlive its maker; read again, the row must show.
+        if replacement.retain.is_some() {
+            for atom in atoms {
+                conn.prepare_cached(
+                    "UPDATE knowledge_atoms SET superseded_at = NULL, superseded_by = NULL
+                     WHERE id = ?1 AND superseded_by IS NOT NULL
+                       AND superseded_by NOT IN (SELECT id FROM knowledge_atoms)",
+                )
+                .map_err(fail)?
+                .execute([&atom.id])
+                .map_err(fail)?;
+            }
         }
 
         let now = Utc::now().to_rfc3339();
@@ -2629,6 +3121,11 @@ impl SqliteVecStore {
     }
 }
 
+/// Meta key of a folder source's root identity.
+pub(crate) fn scan_root_key(source: &str) -> String {
+    format!("scan_root:{source}")
+}
+
 #[async_trait::async_trait]
 impl Store for SqliteVecStore {
     async fn upsert(&self, atom: &KnowledgeAtom) -> Result<()> {
@@ -2660,6 +3157,122 @@ impl Store for SqliteVecStore {
                 Err(e)
             }
         }
+    }
+
+    async fn upsert_changed(&self, atoms: &[KnowledgeAtom]) -> Result<()> {
+        let atoms = last_per_id(atoms);
+        let fail = |e: rusqlite::Error| KurultaiError::Store(format!("upsert_changed: {e}"));
+        let conn = self.lock()?;
+        // Compared inside the write transaction, so no other write can fall
+        // between the comparison and the skip. Rolls back without a commit.
+        let tx =
+            rusqlite::Transaction::new_unchecked(&conn, rusqlite::TransactionBehavior::Immediate)
+                .map_err(fail)?;
+        let mut changed: HashSet<&str> = Self::changed_rows(&tx, &atoms)?
+            .into_iter()
+            .map(|a| a.id.as_str())
+            .collect();
+        {
+            let mut stored = tx
+                .prepare_cached(
+                    "SELECT embed_input_hash, content_hash FROM knowledge_atoms WHERE id = ?1",
+                )
+                .map_err(fail)?;
+            // Read once: looking one id up scans the whole FTS table.
+            let searchable: HashSet<String> = tx
+                .prepare_cached("SELECT id FROM atoms_fts")
+                .map_err(fail)?
+                .query_map([], |r| r.get(0))
+                .map_err(fail)?
+                .collect::<std::result::Result<_, _>>()
+                .map_err(fail)?;
+            for atom in &atoms {
+                if changed.contains(atom.id.as_str()) {
+                    continue;
+                }
+                let (made_from, hash): (Option<String>, String) = stored
+                    .query_row([&atom.id], |r| Ok((r.get(0)?, r.get(1)?)))
+                    .map_err(fail)?;
+                // An upsert clears what made a vector when that is stale, or the
+                // atom is quarantined, whether or not a vector is stored.
+                let clears = !upsert_keeps_vector(atom, made_from.as_deref())
+                    || (atom.trust_lane == TrustLane::Quarantine && made_from.is_some());
+                // A missing hash or search row is repaired by the upsert.
+                if clears || hash != sha256_hex(&atom.content) || !searchable.contains(&atom.id) {
+                    changed.insert(atom.id.as_str());
+                }
+            }
+        }
+        if changed.is_empty() {
+            return Ok(());
+        }
+        for atom in atoms.iter().filter(|a| changed.contains(a.id.as_str())) {
+            Self::upsert_sync(&tx, atom, self.embed_dim, false)?;
+        }
+        tx.commit().map_err(fail)?;
+        self.bump_atom_epoch();
+        Ok(())
+    }
+
+    async fn demote_duplicates(&self, absent: &HashSet<String>) -> Result<()> {
+        if absent.is_empty() {
+            return Ok(());
+        }
+        let fail = |e: rusqlite::Error| KurultaiError::Store(format!("demote_duplicates: {e}"));
+        let mut ids: Vec<String> = absent.iter().cloned().collect();
+        ids.sort();
+        // Looked for without the write lock, which usually nothing needs. The
+        // read connection is released before the lock is taken.
+        let none = Self::planned_demotions(&*self.read()?, &ids, absent)
+            .map_err(fail)?
+            .is_empty();
+        if none {
+            return Ok(());
+        }
+        let conn = self.lock()?;
+        let tx =
+            rusqlite::Transaction::new_unchecked(&conn, rusqlite::TransactionBehavior::Immediate)
+                .map_err(fail)?;
+        // Decided again, now that nothing else can write.
+        let demoted = Self::planned_demotions(&tx, &ids, absent).map_err(fail)?;
+        for (id, reason) in &demoted {
+            tx.prepare_cached(
+                "UPDATE knowledge_atoms SET trust_lane = ?1, quarantine_reason = ?2 WHERE id = ?3",
+            )
+            .and_then(|mut s| s.execute(params![TrustLane::Quarantine.as_str(), reason, id]))
+            .map_err(fail)?;
+        }
+        tx.commit().map_err(fail)?;
+        self.bump_atom_epoch();
+        Ok(())
+    }
+
+    async fn restore_demoted(&self, ids: &[String]) -> Result<()> {
+        if ids.is_empty() {
+            return Ok(());
+        }
+        let fail = |e: rusqlite::Error| KurultaiError::Store(format!("restore_demoted: {e}"));
+        let none = Self::planned_restorations(&*self.read()?, ids)
+            .map_err(fail)?
+            .is_empty();
+        if none {
+            return Ok(());
+        }
+        let conn = self.lock()?;
+        let tx =
+            rusqlite::Transaction::new_unchecked(&conn, rusqlite::TransactionBehavior::Immediate)
+                .map_err(fail)?;
+        let restored = Self::planned_restorations(&tx, ids).map_err(fail)?;
+        for id in &restored {
+            tx.prepare_cached(
+                "UPDATE knowledge_atoms SET trust_lane = ?1, quarantine_reason = NULL WHERE id = ?2",
+            )
+            .and_then(|mut s| s.execute(params![TrustLane::Trusted.as_str(), id]))
+            .map_err(fail)?;
+        }
+        tx.commit().map_err(fail)?;
+        self.bump_atom_epoch();
+        Ok(())
     }
 
     async fn vector_search(
@@ -3006,10 +3619,11 @@ impl Store for SqliteVecStore {
     async fn trusted_by_content_hash(&self, content_hash: &str) -> Result<Vec<(String, String)>> {
         let conn = self.read()?;
         let mut stmt = conn
-            .prepare(
+            .prepare(&format!(
                 "SELECT id, source FROM knowledge_atoms
-                 WHERE content_hash = ?1 AND trust_lane = 'trusted'",
-            )
+                 WHERE content_hash = ?1 AND {TRUSTED_HOLDER}
+                 ORDER BY indexed_at, id"
+            ))
             .map_err(|e| KurultaiError::Store(format!("trusted_by_content_hash: {e}")))?;
         let rows = stmt
             .query_map([content_hash], |r| Ok((r.get(0)?, r.get(1)?)))
@@ -3339,7 +3953,8 @@ impl Store for SqliteVecStore {
         let mut stmt = conn
             .prepare(
                 "UPDATE knowledge_atoms SET superseded_at = ?1, superseded_by = ?2
-                 WHERE id = ?3 AND superseded_at IS NULL",
+                 WHERE id = ?3 AND superseded_at IS NULL
+                   AND NOT EXISTS (SELECT 1 FROM atom_pending_removal WHERE atom_id = ?2)",
             )
             .map_err(|e| KurultaiError::Store(format!("mark_superseded prepare: {e}")))?;
         for id in ids {
@@ -3358,23 +3973,422 @@ impl Store for SqliteVecStore {
         Ok(marked)
     }
 
+    async fn mark_pending_removal(&self, ids: &[String], ts: DateTime<Utc>) -> Result<u64> {
+        if ids.is_empty() {
+            return Ok(0);
+        }
+        let fail = |e: rusqlite::Error| KurultaiError::Store(format!("mark_pending_removal: {e}"));
+        let conn = self.lock()?;
+        // Rolls back when dropped without a commit.
+        let tx =
+            rusqlite::Transaction::new_unchecked(&conn, rusqlite::TransactionBehavior::Immediate)
+                .map_err(fail)?;
+        let mut recorded = 0u64;
+        {
+            let mut stmt = tx
+                .prepare(
+                    "INSERT INTO atom_pending_removal
+                         (atom_id, first_missing_at, scans, last_scan_at)
+                     SELECT id, ?1, 1, ?1 FROM knowledge_atoms WHERE id = ?2
+                     ON CONFLICT(atom_id) DO UPDATE SET
+                         scans = scans + (COALESCE(last_scan_at, '') < excluded.last_scan_at),
+                         last_scan_at =
+                             MAX(COALESCE(last_scan_at, ''), excluded.last_scan_at)",
+                )
+                .map_err(fail)?;
+            for id in ids {
+                recorded += stmt.execute(params![ts.to_rfc3339(), id]).map_err(fail)? as u64;
+            }
+        }
+        tx.execute(
+            "UPDATE knowledge_atoms SET superseded_at = NULL, superseded_by = NULL
+             WHERE superseded_by IN (SELECT atom_id FROM atom_pending_removal)
+               AND id NOT IN (SELECT atom_id FROM atom_pending_removal)",
+            [],
+        )
+        .map_err(fail)?;
+        tx.commit().map_err(fail)?;
+        self.bump_atom_epoch();
+        Ok(recorded)
+    }
+
+    async fn source_rows(&self, source: &str) -> Result<Vec<SourceRow>> {
+        let fail = |e: rusqlite::Error| KurultaiError::Store(format!("source_rows: {e}"));
+        let conn = self.read()?;
+        let mut stmt = conn
+            .prepare(
+                "SELECT id, json_extract(metadata_json, '$.rel_path'), indexed_at,
+                        json_extract(metadata_json, '$.reconcile_restored') IS NOT NULL
+                 FROM knowledge_atoms WHERE source = ?1",
+            )
+            .map_err(fail)?;
+        let rows = stmt
+            .query_map([source], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, Option<String>>(1)?,
+                    r.get::<_, String>(2)?,
+                    r.get::<_, bool>(3)?,
+                ))
+            })
+            .map_err(fail)?;
+        let mut out = Vec::new();
+        for row in rows {
+            let (id, rel_path, indexed_at, restored) = row.map_err(fail)?;
+            out.push(SourceRow {
+                id,
+                rel_path,
+                // Unreadable reads as now, which leaves the row alone.
+                indexed_at: parse_dt(&indexed_at),
+                restored,
+            });
+        }
+        Ok(out)
+    }
+
+    async fn clear_pending_removal(&self, ids: &[String]) -> Result<Vec<String>> {
+        let fail = |e: rusqlite::Error| KurultaiError::Store(format!("clear_pending_removal: {e}"));
+        // No write lock unless one of `ids` is pending.
+        let pending = self.pending_removal_ids().await?;
+        let ids: Vec<&String> = ids.iter().filter(|id| pending.contains(*id)).collect();
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let conn = self.lock()?;
+        let tx =
+            rusqlite::Transaction::new_unchecked(&conn, rusqlite::TransactionBehavior::Immediate)
+                .map_err(fail)?;
+        let mut cleared = Vec::new();
+        for chunk in ids.chunks(IN_CHUNK) {
+            let mut stmt = tx
+                .prepare_cached(&format!(
+                    "DELETE FROM atom_pending_removal WHERE atom_id IN ({}) RETURNING atom_id",
+                    Self::placeholders(chunk.len())
+                ))
+                .map_err(fail)?;
+            let rows = stmt
+                .query_map(rusqlite::params_from_iter(chunk), |r| r.get(0))
+                .map_err(fail)?;
+            for row in rows {
+                cleared.push(row.map_err(fail)?);
+            }
+        }
+        if !cleared.is_empty() {
+            tx.commit().map_err(fail)?;
+            self.bump_atom_epoch();
+        }
+        Ok(cleared)
+    }
+
+    async fn clear_dangling_marks(&self, ids: &[String]) -> Result<()> {
+        let conn = self.lock()?;
+        for id in ids {
+            conn.execute(
+                "UPDATE knowledge_atoms SET superseded_at = NULL, superseded_by = NULL
+                 WHERE id = ?1 AND superseded_by IS NOT NULL
+                   AND superseded_by NOT IN (SELECT id FROM knowledge_atoms)",
+                [id],
+            )
+            .map_err(|e| KurultaiError::Store(format!("clear_dangling_marks: {e}")))?;
+        }
+        self.bump_atom_epoch();
+        Ok(())
+    }
+
+    async fn pending_due(&self, ids: &[String], now: DateTime<Utc>) -> Result<Vec<DueRemoval>> {
+        let conn = self.read()?;
+        let mut due = Vec::new();
+        for id in ids {
+            due.extend(due_removal(&conn, id, now)?.map(|d| d.0));
+        }
+        Ok(due)
+    }
+
+    async fn duplicate_quarantined(&self, content_hash: &str) -> Result<Vec<String>> {
+        let fail = |e: rusqlite::Error| KurultaiError::Store(format!("duplicate_quarantined: {e}"));
+        let conn = self.read()?;
+        let mut stmt = conn
+            .prepare(&format!(
+                "SELECT id FROM knowledge_atoms
+                 WHERE content_hash = ?1 AND {DUPLICATE_QUARANTINED} ORDER BY indexed_at, id"
+            ))
+            .map_err(fail)?;
+        let ids = stmt
+            .query_map([content_hash], |r| r.get(0))
+            .map_err(fail)?
+            .collect::<std::result::Result<_, _>>()
+            .map_err(fail)?;
+        Ok(ids)
+    }
+
+    async fn archive_pending(&self, ids: &[String], now: DateTime<Utc>) -> Result<Vec<String>> {
+        let fail = |e: rusqlite::Error| KurultaiError::Store(format!("archive_pending: {e}"));
+        let conn = self.lock()?;
+        // Rolls back when dropped without a commit.
+        let tx =
+            rusqlite::Transaction::new_unchecked(&conn, rusqlite::TransactionBehavior::Immediate)
+                .map_err(fail)?;
+        let mut moved = Vec::new();
+        for id in ids {
+            if let Some((_, detail)) = due_removal(&tx, id, now)? {
+                archive_atom(&tx, id, now, &detail)?;
+                moved.push(id.clone());
+            }
+        }
+        tx.commit().map_err(fail)?;
+        if !moved.is_empty() {
+            self.bump_atom_epoch();
+        }
+        Ok(moved)
+    }
+
+    async fn restore_archived(&self, id: &str) -> Result<bool> {
+        let fail = |e: rusqlite::Error| KurultaiError::Store(format!("restore_archived: {e}"));
+        let conn = self.lock()?;
+        let tx =
+            rusqlite::Transaction::new_unchecked(&conn, rusqlite::TransactionBehavior::Immediate)
+                .map_err(fail)?;
+        if !restore_atom(&tx, id, self.embed_dim)? {
+            return Ok(false);
+        }
+        tx.commit().map_err(fail)?;
+        self.bump_atom_epoch();
+        Ok(true)
+    }
+
+    async fn expire_archive(&self, before: DateTime<Utc>) -> Result<u64> {
+        let fail = |e: rusqlite::Error| KurultaiError::Store(format!("expire_archive: {e}"));
+        let before = before.to_rfc3339();
+        let any: bool = self
+            .read()?
+            .query_row(
+                "SELECT EXISTS (SELECT 1 FROM atom_archive WHERE archived_at < ?1)",
+                [&before],
+                |r| r.get(0),
+            )
+            .map_err(fail)?;
+        if !any {
+            return Ok(0);
+        }
+        let dropped = self
+            .lock()?
+            .execute("DELETE FROM atom_archive WHERE archived_at < ?1", [&before])
+            .map_err(fail)?;
+        Ok(dropped as u64)
+    }
+
+    async fn record_reconcile_status(&self, source: &str, report: &str) -> Result<()> {
+        let conn = self.lock()?;
+        migrations::meta_set(&conn, &reconcile_status_key(source), report)
+    }
+
+    async fn reconcile_status(&self, source: &str) -> Result<Option<String>> {
+        let conn = self.read()?;
+        migrations::meta_get(&conn, &reconcile_status_key(source))
+    }
+
+    async fn clear_scan_root(&self, source: &str) -> Result<bool> {
+        let dropped = self
+            .lock()?
+            .execute(
+                "DELETE FROM store_meta WHERE key = ?1",
+                [scan_root_key(source)],
+            )
+            .map_err(|e| KurultaiError::Store(format!("clear_scan_root: {e}")))?;
+        Ok(dropped > 0)
+    }
+
+    async fn list_archived(&self, source: Option<&str>) -> Result<Vec<ArchivedAtom>> {
+        let fail = |e: rusqlite::Error| KurultaiError::Store(format!("list_archived: {e}"));
+        let conn = self.read()?;
+        let mut stmt = conn
+            .prepare(
+                "SELECT atom_id, source, archived_at,
+                        COALESCE(json_extract(row_json, '$.title'), ''),
+                        json_extract(json_extract(row_json, '$.metadata_json'), '$.rel_path')
+                 FROM atom_archive WHERE ?1 IS NULL OR source = ?1
+                 ORDER BY archived_at DESC, atom_id",
+            )
+            .map_err(fail)?;
+        let rows = stmt
+            .query_map([source], |r| {
+                Ok(ArchivedAtom {
+                    id: r.get(0)?,
+                    source: r.get(1)?,
+                    archived_at: r.get(2)?,
+                    title: r.get(3)?,
+                    rel_path: r.get(4)?,
+                })
+            })
+            .map_err(fail)?
+            .collect::<std::result::Result<_, _>>()
+            .map_err(fail)?;
+        Ok(rows)
+    }
+
+    async fn drop_restored(&self, id: &str, now: DateTime<Utc>) -> Result<bool> {
+        let fail = |e: rusqlite::Error| KurultaiError::Store(format!("drop_restored: {e}"));
+        let conn = self.lock()?;
+        let tx =
+            rusqlite::Transaction::new_unchecked(&conn, rusqlite::TransactionBehavior::Immediate)
+                .map_err(fail)?;
+        let row: Option<(String, Option<String>)> = tx
+            .query_row(
+                &format!(
+                    "SELECT source, json_extract(metadata_json, '$.rel_path')
+                     FROM knowledge_atoms WHERE id = ?1
+                       AND json_extract(metadata_json, '$.{RESTORED_KEY}') IS NOT NULL"
+                ),
+                [id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()
+            .map_err(fail)?;
+        let Some((source, rel_path)) = row else {
+            return Ok(false);
+        };
+        let detail = serde_json::json!({
+            "source": source,
+            "rel_path": rel_path,
+            "reason": "drop_restored",
+        });
+        tx.execute(
+            "UPDATE knowledge_atoms SET superseded_at = NULL, superseded_by = NULL
+             WHERE superseded_by = ?1
+               AND id NOT IN (SELECT atom_id FROM atom_pending_removal)",
+            [id],
+        )
+        .map_err(fail)?;
+        archive_atom(&tx, id, now, &detail)?;
+        tx.commit().map_err(fail)?;
+        self.bump_atom_epoch();
+        Ok(true)
+    }
+
+    async fn reconcile_counts(&self, source: &str) -> Result<(u64, u64)> {
+        let (pending, archived): (i64, i64) = self
+            .read()?
+            .query_row(
+                "SELECT
+                    (SELECT COUNT(*) FROM atom_pending_removal p
+                       JOIN knowledge_atoms a ON a.id = p.atom_id WHERE a.source = ?1),
+                    (SELECT COUNT(*) FROM atom_archive WHERE source = ?1)",
+                [source],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .map_err(|e| KurultaiError::Store(format!("reconcile_counts: {e}")))?;
+        Ok((pending as u64, archived as u64))
+    }
+
+    async fn pending_would_purge(&self, ids: &[String], now: DateTime<Utc>) -> Result<u64> {
+        let fail = |e: rusqlite::Error| KurultaiError::Store(format!("pending_would_purge: {e}"));
+        let cutoff = (now - chrono::Duration::hours(PURGE_MIN_AGE_HOURS)).to_rfc3339();
+        let now = now.to_rfc3339();
+        let conn = self.read()?;
+        let mut due = 0i64;
+        for chunk in ids.chunks(IN_CHUNK) {
+            let mut stmt = conn
+                .prepare_cached(&format!(
+                    "SELECT COUNT(*) FROM atom_pending_removal
+                     WHERE first_missing_at <= ?
+                       AND scans + (COALESCE(last_scan_at, '') < ?) >= ?
+                       AND atom_id IN ({})",
+                    Self::placeholders(chunk.len())
+                ))
+                .map_err(fail)?;
+            let values = [&cutoff as &dyn rusqlite::ToSql, &now, &PURGE_MIN_SCANS]
+                .into_iter()
+                .chain(chunk.iter().map(|id| id as &dyn rusqlite::ToSql));
+            due += stmt
+                .query_row(rusqlite::params_from_iter(values), |r| r.get::<_, i64>(0))
+                .map_err(fail)?;
+        }
+        Ok(due as u64)
+    }
+
+    async fn record_reconcile_kept(&self, source: &str, paths: &str) -> Result<()> {
+        let conn = self.lock()?;
+        migrations::meta_set(&conn, &reconcile_kept_key(source), paths)
+    }
+
+    async fn reconcile_kept(&self, source: &str) -> Result<Option<String>> {
+        let conn = self.read()?;
+        migrations::meta_get(&conn, &reconcile_kept_key(source))
+    }
+
+    async fn gate_standing(&self, source: &str) -> Result<HashMap<String, GateStanding>> {
+        let fail = |e: rusqlite::Error| KurultaiError::Store(format!("gate_standing: {e}"));
+        let conn = self.read()?;
+        let mut stmt = conn
+            .prepare(&format!(
+                "SELECT {GATE_STANDING_COLUMNS} FROM knowledge_atoms WHERE source = ?1"
+            ))
+            .map_err(fail)?;
+        let rows = stmt
+            .query_map([source], |r| {
+                let standing = GateStanding {
+                    superseded: r.get(1)?,
+                    trusted_since: r.get(2)?,
+                    content_hash: r.get(3)?,
+                };
+                Ok((r.get(0)?, standing))
+            })
+            .map_err(fail)?
+            .collect::<std::result::Result<_, _>>()
+            .map_err(fail)?;
+        Ok(rows)
+    }
+
+    async fn pending_removal_ids(&self) -> Result<HashSet<String>> {
+        let fail = |e: rusqlite::Error| KurultaiError::Store(format!("pending_removal_ids: {e}"));
+        let conn = self.read()?;
+        let mut stmt = conn
+            .prepare("SELECT atom_id FROM atom_pending_removal")
+            .map_err(fail)?;
+        let ids = stmt
+            .query_map([], |r| r.get(0))
+            .map_err(fail)?
+            .collect::<std::result::Result<_, _>>()
+            .map_err(fail)?;
+        Ok(ids)
+    }
+
+    async fn pending_removal_ids_for(&self, source: &str) -> Result<HashSet<String>> {
+        let fail =
+            |e: rusqlite::Error| KurultaiError::Store(format!("pending_removal_ids_for: {e}"));
+        let conn = self.read()?;
+        // From the pending side, which is nearly always empty.
+        let mut stmt = conn
+            .prepare(
+                "SELECT p.atom_id FROM atom_pending_removal p
+                 CROSS JOIN knowledge_atoms a ON a.id = p.atom_id WHERE a.source = ?1",
+            )
+            .map_err(fail)?;
+        let ids = stmt
+            .query_map([source], |r| r.get(0))
+            .map_err(fail)?
+            .collect::<std::result::Result<_, _>>()
+            .map_err(fail)?;
+        Ok(ids)
+    }
+
     async fn duplicate_content_groups(&self) -> Result<Vec<(String, Vec<String>)>> {
         let conn = self.lock()?;
         let mut stmt = conn
-            .prepare(
+            .prepare(&format!(
                 "SELECT content_hash, id FROM knowledge_atoms
-                 WHERE trust_lane = 'trusted' AND superseded_at IS NULL
+                 WHERE {TRUSTED_HOLDER}
                    AND source NOT LIKE 'collection:%'
                    AND content_hash IS NOT NULL AND content_hash != ''
                    AND content_hash IN (
                        SELECT content_hash FROM knowledge_atoms
-                       WHERE trust_lane = 'trusted' AND superseded_at IS NULL
+                       WHERE {TRUSTED_HOLDER}
                          AND source NOT LIKE 'collection:%'
                          AND content_hash IS NOT NULL AND content_hash != ''
                        GROUP BY content_hash HAVING COUNT(*) > 1
                    )
-                 ORDER BY content_hash, indexed_at",
-            )
+                 ORDER BY content_hash, indexed_at, id"
+            ))
             .map_err(|e| KurultaiError::Store(format!("dup_groups prepare: {e}")))?;
         let rows = stmt
             .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
@@ -3480,7 +4494,10 @@ impl Store for SqliteVecStore {
     async fn find_trusted_by_content_hash(&self, content_hash: &str) -> Result<Option<String>> {
         let conn = self.read()?;
         conn.query_row(
-            "SELECT id FROM knowledge_atoms WHERE content_hash = ?1 AND trust_lane = 'trusted' LIMIT 1",
+            &format!(
+                "SELECT id FROM knowledge_atoms WHERE content_hash = ?1 AND {TRUSTED_HOLDER}
+                 ORDER BY indexed_at, id LIMIT 1"
+            ),
             [content_hash],
             |r| r.get(0),
         )
@@ -3576,8 +4593,10 @@ impl Store for SqliteVecStore {
         let cutoff = (Utc::now() - chrono::Duration::days(1)).to_rfc3339();
         let sql = format!(
             "SELECT {} FROM knowledge_atoms
-             WHERE trust_lane = 'quarantine'
-                OR indexed_at >= ?1
+             WHERE (trust_lane = 'quarantine' OR indexed_at >= ?1)
+               AND superseded_at IS NULL
+               AND NOT EXISTS (SELECT 1 FROM atom_pending_removal p
+                               WHERE p.atom_id = knowledge_atoms.id)
              ORDER BY indexed_at DESC
              LIMIT ?2",
             ATOM_COLUMNS
@@ -3862,6 +4881,21 @@ impl Store for SqliteVecStore {
             .collect::<std::result::Result<Vec<_>, _>>()
             .map_err(|e| KurultaiError::Store(format!("list_atoms_by_source collect: {e}")))?;
         Ok(atoms)
+    }
+
+    async fn scan_root(&self, source: &str) -> Result<Option<String>> {
+        let conn = self.read()?;
+        migrations::meta_get(&conn, &scan_root_key(source))
+    }
+
+    async fn record_scan_root(&self, source: &str, identity: &str) -> Result<()> {
+        let conn = self.lock()?;
+        conn.execute(
+            "INSERT INTO store_meta(key, value) VALUES (?1, ?2) ON CONFLICT(key) DO NOTHING",
+            [scan_root_key(source).as_str(), identity],
+        )
+        .map_err(|e| KurultaiError::Store(format!("record_scan_root: {e}")))?;
+        Ok(())
     }
 
     async fn count_atoms_by_source(&self, source: &str) -> Result<usize> {
@@ -5531,6 +6565,234 @@ fn load_atom_by_id(conn: &Connection, id: &str) -> Result<Option<KnowledgeAtom>>
         a.soft_labels = load_soft_labels(conn, &a.id)?;
     }
     Ok(atom)
+}
+
+/// The pending row of `id` if it may be purged at `now`, with its audit detail.
+fn due_removal(
+    conn: &Connection,
+    id: &str,
+    now: DateTime<Utc>,
+) -> Result<Option<(DueRemoval, serde_json::Value)>> {
+    let cutoff = (now - chrono::Duration::hours(PURGE_MIN_AGE_HOURS)).to_rfc3339();
+    conn.query_row(
+        "SELECT a.content_hash, a.source, json_extract(a.metadata_json, '$.rel_path'),
+                p.first_missing_at, p.scans
+         FROM atom_pending_removal p JOIN knowledge_atoms a ON a.id = p.atom_id
+         WHERE p.atom_id = ?1 AND p.scans >= ?2 AND p.first_missing_at <= ?3",
+        params![id, PURGE_MIN_SCANS, cutoff],
+        |r| {
+            let detail = serde_json::json!({
+                "source": r.get::<_, String>(1)?,
+                "rel_path": r.get::<_, Option<String>>(2)?,
+                "first_missing_at": r.get::<_, String>(3)?,
+                "scans": r.get::<_, i64>(4)?,
+            });
+            let due = DueRemoval {
+                id: id.to_string(),
+                content_hash: r.get(0)?,
+            };
+            Ok((due, detail))
+        },
+    )
+    .optional()
+    .map_err(|e| KurultaiError::Store(format!("due_removal: {e}")))
+}
+
+fn atom_columns(conn: &Connection) -> rusqlite::Result<Vec<String>> {
+    conn.prepare_cached("SELECT name FROM pragma_table_info('knowledge_atoms')")?
+        .query_map([], |r| r.get(0))?
+        .collect()
+}
+
+/// Copy a row and what hangs off it into the archive, then delete it. The
+/// caller owns the transaction.
+fn archive_atom(
+    conn: &Connection,
+    id: &str,
+    now: DateTime<Utc>,
+    detail: &serde_json::Value,
+) -> Result<()> {
+    let fail = |e: rusqlite::Error| KurultaiError::Store(format!("archive atom {id}: {e}"));
+    let fields: Vec<String> = atom_columns(conn)
+        .map_err(fail)?
+        .iter()
+        .map(|c| format!("'{c}', \"{c}\""))
+        .collect();
+    conn.execute(
+        &format!(
+            "INSERT OR REPLACE INTO atom_archive
+                 (atom_id, source, archived_at, row_json, embedding, labels_json, entities_json)
+             SELECT id, source, ?2, json_object({}),
+                 (SELECT embedding FROM atoms_vec v WHERE v.rowid = a.rowid),
+                 (SELECT json_group_array(json_object('label_id', label_id, 'score', score))
+                    FROM atom_soft_labels WHERE atom_id = a.id),
+                 (SELECT json_group_array(id) FROM ontology_entities WHERE atom_id = a.id)
+             FROM knowledge_atoms a WHERE id = ?1",
+            fields.join(", ")
+        ),
+        params![id, now.to_rfc3339()],
+    )
+    .map_err(fail)?;
+    conn.execute("DELETE FROM atoms_fts WHERE id = ?1", [id])
+        .map_err(fail)?;
+    conn.execute(
+        "DELETE FROM atoms_vec WHERE rowid = (SELECT rowid FROM knowledge_atoms WHERE id = ?1)",
+        [id],
+    )
+    .map_err(fail)?;
+    conn.execute(
+        "DELETE FROM merge_candidates WHERE atom_a = ?1 OR atom_b = ?1",
+        [id],
+    )
+    .map_err(fail)?;
+    conn.execute("DELETE FROM knowledge_atoms WHERE id = ?1", [id])
+        .map_err(fail)?;
+    conn.execute(
+        "INSERT INTO quality_audit (action, atom_id, actor, detail_json)
+         VALUES ('purge_archived', ?1, 'reconcile', ?2)",
+        params![id, detail.to_string()],
+    )
+    .map_err(fail)?;
+    Ok(())
+}
+
+/// Body of `restore_archived`; the caller owns the transaction.
+fn restore_atom(conn: &Connection, id: &str, embed_dim: usize) -> Result<bool> {
+    let fail = |e: rusqlite::Error| KurultaiError::Store(format!("restore atom {id}: {e}"));
+    let Some((row_json, embedding, labels, entities)) = conn
+        .query_row(
+            "SELECT row_json, embedding, labels_json, entities_json
+             FROM atom_archive WHERE atom_id = ?1",
+            [id],
+            |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, Option<Vec<u8>>>(1)?,
+                    r.get::<_, String>(2)?,
+                    r.get::<_, String>(3)?,
+                ))
+            },
+        )
+        .optional()
+        .map_err(fail)?
+    else {
+        return Ok(false);
+    };
+    if load_atom_by_id(conn, id)?.is_some() {
+        return Err(KurultaiError::Store(format!(
+            "restore {id}: a live atom has this id"
+        )));
+    }
+    let row: serde_json::Map<String, serde_json::Value> = serde_json::from_str(&row_json)
+        .map_err(|e| KurultaiError::Store(format!("restore {id}: archived row: {e}")))?;
+    let columns: Vec<String> = atom_columns(conn)
+        .map_err(fail)?
+        .into_iter()
+        .filter(|c| row.contains_key(c))
+        .collect();
+    let names: Vec<String> = columns.iter().map(|c| format!("\"{c}\"")).collect();
+    let values: Vec<String> = columns
+        .iter()
+        .map(|c| format!("json_extract(?1, '$.{c}')"))
+        .collect();
+    conn.execute(
+        &format!(
+            "INSERT INTO knowledge_atoms ({}) VALUES ({})",
+            names.join(", "),
+            values.join(", ")
+        ),
+        [&row_json],
+    )
+    .map_err(fail)?;
+
+    let text = |key: &str| row.get(key).and_then(|v| v.as_str());
+    let holder: Option<String> = conn
+        .query_row(
+            &format!(
+                "SELECT id FROM knowledge_atoms
+                 WHERE content_hash = ?1 AND id <> ?2 AND {TRUSTED_HOLDER} LIMIT 1"
+            ),
+            params![text("content_hash").unwrap_or_default(), id],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(fail)?;
+    let (lane, reason) = restored_lane(
+        text("quarantine_reason"),
+        text("trust_lane").unwrap_or("quarantine"),
+        holder.as_deref(),
+    );
+    conn.execute(
+        "UPDATE knowledge_atoms SET trust_lane = ?1, quarantine_reason = ?2 WHERE id = ?3",
+        params![lane, reason, id],
+    )
+    .map_err(fail)?;
+    conn.execute(
+        &format!(
+            "UPDATE knowledge_atoms
+             SET metadata_json = json_set(metadata_json, '$.{RESTORED_KEY}', '1')
+             WHERE id = ?1"
+        ),
+        [id],
+    )
+    .map_err(fail)?;
+    // A mark whose maker is gone would hide the row for good.
+    conn.execute(
+        "UPDATE knowledge_atoms SET superseded_at = NULL, superseded_by = NULL
+         WHERE id = ?1 AND superseded_by NOT IN (
+             SELECT id FROM knowledge_atoms
+             WHERE id NOT IN (SELECT atom_id FROM atom_pending_removal))",
+        [id],
+    )
+    .map_err(fail)?;
+    conn.execute(
+        "INSERT INTO atoms_fts(id, title, summary, content)
+         SELECT id, title, summary, content FROM knowledge_atoms WHERE id = ?1",
+        [id],
+    )
+    .map_err(fail)?;
+    // A vector of another dimension cannot go back; the next index embeds anew.
+    match embedding.filter(|e| e.len() == embed_dim * 4) {
+        Some(embedding) => {
+            conn.execute(
+                "INSERT INTO atoms_vec(rowid, embedding)
+                 SELECT rowid, ?2 FROM knowledge_atoms WHERE id = ?1",
+                params![id, embedding],
+            )
+            .map_err(fail)?;
+        }
+        None => {
+            conn.execute(
+                "UPDATE knowledge_atoms SET embed_input_hash = NULL, embed_model = NULL
+                 WHERE id = ?1",
+                [id],
+            )
+            .map_err(fail)?;
+        }
+    }
+    conn.execute(
+        "INSERT OR IGNORE INTO atom_soft_labels (atom_id, label_id, score)
+         SELECT ?1, json_extract(value, '$.label_id'), json_extract(value, '$.score')
+         FROM json_each(?2)
+         WHERE json_extract(value, '$.label_id') IN (SELECT id FROM label_vocab)",
+        params![id, labels],
+    )
+    .map_err(fail)?;
+    conn.execute(
+        "UPDATE ontology_entities SET atom_id = ?1
+         WHERE atom_id IS NULL AND id IN (SELECT value FROM json_each(?2))",
+        params![id, entities],
+    )
+    .map_err(fail)?;
+    conn.execute("DELETE FROM atom_archive WHERE atom_id = ?1", [id])
+        .map_err(fail)?;
+    conn.execute(
+        "INSERT INTO quality_audit (action, atom_id, actor, detail_json)
+         VALUES ('restore_archived', ?1, 'reconcile', '{}')",
+        [id],
+    )
+    .map_err(fail)?;
+    Ok(true)
 }
 
 /// Hub lane for single-row lookups; parameter `n` is the team id, NULL when

@@ -610,6 +610,19 @@ async fn api_status(
                     "scheduler": state.status.snapshot(),
                     "metrics": state.metrics.summary_json(),
                 });
+                // Source names and removal counts: for callers who may write.
+                if can_write && !principal.is_hub_key() {
+                    let modes = state
+                        .status
+                        .reconcile_modes
+                        .lock()
+                        .map(|modes| modes.clone())
+                        .unwrap_or_default();
+                    match state.brain.reconcile_overview(&modes).await {
+                        Ok(sources) => body["reconcile"] = serde_json::json!(sources),
+                        Err(e) => tracing::warn!(error = %e, "reconcile status unavailable"),
+                    }
+                }
                 if principal.is_hub_key() {
                     if let Some(fields) = body.as_object_mut() {
                         fields.retain(|name, _| TEAM_STATUS_FIELDS.contains(&name.as_str()));
@@ -3639,6 +3652,64 @@ mod tests {
             Err(crate::error::KurultaiError::Store(
                 "proposal not found".into(),
             ))
+        }
+    }
+
+    #[tokio::test]
+    async fn api_status_shows_reconcile_only_to_callers_who_may_write() {
+        let status = Arc::new(crate::daemon::DaemonStatus::default());
+        *status.reconcile_modes.lock().unwrap() =
+            vec![("notes".into(), crate::pipeline::ReconcileMode::Report)];
+        let brain = test_brain();
+        let recorded = r#"{"mode":"report","at":"2026-01-01T00:00:00Z",
+            "blocked":"RootChanged { seen: \"/srv/secret-root\" }","refused":true,
+            "documents":4,"absent_documents":3,"marked":0,"purged":0,
+            "held":{"documents":4,"paths":["private-name.md"]},"error":"at /srv/secret-root"}"#;
+        brain
+            .store()
+            .record_reconcile_status("notes", recorded)
+            .await
+            .unwrap();
+        let app = router(AppState {
+            brain: Arc::new(brain),
+            status,
+            metrics: MetricsRegistry::shared(),
+            #[cfg(feature = "postgres")]
+            hub_activity: None,
+            graph_cache: Arc::new(std::sync::Mutex::new(std::collections::HashMap::new())),
+            oauth: None,
+            hub: HubGate::default(),
+        })
+        .layer(axum::Extension(auth::WriteAuthConfig {
+            mode: crate::write_policy::WriteMode::SharedClosed,
+            admin_token: Some("owner-token".into()),
+            admin_emails: Vec::new(),
+            public_url: None,
+        }));
+        for (token, shown) in [(None, false), (Some("owner-token"), true)] {
+            let mut request = Request::builder().uri("/api/status");
+            if let Some(token) = token {
+                request = request.header("authorization", format!("Bearer {token}"));
+            }
+            let resp = app
+                .clone()
+                .oneshot(request.body(Body::empty()).unwrap())
+                .await
+                .unwrap();
+            let bytes = axum::body::to_bytes(resp.into_body(), 1024 * 1024)
+                .await
+                .unwrap();
+            let body = String::from_utf8(bytes.to_vec()).unwrap();
+            let v: serde_json::Value = serde_json::from_str(&body).unwrap();
+            assert_eq!(v.get("reconcile").is_some(), shown, "{body}");
+            assert!(!body.contains("secret-root"), "{body}");
+            assert!(!body.contains("private-name"), "{body}");
+            if shown {
+                let last = &v["reconcile"][0]["last"];
+                assert_eq!(last["blocked"], "RootChanged");
+                assert_eq!(last["held_documents"], 1);
+                assert_eq!(last["failed"], true);
+            }
         }
     }
 
