@@ -2,8 +2,8 @@
 index: kurultai/v1
 folder: website/src/brain
 parent: website/src/INDEX.md
-updated: 2026-12-25
-version: 16
+updated: 2026-12-28
+version: 17
 ---
 
 # `website/src/brain`
@@ -32,6 +32,7 @@ version: 16
 
 ## Recent
 
+- 2026-12-28 — stale code removed: unread `theme` field
 - 2026-12-25 — design system pass
 - 2026-12-25 — settings page, settings API, agent access controls (PR2)
 - 2026-11-09 — `v2/` background: monochrome ribbon field + lane default themes
@@ -39,4 +40,3 @@ version: 16
 - 2026-11-07 — `v2/` child added: wireframe cortex, tag regions, single-draw atom cloud behind `?brain=v2`
 - 2026-09-14 — `layout/ontoBoard.ts`: 2D ontology board layout helpers consumed by `components/OntologyBoard` (#316)
 - 2026-09-12 — `linkSelect.ts` intentional-synapse sparsifier wired into BrainStage `buildLinks`: union top-K nominations + unconditional low-degree survivors (replaced arbitrary strength-sort cap)
-- 2026-09-12 — neuron motif (plan 2026-09-12-001): `dendrite.ts` (soma icosahedron + procedural corona textures), `spikes.ts` (traveling axon spikes, heat-encoded emission, hover stimulation), shimmer demoted to membrane noise; +13 node tests

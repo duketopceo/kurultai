@@ -3,7 +3,7 @@ index: kurultai/v1
 folder: docs
 parent: INDEX.md
 updated: 2026-12-28
-version: 24
+version: 25
 ---
 
 # `docs`
@@ -30,7 +30,7 @@ version: 24
 
 | File | Does | Needs | Touches | Stamp | Ver | Changelog |
 |------|------|-------|---------|-------|-----|-----------|
-| [`AGENT_CONNECTION_PROMPT.md`](AGENT_CONNECTION_PROMPT.md) | Copy-paste agent prompt for reading/writing the Kurultai brain (local MCP + hosted instances) | — | — | 2026-11-09 | 3 | 2026-11-09 notes the in-app Connect an agent panel · 2026-10-06 §B corrected: seat-token bearer on /mcp grants full write surface, `api-*` hostnames bearer-only · 2026-09-29 ported from the archived private repo |
+| [`AGENT_CONNECTION_PROMPT.md`](AGENT_CONNECTION_PROMPT.md) | Copy-paste agent prompt for reading/writing the Kurultai brain (local MCP + hosted instances) | — | — | 2026-12-28 | 4 | 2026-12-28 fix routes, body fields and `login` flags; drop a nonexistent CLI command · 2026-11-09 notes the in-app Connect an agent panel · 2026-10-06 §B corrected: seat-token bearer on /mcp grants full write surface, `api-*` hostnames bearer-only |
 | [`self-host.md`](self-host.md) | One-page self-host guide: Docker, TLS/tunnels, embeddings, backup, upgrade | `docker-compose.yml` | — | 2026-12-25 | 2 | 2026-12-25 who may approve `kurultai connect` · 2026-11-07 added |
 | [`deploy.md`](deploy.md) | Hosted deploy flow: topology, redeploy, health, backup, rollback | `deploy/server-001/` | — | 2026-12-25 | 4 | 2026-12-25 issued hub keys cannot remember (#115) · 2026-12-25 who may approve devices and who may write · 2026-12-25 who may `POST /api/remember` on shared instances |
 | [`AGENT_SETUP_PROMPT.md`](AGENT_SETUP_PROMPT.md) | Copy-paste agent setup prompt | — | — | 2026-10-19 | 2 | 2026-10-19 install tag v0.4.0 → v0.7.0 · 2026-08-16 indexed (v1 seed) |
@@ -46,6 +46,7 @@ version: 24
 
 ## Recent
 
+- 2026-12-28 — `AGENT_CONNECTION_PROMPT.md`: stale route, field and command references fixed
 - 2026-12-27 — plans/ added hot cache and search/recall hard abstain plan
 - 2026-12-27 — `keep-receipts.md` added: tombstone receipt sync + privacy contract
 - 2026-12-27 — deleted-file reconcile, off by default (#607)

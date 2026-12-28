@@ -2,8 +2,8 @@
 index: kurultai/v1
 folder: website
 parent: INDEX.md
-updated: 2026-12-25
-version: 14
+updated: 2026-12-28
+version: 15
 ---
 
 # `website`
@@ -30,6 +30,7 @@ version: 14
 
 ## Recent
 
+- 2026-12-28 — stale code removed: unread `loadMsg` state and `theme` field
 - 2026-12-25 — dead code: unused prop, import and type alias removed
 - 2026-12-25 — design system: self-hosted fonts, one token set, shared components
 - 2026-12-25 — settings review fixes (PR2)
@@ -53,4 +54,3 @@ version: 14
 - 2026-09-05 — tiered graph fetch: api.ts GraphQuery + App.tsx/RepoBrain limit wiring
 - 2026-09-04 — token gate auth flow; README updated for build-ui.sh
 - 2026-08-16 — indexed this folder (v1 seed)
-
