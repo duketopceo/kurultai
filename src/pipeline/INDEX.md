@@ -3,7 +3,7 @@ index: kurultai/v1
 folder: src/pipeline
 parent: src/INDEX.md
 updated: 2026-12-27
-version: 6
+version: 7
 ---
 
 # `src/pipeline`
@@ -19,10 +19,11 @@ _None._
 
 | File | Does | Needs | Touches | Stamp | Ver | Changelog |
 |------|------|-------|---------|-------|-----|-----------|
-| [`mod.rs`](mod.rs) | Index pipeline (hash-skip, embed, upsert, zero-LLM edge extraction) | `src/connectors` · `src/embed` · `src/error` · `src/hashutil` · `src/ontology/extract` · `src/quality` · `src/types` | `src/daemon/mod.rs` | 2026-12-27 | 14 | 2026-12-27 full index scans and checks the root identity (#607) · 2026-12-25 reuse a vector only on matching input and model (#622) · 2026-12-25 full index embeds only new and changed atoms (#622) |
+| [`mod.rs`](mod.rs) | Index pipeline (hash-skip, embed, upsert, zero-LLM edge extraction) | `src/connectors` · `src/embed` · `src/error` · `src/hashutil` · `src/ontology/extract` · `src/quality` · `src/types` | `src/daemon/mod.rs` | 2026-12-27 | 15 | 2026-12-27 only a trusted, current copy claims a hash within a batch (#607) · 2026-12-27 full index scans and checks the root identity (#607) · 2026-12-25 reuse a vector only on matching input and model (#622) |
 
 ## Recent
 
+- 2026-12-27 — `mod.rs`: batch hash claimed by trusted copies only (#607)
 - 2026-12-27 — `mod.rs`: scan manifest and root identity check (#607)
 - 2026-12-25 — `mod.rs`: full index swaps a source atomically (#622)
 - 2026-12-25 — `mod.rs`: pid in temp store dir names (#615)

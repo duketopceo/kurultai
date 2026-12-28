@@ -2,7 +2,7 @@ use crate::error::{KurultaiError, Result};
 use rusqlite::Connection;
 
 /// Bump when schema changes. Migrations run in order on store open.
-pub const CURRENT_SCHEMA_VERSION: i32 = 26;
+pub const CURRENT_SCHEMA_VERSION: i32 = 27;
 
 const MIGRATION_001: &str = r#"
 CREATE TABLE IF NOT EXISTS knowledge_atoms (
@@ -689,6 +689,20 @@ pub fn migrate(conn: &Connection) -> Result<()> {
             .map_err(|e| KurultaiError::Store(format!("migration 026 record failed: {e}")))?;
     }
 
+    if current < 27 {
+        // Rows a full scan no longer found, waiting for a later scan to agree.
+        conn.execute_batch(
+            "CREATE TABLE IF NOT EXISTS atom_pending_removal (
+                atom_id TEXT PRIMARY KEY REFERENCES knowledge_atoms(id) ON DELETE CASCADE,
+                first_missing_at TEXT NOT NULL,
+                scans INTEGER NOT NULL DEFAULT 1
+            );",
+        )
+        .map_err(|e| KurultaiError::Store(format!("migration 027 failed: {e}")))?;
+        conn.execute("INSERT INTO schema_migrations (version) VALUES (?1)", [27])
+            .map_err(|e| KurultaiError::Store(format!("migration 027 record failed: {e}")))?;
+    }
+
     tracing::info!(version = CURRENT_SCHEMA_VERSION, "migrations complete");
     Ok(())
 }
@@ -839,7 +853,8 @@ mod tests {
     /// Put a current database back to how `version` left it.
     fn rewind(conn: &Connection, version: i32) {
         conn.execute_batch(
-            "DROP TABLE ontology_classified;
+            "DROP TABLE atom_pending_removal;
+             DROP TABLE ontology_classified;
              DROP INDEX idx_ontology_proposals_classified;",
         )
         .unwrap();
@@ -863,7 +878,7 @@ mod tests {
     }
 
     #[test]
-    fn v22_to_v26_apply_on_fresh_v21_v23_and_v24_databases() {
+    fn v22_to_v27_apply_on_fresh_v21_v23_and_v24_databases() {
         crate::store::register_sqlite_vec();
         for from in [None, Some(21), Some(23), Some(24)] {
             let conn = Connection::open_in_memory().unwrap();
@@ -880,7 +895,9 @@ mod tests {
                 .unwrap()
                 .collect::<std::result::Result<_, _>>()
                 .unwrap();
-            assert_eq!(applied, [22, 23, 24, 25, 26], "from {from:?}");
+            assert_eq!(applied, [22, 23, 24, 25, 26, 27], "from {from:?}");
+            conn.prepare("SELECT atom_id, first_missing_at, scans FROM atom_pending_removal")
+                .unwrap();
             conn.prepare("SELECT embed_input_hash, embed_model FROM knowledge_atoms")
                 .unwrap();
             conn.prepare("SELECT entity_id, atom_id FROM ontology_classified")

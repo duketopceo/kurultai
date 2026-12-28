@@ -386,6 +386,43 @@ impl IndexPipeline {
             }
         }
 
+        // Resolved before the gate, which needs to know the targets.
+        let supersedes = match crate::ontology::resolve_replacement_supersedes(
+            self.store.as_ref(),
+            &enriched,
+            source_name,
+        )
+        .await
+        {
+            Ok(marks) => marks,
+            Err(e) if !replace => {
+                tracing::warn!(source = %source_name, error = %e, "supersede resolution failed");
+                Vec::new()
+            }
+            Err(e) => return Err(e),
+        };
+        let superseding: HashSet<&str> = supersedes
+            .iter()
+            .filter(|(target, by)| target != by)
+            .map(|(target, _)| target.as_str())
+            .collect();
+
+        // The first trusted copy in a batch keeps its hash, so gate in keeper
+        // order: stored trusted rows oldest first, then new ones by id, and
+        // superseded rows last so they never take it from a live copy.
+        let standing = self.store.gate_standing(source_name).await?;
+        let mut gate_order: Vec<usize> = (0..enriched.len()).collect();
+        gate_order.sort_by_cached_key(|&i| {
+            let atom = &enriched[i];
+            let row = standing.get(&atom.id);
+            let superseded =
+                superseding.contains(atom.id.as_str()) || row.is_some_and(|r| r.superseded);
+            let since = row
+                .filter(|r| r.content_hash == sha256_hex(&atom.content))
+                .and_then(|r| r.trusted_since.clone());
+            (superseded, since.is_none(), since, atom.id.clone())
+        });
+
         // Gate each atom before embed (KTD7: don't pay embed on junk / quarantine).
         // Track in-batch content hashes so exact dupes in the same connector batch
         // quarantine even before commit.
@@ -395,7 +432,8 @@ impl IndexPipeline {
             .get(source_name)
             .and_then(|c| c.default_trust_lane())
             == Some(crate::types::TrustLane::Quarantine);
-        for atom in &mut enriched {
+        for i in gate_order {
+            let atom = &mut enriched[i];
             let hash = sha256_hex(&atom.content);
             let outcome = if batch_seen_hashes.contains(&hash) {
                 crate::quality::GateOutcome::Quarantine {
@@ -407,7 +445,6 @@ impl IndexPipeline {
                     None => evaluate(self.store.as_ref(), atom).await?,
                 }
             };
-            batch_seen_hashes.insert(hash);
             apply_gate(atom, outcome);
             if force_quarantine {
                 atom.trust_lane = crate::types::TrustLane::Quarantine;
@@ -419,6 +456,8 @@ impl IndexPipeline {
             }
             if atom.trust_lane == crate::types::TrustLane::Quarantine {
                 atom.embedding = None;
+            } else {
+                batch_seen_hashes.insert(hash);
             }
             crate::provenance::stamp_indexed(atom);
         }
@@ -496,12 +535,6 @@ impl IndexPipeline {
 
         if !enriched.is_empty() {
             if replace {
-                let supersedes = crate::ontology::resolve_replacement_supersedes(
-                    self.store.as_ref(),
-                    &enriched,
-                    source_name,
-                )
-                .await?;
                 let replacement = Replacement {
                     atoms: &enriched,
                     scan_started,

@@ -3,7 +3,7 @@ index: kurultai/v1
 folder: src/store
 parent: src/INDEX.md
 updated: 2026-12-27
-version: 24
+version: 25
 ---
 
 # `src/store`
@@ -19,13 +19,14 @@ _None._
 
 | File | Does | Needs | Touches | Stamp | Ver | Changelog |
 |------|------|-------|---------|-------|-----|-----------|
-| [`oauth.rs`](oauth.rs) | OAuth clients, single-use codes and rotating hashed tokens (SQLite) | `src/error` · `rusqlite` | `src/store/mod.rs` · `src/http/oauth/token.rs` · `src/http/oauth/authorize.rs` | 2026-12-25 | 6 | 2026-12-25 revoked codes stay dead test · 2026-12-25 list and delete OAuth clients · 2026-12-22 indexed |
-| [`migrations.rs`](migrations.rs) | SQLite schema migrations + `ensure_multivec_table` (lazy `atoms_multivec`) | `src/error` | `src/export/mod.rs` · `src/http/ingest.rs` · `src/ontology/mod.rs` · `src/quality/gate.rs` · `src/quality/near_dupe.rs` | 2026-12-25 | 17 | 2026-12-25 a set-up vector table is not rewritten on open (#624) · 2026-12-25 migration 26: vector provenance (#622) · 2026-12-25 v25 marks extractor links and dedupes classifier proposals |
-| [`mod.rs`](mod.rs) | Store trait, open_store, SqliteVecStore, multivec lane | `src/error` · `src/hashutil` · `src/memory` · `src/types` | `src/export/mod.rs` · `src/http/ingest.rs` · `src/ontology/mod.rs` · `src/quality/gate.rs` · `src/app/context.rs` · `src/http/device_auth.rs` · `src/http/device.rs` · `src/collections.rs` | 2026-12-27 | 36 | 2026-12-27 `scan_root` / `record_scan_root` (#607) · 2026-12-25 team vector search widens the KNN window up to the cap (#606) · 2026-12-25 SQLite team lane applies before the search limit (#606) |
-| [`postgres.rs`](postgres.rs) | Optional PostgresStore (--features postgres) | `src/error` · `src/hashutil` · `src/hub/activity.rs` · `src/memory` · `src/types` | `src/export/mod.rs` · `src/http/ingest.rs` · `src/ontology/mod.rs` · `src/quality/gate.rs` · `src/quality/near_dupe.rs` | 2026-12-27 | 25 | 2026-12-27 `store_meta` table and scan root (#607) · 2026-12-25 shared setup lock; blocked DDL retried 3 times (#624) · 2026-12-25 schema DDL only when missing, under a 5s lock timeout (#624) |
+| [`oauth.rs`](oauth.rs) | OAuth clients, single-use codes and rotating hashed tokens (SQLite) | `src/error` · `rusqlite` | `src/store/mod.rs` · `src/http/oauth/token.rs` · `src/http/oauth/authorize.rs` | 2026-12-27 | 7 | 2026-12-27 migration test expects schema 27 · 2026-12-25 revoked codes stay dead test · 2026-12-25 list and delete OAuth clients |
+| [`migrations.rs`](migrations.rs) | SQLite schema migrations + `ensure_multivec_table` (lazy `atoms_multivec`) | `src/error` | `src/export/mod.rs` · `src/http/ingest.rs` · `src/ontology/mod.rs` · `src/quality/gate.rs` · `src/quality/near_dupe.rs` | 2026-12-27 | 18 | 2026-12-27 migration 27 `atom_pending_removal` (#607) · 2026-12-25 a set-up vector table is not rewritten on open (#624) · 2026-12-25 migration 26: vector provenance (#622) |
+| [`mod.rs`](mod.rs) | Store trait, open_store, SqliteVecStore, multivec lane | `src/error` · `src/hashutil` · `src/memory` · `src/types` | `src/export/mod.rs` · `src/http/ingest.rs` · `src/ontology/mod.rs` · `src/quality/gate.rs` · `src/app/context.rs` · `src/http/device_auth.rs` · `src/http/device.rs` · `src/collections.rs` | 2026-12-27 | 37 | 2026-12-27 pending-removal marks; trusted hash holders skip superseded and pending rows, keeper first (#607) · 2026-12-27 `scan_root` / `record_scan_root` (#607) · 2026-12-25 team vector search widens the KNN window up to the cap (#606) |
+| [`postgres.rs`](postgres.rs) | Optional PostgresStore (--features postgres) | `src/error` · `src/hashutil` · `src/hub/activity.rs` · `src/memory` · `src/types` | `src/export/mod.rs` · `src/http/ingest.rs` · `src/ontology/mod.rs` · `src/quality/gate.rs` · `src/quality/near_dupe.rs` | 2026-12-27 | 26 | 2026-12-27 parity for pending-removal marks and keeper order (#607) · 2026-12-27 `store_meta` table and scan root (#607) · 2026-12-25 shared setup lock; blocked DDL retried 3 times (#624) |
 
 ## Recent
 
+- 2026-12-27 — `atom_pending_removal` and deterministic hash keeper (#607)
 - 2026-12-27 — `mod.rs`, `postgres.rs`: folder source root identity (#607)
 - 2026-12-25 — `mod.rs`: widening team KNN window (#606)
 - 2026-12-25 — `mod.rs`: SQLite team lane before the search limit (#606)

@@ -257,7 +257,6 @@ async fn ingest_post(
                 )
             })?
         };
-        batch_seen.insert(hash);
         apply_gate(atom, outcome);
         // Containment: ingested content is attacker-controllable (frontmatter `tags:`
         // clears the tag gate), so it never enters the globally-searchable lane under
@@ -269,6 +268,10 @@ async fn ingest_post(
                     reason: crate::write_policy::CONTAINED_REASON.to_string(),
                 },
             );
+        }
+        if atom.trust_lane == TrustLane::Trusted {
+            // Only a trusted copy holds its hash against the rest of the batch.
+            batch_seen.insert(hash);
         }
         if atom.trust_lane == TrustLane::Quarantine {
             atom.embedding = None;

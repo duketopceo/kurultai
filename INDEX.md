@@ -2,7 +2,7 @@
 index: kurultai/v1
 folder: .
 updated: 2026-12-27
-version: 42
+version: 43
 ---
 
 # `.`
@@ -75,6 +75,7 @@ Live product queue: [`docs/plans/phase-6-next-work-orders.md`](docs/plans/phase-
 
 ## Recent
 
+- 2026-12-27 — duplicate handling for pending and superseded rows (#607 U2)
 - 2026-12-27 — `src/`, `tests/`, `docs/`: folder scan manifest (#607)
 - 2026-12-25 — `src/`, `tests/`, `docs/`: hub scoping review follow-up (#606)
 - 2026-12-25 — `src/`, `tests/`, `docs/`: hub team read scoping (#606)
