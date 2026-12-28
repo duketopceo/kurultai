@@ -1173,17 +1173,18 @@ impl Store for PostgresStore {
 
     async fn gate_standing(&self, source: &str) -> Result<HashMap<String, GateStanding>> {
         let sql = format!("SELECT {GATE_STANDING_COLUMNS} FROM knowledge_atoms WHERE source = $1");
-        let rows: Vec<(String, bool, Option<String>)> = sqlx::query_as(&sql)
+        let rows: Vec<(String, bool, Option<String>, String)> = sqlx::query_as(&sql)
             .bind(source)
             .fetch_all(&self.pool)
             .await
             .map_err(|e| KurultaiError::Store(format!("gate_standing: {e}")))?;
         Ok(rows
             .into_iter()
-            .map(|(id, superseded, trusted_since)| {
+            .map(|(id, superseded, trusted_since, content_hash)| {
                 let standing = GateStanding {
                     superseded,
                     trusted_since,
+                    content_hash,
                 };
                 (id, standing)
             })
@@ -2189,6 +2190,7 @@ mod tests {
         run!(scenarios::rename_leaves_one_copy);
         run!(scenarios::pending_keeper_releases_its_copies);
         run!(scenarios::keeper_is_stable);
+        run!(scenarios::rewritten_row_does_not_keep_its_age);
         run!(scenarios::duplicate_views_skip_pending_and_superseded);
         run!(scenarios::batch_keeper_is_a_visible_copy);
     }

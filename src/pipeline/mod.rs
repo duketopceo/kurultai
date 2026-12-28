@@ -417,7 +417,9 @@ impl IndexPipeline {
             let row = standing.get(&atom.id);
             let superseded =
                 superseding.contains(atom.id.as_str()) || row.is_some_and(|r| r.superseded);
-            let since = row.and_then(|r| r.trusted_since.clone());
+            let since = row
+                .filter(|r| r.content_hash == sha256_hex(&atom.content))
+                .and_then(|r| r.trusted_since.clone());
             (superseded, since.is_none(), since, atom.id.clone())
         });
 

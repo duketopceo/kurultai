@@ -562,8 +562,8 @@ pub trait Store: Send + Sync {
         ))
     }
 
-    /// For each stored atom of `source`: whether it is superseded, and its
-    /// `indexed_at` if it is trusted. A batch is gated in this order so it keeps
+    /// For each stored atom of `source`: whether it is superseded, its content
+    /// hash, and its `indexed_at` if it is trusted. A batch is gated in this order so it keeps
     /// the same keeper as a one-at-a-time write. Default empty for stubs.
     async fn gate_standing(&self, source: &str) -> Result<HashMap<String, GateStanding>> {
         let _ = source;
@@ -1638,11 +1638,13 @@ pub struct Replacement<'a> {
 #[derive(Debug, Clone, Default)]
 pub struct GateStanding {
     pub superseded: bool,
+    /// Rewritten content does not keep the row's age.
+    pub content_hash: String,
     pub trusted_since: Option<String>,
 }
 
 const GATE_STANDING_COLUMNS: &str = "id, superseded_at IS NOT NULL,
-     CASE WHEN trust_lane = 'trusted' THEN indexed_at END";
+     CASE WHEN trust_lane = 'trusted' THEN indexed_at END, content_hash";
 
 /// Rows of `knowledge_atoms` that may hold a content hash against other copies.
 const TRUSTED_HOLDER: &str = "trust_lane = 'trusted' AND superseded_at IS NULL \
@@ -3470,6 +3472,7 @@ impl Store for SqliteVecStore {
                 let standing = GateStanding {
                     superseded: r.get(1)?,
                     trusted_since: r.get(2)?,
+                    content_hash: r.get(3)?,
                 };
                 Ok((r.get(0)?, standing))
             })

@@ -214,6 +214,22 @@ pub(crate) async fn keeper_is_stable(store: Arc<dyn Store>) {
     }
 }
 
+/// An older row rewritten to another row's text does not take its place.
+pub(crate) async fn rewritten_row_does_not_keep_its_age(store: Arc<dyn Store>) {
+    let mut edited = atom("notes", "z-edited", "unrelated text that was here before");
+    edited.indexed_at = Utc::now() - Duration::days(3);
+    let mut holder = atom("notes", "b-holder", BODY);
+    holder.indexed_at = Utc::now() - Duration::days(2);
+    store
+        .upsert_batch(&[edited.clone(), holder.clone()])
+        .await
+        .unwrap();
+
+    edited.content = BODY.into();
+    index(&store, "notes", true, &[edited, holder]).await;
+    assert_eq!(visible(&store).await, ["b-holder"]);
+}
+
 /// A row superseded earlier sorts first by id; a full index must still leave
 /// the live copy visible.
 pub(crate) async fn stored_superseded_row_does_not_take_the_hash(
@@ -344,6 +360,7 @@ mod sqlite {
     scenario!(rename_leaves_one_copy);
     scenario!(pending_keeper_releases_its_copies);
     scenario!(keeper_is_stable);
+    scenario!(rewritten_row_does_not_keep_its_age);
     scenario!(duplicate_views_skip_pending_and_superseded);
     scenario!(batch_keeper_is_a_visible_copy);
 }
