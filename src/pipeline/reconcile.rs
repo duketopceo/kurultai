@@ -269,6 +269,8 @@ pub(crate) struct Plan {
     pub removable: HashSet<String>,
     /// Kept rows whose file this scan did not see.
     pub absent: HashSet<String>,
+    /// The files of `absent`, which apply mode records as kept.
+    pub absent_paths: BTreeSet<String>,
     /// Those to mark pending: all of `absent`, or none when blocked or refused.
     pub missing: HashSet<String>,
     /// Rows whose file is there, whose pending mark must go.
@@ -345,6 +347,7 @@ pub(crate) fn plan(
         _ => None,
     };
     plan.absent = candidates.into_iter().collect();
+    plan.absent_paths = absent.iter().map(|p| p.to_string()).collect();
     if block.is_none() && !refused {
         plan.missing = plan.absent.clone();
     }

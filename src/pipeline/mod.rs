@@ -288,10 +288,10 @@ impl IndexPipeline {
         Ok(true)
     }
 
-    /// The kept paths of `source_name`, and every pending atom id.
+    /// The kept paths of `source_name`, and its pending atom ids.
     async fn held_rows(&self, source_name: &str) -> Result<(BTreeSet<String>, HashSet<String>)> {
         let kept = reconcile::kept_paths(self.store.as_ref(), source_name).await?;
-        let pending = self.store.pending_removal_ids().await?;
+        let pending = self.store.pending_removal_ids_for(source_name).await?;
         Ok((kept, pending))
     }
 
@@ -574,19 +574,13 @@ impl IndexPipeline {
         report: &mut ReconcileReport,
     ) -> Result<()> {
         self.store.clear_pending_removal(&plan.seen_again).await?;
-        for id in &plan.seen_again {
-            self.restore_demoted(id).await?;
-        }
+        self.store.restore_demoted(&plan.seen_again).await?;
         let mut missing: Vec<String> = plan.missing.iter().cloned().collect();
         missing.sort();
         report.marked = self.store.mark_pending_removal(&missing, scan_time).await? as usize;
         // Refused and blocked rows too: left trusted, the sweep could fold the
         // copy on disk into one whose file is gone.
-        let mut absent: Vec<&String> = plan.absent.iter().collect();
-        absent.sort();
-        for id in absent {
-            self.demote_duplicate(id, &plan.absent).await?;
-        }
+        self.store.demote_duplicates(&plan.absent).await?;
         let due = self.store.pending_due(&missing, scan_time).await?;
         // First, so no content is left without a trusted copy.
         for removal in &due {
@@ -594,56 +588,6 @@ impl IndexPipeline {
         }
         let ids: Vec<String> = due.into_iter().map(|d| d.id).collect();
         report.purged = self.store.archive_pending(&ids, scan_time).await?.len();
-        Ok(())
-    }
-
-    /// An absent copy whose text a live atom holds is not shown twice.
-    async fn demote_duplicate(&self, id: &str, absent: &HashSet<String>) -> Result<()> {
-        let Some(atom) = self.store.get(id).await? else {
-            return Ok(());
-        };
-        if atom.trust_lane != crate::types::TrustLane::Trusted {
-            return Ok(());
-        }
-        let hash = sha256_hex(&atom.content);
-        let holder = self
-            .store
-            .trusted_by_content_hash(&hash)
-            .await?
-            .into_iter()
-            .map(|(holder, _)| holder)
-            .find(|holder| holder != id && !absent.contains(holder));
-        if let Some(holder) = holder {
-            let reason = format!("pending_duplicate:{holder}");
-            self.store
-                .set_trust_lane(id, crate::types::TrustLane::Quarantine, Some(&reason))
-                .await?;
-        }
-        Ok(())
-    }
-
-    /// Undo [`Self::demote_duplicate`] for a kept file that is there again, if
-    /// nothing else holds its text.
-    async fn restore_demoted(&self, id: &str) -> Result<()> {
-        let Some(atom) = self.store.get(id).await? else {
-            return Ok(());
-        };
-        let demoted = atom
-            .quarantine_reason
-            .as_deref()
-            .is_some_and(|r| r.starts_with("pending_duplicate:"));
-        let hash = sha256_hex(&atom.content);
-        if demoted
-            && self
-                .store
-                .find_trusted_by_content_hash(&hash)
-                .await?
-                .is_none()
-        {
-            self.store
-                .set_trust_lane(id, crate::types::TrustLane::Trusted, None)
-                .await?;
-        }
         Ok(())
     }
 
@@ -1025,13 +969,7 @@ impl IndexPipeline {
         // Also before the replacement, so a later change of mode cannot delete
         // what this run keeps.
         if let Some(plan) = plan.as_ref().filter(|_| mode == ReconcileMode::Apply) {
-            let mut kept = BTreeSet::new();
-            for row in self.store.source_rows(source_name).await? {
-                if plan.absent.contains(&row.id) {
-                    kept.extend(row.rel_path);
-                }
-            }
-            let json = serde_json::to_string(&kept)
+            let json = serde_json::to_string(&plan.absent_paths)
                 .map_err(|e| KurultaiError::Store(format!("encode reconcile kept: {e}")))?;
             self.store.record_reconcile_kept(source_name, &json).await?;
         }
@@ -1055,6 +993,11 @@ impl IndexPipeline {
                     .replace_source(source_name, &replacement)
                     .await
                     .map_err(|e| KurultaiError::Store(format!("replace_source failed: {e}")))?;
+            } else if full {
+                self.store
+                    .upsert_changed(&enriched)
+                    .await
+                    .map_err(|e| KurultaiError::Store(format!("upsert_changed failed: {e}")))?;
             } else {
                 self.store
                     .upsert_batch(&enriched)
@@ -1166,9 +1109,7 @@ impl IndexPipeline {
         // As in apply mode, a kept copy of text another file holds is not shown
         // twice.
         if let Some((_, absent)) = &guard {
-            for id in absent {
-                self.demote_duplicate(id, absent).await?;
-            }
+            self.store.demote_duplicates(absent).await?;
         }
 
         // After the replacement has committed, before orphan pruning.

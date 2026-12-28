@@ -3,7 +3,7 @@ index: kurultai/v1
 folder: tests
 parent: INDEX.md
 updated: 2026-12-28
-version: 21
+version: 22
 ---
 
 # `tests`
@@ -19,7 +19,8 @@ version: 21
 
 | File | Does | Needs | Touches | Stamp | Ver | Changelog |
 |------|------|-------|---------|-------|-----|-----------|
-| [`reconcile.rs`](reconcile.rs) | Deleted-file reconcile: caps, purge timing, archive restore, renames and duplicates | `src/pipeline` · `src/store` | — | 2026-12-28 | 3 | 2026-12-28 poll return and drop-restored release cases (#607) · 2026-12-27 mode switch, preview, restore and supersede cases (#607) · 2026-12-27 add (#607) |
+| [`reconcile.rs`](reconcile.rs) | Deleted-file reconcile: caps, purge timing, archive restore, renames and duplicates | `src/pipeline` · `src/store` | — | 2026-12-28 | 4 | 2026-12-28 batch chunking and unchanged-atom cases (#607) · 2026-12-28 poll return and drop-restored release cases (#607) · 2026-12-27 mode switch, preview, restore and supersede cases (#607) |
+| [`bench_reconcile.rs`](bench_reconcile.rs) | Ignored timing run of full index over a large synthetic source | `src/pipeline` · `src/store` | — | 2026-12-28 | 1 | 2026-12-28 add (#607) |
 | [`scan_manifest.rs`](scan_manifest.rs) | Folder scan manifests and root identity, on SQLite and Postgres | `src/connectors` · `src/pipeline` · `src/store` | — | 2026-12-27 | 1 | 2026-12-27 add (#607) |
 | [`acceptance_mcp_oauth.rs`](acceptance_mcp_oauth.rs) | Acceptance tests: MCP OAuth discovery, registration, consent, tokens and `/mcp` bearer validation | `src/http/oauth` · `src/store/oauth.rs` | — | 2026-12-22 | 1 | 2026-12-22 indexed |
 | [`acceptance_concurrency.rs`](acceptance_concurrency.rs) | Acceptance tests — multi-process SQLite safety (Track A: shared crew brain). | — | — | 2026-08-14 | 1 | 2026-08-16 indexed (v1 seed) |
@@ -51,6 +52,7 @@ version: 21
 
 ## Recent
 
+- 2026-12-28 — batched duplicate and pending steps, unchanged atoms unwritten on full index (#607 U4)
 - 2026-12-28 — reconcile follow-ups: kept paths, restored rows, config merge (#607 U5)
 - 2026-12-27 — reconcile surface: per-source mode, dry run, archive commands, status (#607 U5)
 - 2026-12-27 — deleted-file reconcile, off by default (#607)
@@ -82,4 +84,3 @@ version: 21
 - 2026-09-01 — `acceptance_visibility.rs`: HUB-5 `default_visibility_scope` source + pipeline tests
 - 2026-08-31 — added `stress_http.rs` — 1000 request mixed-load HTTP stress test
 - 2026-08-29 — acceptance tests for unprefixed query alias auth under `HubAuth::ApiKey`
-- 2026-08-29 — CLI smoke unsets ambient `KURULTAI_FEATURE_HUB` (Postgres CI job)

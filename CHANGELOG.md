@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+**Deleted-file reconcile performance ([#607](https://github.com/duketopceo/kurultai/issues/607)):**
+
+- Quarantining and restoring duplicate copies, clearing pending marks and counting what a dry run would purge now work in batches.
+- Apply mode reads a source's rows once per full index.
+- A full index of a source that keeps history (inbox, pond) no longer rewrites unchanged atoms, as full indexes of folder sources already did not.
+
 **Deleted-file reconcile settings and commands ([#607](https://github.com/duketopceo/kurultai/issues/607), fourth step):**
 
 - New source key `reconcile = off|report|apply`. `markdown`, `json` and `github` sources on the local store now default to `report`: rows are removed as before, and what apply mode would do is recorded. Postgres hubs default to `off`. An unknown value is a config error.

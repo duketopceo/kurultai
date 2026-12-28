@@ -3,7 +3,7 @@ index: kurultai/v1
 folder: src/pipeline
 parent: src/INDEX.md
 updated: 2026-12-28
-version: 10
+version: 11
 ---
 
 # `src/pipeline`
@@ -19,11 +19,12 @@ _None._
 
 | File | Does | Needs | Touches | Stamp | Ver | Changelog |
 |------|------|-------|---------|-------|-----|-----------|
-| [`reconcile.rs`](reconcile.rs) | Plan what a full scan may remove: caps, settings, report | `src/connectors` · `src/store` | `src/pipeline/mod.rs` | 2026-12-27 | 2 | 2026-12-27 mode parsing, preview, status and clear (#607) · 2026-12-27 add (#607) |
-| [`mod.rs`](mod.rs) | Index pipeline (hash-skip, embed, upsert, zero-LLM edge extraction) | `src/connectors` · `src/embed` · `src/error` · `src/hashutil` · `src/ontology/extract` · `src/quality` · `src/types` | `src/daemon/mod.rs` | 2026-12-28 | 18 | 2026-12-28 release kept paths on poll; `drop_restored` releases a held duplicate (#607) · 2026-12-27 reconcile config, preview, rows kept after leaving apply (#607) · 2026-12-27 reconcile marks, releases and purges (#607) |
+| [`reconcile.rs`](reconcile.rs) | Plan what a full scan may remove: caps, settings, report | `src/connectors` · `src/store` | `src/pipeline/mod.rs` | 2026-12-28 | 3 | 2026-12-28 plan keeps absent paths (#607) · 2026-12-27 mode parsing, preview, status and clear (#607) · 2026-12-27 add (#607) |
+| [`mod.rs`](mod.rs) | Index pipeline (hash-skip, embed, upsert, zero-LLM edge extraction) | `src/connectors` · `src/embed` · `src/error` · `src/hashutil` · `src/ontology/extract` · `src/quality` · `src/types` | `src/daemon/mod.rs` | 2026-12-28 | 19 | 2026-12-28 source rows read once per apply index; Partial full index skips unchanged (#607) · 2026-12-28 release kept paths on poll; `drop_restored` releases a held duplicate (#607) · 2026-12-27 reconcile config, preview, rows kept after leaving apply (#607) |
 
 ## Recent
 
+- 2026-12-28 — batched duplicate and pending steps, unchanged atoms unwritten on full index (#607 U4)
 - 2026-12-28 — reconcile follow-ups: kept paths, restored rows, config merge (#607 U5)
 - 2026-12-27 — reconcile surface: per-source mode, dry run, archive commands, status (#607 U5)
 - 2026-12-27 — deleted-file reconcile, off by default (#607)
@@ -38,4 +39,3 @@ _None._
 - 2026-10-03 — U4: `resolve_supersede_targets` + `mark_superseded` post-upsert; non-fatal
 - 2026-10-02 — U3: `apply_extracted_edges` after `upsert_batch` — `[[wiki-links]]`/`@mentions`/frontmatter rels → `references` ontology links; extraction failure logged, never fatal
 - 2026-09-01 — `mod.rs`: HUB-5 apply per-source `default_visibility_scope` at ingest
-- 2026-08-16 — indexed this folder (v1 seed)

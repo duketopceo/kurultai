@@ -2,8 +2,8 @@
 index: kurultai/v1
 folder: src/store
 parent: src/INDEX.md
-updated: 2026-12-27
-version: 27
+updated: 2026-12-28
+version: 28
 ---
 
 # `src/store`
@@ -21,11 +21,12 @@ _None._
 |------|------|-------|---------|-------|-----|-----------|
 | [`oauth.rs`](oauth.rs) | OAuth clients, single-use codes and rotating hashed tokens (SQLite) | `src/error` · `rusqlite` | `src/store/mod.rs` · `src/http/oauth/token.rs` · `src/http/oauth/authorize.rs` | 2026-12-27 | 8 | 2026-12-27 schema 28 expectation (#607) · 2026-12-27 migration test expects schema 27 · 2026-12-25 revoked codes stay dead test · 2026-12-25 list and delete OAuth clients |
 | [`migrations.rs`](migrations.rs) | SQLite schema migrations + `ensure_multivec_table` (lazy `atoms_multivec`) | `src/error` | `src/export/mod.rs` · `src/http/ingest.rs` · `src/ontology/mod.rs` · `src/quality/gate.rs` · `src/quality/near_dupe.rs` | 2026-12-27 | 19 | 2026-12-27 migration 28 atom_archive (#607) · 2026-12-27 migration 27 `atom_pending_removal` (#607) · 2026-12-25 a set-up vector table is not rewritten on open (#624) · 2026-12-25 migration 26: vector provenance (#622) |
-| [`mod.rs`](mod.rs) | Store trait, open_store, SqliteVecStore, multivec lane | `src/error` · `src/hashutil` · `src/memory` · `src/types` | `src/export/mod.rs` · `src/http/ingest.rs` · `src/ontology/mod.rs` · `src/quality/gate.rs` · `src/app/context.rs` · `src/http/device_auth.rs` · `src/http/device.rs` · `src/collections.rs` | 2026-12-27 | 39 | 2026-12-27 archive list, drop restored, counts, kept paths; marks on pending targets stay (#607) · 2026-12-27 pending archive, restore, retained replacement (#607) · 2026-12-27 pending-removal marks; trusted hash holders skip superseded and pending rows, keeper first (#607) |
-| [`postgres.rs`](postgres.rs) | Optional PostgresStore (--features postgres) | `src/error` · `src/hashutil` · `src/hub/activity.rs` · `src/memory` · `src/types` | `src/export/mod.rs` · `src/http/ingest.rs` · `src/ontology/mod.rs` · `src/quality/gate.rs` · `src/quality/near_dupe.rs` | 2026-12-27 | 28 | 2026-12-27 archive list, drop restored, counts, kept paths; marks on pending targets stay (#607) · 2026-12-27 pending archive parity and mark lock (#607) · 2026-12-27 parity for pending-removal marks and keeper order (#607) |
+| [`mod.rs`](mod.rs) | Store trait, open_store, SqliteVecStore, multivec lane | `src/error` · `src/hashutil` · `src/memory` · `src/types` | `src/export/mod.rs` · `src/http/ingest.rs` · `src/ontology/mod.rs` · `src/quality/gate.rs` · `src/app/context.rs` · `src/http/device_auth.rs` · `src/http/device.rs` · `src/collections.rs` | 2026-12-28 | 40 | 2026-12-28 batched demote, restore and pending queries; `upsert_changed` (#607) · 2026-12-27 archive list, drop restored, counts, kept paths; marks on pending targets stay (#607) · 2026-12-27 pending archive, restore, retained replacement (#607) |
+| [`postgres.rs`](postgres.rs) | Optional PostgresStore (--features postgres) | `src/error` · `src/hashutil` · `src/hub/activity.rs` · `src/memory` · `src/types` | `src/export/mod.rs` · `src/http/ingest.rs` · `src/ontology/mod.rs` · `src/quality/gate.rs` · `src/quality/near_dupe.rs` | 2026-12-28 | 29 | 2026-12-28 batched demote and restore; `upsert_changed` (#607) · 2026-12-27 archive list, drop restored, counts, kept paths; marks on pending targets stay (#607) · 2026-12-27 pending archive parity and mark lock (#607) |
 
 ## Recent
 
+- 2026-12-28 — batched duplicate and pending steps, unchanged atoms unwritten on full index (#607 U4)
 - 2026-12-27 — reconcile surface: per-source mode, dry run, archive commands, status (#607 U5)
 - 2026-12-27 — deleted-file reconcile, off by default (#607)
 - 2026-12-27 — `atom_pending_removal` and deterministic hash keeper (#607)
@@ -61,4 +62,3 @@ _None._
 - 2026-09-15 — `delete_ontology_entity` (cascades links) + `delete_ontology_link` on Store trait; SQLite impl, Postgres stubs (#320)
 - 2026-09-11 — schema v15 `ontology_proposals`; Store: `insert/get/list/decide_ontology_proposal` (decide guarded to pending-only transitions); postgres stubs (#118)
 - 2026-09-08 — `Store::db_rows` + `SqliteVecStore::db_rows_sync`: read-only whitelisted browse (atoms table / derived shared-tag links) for the /ui/db view
-- 2026-09-06 — v14 `device_flows` migration; `Store` device-flow + `issue_agent_token` methods
