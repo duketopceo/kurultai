@@ -386,6 +386,28 @@ impl IndexPipeline {
             }
         }
 
+        // Declared before the gate: an atom about to be superseded must not
+        // hold its hash against the other copies in this batch.
+        let supersedes = match crate::ontology::resolve_replacement_supersedes(
+            self.store.as_ref(),
+            &enriched,
+            source_name,
+        )
+        .await
+        {
+            Ok(marks) => marks,
+            Err(e) if !replace => {
+                tracing::warn!(source = %source_name, error = %e, "supersede resolution failed");
+                Vec::new()
+            }
+            Err(e) => return Err(e),
+        };
+        let superseding: HashSet<&str> = supersedes
+            .iter()
+            .filter(|(target, by)| target != by)
+            .map(|(target, _)| target.as_str())
+            .collect();
+
         // Gate each atom before embed (KTD7: don't pay embed on junk / quarantine).
         // Track in-batch content hashes so exact dupes in the same connector batch
         // quarantine even before commit.
@@ -407,7 +429,6 @@ impl IndexPipeline {
                     None => evaluate(self.store.as_ref(), atom).await?,
                 }
             };
-            batch_seen_hashes.insert(hash);
             apply_gate(atom, outcome);
             if force_quarantine {
                 atom.trust_lane = crate::types::TrustLane::Quarantine;
@@ -419,6 +440,8 @@ impl IndexPipeline {
             }
             if atom.trust_lane == crate::types::TrustLane::Quarantine {
                 atom.embedding = None;
+            } else if !superseding.contains(atom.id.as_str()) {
+                batch_seen_hashes.insert(hash);
             }
             crate::provenance::stamp_indexed(atom);
         }
@@ -496,12 +519,6 @@ impl IndexPipeline {
 
         if !enriched.is_empty() {
             if replace {
-                let supersedes = crate::ontology::resolve_replacement_supersedes(
-                    self.store.as_ref(),
-                    &enriched,
-                    source_name,
-                )
-                .await?;
                 let replacement = Replacement {
                     atoms: &enriched,
                     scan_started,

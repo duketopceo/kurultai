@@ -33,6 +33,10 @@ pub async fn run_near_dupe_pass(
             candidates.push(t);
         }
     }
+    // A superseded or pending-removal row must not absorb, or be merged with, a
+    // live copy.
+    let leaving = store.pending_removal_ids().await?;
+    candidates.retain(|c| c.superseded_at.is_none() && !leaving.contains(&c.id));
     candidates.truncate(SCAN_CAP);
 
     let mut auto_merges = 0usize;

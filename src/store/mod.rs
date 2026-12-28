@@ -16,7 +16,7 @@ pub use oauth::{
     OAuthCode, OAuthSeat, RefreshGrant, RefreshOutcome,
 };
 use rusqlite::{params, Connection, OptionalExtension};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError, TryLockError};
 use zerocopy::AsBytes;
@@ -551,6 +551,22 @@ pub trait Store: Send + Sync {
         Ok(0)
     }
 
+    /// Record that a full scan did not find these atoms, and in the same
+    /// transaction clear superseded marks that point at any pending atom, so
+    /// the surviving copies show again. Unknown ids are skipped. Returns the
+    /// atoms recorded.
+    async fn mark_pending_removal(&self, ids: &[String], ts: DateTime<Utc>) -> Result<u64> {
+        let _ = (ids, ts);
+        Err(KurultaiError::Store(
+            "mark_pending_removal is not supported on this store".into(),
+        ))
+    }
+
+    /// Ids of the atoms waiting for removal. Default empty for stubs.
+    async fn pending_removal_ids(&self) -> Result<HashSet<String>> {
+        Ok(HashSet::new())
+    }
+
     /// Replace an atom's late-interaction token vectors (multi-vector lane).
     /// `vecs` is the per-token matrix; empty clears the rows. Default no-op
     /// for stores without a multivec table.
@@ -567,9 +583,10 @@ pub trait Store: Send + Sync {
         Ok(std::collections::HashMap::new())
     }
 
-    /// Content-hash groups having >1 trusted, non-superseded atom (sweep U5).
-    /// Each entry is `(content_hash, ids)` ordered by `indexed_at` ascending —
-    /// `ids[0]` is the canonical survivor. Default empty for stubs.
+    /// Content-hash groups having >1 trusted atom that is neither superseded
+    /// nor pending removal (sweep U5). Each entry is `(content_hash, ids)`
+    /// ordered by `indexed_at`, then id — `ids[0]` is the keeper. Default empty
+    /// for stubs.
     async fn duplicate_content_groups(&self) -> Result<Vec<(String, Vec<String>)>> {
         Ok(Vec::new())
     }
@@ -612,7 +629,8 @@ pub trait Store: Send + Sync {
         Ok(HashMap::new())
     }
 
-    /// `(id, source)` of every trusted atom with this content hash.
+    /// `(id, source)` of every trusted atom with this content hash that is
+    /// neither superseded nor pending removal, keeper first.
     async fn trusted_by_content_hash(&self, content_hash: &str) -> Result<Vec<(String, String)>> {
         let _ = content_hash;
         Err(KurultaiError::Store(
@@ -723,7 +741,8 @@ pub trait Store: Send + Sync {
         patterns: &[&str],
     ) -> Result<Vec<KnowledgeAtom>>;
 
-    /// First trusted atom id with this content hash (exact-dupe gate).
+    /// The keeper of this content hash: the first of
+    /// [`Store::trusted_by_content_hash`] (exact-dupe gate).
     async fn find_trusted_by_content_hash(&self, content_hash: &str) -> Result<Option<String>>;
 
     /// Update trust lane + optional quarantine reason.
@@ -760,7 +779,8 @@ pub trait Store: Send + Sync {
         Ok(())
     }
 
-    /// Quarantine + recently indexed atoms for near-dupe scan.
+    /// Quarantine + recently indexed atoms for near-dupe scan. Superseded and
+    /// pending-removal rows are left out.
     async fn list_near_dupe_candidates(&self, limit: usize) -> Result<Vec<KnowledgeAtom>>;
 
     /// Bump `last_accessed_at` (search / cite / UI focus).
@@ -1605,6 +1625,10 @@ pub struct Replacement<'a> {
     /// `(target, by)` supersede marks the new atoms declare.
     pub supersedes: &'a [(String, String)],
 }
+
+/// Rows of `knowledge_atoms` that may hold a content hash against other copies.
+const TRUSTED_HOLDER: &str = "trust_lane = 'trusted' AND superseded_at IS NULL \
+     AND NOT EXISTS (SELECT 1 FROM atom_pending_removal p WHERE p.atom_id = knowledge_atoms.id)";
 
 /// The atoms a `replace_source` writes: all from `source`, one per id (the
 /// last wins, as repeated upserts would).
@@ -3027,10 +3051,11 @@ impl Store for SqliteVecStore {
     async fn trusted_by_content_hash(&self, content_hash: &str) -> Result<Vec<(String, String)>> {
         let conn = self.read()?;
         let mut stmt = conn
-            .prepare(
+            .prepare(&format!(
                 "SELECT id, source FROM knowledge_atoms
-                 WHERE content_hash = ?1 AND trust_lane = 'trusted'",
-            )
+                 WHERE content_hash = ?1 AND {TRUSTED_HOLDER}
+                 ORDER BY indexed_at, id"
+            ))
             .map_err(|e| KurultaiError::Store(format!("trusted_by_content_hash: {e}")))?;
         let rows = stmt
             .query_map([content_hash], |r| Ok((r.get(0)?, r.get(1)?)))
@@ -3360,7 +3385,8 @@ impl Store for SqliteVecStore {
         let mut stmt = conn
             .prepare(
                 "UPDATE knowledge_atoms SET superseded_at = ?1, superseded_by = ?2
-                 WHERE id = ?3 AND superseded_at IS NULL",
+                 WHERE id = ?3 AND superseded_at IS NULL
+                   AND NOT EXISTS (SELECT 1 FROM atom_pending_removal WHERE atom_id = ?2)",
             )
             .map_err(|e| KurultaiError::Store(format!("mark_superseded prepare: {e}")))?;
         for id in ids {
@@ -3379,23 +3405,71 @@ impl Store for SqliteVecStore {
         Ok(marked)
     }
 
+    async fn mark_pending_removal(&self, ids: &[String], ts: DateTime<Utc>) -> Result<u64> {
+        if ids.is_empty() {
+            return Ok(0);
+        }
+        let fail = |e: rusqlite::Error| KurultaiError::Store(format!("mark_pending_removal: {e}"));
+        let conn = self.lock()?;
+        // Rolls back when dropped without a commit.
+        let tx =
+            rusqlite::Transaction::new_unchecked(&conn, rusqlite::TransactionBehavior::Immediate)
+                .map_err(fail)?;
+        let mut recorded = 0u64;
+        {
+            let mut stmt = tx
+                .prepare(
+                    "INSERT INTO atom_pending_removal (atom_id, first_missing_at, scans)
+                     SELECT id, ?1, 1 FROM knowledge_atoms WHERE id = ?2
+                     ON CONFLICT(atom_id) DO UPDATE SET scans = scans + 1",
+                )
+                .map_err(fail)?;
+            for id in ids {
+                recorded += stmt.execute(params![ts.to_rfc3339(), id]).map_err(fail)? as u64;
+            }
+        }
+        tx.execute(
+            "UPDATE knowledge_atoms SET superseded_at = NULL, superseded_by = NULL
+             WHERE superseded_by IN (SELECT atom_id FROM atom_pending_removal)",
+            [],
+        )
+        .map_err(fail)?;
+        tx.commit().map_err(fail)?;
+        self.bump_atom_epoch();
+        Ok(recorded)
+    }
+
+    async fn pending_removal_ids(&self) -> Result<HashSet<String>> {
+        let fail = |e: rusqlite::Error| KurultaiError::Store(format!("pending_removal_ids: {e}"));
+        let conn = self.read()?;
+        let mut stmt = conn
+            .prepare("SELECT atom_id FROM atom_pending_removal")
+            .map_err(fail)?;
+        let ids = stmt
+            .query_map([], |r| r.get(0))
+            .map_err(fail)?
+            .collect::<std::result::Result<_, _>>()
+            .map_err(fail)?;
+        Ok(ids)
+    }
+
     async fn duplicate_content_groups(&self) -> Result<Vec<(String, Vec<String>)>> {
         let conn = self.lock()?;
         let mut stmt = conn
-            .prepare(
+            .prepare(&format!(
                 "SELECT content_hash, id FROM knowledge_atoms
-                 WHERE trust_lane = 'trusted' AND superseded_at IS NULL
+                 WHERE {TRUSTED_HOLDER}
                    AND source NOT LIKE 'collection:%'
                    AND content_hash IS NOT NULL AND content_hash != ''
                    AND content_hash IN (
                        SELECT content_hash FROM knowledge_atoms
-                       WHERE trust_lane = 'trusted' AND superseded_at IS NULL
+                       WHERE {TRUSTED_HOLDER}
                          AND source NOT LIKE 'collection:%'
                          AND content_hash IS NOT NULL AND content_hash != ''
                        GROUP BY content_hash HAVING COUNT(*) > 1
                    )
-                 ORDER BY content_hash, indexed_at",
-            )
+                 ORDER BY content_hash, indexed_at, id"
+            ))
             .map_err(|e| KurultaiError::Store(format!("dup_groups prepare: {e}")))?;
         let rows = stmt
             .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
@@ -3501,7 +3575,10 @@ impl Store for SqliteVecStore {
     async fn find_trusted_by_content_hash(&self, content_hash: &str) -> Result<Option<String>> {
         let conn = self.read()?;
         conn.query_row(
-            "SELECT id FROM knowledge_atoms WHERE content_hash = ?1 AND trust_lane = 'trusted' LIMIT 1",
+            &format!(
+                "SELECT id FROM knowledge_atoms WHERE content_hash = ?1 AND {TRUSTED_HOLDER}
+                 ORDER BY indexed_at, id LIMIT 1"
+            ),
             [content_hash],
             |r| r.get(0),
         )
@@ -3597,8 +3674,10 @@ impl Store for SqliteVecStore {
         let cutoff = (Utc::now() - chrono::Duration::days(1)).to_rfc3339();
         let sql = format!(
             "SELECT {} FROM knowledge_atoms
-             WHERE trust_lane = 'quarantine'
-                OR indexed_at >= ?1
+             WHERE (trust_lane = 'quarantine' OR indexed_at >= ?1)
+               AND superseded_at IS NULL
+               AND NOT EXISTS (SELECT 1 FROM atom_pending_removal p
+                               WHERE p.atom_id = knowledge_atoms.id)
              ORDER BY indexed_at DESC
              LIMIT ?2",
             ATOM_COLUMNS

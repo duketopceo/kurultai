@@ -4,7 +4,7 @@
 
 use super::{
     replacement_is_noop, replacement_set, IngestionJob, Replacement, SearchFilter, Store,
-    DEFAULT_PROJECT, MIN_EMBEDDING_NORM,
+    DEFAULT_PROJECT, MIN_EMBEDDING_NORM, TRUSTED_HOLDER,
 };
 use crate::error::{KurultaiError, Result};
 use crate::hashutil::sha256_hex;
@@ -287,6 +287,18 @@ impl PostgresStore {
             )
             "#,
             "quality_audit",
+        )
+        .await?;
+
+        ensure_ddl(
+            conn,
+            Schema::Table("atom_pending_removal"),
+            "CREATE TABLE IF NOT EXISTS atom_pending_removal (
+                atom_id TEXT PRIMARY KEY REFERENCES knowledge_atoms(id) ON DELETE CASCADE,
+                first_missing_at TEXT NOT NULL,
+                scans BIGINT NOT NULL DEFAULT 1
+            )",
+            "atom_pending_removal",
         )
         .await?;
 
@@ -1119,7 +1131,8 @@ impl Store for PostgresStore {
         }
         let res = sqlx::query(
             "UPDATE knowledge_atoms SET superseded_at = $1, superseded_by = $2
-             WHERE id = ANY($3) AND superseded_at IS NULL",
+             WHERE id = ANY($3) AND superseded_at IS NULL
+               AND NOT EXISTS (SELECT 1 FROM atom_pending_removal WHERE atom_id = $2)",
         )
         .bind(ts.to_rfc3339())
         .bind(by_id)
@@ -1130,24 +1143,61 @@ impl Store for PostgresStore {
         Ok(res.rows_affected())
     }
 
+    async fn mark_pending_removal(&self, ids: &[String], ts: DateTime<Utc>) -> Result<u64> {
+        if ids.is_empty() {
+            return Ok(0);
+        }
+        let fail = |e: sqlx::Error| KurultaiError::Store(format!("mark_pending_removal: {e}"));
+        let mut tx = self.pool.begin().await.map_err(fail)?;
+        let recorded = sqlx::query(
+            "INSERT INTO atom_pending_removal (atom_id, first_missing_at, scans)
+             SELECT id, $1, 1 FROM knowledge_atoms WHERE id = ANY($2)
+             ON CONFLICT (atom_id) DO UPDATE SET scans = atom_pending_removal.scans + 1",
+        )
+        .bind(ts.to_rfc3339())
+        .bind(ids)
+        .execute(&mut *tx)
+        .await
+        .map_err(fail)?
+        .rows_affected();
+        sqlx::query(
+            "UPDATE knowledge_atoms SET superseded_at = NULL, superseded_by = NULL
+             WHERE superseded_by IN (SELECT atom_id FROM atom_pending_removal)",
+        )
+        .execute(&mut *tx)
+        .await
+        .map_err(fail)?;
+        tx.commit().await.map_err(fail)?;
+        Ok(recorded)
+    }
+
+    async fn pending_removal_ids(&self) -> Result<HashSet<String>> {
+        let ids: Vec<String> = sqlx::query_scalar("SELECT atom_id FROM atom_pending_removal")
+            .fetch_all(&self.pool)
+            .await
+            .map_err(|e| KurultaiError::Store(format!("pending_removal_ids: {e}")))?;
+        Ok(ids.into_iter().collect())
+    }
+
     async fn duplicate_content_groups(&self) -> Result<Vec<(String, Vec<String>)>> {
-        let rows = sqlx::query_as::<_, (String, String)>(
+        let sql = format!(
             "SELECT content_hash, id FROM knowledge_atoms
-             WHERE trust_lane = 'trusted' AND superseded_at IS NULL
+             WHERE {TRUSTED_HOLDER}
                AND source NOT LIKE 'collection:%'
                AND content_hash IS NOT NULL AND content_hash != ''
                AND content_hash IN (
                    SELECT content_hash FROM knowledge_atoms
-                   WHERE trust_lane = 'trusted' AND superseded_at IS NULL
+                   WHERE {TRUSTED_HOLDER}
                      AND source NOT LIKE 'collection:%'
                      AND content_hash IS NOT NULL AND content_hash != ''
                    GROUP BY content_hash HAVING COUNT(*) > 1
                )
-             ORDER BY content_hash, indexed_at",
-        )
-        .fetch_all(&self.pool)
-        .await
-        .map_err(|e| KurultaiError::Store(format!("dup_groups: {e}")))?;
+             ORDER BY content_hash, indexed_at COLLATE \"C\", id COLLATE \"C\""
+        );
+        let rows = sqlx::query_as::<_, (String, String)>(&sql)
+            .fetch_all(&self.pool)
+            .await
+            .map_err(|e| KurultaiError::Store(format!("dup_groups: {e}")))?;
         let mut groups: Vec<(String, Vec<String>)> = Vec::new();
         for (hash, id) in rows {
             match groups.last_mut() {
@@ -1401,14 +1451,16 @@ impl Store for PostgresStore {
     }
 
     async fn trusted_by_content_hash(&self, content_hash: &str) -> Result<Vec<(String, String)>> {
-        sqlx::query_as(
+        let sql = format!(
             "SELECT id, source FROM knowledge_atoms
-             WHERE content_hash = $1 AND trust_lane = 'trusted'",
-        )
-        .bind(content_hash)
-        .fetch_all(&self.pool)
-        .await
-        .map_err(|e| KurultaiError::Store(format!("trusted_by_content_hash: {e}")))
+             WHERE content_hash = $1 AND {TRUSTED_HOLDER}
+             ORDER BY indexed_at COLLATE \"C\", id COLLATE \"C\""
+        );
+        sqlx::query_as(&sql)
+            .bind(content_hash)
+            .fetch_all(&self.pool)
+            .await
+            .map_err(|e| KurultaiError::Store(format!("trusted_by_content_hash: {e}")))
     }
 
     async fn scan_root(&self, source: &str) -> Result<Option<String>> {
@@ -1632,13 +1684,15 @@ impl Store for PostgresStore {
     }
 
     async fn find_trusted_by_content_hash(&self, content_hash: &str) -> Result<Option<String>> {
-        let row: Option<(String,)> = sqlx::query_as(
-            "SELECT id FROM knowledge_atoms WHERE content_hash = $1 AND trust_lane = 'trusted' LIMIT 1",
-        )
-        .bind(content_hash)
-        .fetch_optional(&self.pool)
-        .await
-        .map_err(|e| KurultaiError::Store(format!("find_trusted_by_content_hash: {e}")))?;
+        let sql = format!(
+            "SELECT id FROM knowledge_atoms WHERE content_hash = $1 AND {TRUSTED_HOLDER}
+             ORDER BY indexed_at COLLATE \"C\", id COLLATE \"C\" LIMIT 1"
+        );
+        let row: Option<(String,)> = sqlx::query_as(&sql)
+            .bind(content_hash)
+            .fetch_optional(&self.pool)
+            .await
+            .map_err(|e| KurultaiError::Store(format!("find_trusted_by_content_hash: {e}")))?;
         Ok(row.map(|r| r.0))
     }
 
@@ -1715,7 +1769,10 @@ impl Store for PostgresStore {
     async fn list_near_dupe_candidates(&self, limit: usize) -> Result<Vec<KnowledgeAtom>> {
         let sql = format!(
             "SELECT {ATOM_SELECT} FROM knowledge_atoms
-             WHERE trust_lane = 'quarantine' OR indexed_at >= $1
+             WHERE (trust_lane = 'quarantine' OR indexed_at >= $1)
+               AND superseded_at IS NULL
+               AND NOT EXISTS (SELECT 1 FROM atom_pending_removal p
+                               WHERE p.atom_id = knowledge_atoms.id)
              ORDER BY indexed_at DESC LIMIT $2"
         );
         let cutoff = (Utc::now() - chrono::Duration::days(1)).to_rfc3339();
@@ -2079,6 +2136,33 @@ mod tests {
             .execute(&shared.pool)
             .await
             .unwrap();
+    }
+
+    #[tokio::test]
+    async fn duplicate_handling_matches_sqlite() {
+        use crate::quality::dedupe_tests as scenarios;
+        let Some(shared) = test_store().await else {
+            return;
+        };
+        macro_rules! run {
+            ($scenario:path $(, $arg:expr)*) => {{
+                let (name, url) = own_database(&shared).await;
+                let store = PostgresStore::connect(&url, 4).await.unwrap();
+                let pool = store.pool.clone();
+                $scenario(std::sync::Arc::new(store) $(, $arg)*).await;
+                pool.close().await;
+                drop_database(&shared, &name).await;
+            }};
+        }
+        for leaving in ["a-twin", "b-twin"] {
+            run!(scenarios::either_twin_survives, leaving, false);
+            run!(scenarios::either_twin_survives, leaving, true);
+        }
+        run!(scenarios::rename_leaves_one_copy);
+        run!(scenarios::pending_keeper_releases_its_copies);
+        run!(scenarios::keeper_is_stable);
+        run!(scenarios::duplicate_views_skip_pending_and_superseded);
+        run!(scenarios::batch_keeper_is_a_visible_copy);
     }
 
     async fn run_all(pool: &PgPool, statements: &[&str]) {
