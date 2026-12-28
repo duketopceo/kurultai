@@ -3,7 +3,7 @@ index: kurultai/v1
 folder: docs
 parent: INDEX.md
 updated: 2026-12-27
-version: 21
+version: 22
 ---
 
 # `docs`
@@ -45,6 +45,7 @@ version: 21
 
 ## Recent
 
+- 2026-12-27 — deleted-file reconcile, off by default (#607)
 - 2026-12-27 — duplicate handling for pending and superseded rows (#607 U2)
 - 2026-12-27 — `plans/`: scan manifest plan (#607)
 - 2026-12-25 — `multi-user-kurultai.md`: scan cap, status allowlist (#606)

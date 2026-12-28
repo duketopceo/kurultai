@@ -1,3 +1,6 @@
+mod reconcile;
+pub use reconcile::{Hold, ReconcileMode, ReconcileReport, ReconcileSettings};
+
 use crate::connectors::{ConnectorRegistry, DeletionBlock, Listing, Manifest, RootIdentity, Scan};
 use crate::embed::{embed_input, embed_model_id, Embedder, MultiVectorEmbedder};
 use crate::error::{KurultaiError, Result};
@@ -6,7 +9,7 @@ use crate::ontology::classify::{candidates, propose_classes, Candidate, ClassPic
 use crate::ontology::document::{atom_entity_id, chunk_order};
 use crate::quality::gate::{evaluate_replacing, Replaced};
 use crate::quality::{apply_gate, evaluate};
-use crate::store::{Replacement, Store};
+use crate::store::{Replacement, Retention, Store, ARCHIVE_KEEP_DAYS};
 use crate::types::{CorpusTier, KnowledgeAtom, OntologyConfig, SourceConfig, VisibilityScope};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -20,6 +23,8 @@ pub struct IndexStats {
     pub atoms_indexed: usize,
     pub duration_ms: u128,
     pub full_sync: bool,
+    /// Set when reconcile is on for a folder source.
+    pub reconcile: Option<ReconcileReport>,
 }
 
 /// Outcome of a run over every source: what indexed and what failed.
@@ -60,6 +65,8 @@ pub struct IndexPipeline {
     /// Classification into ontology classes; off unless configured.
     ontology: Option<OntologyConfig>,
     class_picker: Option<Arc<dyn ClassPicker>>,
+    /// Deleted-file reconcile per source; off where absent.
+    reconcile: HashMap<String, ReconcileSettings>,
 }
 
 impl IndexPipeline {
@@ -71,6 +78,7 @@ impl IndexPipeline {
             sources: HashMap::new(),
             ontology: None,
             class_picker: None,
+            reconcile: HashMap::new(),
         }
     }
 
@@ -83,6 +91,13 @@ impl IndexPipeline {
     ) -> &mut Self {
         self.ontology = Some(config);
         self.class_picker = picker;
+        self
+    }
+
+    /// Set how a full index treats files of `source` that are gone. Off unless
+    /// set.
+    pub fn with_reconcile(&mut self, source: &str, settings: ReconcileSettings) -> &mut Self {
+        self.reconcile.insert(source.to_string(), settings);
         self
     }
 
@@ -285,6 +300,202 @@ impl IndexPipeline {
         block
     }
 
+    /// The refusal recorded by the last reconcile, if one still stands.
+    async fn reconcile_hold(&self, source_name: &str) -> Result<Option<Hold>> {
+        #[derive(serde::Deserialize)]
+        struct Recorded {
+            held: Option<Hold>,
+        }
+        let Some(json) = self.store.reconcile_status(source_name).await? else {
+            return Ok(None);
+        };
+        let recorded: Recorded = serde_json::from_str(&json)
+            .map_err(|e| KurultaiError::Store(format!("reconcile status: {e}")))?;
+        Ok(recorded.held)
+    }
+
+    /// Act on a reconcile plan and record the outcome. A failure stops further
+    /// removal and is reported, without failing the index.
+    async fn reconcile_source(
+        &self,
+        source_name: &str,
+        plan: reconcile::Plan,
+        mode: ReconcileMode,
+        scan_time: chrono::DateTime<chrono::Utc>,
+    ) -> ReconcileReport {
+        let mut report = plan.report.clone();
+        report.mode = mode;
+        report.at = scan_time;
+        if report.refused {
+            tracing::warn!(
+                source = %source_name,
+                absent = report.absent_documents,
+                documents = report.documents,
+                "reconcile refused: too many documents are absent; nothing is marked or purged"
+            );
+        }
+        if mode == ReconcileMode::Apply {
+            report.marked = 0;
+            if let Err(e) = self.apply_reconcile(&plan, scan_time, &mut report).await {
+                tracing::warn!(source = %source_name, error = %e, "reconcile failed");
+                report.error = Some(e.to_string());
+            }
+        }
+        tracing::info!(
+            source = %source_name,
+            mode = ?mode,
+            blocked = ?report.blocked,
+            refused = report.refused,
+            documents = report.documents,
+            absent = report.absent_documents,
+            marked = report.marked,
+            purged = report.purged,
+            "reconcile"
+        );
+        let recorded = match serde_json::to_string(&report) {
+            Ok(json) => self.store.record_reconcile_status(source_name, &json).await,
+            Err(e) => Err(KurultaiError::Store(format!(
+                "encode reconcile status: {e}"
+            ))),
+        };
+        if let Err(e) = recorded {
+            tracing::warn!(source = %source_name, error = %e, "reconcile status not recorded");
+        }
+        report
+    }
+
+    async fn apply_reconcile(
+        &self,
+        plan: &reconcile::Plan,
+        scan_time: chrono::DateTime<chrono::Utc>,
+        report: &mut ReconcileReport,
+    ) -> Result<()> {
+        self.store.clear_pending_removal(&plan.seen_again).await?;
+        for id in &plan.seen_again {
+            self.restore_demoted(id).await?;
+        }
+        let mut missing: Vec<String> = plan.missing.iter().cloned().collect();
+        missing.sort();
+        report.marked = self.store.mark_pending_removal(&missing, scan_time).await? as usize;
+        // Refused and blocked rows too: left trusted, the sweep could fold the
+        // copy on disk into one whose file is gone.
+        let mut absent: Vec<&String> = plan.absent.iter().collect();
+        absent.sort();
+        for id in absent {
+            self.demote_duplicate(id, &plan.absent).await?;
+        }
+        let due = self.store.pending_due(&missing, scan_time).await?;
+        // First, so no content is left without a trusted copy.
+        for removal in &due {
+            self.release_duplicate(&removal.content_hash).await?;
+        }
+        let ids: Vec<String> = due.into_iter().map(|d| d.id).collect();
+        report.purged = self.store.archive_pending(&ids, scan_time).await?.len();
+        Ok(())
+    }
+
+    /// An absent copy whose text a live atom holds is not shown twice.
+    async fn demote_duplicate(&self, id: &str, absent: &HashSet<String>) -> Result<()> {
+        let Some(atom) = self.store.get(id).await? else {
+            return Ok(());
+        };
+        if atom.trust_lane != crate::types::TrustLane::Trusted {
+            return Ok(());
+        }
+        let hash = sha256_hex(&atom.content);
+        let holder = self
+            .store
+            .trusted_by_content_hash(&hash)
+            .await?
+            .into_iter()
+            .map(|(holder, _)| holder)
+            .find(|holder| holder != id && !absent.contains(holder));
+        if let Some(holder) = holder {
+            let reason = format!("pending_duplicate:{holder}");
+            self.store
+                .set_trust_lane(id, crate::types::TrustLane::Quarantine, Some(&reason))
+                .await?;
+        }
+        Ok(())
+    }
+
+    /// Undo [`Self::demote_duplicate`] for a kept file that is there again, if
+    /// nothing else holds its text.
+    async fn restore_demoted(&self, id: &str) -> Result<()> {
+        let Some(atom) = self.store.get(id).await? else {
+            return Ok(());
+        };
+        let demoted = atom
+            .quarantine_reason
+            .as_deref()
+            .is_some_and(|r| r.starts_with("pending_duplicate:"));
+        let hash = sha256_hex(&atom.content);
+        if demoted
+            && self
+                .store
+                .find_trusted_by_content_hash(&hash)
+                .await?
+                .is_none()
+        {
+            self.store
+                .set_trust_lane(id, crate::types::TrustLane::Trusted, None)
+                .await?;
+        }
+        Ok(())
+    }
+
+    /// Trust the next keeper of `hash` if no live atom holds it.
+    async fn release_duplicate(&self, hash: &str) -> Result<()> {
+        if self
+            .store
+            .find_trusted_by_content_hash(hash)
+            .await?
+            .is_some()
+        {
+            return Ok(());
+        }
+        for id in self.store.duplicate_quarantined(hash).await? {
+            let Some(mut atom) = self.store.get(&id).await? else {
+                continue;
+            };
+            let held_back = self
+                .sources
+                .get(&atom.source)
+                .and_then(|c| c.default_trust_lane())
+                == Some(crate::types::TrustLane::Quarantine);
+            if held_back {
+                continue;
+            }
+            let outcome = evaluate(self.store.as_ref(), &atom).await?;
+            if outcome != crate::quality::GateOutcome::Trusted {
+                continue;
+            }
+            apply_gate(&mut atom, outcome);
+            if self.embedder.is_live() {
+                // Without a vector it is still found by text; the next index
+                // of its source embeds it.
+                match self.embedder.embed_batch(&[&embed_input(&atom)]).await {
+                    Ok(mut vectors) => {
+                        atom.embedding = vectors.pop();
+                        atom.embed_model = Some(embed_model_id(self.embedder.as_ref()));
+                    }
+                    Err(e) => tracing::warn!(atom = %id, error = %e, "release embed failed"),
+                }
+            }
+            self.store.upsert(&atom).await?;
+            self.store
+                .insert_quality_audit(
+                    "release_duplicate",
+                    &id,
+                    "reconcile",
+                    &serde_json::json!({ "content_hash": hash }),
+                )
+                .await?;
+            return Ok(());
+        }
+        Ok(())
+    }
+
     async fn index_source(
         &self,
         source_name: &str,
@@ -334,8 +545,10 @@ impl IndexPipeline {
         }
         // Recorded only after the empty-scan refusal, so a rejected scan never
         // becomes the root baseline.
+        let settings = self.reconcile.get(source_name).copied().unwrap_or_default();
+        let mut block = None;
         if let Some(manifest) = &manifest {
-            let block = self.deletion_block(source_name, manifest).await;
+            block = self.deletion_block(source_name, manifest).await;
             tracing::debug!(
                 source = %source_name,
                 present = manifest.present_paths.len(),
@@ -352,9 +565,42 @@ impl IndexPipeline {
             atoms.sort_by(|a, b| a.id.cmp(&b.id));
         }
         let incoming: HashSet<String> = atoms.iter().map(|a| a.id.clone()).collect();
+        let mode = settings.mode;
+        let scan_time = settings.now.unwrap_or(scan_started);
+        let mut plan = match &manifest {
+            Some(manifest) if replace && mode != ReconcileMode::Off => {
+                let read = async {
+                    let rows = self.store.source_rows(source_name).await?;
+                    Result::Ok((rows, self.reconcile_hold(source_name).await?))
+                };
+                match read.await {
+                    Ok((rows, held)) => Some(reconcile::plan(
+                        &rows,
+                        manifest,
+                        &incoming,
+                        scan_started,
+                        block.as_ref(),
+                        settings.allow_mass_delete,
+                        held,
+                    )),
+                    // Without the plan, apply cannot know what to keep.
+                    Err(e) if mode == ReconcileMode::Apply => return Err(e),
+                    Err(e) => {
+                        tracing::warn!(source = %source_name, error = %e, "reconcile report failed");
+                        None
+                    }
+                }
+            }
+            _ => None,
+        };
+        let no_standing = HashSet::new();
         let replaced = full.then(|| Replaced {
             source: replace.then_some(source_name),
             ids: &incoming,
+            standing: match &plan {
+                Some(plan) if mode == ReconcileMode::Apply => &plan.standing,
+                _ => &no_standing,
+            },
         });
 
         let mut enriched = atoms;
@@ -533,12 +779,31 @@ impl IndexPipeline {
             );
         }
 
+        // Written before the replacement commits: without it, the next scan
+        // would count the new files and could get under the caps.
+        if let Some(plan) = plan.as_ref().filter(|_| mode == ReconcileMode::Apply) {
+            if plan.report.held.is_some() {
+                let json = serde_json::to_string(&plan.report)
+                    .map_err(|e| KurultaiError::Store(format!("encode reconcile status: {e}")))?;
+                self.store
+                    .record_reconcile_status(source_name, &json)
+                    .await?;
+            }
+        }
+
         if !enriched.is_empty() {
             if replace {
                 let replacement = Replacement {
                     atoms: &enriched,
                     scan_started,
                     supersedes: &supersedes,
+                    retain: plan
+                        .as_ref()
+                        .filter(|_| mode == ReconcileMode::Apply)
+                        .map(|p| Retention {
+                            removable: &p.removable,
+                            absent: &p.absent,
+                        }),
                 };
                 self.store
                     .replace_source(source_name, &replacement)
@@ -553,6 +818,12 @@ impl IndexPipeline {
 
             // A replacement applies these inside its own transaction.
             if !replace {
+                // Read again, so no longer waiting for removal.
+                let seen: Vec<String> = enriched.iter().map(|a| a.id.clone()).collect();
+                self.store.clear_pending_removal(&seen).await?;
+                if mode == ReconcileMode::Apply {
+                    self.store.clear_dangling_marks(&seen).await?;
+                }
                 self.apply_supersedes(source_name, &enriched).await;
             }
 
@@ -630,6 +901,21 @@ impl IndexPipeline {
             }
         }
 
+        // After the replacement has committed, before orphan pruning.
+        let report = match plan.take() {
+            Some(plan) => Some(
+                self.reconcile_source(source_name, plan, mode, scan_time)
+                    .await,
+            ),
+            None => None,
+        };
+        if full {
+            let before = scan_time - chrono::Duration::days(ARCHIVE_KEEP_DAYS);
+            if let Err(e) = self.store.expire_archive(before).await {
+                tracing::warn!(error = %e, "archive expiry failed");
+            }
+        }
+
         if full {
             if let Err(e) = crate::ontology::prune_orphan_stubs(self.store.as_ref()).await {
                 tracing::warn!(error = %e, "ontology stub prune failed");
@@ -659,6 +945,7 @@ impl IndexPipeline {
             atoms_indexed: enriched.len(),
             duration_ms,
             full_sync: full,
+            reconcile: report,
         })
     }
 }

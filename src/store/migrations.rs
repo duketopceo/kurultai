@@ -2,7 +2,7 @@ use crate::error::{KurultaiError, Result};
 use rusqlite::Connection;
 
 /// Bump when schema changes. Migrations run in order on store open.
-pub const CURRENT_SCHEMA_VERSION: i32 = 27;
+pub const CURRENT_SCHEMA_VERSION: i32 = 28;
 
 const MIGRATION_001: &str = r#"
 CREATE TABLE IF NOT EXISTS knowledge_atoms (
@@ -703,6 +703,26 @@ pub fn migrate(conn: &Connection) -> Result<()> {
             .map_err(|e| KurultaiError::Store(format!("migration 027 record failed: {e}")))?;
     }
 
+    if current < 28 {
+        // Purged rows, restorable for a while; pending counts once per scan.
+        add_column_if_missing(conn, "atom_pending_removal", "last_scan_at", "TEXT")?;
+        conn.execute_batch(
+            "CREATE TABLE IF NOT EXISTS atom_archive (
+                atom_id TEXT PRIMARY KEY,
+                source TEXT NOT NULL,
+                archived_at TEXT NOT NULL,
+                row_json TEXT NOT NULL,
+                embedding BLOB,
+                labels_json TEXT NOT NULL DEFAULT '[]',
+                entities_json TEXT NOT NULL DEFAULT '[]'
+            );
+            CREATE INDEX IF NOT EXISTS idx_atom_archive_at ON atom_archive(archived_at);",
+        )
+        .map_err(|e| KurultaiError::Store(format!("migration 028 failed: {e}")))?;
+        conn.execute("INSERT INTO schema_migrations (version) VALUES (?1)", [28])
+            .map_err(|e| KurultaiError::Store(format!("migration 028 record failed: {e}")))?;
+    }
+
     tracing::info!(version = CURRENT_SCHEMA_VERSION, "migrations complete");
     Ok(())
 }
@@ -854,6 +874,7 @@ mod tests {
     fn rewind(conn: &Connection, version: i32) {
         conn.execute_batch(
             "DROP TABLE atom_pending_removal;
+             DROP TABLE atom_archive;
              DROP TABLE ontology_classified;
              DROP INDEX idx_ontology_proposals_classified;",
         )
@@ -878,7 +899,7 @@ mod tests {
     }
 
     #[test]
-    fn v22_to_v27_apply_on_fresh_v21_v23_and_v24_databases() {
+    fn v22_to_v28_apply_on_fresh_v21_v23_and_v24_databases() {
         crate::store::register_sqlite_vec();
         for from in [None, Some(21), Some(23), Some(24)] {
             let conn = Connection::open_in_memory().unwrap();
@@ -895,7 +916,7 @@ mod tests {
                 .unwrap()
                 .collect::<std::result::Result<_, _>>()
                 .unwrap();
-            assert_eq!(applied, [22, 23, 24, 25, 26, 27], "from {from:?}");
+            assert_eq!(applied, [22, 23, 24, 25, 26, 27, 28], "from {from:?}");
             conn.prepare("SELECT atom_id, first_missing_at, scans FROM atom_pending_removal")
                 .unwrap();
             conn.prepare("SELECT embed_input_hash, embed_model FROM knowledge_atoms")

@@ -3,8 +3,10 @@
 //! Solo [`super::open_store`] stays SQLite. Personal atoms are refused (AE4).
 
 use super::{
-    replacement_is_noop, replacement_set, GateStanding, IngestionJob, Replacement, SearchFilter,
-    Store, DEFAULT_PROJECT, GATE_STANDING_COLUMNS, MIN_EMBEDDING_NORM, TRUSTED_HOLDER,
+    reconcile_status_key, replacement_is_noop, replacement_set, restored_lane, DueRemoval,
+    GateStanding, IngestionJob, Replacement, SearchFilter, SourceRow, Store, DEFAULT_PROJECT,
+    DUPLICATE_QUARANTINED, GATE_STANDING_COLUMNS, MIN_EMBEDDING_NORM, PURGE_MIN_AGE_HOURS,
+    PURGE_MIN_SCANS, RESTORED_KEY, TRUSTED_HOLDER,
 };
 use crate::error::{KurultaiError, Result};
 use crate::hashutil::sha256_hex;
@@ -19,6 +21,17 @@ use pgvector::Vector;
 use sqlx::postgres::{PgConnection, PgPool, PgPoolOptions, PgRow};
 use sqlx::{Connection, Row, Transaction};
 use std::collections::{HashMap, HashSet};
+
+/// Supersede marks on `$1` whose maker is gone.
+const DANGLING_MARKS: &str = "UPDATE knowledge_atoms SET superseded_at = NULL, superseded_by = NULL
+     WHERE id = ANY($1) AND superseded_by IS NOT NULL
+       AND superseded_by NOT IN (SELECT id FROM knowledge_atoms)";
+
+/// Held to the end of a transaction: shared by writers of supersede marks,
+/// exclusive for marking and purging pending rows.
+const PENDING_LOCK: &str = "SELECT pg_advisory_xact_lock(hashtext('atom_pending_removal'))";
+const PENDING_LOCK_SHARED: &str =
+    "SELECT pg_advisory_xact_lock_shared(hashtext('atom_pending_removal'))";
 
 const ATOM_SELECT: &str = "id, source, source_id, title, summary, content, question, resolution, \
      tags_json, source_updated_at, indexed_at, metadata_json, trust_lane, quarantine_reason, \
@@ -299,6 +312,26 @@ impl PostgresStore {
                 scans BIGINT NOT NULL DEFAULT 1
             )",
             "atom_pending_removal",
+        )
+        .await?;
+        ensure_ddl(
+            conn,
+            Schema::Column("atom_pending_removal", "last_scan_at"),
+            "ALTER TABLE atom_pending_removal ADD COLUMN IF NOT EXISTS last_scan_at TEXT",
+            "pending last_scan_at",
+        )
+        .await?;
+        ensure_ddl(
+            conn,
+            Schema::Table("atom_archive"),
+            "CREATE TABLE IF NOT EXISTS atom_archive (
+                atom_id TEXT PRIMARY KEY,
+                source TEXT NOT NULL,
+                archived_at TEXT NOT NULL,
+                row_json JSONB NOT NULL,
+                vector_json JSONB
+            )",
+            "atom_archive",
         )
         .await?;
 
@@ -1129,6 +1162,13 @@ impl Store for PostgresStore {
         if ids.is_empty() {
             return Ok(0);
         }
+        let fail = |e: sqlx::Error| KurultaiError::Store(format!("mark_superseded: {e}"));
+        let mut tx = self.pool.begin().await.map_err(fail)?;
+        // Waits out a running `mark_pending_removal`, so the check below sees it.
+        sqlx::query(PENDING_LOCK_SHARED)
+            .execute(&mut *tx)
+            .await
+            .map_err(fail)?;
         let res = sqlx::query(
             "UPDATE knowledge_atoms SET superseded_at = $1, superseded_by = $2
              WHERE id = ANY($3) AND superseded_at IS NULL
@@ -1137,9 +1177,10 @@ impl Store for PostgresStore {
         .bind(ts.to_rfc3339())
         .bind(by_id)
         .bind(ids)
-        .execute(&self.pool)
+        .execute(&mut *tx)
         .await
-        .map_err(|e| KurultaiError::Store(format!("mark_superseded: {e}")))?;
+        .map_err(fail)?;
+        tx.commit().await.map_err(fail)?;
         Ok(res.rows_affected())
     }
 
@@ -1149,10 +1190,18 @@ impl Store for PostgresStore {
         }
         let fail = |e: sqlx::Error| KurultaiError::Store(format!("mark_pending_removal: {e}"));
         let mut tx = self.pool.begin().await.map_err(fail)?;
+        sqlx::query(PENDING_LOCK)
+            .execute(&mut *tx)
+            .await
+            .map_err(fail)?;
         let recorded = sqlx::query(
-            "INSERT INTO atom_pending_removal (atom_id, first_missing_at, scans)
-             SELECT id, $1, 1 FROM knowledge_atoms WHERE id = ANY($2)
-             ON CONFLICT (atom_id) DO UPDATE SET scans = atom_pending_removal.scans + 1",
+            "INSERT INTO atom_pending_removal AS p (atom_id, first_missing_at, scans, last_scan_at)
+             SELECT id, $1, 1, $1 FROM knowledge_atoms WHERE id = ANY($2)
+             ON CONFLICT (atom_id) DO UPDATE SET
+                 scans = p.scans + (CASE WHEN COALESCE(p.last_scan_at, '') COLLATE \"C\"
+                     < excluded.last_scan_at THEN 1 ELSE 0 END),
+                 last_scan_at = GREATEST(
+                     COALESCE(p.last_scan_at, '') COLLATE \"C\", excluded.last_scan_at)",
         )
         .bind(ts.to_rfc3339())
         .bind(ids)
@@ -1169,6 +1218,290 @@ impl Store for PostgresStore {
         .map_err(fail)?;
         tx.commit().await.map_err(fail)?;
         Ok(recorded)
+    }
+
+    async fn source_rows(&self, source: &str) -> Result<Vec<SourceRow>> {
+        // Unreadable metadata reads as no path, which leaves the row alone.
+        let rows: Vec<(String, Option<String>, String, Option<bool>)> = sqlx::query_as(&format!(
+            "SELECT id, {METADATA_JSONB}->>'rel_path', indexed_at,
+                    ({METADATA_JSONB}->>'{RESTORED_KEY}') IS NOT NULL
+             FROM knowledge_atoms WHERE source = $1"
+        ))
+        .bind(source)
+        .fetch_all(&self.pool)
+        .await
+        .map_err(|e| KurultaiError::Store(format!("source_rows: {e}")))?;
+        rows.into_iter()
+            .map(|(id, rel_path, indexed_at, restored)| {
+                let indexed_at = DateTime::parse_from_rfc3339(&indexed_at)
+                    .map_err(|e| KurultaiError::Store(format!("source_rows {id}: {e}")))?
+                    .with_timezone(&Utc);
+                Ok(SourceRow {
+                    id,
+                    rel_path,
+                    indexed_at,
+                    restored: restored.unwrap_or(false),
+                })
+            })
+            .collect()
+    }
+
+    async fn clear_dangling_marks(&self, ids: &[String]) -> Result<()> {
+        sqlx::query(DANGLING_MARKS)
+            .bind(ids)
+            .execute(&self.pool)
+            .await
+            .map_err(|e| KurultaiError::Store(format!("clear_dangling_marks: {e}")))?;
+        Ok(())
+    }
+
+    async fn clear_pending_removal(&self, ids: &[String]) -> Result<Vec<String>> {
+        sqlx::query_scalar(
+            "DELETE FROM atom_pending_removal WHERE atom_id = ANY($1) RETURNING atom_id",
+        )
+        .bind(ids)
+        .fetch_all(&self.pool)
+        .await
+        .map_err(|e| KurultaiError::Store(format!("clear_pending_removal: {e}")))
+    }
+
+    async fn pending_due(&self, ids: &[String], now: DateTime<Utc>) -> Result<Vec<DueRemoval>> {
+        let cutoff = (now - chrono::Duration::hours(PURGE_MIN_AGE_HOURS)).to_rfc3339();
+        let rows: Vec<(String, String)> = sqlx::query_as(
+            "SELECT a.id, a.content_hash
+             FROM atom_pending_removal p JOIN knowledge_atoms a ON a.id = p.atom_id
+             WHERE p.atom_id = ANY($1) AND p.scans >= $2
+               AND p.first_missing_at COLLATE \"C\" <= $3",
+        )
+        .bind(ids)
+        .bind(PURGE_MIN_SCANS)
+        .bind(cutoff)
+        .fetch_all(&self.pool)
+        .await
+        .map_err(|e| KurultaiError::Store(format!("pending_due: {e}")))?;
+        Ok(rows
+            .into_iter()
+            .map(|(id, content_hash)| DueRemoval { id, content_hash })
+            .collect())
+    }
+
+    async fn duplicate_quarantined(&self, content_hash: &str) -> Result<Vec<String>> {
+        let sql = format!(
+            "SELECT id FROM knowledge_atoms
+             WHERE content_hash = $1 AND {DUPLICATE_QUARANTINED}
+             ORDER BY indexed_at COLLATE \"C\", id COLLATE \"C\""
+        );
+        sqlx::query_scalar(&sql)
+            .bind(content_hash)
+            .fetch_all(&self.pool)
+            .await
+            .map_err(|e| KurultaiError::Store(format!("duplicate_quarantined: {e}")))
+    }
+
+    async fn archive_pending(&self, ids: &[String], now: DateTime<Utc>) -> Result<Vec<String>> {
+        let fail = |e: sqlx::Error| KurultaiError::Store(format!("archive_pending: {e}"));
+        let cutoff = (now - chrono::Duration::hours(PURGE_MIN_AGE_HOURS)).to_rfc3339();
+        let mut tx = self.pool.begin().await.map_err(fail)?;
+        sqlx::query(PENDING_LOCK)
+            .execute(&mut *tx)
+            .await
+            .map_err(fail)?;
+        // Row locks keep a concurrent write from changing what is archived.
+        let due: Vec<(String, String, i64)> = sqlx::query_as(
+            "SELECT a.id, p.first_missing_at, p.scans
+             FROM atom_pending_removal p JOIN knowledge_atoms a ON a.id = p.atom_id
+             WHERE p.atom_id = ANY($1) AND p.scans >= $2
+               AND p.first_missing_at COLLATE \"C\" <= $3
+             ORDER BY a.id FOR UPDATE",
+        )
+        .bind(ids)
+        .bind(PURGE_MIN_SCANS)
+        .bind(cutoff)
+        .fetch_all(&mut *tx)
+        .await
+        .map_err(fail)?;
+        for (id, first_missing_at, scans) in &due {
+            sqlx::query(
+                "INSERT INTO atom_archive (atom_id, source, archived_at, row_json, vector_json)
+                 SELECT a.id, a.source, $2, to_jsonb(a) - 'search_tsv',
+                        (SELECT to_jsonb(v) FROM atoms_vec v WHERE v.atom_id = a.id)
+                 FROM knowledge_atoms a WHERE a.id = $1
+                 ON CONFLICT (atom_id) DO UPDATE SET
+                     source = excluded.source, archived_at = excluded.archived_at,
+                     row_json = excluded.row_json, vector_json = excluded.vector_json",
+            )
+            .bind(id)
+            .bind(now.to_rfc3339())
+            .execute(&mut *tx)
+            .await
+            .map_err(fail)?;
+            let detail = serde_json::json!({
+                "first_missing_at": first_missing_at,
+                "scans": scans,
+            });
+            sqlx::query(
+                "INSERT INTO quality_audit (action, atom_id, actor, detail_json)
+                 VALUES ('purge_archived', $1, 'reconcile', $2)",
+            )
+            .bind(id)
+            .bind(detail.to_string())
+            .execute(&mut *tx)
+            .await
+            .map_err(fail)?;
+            sqlx::query("DELETE FROM merge_candidates WHERE atom_a = $1 OR atom_b = $1")
+                .bind(id)
+                .execute(&mut *tx)
+                .await
+                .map_err(fail)?;
+            sqlx::query("DELETE FROM knowledge_atoms WHERE id = $1")
+                .bind(id)
+                .execute(&mut *tx)
+                .await
+                .map_err(fail)?;
+        }
+        tx.commit().await.map_err(fail)?;
+        Ok(due.into_iter().map(|d| d.0).collect())
+    }
+
+    async fn restore_archived(&self, id: &str) -> Result<bool> {
+        let fail = |e: sqlx::Error| KurultaiError::Store(format!("restore_archived: {e}"));
+        let mut tx = self.pool.begin().await.map_err(fail)?;
+        let Some((row, vector)): Option<(serde_json::Value, Option<serde_json::Value>)> =
+            sqlx::query_as(
+                "SELECT row_json, vector_json FROM atom_archive WHERE atom_id = $1 FOR UPDATE",
+            )
+            .bind(id)
+            .fetch_optional(&mut *tx)
+            .await
+            .map_err(fail)?
+        else {
+            return Ok(false);
+        };
+        // Only the columns the archived row had; newer ones take their default.
+        let columns: Vec<String> = sqlx::query_scalar(
+            "SELECT column_name::text FROM information_schema.columns
+             WHERE table_schema = current_schema() AND table_name = 'knowledge_atoms'
+               AND is_generated = 'NEVER' AND $1::jsonb ? column_name::text",
+        )
+        .bind(&row)
+        .fetch_all(&mut *tx)
+        .await
+        .map_err(fail)?;
+        let columns: Vec<String> = columns.iter().map(|c| format!("\"{c}\"")).collect();
+        let columns = columns.join(", ");
+        // Fails on a live atom with this id.
+        sqlx::query(&format!(
+            "INSERT INTO knowledge_atoms ({columns})
+             SELECT {columns} FROM jsonb_populate_record(NULL::knowledge_atoms, $1)"
+        ))
+        .bind(&row)
+        .execute(&mut *tx)
+        .await
+        .map_err(fail)?;
+        let text = |key: &str| row.get(key).and_then(|v| v.as_str());
+        let holder: Option<String> = sqlx::query_scalar(&format!(
+            "SELECT id FROM knowledge_atoms
+             WHERE content_hash = $1 AND id <> $2 AND {TRUSTED_HOLDER} LIMIT 1"
+        ))
+        .bind(text("content_hash").unwrap_or_default())
+        .bind(id)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(fail)?;
+        let (lane, reason) = restored_lane(
+            text("quarantine_reason"),
+            text("trust_lane").unwrap_or("quarantine"),
+            holder.as_deref(),
+        );
+        sqlx::query(
+            "UPDATE knowledge_atoms SET trust_lane = $1, quarantine_reason = $2 WHERE id = $3",
+        )
+        .bind(lane)
+        .bind(reason)
+        .bind(id)
+        .execute(&mut *tx)
+        .await
+        .map_err(fail)?;
+        sqlx::query(&format!(
+            "UPDATE knowledge_atoms
+             SET metadata_json = (metadata_json::jsonb || '{{\"{RESTORED_KEY}\":\"1\"}}')::text
+             WHERE id = $1"
+        ))
+        .bind(id)
+        .execute(&mut *tx)
+        .await
+        .map_err(fail)?;
+        // A mark whose maker is gone would hide the row for good.
+        sqlx::query(
+            "UPDATE knowledge_atoms SET superseded_at = NULL, superseded_by = NULL
+             WHERE id = $1 AND superseded_by NOT IN (
+                 SELECT id FROM knowledge_atoms
+                 WHERE id NOT IN (SELECT atom_id FROM atom_pending_removal))",
+        )
+        .bind(id)
+        .execute(&mut *tx)
+        .await
+        .map_err(fail)?;
+        // A vector of another dimension cannot go back.
+        let fits = vector.as_ref().is_some_and(|v| {
+            v.get("embedding")
+                .and_then(|e| e.as_str())
+                .is_some_and(|e| e.split(',').count() == self.embed_dim)
+        });
+        if fits {
+            sqlx::query(
+                "INSERT INTO atoms_vec SELECT * FROM jsonb_populate_record(NULL::atoms_vec, $1)",
+            )
+            .bind(&vector)
+            .execute(&mut *tx)
+            .await
+            .map_err(fail)?;
+        }
+        sqlx::query("DELETE FROM atom_archive WHERE atom_id = $1")
+            .bind(id)
+            .execute(&mut *tx)
+            .await
+            .map_err(fail)?;
+        sqlx::query(
+            "INSERT INTO quality_audit (action, atom_id, actor, detail_json)
+             VALUES ('restore_archived', $1, 'reconcile', '{}')",
+        )
+        .bind(id)
+        .execute(&mut *tx)
+        .await
+        .map_err(fail)?;
+        tx.commit().await.map_err(fail)?;
+        Ok(true)
+    }
+
+    async fn expire_archive(&self, before: DateTime<Utc>) -> Result<u64> {
+        let done = sqlx::query("DELETE FROM atom_archive WHERE archived_at COLLATE \"C\" < $1")
+            .bind(before.to_rfc3339())
+            .execute(&self.pool)
+            .await
+            .map_err(|e| KurultaiError::Store(format!("expire_archive: {e}")))?;
+        Ok(done.rows_affected())
+    }
+
+    async fn record_reconcile_status(&self, source: &str, report: &str) -> Result<()> {
+        sqlx::query(
+            "INSERT INTO store_meta (key, value) VALUES ($1, $2)
+             ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+        )
+        .bind(reconcile_status_key(source))
+        .bind(report)
+        .execute(&self.pool)
+        .await
+        .map_err(|e| KurultaiError::Store(format!("record_reconcile_status: {e}")))?;
+        Ok(())
+    }
+
+    async fn reconcile_status(&self, source: &str) -> Result<Option<String>> {
+        sqlx::query_scalar("SELECT value FROM store_meta WHERE key = $1")
+            .bind(reconcile_status_key(source))
+            .fetch_optional(&self.pool)
+            .await
+            .map_err(|e| KurultaiError::Store(format!("reconcile_status: {e}")))
     }
 
     async fn gate_standing(&self, source: &str) -> Result<HashMap<String, GateStanding>> {
@@ -1304,6 +1637,11 @@ impl Store for PostgresStore {
             .execute(&mut *tx)
             .await
             .map_err(fail)?;
+        // Before any row lock, the order every mark writer takes.
+        sqlx::query(PENDING_LOCK_SHARED)
+            .execute(&mut *tx)
+            .await
+            .map_err(fail)?;
 
         // Locked until the commit, so no write can slip in between this read and
         // the delete or upsert that depends on it.
@@ -1349,6 +1687,14 @@ impl Store for PostgresStore {
             .keys()
             .map(String::as_str)
             .filter(|id| !incoming.contains(id) && !newer(id))
+            // A restored row has no archive copy left, so only its file
+            // replaces it.
+            .filter(|id| {
+                !stored
+                    .get(*id)
+                    .is_some_and(|a| a.metadata.contains_key(RESTORED_KEY))
+            })
+            .filter(|id| replacement.retain.is_none_or(|r| r.removable.contains(*id)))
             .collect();
         let changed: Vec<&KnowledgeAtom> = atoms
             .iter()
@@ -1385,6 +1731,9 @@ impl Store for PostgresStore {
         // Stale: made by a removed or rewritten atom and not declared again, or
         // on rewritten content.
         let mut stale_by: HashSet<&str> = removed.iter().copied().collect();
+        if let Some(retain) = replacement.retain {
+            stale_by.extend(retain.absent.iter().map(String::as_str));
+        }
         let mut rewritten_content: HashSet<&str> = HashSet::new();
         for atom in &changed {
             if let Some(old) = stored.get(&atom.id) {
@@ -1397,7 +1746,13 @@ impl Store for PostgresStore {
         let stale: Vec<&str> = marks
             .iter()
             .filter(|(target, (_, by))| {
-                (stale_by.contains(by.as_str()) && !declared.contains(&(target.as_str(), by)))
+                // Deleted text stays hidden while it waits to be purged.
+                let gone = replacement
+                    .retain
+                    .is_some_and(|r| r.absent.contains(*target));
+                (stale_by.contains(by.as_str())
+                    && !declared.contains(&(target.as_str(), by))
+                    && !gone)
                     || rewritten_content.contains(target.as_str())
             })
             .map(|(target, _)| target.as_str())
@@ -1429,6 +1784,23 @@ impl Store for PostgresStore {
                 Some(replacement.scan_started),
             )
             .await?;
+        }
+
+        // Seen again. Before the marks below, which a pending atom cannot make.
+        let seen: Vec<&str> = incoming.iter().copied().collect();
+        sqlx::query("DELETE FROM atom_pending_removal WHERE atom_id = ANY($1)")
+            .bind(&seen)
+            .execute(&mut *tx)
+            .await
+            .map_err(fail)?;
+
+        // A kept mark can outlive its maker; read again, the row must show.
+        if replacement.retain.is_some() {
+            sqlx::query(DANGLING_MARKS)
+                .bind(&seen)
+                .execute(&mut *tx)
+                .await
+                .map_err(fail)?;
         }
 
         let now = Utc::now().to_rfc3339();
@@ -2570,6 +2942,38 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn mark_superseded_waits_for_a_running_pending_mark() {
+        let Some(store) = test_store().await else {
+            return;
+        };
+        let run = uuid::Uuid::new_v4().simple().to_string();
+        let (old, new) = (format!("old-{run}"), format!("new-{run}"));
+        for id in [&old, &new] {
+            store.upsert(&sample_team(id, id, id, None)).await.unwrap();
+        }
+        // What `mark_pending_removal` holds before it commits.
+        let mut tx = store.pool.begin().await.unwrap();
+        sqlx::query(PENDING_LOCK).execute(&mut *tx).await.unwrap();
+        sqlx::query(
+            "INSERT INTO atom_pending_removal (atom_id, first_missing_at, scans)
+             VALUES ($1, '2026-01-01T00:00:00+00:00', 1)",
+        )
+        .bind(&new)
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+        let targets = [old.clone()];
+        let (marked, ()) = tokio::join!(store.mark_superseded(&targets, &new, Utc::now()), async {
+            tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+            tx.commit().await.unwrap();
+        });
+        assert_eq!(marked.unwrap(), 0);
+        for id in [&old, &new] {
+            store.delete_atom(id).await.unwrap();
+        }
+    }
+
+    #[tokio::test]
     async fn project_filter_skips_unparseable_metadata_without_failing() {
         let Some(store) = test_store().await else {
             return;
@@ -2768,6 +3172,7 @@ mod tests {
             atoms: &atoms,
             scan_started: Utc::now(),
             supersedes: &[],
+            retain: None,
         };
         let version = || async {
             let (xmin,): (String,) =
@@ -2864,6 +3269,7 @@ mod tests {
             atoms: &scanned,
             scan_started,
             supersedes: &[],
+            retain: None,
         };
         let (swapped, ()) = tokio::join!(store.replace_source(&src, &replacement), async {
             tokio::time::sleep(std::time::Duration::from_millis(500)).await;

@@ -3,7 +3,7 @@ index: kurultai/v1
 folder: tests
 parent: INDEX.md
 updated: 2026-12-27
-version: 18
+version: 19
 ---
 
 # `tests`
@@ -19,6 +19,7 @@ version: 18
 
 | File | Does | Needs | Touches | Stamp | Ver | Changelog |
 |------|------|-------|---------|-------|-----|-----------|
+| [`reconcile.rs`](reconcile.rs) | Deleted-file reconcile: caps, purge timing, archive restore, renames and duplicates | `src/pipeline` · `src/store` | — | 2026-12-27 | 1 | 2026-12-27 add (#607) |
 | [`scan_manifest.rs`](scan_manifest.rs) | Folder scan manifests and root identity, on SQLite and Postgres | `src/connectors` · `src/pipeline` · `src/store` | — | 2026-12-27 | 1 | 2026-12-27 add (#607) |
 | [`acceptance_mcp_oauth.rs`](acceptance_mcp_oauth.rs) | Acceptance tests: MCP OAuth discovery, registration, consent, tokens and `/mcp` bearer validation | `src/http/oauth` · `src/store/oauth.rs` | — | 2026-12-22 | 1 | 2026-12-22 indexed |
 | [`acceptance_concurrency.rs`](acceptance_concurrency.rs) | Acceptance tests — multi-process SQLite safety (Track A: shared crew brain). | — | — | 2026-08-14 | 1 | 2026-08-16 indexed (v1 seed) |
@@ -28,7 +29,7 @@ version: 18
 | [`acceptance_mcp.rs`](acceptance_mcp.rs) | Acceptance tests — MCP tool surface (KHAN-251). | — | — | 2026-12-22 | 5 | 2026-09-11 `ontology_proposals` in read-only surface list (#118) · 2026-09-04 include hey_* tools in read-only surface list · 2026-08-14 indexed (v1 seed) · 2026-12-22 read-only list adds `collection_list`/`collection_query` |
 | [`full_index_replace.rs`](full_index_replace.rs) | Full index swaps a source atomically, on SQLite and Postgres | `src/pipeline` · `src/store` · `src/connectors` | — | 2026-12-25 | 4 | 2026-12-25 per-vector provenance cases (#622) · 2026-12-25 embedder calls only for changed atoms (#622) · 2026-12-25 unchanged rows, concurrent writes, non-blocking touch (#622) |
 | [`ontology_auto_classify.rs`](ontology_auto_classify.rs) | Classification at index time: proposals only, caps, blocklist, no entities from code, upgrade cleanup, overhead measurement | `src/ontology` · `src/pipeline` | — | 2026-12-25 | 3 | 2026-12-25 removals keep the source non-empty (#622) · 2026-12-25 provenance, concurrency, privacy and rename cases · 2026-12-25 add |
-| [`acceptance_ontology.rs`](acceptance_ontology.rs) | Acceptance tests — ontology O1+O3 (KHAN-251, #118). | — | — | 2026-12-27 | 11 | 2026-12-27 expects schema 27 · 2026-12-25 schema version 26 (#622) · 2026-09-06 sync schema version assertion to v14 |
+| [`acceptance_ontology.rs`](acceptance_ontology.rs) | Acceptance tests — ontology O1+O3 (KHAN-251, #118). | — | — | 2026-12-27 | 12 | 2026-12-27 schema 28 expectation (#607) · 2026-12-27 expects schema 27 · 2026-12-25 schema version 26 (#622) · 2026-09-06 sync schema version assertion to v14 |
 | [`acceptance_search.rs`](acceptance_search.rs) | Acceptance tests — search surface (KHAN-251). | — | — | 2026-08-14 | 1 | 2026-08-16 indexed (v1 seed) |
 | [`acceptance_visibility.rs`](acceptance_visibility.rs) | Acceptance tests — visibility / tiered access (KHAN-251). | — | — | 2026-09-01 | 2 | 2026-09-01 HUB-5 default_visibility_scope source + pipeline tests · 2026-08-16 indexed (v1 seed) |
 | [`acceptance_provenance_scope.rs`](acceptance_provenance_scope.rs) | Legacy atom visibility under `atom_matches_scope` (prod scope rules) | `src/provenance.rs` | — | 2026-12-17 | 1 | 2026-12-17 legacy backfill stays visible for owner agent |
@@ -50,6 +51,7 @@ version: 18
 
 ## Recent
 
+- 2026-12-27 — deleted-file reconcile, off by default (#607)
 - 2026-12-27 — schema 27 expectation
 - 2026-12-27 — `scan_manifest.rs` added (#607)
 - 2026-12-25 — `acceptance_hub_rbac.rs`: status allowlist, absent atom (#606)
