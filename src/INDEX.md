@@ -3,7 +3,7 @@ index: kurultai/v1
 folder: src
 parent: INDEX.md
 updated: 2026-12-27
-version: 31
+version: 32
 ---
 
 # `src`
@@ -69,6 +69,7 @@ version: 31
 
 ## Recent
 
+- 2026-12-27 — deleted-file reconcile, off by default (#607)
 - 2026-12-27 — duplicate handling for pending and superseded rows (#607 U2)
 - 2026-12-27 — folder scan manifest and root identity (#607)
 - 2026-12-25 — `src/`, `tests/`, `docs/`: hub scoping review follow-up (#606)

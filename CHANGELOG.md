@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+**Deleted-file reconcile, off by default ([#607](https://github.com/duketopceo/kurultai/issues/607), third step):**
+
+- Nothing changes until a source is switched on; no setting does that yet.
+- In apply mode a file that is gone is marked, then moved to an archive after two full scans and 24 hours. Archived atoms can be restored for 30 days.
+- A source missing more than 10% of its documents (floor 20), or half of them, is left untouched.
+- SQLite schema version 28 adds `atom_archive`; Postgres hubs gain it on the next connect.
+- On Postgres, a superseded mark can no longer be made against an atom that is being marked for removal at the same moment.
+
 **Duplicate handling ahead of deleted-file cleanup ([#607](https://github.com/duketopceo/kurultai/issues/607), second step):**
 
 - A superseded atom no longer counts as the trusted copy of its content, so another copy of the same text can be trusted at its next index and appear in search.
