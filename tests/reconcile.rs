@@ -947,3 +947,21 @@ fn folder_sources_report_by_default_and_the_key_overrides() {
     assert_eq!(mode(&applied, true).unwrap(), ReconcileMode::Apply);
     assert!(mode(&typo, false).is_err());
 }
+
+#[tokio::test]
+async fn a_file_that_came_back_is_no_longer_held_outside_apply() {
+    for mode in [ReconcileMode::Off, ReconcileMode::Report] {
+        for run in runs().await {
+            run.filler();
+            run.write("gone.md", "walrus");
+            run.index(0).await;
+            run.remove("gone.md");
+            run.index(1).await;
+            run.write("gone.md", "walrus");
+            indexed_in(&run, mode, 2).await;
+            run.remove("gone.md");
+            indexed_in(&run, mode, 3).await;
+            assert!(run.at("gone.md").await.is_none(), "{mode:?}");
+        }
+    }
+}

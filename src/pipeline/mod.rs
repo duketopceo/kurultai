@@ -1121,6 +1121,22 @@ impl IndexPipeline {
             }
         }
 
+        // A file that is back has been rewritten, so its path is no longer held.
+        // Apply mode rewrites the list itself.
+        if let Some(manifest) = manifest
+            .as_ref()
+            .filter(|_| replace && mode != ReconcileMode::Apply)
+        {
+            let mut kept = reconcile::kept_paths(self.store.as_ref(), source_name).await?;
+            let held = kept.len();
+            kept.retain(|path| !manifest.present_paths.contains(path));
+            if kept.len() != held {
+                let json = serde_json::to_string(&kept)
+                    .map_err(|e| KurultaiError::Store(format!("encode reconcile kept: {e}")))?;
+                self.store.record_reconcile_kept(source_name, &json).await?;
+            }
+        }
+
         // As in apply mode, a kept copy of text another file holds is not shown
         // twice.
         if let Some((_, absent)) = &guard {
