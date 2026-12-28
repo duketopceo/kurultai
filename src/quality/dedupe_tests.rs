@@ -56,10 +56,20 @@ fn atom(source: &str, id: &str, content: &str) -> KnowledgeAtom {
 }
 
 async fn index(store: &Arc<dyn Store>, source: &str, full: bool, atoms: &[KnowledgeAtom]) {
+    index_listed(store, source, full, Listing::Complete, atoms).await;
+}
+
+async fn index_listed(
+    store: &Arc<dyn Store>,
+    source: &str,
+    full: bool,
+    listing: Listing,
+    atoms: &[KnowledgeAtom],
+) {
     let pipeline = IndexPipeline::new(Arc::clone(store), Arc::new(NullEmbedder::new(4)));
     let files = Files {
         atoms: atoms.to_vec(),
-        listing: Listing::Complete,
+        listing,
     };
     pipeline
         .index_connector(source, &files, full)
@@ -196,6 +206,37 @@ pub(crate) async fn keeper_is_stable(store: Arc<dyn Store>) {
             Some("exact_duplicate:z-first")
         );
     }
+
+    // A full index sees both at once and keeps the same one.
+    for _ in 0..2 {
+        index(&store, "notes", true, &[second.clone(), first.clone()]).await;
+        assert_eq!(visible(&store).await, ["z-first"]);
+    }
+}
+
+/// A row superseded earlier sorts first by id; a full index must still leave
+/// the live copy visible.
+pub(crate) async fn stored_superseded_row_does_not_take_the_hash(
+    store: Arc<dyn Store>,
+    listing: Listing,
+) {
+    let mut old = atom("notes", "a-old", BODY);
+    old.indexed_at = Utc::now() - Duration::days(3);
+    let mut live = atom("notes", "b-copy", BODY);
+    live.indexed_at = Utc::now() - Duration::days(2);
+    store
+        .upsert_batch(&[old.clone(), live.clone()])
+        .await
+        .unwrap();
+    store
+        .mark_superseded(&["a-old".to_string()], "elsewhere", Utc::now())
+        .await
+        .unwrap();
+
+    for _ in 0..2 {
+        index_listed(&store, "notes", true, listing, &[old.clone(), live.clone()]).await;
+        assert_eq!(visible(&store).await, ["b-copy"]);
+    }
 }
 
 /// Superseded and pending rows are left out of the duplicate views.
@@ -279,6 +320,14 @@ mod sqlite {
                 let (_dir, store) = store();
                 either_twin_survives(store, leaving, full).await;
             }
+        }
+    }
+
+    #[tokio::test]
+    async fn stored_superseded_row_does_not_take_the_hash() {
+        for listing in [Listing::Complete, Listing::Partial] {
+            let (_dir, store) = store();
+            super::stored_superseded_row_does_not_take_the_hash(store, listing).await;
         }
     }
 

@@ -5,7 +5,7 @@
 **Duplicate handling ahead of deleted-file cleanup ([#607](https://github.com/duketopceo/kurultai/issues/607), second step):**
 
 - A superseded atom no longer counts as the trusted copy of its content, so another copy of the same text can be trusted at its next index and appear in search.
-- Every run picks the same trusted copy: the earliest indexed, then the lowest id. Within one index or ingest batch, a quarantined copy no longer blocks the next one.
+- Every run picks the same trusted copy: the earliest indexed one, or the lowest id among new ones. Superseded rows are gated last, and within one index or ingest batch a quarantined copy no longer blocks the next one.
 - The near-duplicate pass leaves superseded atoms alone.
 - New table `atom_pending_removal` (SQLite schema version 27; Postgres hubs gain it on the next connect). Nothing writes to it yet and nothing new is removed.
 

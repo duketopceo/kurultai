@@ -3,8 +3,8 @@
 //! Solo [`super::open_store`] stays SQLite. Personal atoms are refused (AE4).
 
 use super::{
-    replacement_is_noop, replacement_set, IngestionJob, Replacement, SearchFilter, Store,
-    DEFAULT_PROJECT, MIN_EMBEDDING_NORM, TRUSTED_HOLDER,
+    replacement_is_noop, replacement_set, GateStanding, IngestionJob, Replacement, SearchFilter,
+    Store, DEFAULT_PROJECT, GATE_STANDING_COLUMNS, MIN_EMBEDDING_NORM, TRUSTED_HOLDER,
 };
 use crate::error::{KurultaiError, Result};
 use crate::hashutil::sha256_hex;
@@ -1171,6 +1171,25 @@ impl Store for PostgresStore {
         Ok(recorded)
     }
 
+    async fn gate_standing(&self, source: &str) -> Result<HashMap<String, GateStanding>> {
+        let sql = format!("SELECT {GATE_STANDING_COLUMNS} FROM knowledge_atoms WHERE source = $1");
+        let rows: Vec<(String, bool, Option<String>)> = sqlx::query_as(&sql)
+            .bind(source)
+            .fetch_all(&self.pool)
+            .await
+            .map_err(|e| KurultaiError::Store(format!("gate_standing: {e}")))?;
+        Ok(rows
+            .into_iter()
+            .map(|(id, superseded, trusted_since)| {
+                let standing = GateStanding {
+                    superseded,
+                    trusted_since,
+                };
+                (id, standing)
+            })
+            .collect())
+    }
+
     async fn pending_removal_ids(&self) -> Result<HashSet<String>> {
         let ids: Vec<String> = sqlx::query_scalar("SELECT atom_id FROM atom_pending_removal")
             .fetch_all(&self.pool)
@@ -2157,6 +2176,15 @@ mod tests {
         for leaving in ["a-twin", "b-twin"] {
             run!(scenarios::either_twin_survives, leaving, false);
             run!(scenarios::either_twin_survives, leaving, true);
+        }
+        for listing in [
+            crate::connectors::Listing::Complete,
+            crate::connectors::Listing::Partial,
+        ] {
+            run!(
+                scenarios::stored_superseded_row_does_not_take_the_hash,
+                listing
+            );
         }
         run!(scenarios::rename_leaves_one_copy);
         run!(scenarios::pending_keeper_releases_its_copies);

@@ -25,8 +25,8 @@ copy that survives. One content hash has one keeper, the same on every run.
 - Trusted holders of a hash are trusted, not superseded and not pending, ordered
   by `indexed_at` then id. The first one is the keeper. The gate and the
   duplicate groups use that same order.
-- Within one batch only an atom that ends up trusted, and is not about to be
-  superseded, claims its hash.
+- Within one batch only an atom that ends up trusted claims its hash. A batch is
+  gated in keeper order, superseded rows last.
 - The near-dupe pass skips pending and superseded rows.
 
 ## Left to U3

@@ -562,6 +562,14 @@ pub trait Store: Send + Sync {
         ))
     }
 
+    /// For each stored atom of `source`: whether it is superseded, and its
+    /// `indexed_at` if it is trusted. A batch is gated in this order so it keeps
+    /// the same keeper as a one-at-a-time write. Default empty for stubs.
+    async fn gate_standing(&self, source: &str) -> Result<HashMap<String, GateStanding>> {
+        let _ = source;
+        Ok(HashMap::new())
+    }
+
     /// Ids of the atoms waiting for removal. Default empty for stubs.
     async fn pending_removal_ids(&self) -> Result<HashSet<String>> {
         Ok(HashSet::new())
@@ -1625,6 +1633,16 @@ pub struct Replacement<'a> {
     /// `(target, by)` supersede marks the new atoms declare.
     pub supersedes: &'a [(String, String)],
 }
+
+/// What [`Store::gate_standing`] reports about a stored atom.
+#[derive(Debug, Clone, Default)]
+pub struct GateStanding {
+    pub superseded: bool,
+    pub trusted_since: Option<String>,
+}
+
+const GATE_STANDING_COLUMNS: &str = "id, superseded_at IS NOT NULL,
+     CASE WHEN trust_lane = 'trusted' THEN indexed_at END";
 
 /// Rows of `knowledge_atoms` that may hold a content hash against other copies.
 const TRUSTED_HOLDER: &str = "trust_lane = 'trusted' AND superseded_at IS NULL \
@@ -3437,6 +3455,28 @@ impl Store for SqliteVecStore {
         tx.commit().map_err(fail)?;
         self.bump_atom_epoch();
         Ok(recorded)
+    }
+
+    async fn gate_standing(&self, source: &str) -> Result<HashMap<String, GateStanding>> {
+        let fail = |e: rusqlite::Error| KurultaiError::Store(format!("gate_standing: {e}"));
+        let conn = self.read()?;
+        let mut stmt = conn
+            .prepare(&format!(
+                "SELECT {GATE_STANDING_COLUMNS} FROM knowledge_atoms WHERE source = ?1"
+            ))
+            .map_err(fail)?;
+        let rows = stmt
+            .query_map([source], |r| {
+                let standing = GateStanding {
+                    superseded: r.get(1)?,
+                    trusted_since: r.get(2)?,
+                };
+                Ok((r.get(0)?, standing))
+            })
+            .map_err(fail)?
+            .collect::<std::result::Result<_, _>>()
+            .map_err(fail)?;
+        Ok(rows)
     }
 
     async fn pending_removal_ids(&self) -> Result<HashSet<String>> {
