@@ -1247,6 +1247,25 @@ async fn upsert_changed_writes_what_an_upsert_would_change() {
         .unwrap();
     assert_eq!(vectors().await, 0);
 
+    // With no vector left, a stale input hash is still cleared.
+    db.execute(
+        "UPDATE knowledge_atoms SET embed_input_hash = 'older' WHERE id = ?1",
+        [&first.id],
+    )
+    .unwrap();
+    store
+        .upsert_changed(std::slice::from_ref(&same))
+        .await
+        .unwrap();
+    let made_from: Option<String> = db
+        .query_row(
+            "SELECT embed_input_hash FROM knowledge_atoms WHERE id = ?1",
+            [&first.id],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(made_from, None);
+
     // A row with no content hash, or missing from text search, is written.
     for damage in [
         "UPDATE knowledge_atoms SET content_hash = '' WHERE id = ?1",
@@ -1328,4 +1347,37 @@ async fn batched_demotion_and_restore_pick_the_same_rows_as_one_at_a_time() {
         assert_eq!(state("old-b").await, (TrustLane::Trusted, None));
         store.delete_source(source).await.unwrap();
     }
+}
+
+#[tokio::test]
+async fn nothing_to_change_takes_no_write_lock() {
+    let run = runs().await.remove(0);
+    let store = &run.store;
+    let lone = atom(&run.source, "lone", "text nothing else holds");
+    let mut junk = atom(&run.source, "junk", "text held for another reason");
+    junk.trust_lane = TrustLane::Quarantine;
+    junk.quarantine_reason = Some("untagged".into());
+    store
+        .upsert_batch(&[lone.clone(), junk.clone()])
+        .await
+        .unwrap();
+    // Something is pending, though none of the ids cleared below.
+    let other = atom(&run.source, "other", "waiting for removal");
+    store.upsert(&other).await.unwrap();
+    store
+        .mark_pending_removal(std::slice::from_ref(&other.id), run.start)
+        .await
+        .unwrap();
+
+    // Another process holds the write lock; taking it would fail as busy.
+    let db = rusqlite::Connection::open(run._db.path().join("store.db")).unwrap();
+    db.execute_batch("BEGIN IMMEDIATE;").unwrap();
+    let ids = [lone.id.clone(), junk.id.clone()];
+    store
+        .demote_duplicates(&HashSet::from(ids.clone()))
+        .await
+        .unwrap();
+    store.restore_demoted(&ids).await.unwrap();
+    assert!(store.clear_pending_removal(&ids).await.unwrap().is_empty());
+    db.execute_batch("ROLLBACK;").unwrap();
 }

@@ -7,6 +7,7 @@
 - Quarantining and restoring duplicate copies, clearing pending marks and counting what a dry run would purge now work in batches.
 - Apply mode reads a source's rows once per full index.
 - A full index of a source that keeps history (inbox, pond) no longer rewrites unchanged atoms, as full indexes of folder sources already did not.
+- Duplicate demotion and restore take the database write lock only when a row has to change. On Postgres they run in one transaction, retried if it is picked to end a deadlock.
 
 **Deleted-file reconcile settings and commands ([#607](https://github.com/duketopceo/kurultai/issues/607), fourth step):**
 

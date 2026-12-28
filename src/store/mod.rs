@@ -2497,14 +2497,15 @@ impl SqliteVecStore {
         vec!["?"; n].join(",")
     }
 
-    fn lane_rows(conn: &Connection, ids: &[String]) -> rusqlite::Result<Vec<LaneRow>> {
+    /// The rows of `ids` that `only` selects.
+    fn lane_rows(conn: &Connection, ids: &[String], only: &str) -> rusqlite::Result<Vec<LaneRow>> {
         let mut out = Vec::new();
         for chunk in ids.chunks(IN_CHUNK) {
             let mut stmt = conn.prepare_cached(&format!(
                 "SELECT id, trust_lane, quarantine_reason, content,
                         superseded_at IS NULL AND NOT EXISTS
                             (SELECT 1 FROM atom_pending_removal p WHERE p.atom_id = knowledge_atoms.id)
-                 FROM knowledge_atoms WHERE id IN ({})",
+                 FROM knowledge_atoms WHERE {only} AND id IN ({})",
                 Self::placeholders(chunk.len())
             ))?;
             let rows = stmt.query_map(rusqlite::params_from_iter(chunk), |r| {
@@ -2548,6 +2549,32 @@ impl SqliteVecStore {
             }
         }
         Ok(out)
+    }
+
+    /// What [`Store::demote_duplicates`] has to write.
+    fn planned_demotions(
+        conn: &Connection,
+        ids: &[String],
+        absent: &HashSet<String>,
+    ) -> rusqlite::Result<Vec<(String, String)>> {
+        let rows = Self::lane_rows(conn, ids, "trust_lane = 'trusted'")?;
+        Ok(demotions(&rows, &Self::holders(conn, &rows)?, absent))
+    }
+
+    /// What [`Store::restore_demoted`] has to write.
+    fn planned_restorations(conn: &Connection, ids: &[String]) -> rusqlite::Result<Vec<String>> {
+        let mut rows = Self::lane_rows(
+            conn,
+            ids,
+            "quarantine_reason LIKE 'pending\\_duplicate:%' ESCAPE '\\'",
+        )?;
+        // `LIKE` ignores case.
+        rows.retain(|r| {
+            r.reason
+                .as_deref()
+                .is_some_and(|r| r.starts_with("pending_duplicate:"))
+        });
+        Ok(restorations(ids, &rows, &Self::holders(conn, &rows)?))
     }
 
     /// The atoms whose rows a replacement has to write. Read before the write
@@ -3148,8 +3175,7 @@ impl Store for SqliteVecStore {
         {
             let mut stored = tx
                 .prepare_cached(
-                    "SELECT rowid, embed_input_hash, content_hash FROM knowledge_atoms
-                     WHERE id = ?1",
+                    "SELECT embed_input_hash, content_hash FROM knowledge_atoms WHERE id = ?1",
                 )
                 .map_err(fail)?;
             // Read once: looking one id up scans the whole FTS table.
@@ -3160,21 +3186,19 @@ impl Store for SqliteVecStore {
                 .map_err(fail)?
                 .collect::<std::result::Result<_, _>>()
                 .map_err(fail)?;
-            let embedded = vector_rowids(&tx).map_err(fail)?;
             for atom in &atoms {
                 if changed.contains(atom.id.as_str()) {
                     continue;
                 }
-                let (rowid, made_from, hash): (i64, Option<String>, String) = stored
-                    .query_row([&atom.id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+                let (made_from, hash): (Option<String>, String) = stored
+                    .query_row([&atom.id], |r| Ok((r.get(0)?, r.get(1)?)))
                     .map_err(fail)?;
+                // An upsert clears what made a vector when that is stale, or the
+                // atom is quarantined, whether or not a vector is stored.
+                let clears = !upsert_keeps_vector(atom, made_from.as_deref())
+                    || (atom.trust_lane == TrustLane::Quarantine && made_from.is_some());
                 // A missing hash or search row is repaired by the upsert.
-                let stale_vector =
-                    embedded.contains(&rowid) && !upsert_keeps_vector(atom, made_from.as_deref());
-                if stale_vector
-                    || hash != sha256_hex(&atom.content)
-                    || !searchable.contains(&atom.id)
-                {
+                if clears || hash != sha256_hex(&atom.content) || !searchable.contains(&atom.id) {
                     changed.insert(atom.id.as_str());
                 }
             }
@@ -3197,16 +3221,20 @@ impl Store for SqliteVecStore {
         let fail = |e: rusqlite::Error| KurultaiError::Store(format!("demote_duplicates: {e}"));
         let mut ids: Vec<String> = absent.iter().cloned().collect();
         ids.sort();
+        // Looked for without the write lock, which usually nothing needs. The
+        // read connection is released before the lock is taken.
+        let none = Self::planned_demotions(&*self.read()?, &ids, absent)
+            .map_err(fail)?
+            .is_empty();
+        if none {
+            return Ok(());
+        }
         let conn = self.lock()?;
         let tx =
             rusqlite::Transaction::new_unchecked(&conn, rusqlite::TransactionBehavior::Immediate)
                 .map_err(fail)?;
-        let rows = Self::lane_rows(&tx, &ids).map_err(fail)?;
-        let holders = Self::holders(&tx, &rows).map_err(fail)?;
-        let demoted = demotions(&rows, &holders, absent);
-        if demoted.is_empty() {
-            return Ok(());
-        }
+        // Decided again, now that nothing else can write.
+        let demoted = Self::planned_demotions(&tx, &ids, absent).map_err(fail)?;
         for (id, reason) in &demoted {
             tx.prepare_cached(
                 "UPDATE knowledge_atoms SET trust_lane = ?1, quarantine_reason = ?2 WHERE id = ?3",
@@ -3224,21 +3252,17 @@ impl Store for SqliteVecStore {
             return Ok(());
         }
         let fail = |e: rusqlite::Error| KurultaiError::Store(format!("restore_demoted: {e}"));
+        let none = Self::planned_restorations(&*self.read()?, ids)
+            .map_err(fail)?
+            .is_empty();
+        if none {
+            return Ok(());
+        }
         let conn = self.lock()?;
         let tx =
             rusqlite::Transaction::new_unchecked(&conn, rusqlite::TransactionBehavior::Immediate)
                 .map_err(fail)?;
-        let mut rows = Self::lane_rows(&tx, ids).map_err(fail)?;
-        rows.retain(|r| {
-            r.reason
-                .as_deref()
-                .is_some_and(|r| r.starts_with("pending_duplicate:"))
-        });
-        let holders = Self::holders(&tx, &rows).map_err(fail)?;
-        let restored = restorations(ids, &rows, &holders);
-        if restored.is_empty() {
-            return Ok(());
-        }
+        let restored = Self::planned_restorations(&tx, ids).map_err(fail)?;
         for id in &restored {
             tx.prepare_cached(
                 "UPDATE knowledge_atoms SET trust_lane = ?1, quarantine_reason = NULL WHERE id = ?2",
@@ -4024,16 +4048,10 @@ impl Store for SqliteVecStore {
 
     async fn clear_pending_removal(&self, ids: &[String]) -> Result<Vec<String>> {
         let fail = |e: rusqlite::Error| KurultaiError::Store(format!("clear_pending_removal: {e}"));
-        // Usually nothing is pending, which needs no write lock.
-        let any: bool = self
-            .read()?
-            .query_row(
-                "SELECT EXISTS (SELECT 1 FROM atom_pending_removal)",
-                [],
-                |r| r.get(0),
-            )
-            .map_err(fail)?;
-        if !any || ids.is_empty() {
+        // No write lock unless one of `ids` is pending.
+        let pending = self.pending_removal_ids().await?;
+        let ids: Vec<&String> = ids.iter().filter(|id| pending.contains(*id)).collect();
+        if ids.is_empty() {
             return Ok(Vec::new());
         }
         let conn = self.lock()?;
