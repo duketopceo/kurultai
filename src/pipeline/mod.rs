@@ -1,5 +1,5 @@
 mod reconcile;
-pub use reconcile::{ReconcileMode, ReconcileReport, ReconcileSettings};
+pub use reconcile::{Hold, ReconcileMode, ReconcileReport, ReconcileSettings};
 
 use crate::connectors::{ConnectorRegistry, DeletionBlock, Listing, Manifest, RootIdentity, Scan};
 use crate::embed::{embed_input, embed_model_id, Embedder, MultiVectorEmbedder};
@@ -300,6 +300,20 @@ impl IndexPipeline {
         block
     }
 
+    /// The refusal recorded by the last reconcile, if one still stands.
+    async fn reconcile_hold(&self, source_name: &str) -> Result<Option<Hold>> {
+        #[derive(serde::Deserialize)]
+        struct Recorded {
+            held: Option<Hold>,
+        }
+        let Some(json) = self.store.reconcile_status(source_name).await? else {
+            return Ok(None);
+        };
+        let recorded: Recorded = serde_json::from_str(&json)
+            .map_err(|e| KurultaiError::Store(format!("reconcile status: {e}")))?;
+        Ok(recorded.held)
+    }
+
     /// Act on a reconcile plan and record the outcome. A failure stops further
     /// removal and is reported, without failing the index.
     async fn reconcile_source(
@@ -356,14 +370,19 @@ impl IndexPipeline {
         scan_time: chrono::DateTime<chrono::Utc>,
         report: &mut ReconcileReport,
     ) -> Result<()> {
-        for id in self.store.clear_pending_removal(&plan.seen_again).await? {
-            self.restore_demoted(&id).await?;
+        self.store.clear_pending_removal(&plan.seen_again).await?;
+        for id in &plan.seen_again {
+            self.restore_demoted(id).await?;
         }
         let mut missing: Vec<String> = plan.missing.iter().cloned().collect();
         missing.sort();
         report.marked = self.store.mark_pending_removal(&missing, scan_time).await? as usize;
-        for id in &missing {
-            self.demote_duplicate(id).await?;
+        // Refused and blocked rows too: left trusted, the sweep could fold the
+        // copy on disk into one whose file is gone.
+        let mut absent: Vec<&String> = plan.absent.iter().collect();
+        absent.sort();
+        for id in absent {
+            self.demote_duplicate(id, &plan.absent).await?;
         }
         let due = self.store.pending_due(&missing, scan_time).await?;
         // First, so no content is left without a trusted copy.
@@ -375,8 +394,8 @@ impl IndexPipeline {
         Ok(())
     }
 
-    /// A pending copy whose text a live atom holds is not shown twice.
-    async fn demote_duplicate(&self, id: &str) -> Result<()> {
+    /// An absent copy whose text a live atom holds is not shown twice.
+    async fn demote_duplicate(&self, id: &str, absent: &HashSet<String>) -> Result<()> {
         let Some(atom) = self.store.get(id).await? else {
             return Ok(());
         };
@@ -384,7 +403,14 @@ impl IndexPipeline {
             return Ok(());
         }
         let hash = sha256_hex(&atom.content);
-        if let Some(holder) = self.store.find_trusted_by_content_hash(&hash).await? {
+        let holder = self
+            .store
+            .trusted_by_content_hash(&hash)
+            .await?
+            .into_iter()
+            .map(|(holder, _)| holder)
+            .find(|holder| holder != id && !absent.contains(holder));
+        if let Some(holder) = holder {
             let reason = format!("pending_duplicate:{holder}");
             self.store
                 .set_trust_lane(id, crate::types::TrustLane::Quarantine, Some(&reason))
@@ -543,14 +569,19 @@ impl IndexPipeline {
         let scan_time = settings.now.unwrap_or(scan_started);
         let mut plan = match &manifest {
             Some(manifest) if replace && mode != ReconcileMode::Off => {
-                match self.store.source_rows(source_name).await {
-                    Ok(rows) => Some(reconcile::plan(
+                let read = async {
+                    let rows = self.store.source_rows(source_name).await?;
+                    Result::Ok((rows, self.reconcile_hold(source_name).await?))
+                };
+                match read.await {
+                    Ok((rows, held)) => Some(reconcile::plan(
                         &rows,
                         manifest,
                         &incoming,
                         scan_started,
                         block.as_ref(),
                         settings.allow_mass_delete,
+                        held,
                     )),
                     // Without the plan, apply cannot know what to keep.
                     Err(e) if mode == ReconcileMode::Apply => return Err(e),
@@ -759,7 +790,7 @@ impl IndexPipeline {
                         .filter(|_| mode == ReconcileMode::Apply)
                         .map(|p| Retention {
                             removable: &p.removable,
-                            missing: &p.missing,
+                            absent: &p.absent,
                         }),
                 };
                 self.store

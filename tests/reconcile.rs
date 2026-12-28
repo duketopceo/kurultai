@@ -276,7 +276,9 @@ async fn purge_needs_two_scans_and_a_day_and_can_be_restored() {
         let after = run.at("gone.md").await.unwrap();
         assert_eq!(after.content, before.content);
         assert_eq!(after.tags, before.tags);
-        assert_eq!(after.metadata, before.metadata);
+        let mut metadata = after.metadata.clone();
+        assert!(metadata.remove("reconcile_restored").is_some());
+        assert_eq!(metadata, before.metadata);
         assert_eq!(after.indexed_at, before.indexed_at);
         assert_eq!(after.trust_lane, TrustLane::Trusted);
         assert_eq!(run.found("walrus").await, ["gone.md"]);
@@ -290,6 +292,92 @@ async fn purge_needs_two_scans_and_a_day_and_can_be_restored() {
             .await
             .unwrap());
         assert!(!run.store.restore_archived(&before.id).await.unwrap());
+
+        // The file is still gone, and the row stays.
+        for hours in [40, 70, 100] {
+            assert_eq!(run.index(hours).await.marked, 0);
+        }
+        assert_eq!(run.found("walrus").await, ["gone.md"]);
+        run.write("gone.md", "walrus");
+        run.index(130).await;
+        let back = run.at("gone.md").await.unwrap();
+        assert!(!back.metadata.contains_key("reconcile_restored"));
+        run.remove("gone.md");
+        assert_eq!(run.index(131).await.marked, 1);
+    }
+}
+
+#[tokio::test]
+async fn files_added_after_a_refusal_do_not_dilute_it() {
+    for run in runs().await {
+        for i in 0..10 {
+            run.write(&format!("n{i}.md"), &format!("note number {i}"));
+        }
+        run.index(0).await;
+        for i in 0..10 {
+            run.remove(&format!("n{i}.md"));
+        }
+        for i in 0..11 {
+            run.write(&format!("m{i}.md"), &format!("new number {i}"));
+        }
+        for hours in [1, 30, 60] {
+            let report = run.index(hours).await;
+            assert!(report.refused, "hour {hours}");
+            assert_eq!(report.purged, 0);
+        }
+        assert_eq!(run.atoms().await.len(), 21);
+        // The files come back, and with them the hold goes.
+        for i in 0..10 {
+            run.write(&format!("n{i}.md"), &format!("note number {i}"));
+        }
+        assert!(run.index(90).await.held.is_none());
+    }
+}
+
+#[tokio::test]
+async fn a_refused_rename_does_not_leave_the_copy_on_disk_to_be_folded_away() {
+    for run in runs().await {
+        run.write("before.md", "walrus");
+        run.index(0).await;
+        fs::rename(
+            run.root.path().join("before.md"),
+            run.root.path().join("after.md"),
+        )
+        .unwrap();
+        assert!(run.index(1).await.refused);
+        assert!(run
+            .store
+            .duplicate_content_groups()
+            .await
+            .unwrap()
+            .iter()
+            .all(|(_, ids)| !ids.contains(&run.tag)));
+        assert_eq!(run.found("walrus").await, ["after.md"]);
+        fs::rename(
+            run.root.path().join("after.md"),
+            run.root.path().join("before.md"),
+        )
+        .unwrap();
+        run.index(2).await;
+        assert_eq!(run.found("walrus").await, ["before.md"]);
+    }
+}
+
+#[tokio::test]
+async fn deleted_text_stays_hidden_when_its_replacement_is_edited() {
+    for run in runs().await {
+        run.filler();
+        run.write("old.md", "walrus");
+        let newer = |word: &str| {
+            run.body(word)
+                .replace("tags: [ops]", "tags: [ops]\nsupersedes: [old.md]")
+        };
+        fs::write(run.root.path().join("new.md"), newer("narwhal")).unwrap();
+        run.index(0).await;
+        run.remove("old.md");
+        fs::write(run.root.path().join("new.md"), newer("dugong")).unwrap();
+        run.index(1).await;
+        assert!(run.found("walrus").await.is_empty());
     }
 }
 

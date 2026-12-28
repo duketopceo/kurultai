@@ -1706,8 +1706,9 @@ pub struct Replacement<'a> {
 pub struct Retention<'a> {
     /// The only rows that may be deleted.
     pub removable: &'a HashSet<String>,
-    /// Kept rows about to be marked pending; their supersede marks are dropped.
-    pub missing: &'a HashSet<String>,
+    /// Kept rows whose file is gone. Marks they made are dropped, as if they
+    /// had been removed; marks on them stay.
+    pub absent: &'a HashSet<String>,
 }
 
 /// One stored row of a source, as a reconcile needs it.
@@ -1716,7 +1717,13 @@ pub struct SourceRow {
     pub id: String,
     pub rel_path: Option<String>,
     pub indexed_at: DateTime<Utc>,
+    /// Put back from the archive, and not read from its file since.
+    pub restored: bool,
 }
+
+/// Metadata key `restore_archived` leaves on a row. Reading the file again
+/// rewrites the metadata without it.
+const RESTORED_KEY: &str = "reconcile_restored";
 
 /// A pending row old enough and confirmed often enough to purge.
 #[derive(Debug, Clone)]
@@ -2431,7 +2438,7 @@ impl SqliteVecStore {
         // is stale unless declared again.
         let mut stale_by: HashSet<&str> = removed.iter().map(|(_, id)| id.as_str()).collect();
         if let Some(retain) = replacement.retain {
-            stale_by.extend(retain.missing.iter().map(String::as_str));
+            stale_by.extend(retain.absent.iter().map(String::as_str));
         }
         let mut rewritten_content: HashSet<&str> = HashSet::new();
         for atom in &changed {
@@ -2450,7 +2457,11 @@ impl SqliteVecStore {
         }
         for (target, (_, by)) in &marks {
             let stale = stale_by.contains(by.as_str()) && !declared.contains(&(target, by));
-            if stale || rewritten_content.contains(target.as_str()) {
+            // Deleted text stays hidden while it waits to be purged.
+            let gone = replacement
+                .retain
+                .is_some_and(|r| r.absent.contains(target));
+            if (stale && !gone) || rewritten_content.contains(target.as_str()) {
                 conn.prepare_cached(
                     "UPDATE knowledge_atoms SET superseded_at = NULL, superseded_by = NULL
                      WHERE id = ?1",
@@ -3608,7 +3619,8 @@ impl Store for SqliteVecStore {
         let conn = self.read()?;
         let mut stmt = conn
             .prepare(
-                "SELECT id, json_extract(metadata_json, '$.rel_path'), indexed_at
+                "SELECT id, json_extract(metadata_json, '$.rel_path'), indexed_at,
+                        json_extract(metadata_json, '$.reconcile_restored') IS NOT NULL
                  FROM knowledge_atoms WHERE source = ?1",
             )
             .map_err(fail)?;
@@ -3618,17 +3630,19 @@ impl Store for SqliteVecStore {
                     r.get::<_, String>(0)?,
                     r.get::<_, Option<String>>(1)?,
                     r.get::<_, String>(2)?,
+                    r.get::<_, bool>(3)?,
                 ))
             })
             .map_err(fail)?;
         let mut out = Vec::new();
         for row in rows {
-            let (id, rel_path, indexed_at) = row.map_err(fail)?;
+            let (id, rel_path, indexed_at, restored) = row.map_err(fail)?;
             out.push(SourceRow {
                 id,
                 rel_path,
                 // Unreadable reads as now, which leaves the row alone.
                 indexed_at: parse_dt(&indexed_at),
+                restored,
             });
         }
         Ok(out)
@@ -6136,6 +6150,24 @@ fn restore_atom(conn: &Connection, id: &str, embed_dim: usize) -> Result<bool> {
     conn.execute(
         "UPDATE knowledge_atoms SET trust_lane = ?1, quarantine_reason = ?2 WHERE id = ?3",
         params![lane, reason, id],
+    )
+    .map_err(fail)?;
+    conn.execute(
+        &format!(
+            "UPDATE knowledge_atoms
+             SET metadata_json = json_set(metadata_json, '$.{RESTORED_KEY}', '1')
+             WHERE id = ?1"
+        ),
+        [id],
+    )
+    .map_err(fail)?;
+    // A mark whose maker is gone would hide the row for good.
+    conn.execute(
+        "UPDATE knowledge_atoms SET superseded_at = NULL, superseded_by = NULL
+         WHERE id = ?1 AND superseded_by NOT IN (
+             SELECT id FROM knowledge_atoms
+             WHERE id NOT IN (SELECT atom_id FROM atom_pending_removal))",
+        [id],
     )
     .map_err(fail)?;
     conn.execute(

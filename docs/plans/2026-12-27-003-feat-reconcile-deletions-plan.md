@@ -29,6 +29,11 @@ rows at once. The config setting and the CLI flags are U5.
 - Absent documents (distinct `rel_path`) are neither present nor skipped. Above
   10% (floor 20) or at 50% or more, the source is refused unless mass removal
   is allowed. Rows without `rel_path` are never marked.
+- A refusal is kept in the status report until those files are back or removal is
+  allowed, so later files cannot dilute it.
+- Refused and blocked rows keep their marks cleared as removed rows would, and an
+  absent copy of text another file holds is quarantined.
+- A restored row is left alone until its file is read again.
 - `scans` counts once per scan time (`last_scan_at`). A file seen again clears
   its pending row.
 - A pending copy whose text another live atom holds is quarantined as

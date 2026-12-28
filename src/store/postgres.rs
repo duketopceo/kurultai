@@ -6,7 +6,7 @@ use super::{
     reconcile_status_key, replacement_is_noop, replacement_set, restored_lane, DueRemoval,
     GateStanding, IngestionJob, Replacement, SearchFilter, SourceRow, Store, DEFAULT_PROJECT,
     DUPLICATE_QUARANTINED, GATE_STANDING_COLUMNS, MIN_EMBEDDING_NORM, PURGE_MIN_AGE_HOURS,
-    PURGE_MIN_SCANS, TRUSTED_HOLDER,
+    PURGE_MIN_SCANS, RESTORED_KEY, TRUSTED_HOLDER,
 };
 use crate::error::{KurultaiError, Result};
 use crate::hashutil::sha256_hex;
@@ -1217,8 +1217,9 @@ impl Store for PostgresStore {
 
     async fn source_rows(&self, source: &str) -> Result<Vec<SourceRow>> {
         // Unreadable metadata reads as no path, which leaves the row alone.
-        let rows: Vec<(String, Option<String>, String)> = sqlx::query_as(&format!(
-            "SELECT id, {METADATA_JSONB}->>'rel_path', indexed_at
+        let rows: Vec<(String, Option<String>, String, Option<bool>)> = sqlx::query_as(&format!(
+            "SELECT id, {METADATA_JSONB}->>'rel_path', indexed_at,
+                    ({METADATA_JSONB}->>'{RESTORED_KEY}') IS NOT NULL
              FROM knowledge_atoms WHERE source = $1"
         ))
         .bind(source)
@@ -1226,7 +1227,7 @@ impl Store for PostgresStore {
         .await
         .map_err(|e| KurultaiError::Store(format!("source_rows: {e}")))?;
         rows.into_iter()
-            .map(|(id, rel_path, indexed_at)| {
+            .map(|(id, rel_path, indexed_at, restored)| {
                 let indexed_at = DateTime::parse_from_rfc3339(&indexed_at)
                     .map_err(|e| KurultaiError::Store(format!("source_rows {id}: {e}")))?
                     .with_timezone(&Utc);
@@ -1234,6 +1235,7 @@ impl Store for PostgresStore {
                     id,
                     rel_path,
                     indexed_at,
+                    restored: restored.unwrap_or(false),
                 })
             })
             .collect()
@@ -1402,6 +1404,26 @@ impl Store for PostgresStore {
         )
         .bind(lane)
         .bind(reason)
+        .bind(id)
+        .execute(&mut *tx)
+        .await
+        .map_err(fail)?;
+        sqlx::query(&format!(
+            "UPDATE knowledge_atoms
+             SET metadata_json = (metadata_json::jsonb || '{{\"{RESTORED_KEY}\":\"1\"}}')::text
+             WHERE id = $1"
+        ))
+        .bind(id)
+        .execute(&mut *tx)
+        .await
+        .map_err(fail)?;
+        // A mark whose maker is gone would hide the row for good.
+        sqlx::query(
+            "UPDATE knowledge_atoms SET superseded_at = NULL, superseded_by = NULL
+             WHERE id = $1 AND superseded_by NOT IN (
+                 SELECT id FROM knowledge_atoms
+                 WHERE id NOT IN (SELECT atom_id FROM atom_pending_removal))",
+        )
         .bind(id)
         .execute(&mut *tx)
         .await
@@ -1689,7 +1711,7 @@ impl Store for PostgresStore {
         // on rewritten content.
         let mut stale_by: HashSet<&str> = removed.iter().copied().collect();
         if let Some(retain) = replacement.retain {
-            stale_by.extend(retain.missing.iter().map(String::as_str));
+            stale_by.extend(retain.absent.iter().map(String::as_str));
         }
         let mut rewritten_content: HashSet<&str> = HashSet::new();
         for atom in &changed {
@@ -1703,7 +1725,13 @@ impl Store for PostgresStore {
         let stale: Vec<&str> = marks
             .iter()
             .filter(|(target, (_, by))| {
-                (stale_by.contains(by.as_str()) && !declared.contains(&(target.as_str(), by)))
+                // Deleted text stays hidden while it waits to be purged.
+                let gone = replacement
+                    .retain
+                    .is_some_and(|r| r.absent.contains(*target));
+                (stale_by.contains(by.as_str())
+                    && !declared.contains(&(target.as_str(), by))
+                    && !gone)
                     || rewritten_content.contains(target.as_str())
             })
             .map(|(target, _)| target.as_str())
