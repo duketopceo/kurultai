@@ -2,7 +2,7 @@
 //! archive (#607). Scenarios run against SQLite, and against Postgres when
 //! `KURULTAI_TEST_DATABASE_URL` is set.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::Path;
 use std::sync::Arc;
@@ -20,7 +20,7 @@ use kurultai::pipeline::{
     ReconcileSettings,
 };
 use kurultai::store::{SearchFilter, SqliteVecStore, Store};
-use kurultai::types::{KnowledgeAtom, SourceConfig, SourceKind, TrustLane};
+use kurultai::types::{KnowledgeAtom, SourceConfig, SourceKind, TrustLane, VisibilityScope};
 use kurultai::Result;
 
 struct Vectors;
@@ -1020,4 +1020,364 @@ async fn dropping_a_restored_row_releases_the_copy_it_held_back() {
     );
     assert_eq!(run.found("walrus").await, ["copy.md"]);
     assert!(!pipeline.drop_restored(&id).await.unwrap());
+}
+
+fn atom(source: &str, name: &str, content: &str) -> KnowledgeAtom {
+    KnowledgeAtom {
+        id: format!("{source}:{name}"),
+        source: source.into(),
+        source_id: name.into(),
+        title: name.into(),
+        content: content.into(),
+        tags: vec!["ops".into()],
+        visibility: VisibilityScope::Company,
+        ..Default::default()
+    }
+}
+
+/// More rows than one `IN` list holds, so every batched step spans chunks.
+#[tokio::test]
+async fn batched_steps_cover_every_row_and_keep_one_copy() {
+    for run in runs().await {
+        let (source, tag, store) = (&run.source, &run.tag, &run.store);
+        let other = format!("{source}-other");
+        let text = |i: usize| format!("note {i} of {tag}");
+        let mut atoms = Vec::new();
+        let mut copies = HashSet::new();
+        for i in 0..600 {
+            atoms.push(atom(source, &format!("kept{i}"), &text(i)));
+            let copy = atom(source, &format!("copy{i}"), &text(i));
+            copies.insert(copy.id.clone());
+            atoms.push(copy);
+        }
+        // Two copies of a text nothing else holds, and one of another source.
+        let mut twins = Vec::new();
+        for name in ["twin-a", "twin-b"] {
+            let mut twin = atom(source, name, &format!("twins of {tag}"));
+            twin.trust_lane = TrustLane::Quarantine;
+            twin.quarantine_reason = Some("pending_duplicate:gone".into());
+            twins.push(twin.id.clone());
+            atoms.push(twin);
+        }
+        store.upsert_batch(&atoms).await.unwrap();
+        let elsewhere = atom(&other, "elsewhere", &format!("elsewhere {tag}"));
+        store.upsert(&elsewhere).await.unwrap();
+
+        store.demote_duplicates(&copies).await.unwrap();
+        for i in [0, 499, 500, 599] {
+            let copy = store
+                .get(&format!("{source}:copy{i}"))
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(copy.trust_lane, TrustLane::Quarantine);
+            assert_eq!(
+                copy.quarantine_reason.as_deref(),
+                Some(format!("pending_duplicate:{source}:kept{i}").as_str())
+            );
+            let kept = store
+                .get(&format!("{source}:kept{i}"))
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(kept.trust_lane, TrustLane::Trusted);
+        }
+
+        let mut ids: Vec<String> = copies.iter().cloned().collect();
+        ids.extend(twins.clone());
+        store.restore_demoted(&ids).await.unwrap();
+        let lane = |id: String| async move { store.get(&id).await.unwrap().unwrap().trust_lane };
+        assert_eq!(
+            lane(format!("{source}:copy599")).await,
+            TrustLane::Quarantine
+        );
+        assert_eq!(lane(twins[0].clone()).await, TrustLane::Trusted);
+        assert_eq!(lane(twins[1].clone()).await, TrustLane::Quarantine);
+
+        let mut ids: Vec<String> = atoms.iter().map(|a| a.id.clone()).collect();
+        ids.push(elsewhere.id.clone());
+        let first = run.start;
+        store.mark_pending_removal(&ids, first).await.unwrap();
+        let later = first + Duration::hours(25);
+        assert_eq!(
+            store.pending_would_purge(&ids, later).await.unwrap(),
+            ids.len() as u64
+        );
+        assert_eq!(
+            store.pending_would_purge(&ids, first).await.unwrap(),
+            0,
+            "too young to purge"
+        );
+        let scoped = store.pending_removal_ids_for(source).await.unwrap();
+        assert_eq!(scoped.len(), atoms.len());
+        assert!(!scoped.contains(&elsewhere.id));
+
+        let cleared = store.clear_pending_removal(&ids).await.unwrap();
+        assert_eq!(cleared.len(), ids.len());
+        assert!(store.clear_pending_removal(&ids).await.unwrap().is_empty());
+        store.delete_source(source).await.unwrap();
+        store.delete_source(&other).await.unwrap();
+    }
+}
+
+/// A markdown folder that does not claim to list everything.
+struct Partly(MarkdownConnector);
+
+#[async_trait]
+impl Connector for Partly {
+    fn name(&self) -> &str {
+        self.0.name()
+    }
+    async fn init(&mut self, config: &SourceConfig) -> Result<()> {
+        self.0.init(config).await
+    }
+    async fn poll(&self) -> Result<Vec<KnowledgeAtom>> {
+        self.0.poll().await
+    }
+    async fn full_sync(&self) -> Result<Vec<KnowledgeAtom>> {
+        self.0.full_sync().await
+    }
+}
+
+#[tokio::test]
+async fn a_full_index_rewrites_only_the_atoms_that_changed() {
+    for partial in [false, true] {
+        // SQLite only: the Postgres case reads row versions, in the store.
+        let run = runs().await.remove(0);
+        run.filler();
+        let index = || async {
+            let connector = markdown(&run.source, run.root.path()).await;
+            if partial {
+                run.index_with(&Partly(connector), true, run.apply(0)).await;
+            } else {
+                run.index_with(&connector, true, run.apply(0)).await;
+            }
+        };
+        index().await;
+        let db = rusqlite::Connection::open(run._db.path().join("store.db")).unwrap();
+        db.execute_batch(
+            "CREATE TABLE writes (id TEXT);
+             CREATE TRIGGER count_writes AFTER UPDATE ON knowledge_atoms
+             BEGIN INSERT INTO writes VALUES (new.id); END;
+             CREATE TRIGGER count_adds AFTER INSERT ON knowledge_atoms
+             BEGIN INSERT INTO writes VALUES (new.id); END;",
+        )
+        .unwrap();
+        let written = || {
+            let ids: Vec<String> = db
+                .prepare("SELECT id FROM writes")
+                .unwrap()
+                .query_map([], |r| r.get(0))
+                .unwrap()
+                .map(|r| r.unwrap())
+                .collect();
+            db.execute("DELETE FROM writes", []).unwrap();
+            ids
+        };
+
+        index().await;
+        assert!(written().is_empty(), "partial {partial}");
+
+        let before = run.at("keep0.md").await.unwrap();
+        run.write("keep0.md", "filler number zero, rewritten");
+        index().await;
+        // A Partial source keeps the old version too, so look for the new text.
+        let after = run.atoms().await;
+        let after = after
+            .iter()
+            .find(|a| a.content.contains("rewritten"))
+            .unwrap();
+        assert_eq!(written(), vec![after.id.clone()], "partial {partial}");
+        assert!(!before.content.contains("rewritten"));
+
+        // A change of tags alone is written too.
+        let body = run.body("filler number 1").replace("[ops]", "[ops, infra]");
+        fs::write(run.root.path().join("keep1.md"), body).unwrap();
+        index().await;
+        let retagged = run.atoms().await;
+        let retagged = retagged
+            .iter()
+            .find(|a| a.tags.iter().any(|t| t == "infra"))
+            .unwrap();
+        assert_eq!(written(), vec![retagged.id.clone()], "partial {partial}");
+    }
+}
+
+#[tokio::test]
+async fn upsert_changed_writes_what_an_upsert_would_change() {
+    let run = runs().await.remove(0);
+    let store = &run.store;
+    let mut first = atom(&run.source, "a", "first text");
+    first.embedding = Some(vec![1.0, 0.0, 0.0, 0.0]);
+    first.embed_model = Some("m".into());
+    store.upsert(&first).await.unwrap();
+    let vectors = || async { store.embedded_inputs(&run.source).await.unwrap().len() };
+    assert_eq!(vectors().await, 1);
+
+    // Unchanged, with no new vector: the stored one stays.
+    let mut same = first.clone();
+    same.embedding = None;
+    store
+        .upsert_changed(std::slice::from_ref(&same))
+        .await
+        .unwrap();
+    assert_eq!(vectors().await, 1);
+
+    // The last of two atoms with one id wins, though it equals the stored row.
+    let mut other = same.clone();
+    other.title = "other".into();
+    store
+        .upsert_changed(&[other, same.clone(), atom(&run.source, "b", "second text")])
+        .await
+        .unwrap();
+    assert_eq!(store.get(&first.id).await.unwrap().unwrap().title, "a");
+    assert_eq!(vectors().await, 1);
+    assert_eq!(store.source_rows(&run.source).await.unwrap().len(), 2);
+
+    // A vector made from other input is dropped, as an upsert drops it.
+    let db = rusqlite::Connection::open(run._db.path().join("store.db")).unwrap();
+    db.execute(
+        "UPDATE knowledge_atoms SET embed_input_hash = 'older' WHERE id = ?1",
+        [&first.id],
+    )
+    .unwrap();
+    store
+        .upsert_changed(std::slice::from_ref(&same))
+        .await
+        .unwrap();
+    assert_eq!(vectors().await, 0);
+
+    // With no vector left, a stale input hash is still cleared.
+    db.execute(
+        "UPDATE knowledge_atoms SET embed_input_hash = 'older' WHERE id = ?1",
+        [&first.id],
+    )
+    .unwrap();
+    store
+        .upsert_changed(std::slice::from_ref(&same))
+        .await
+        .unwrap();
+    let made_from: Option<String> = db
+        .query_row(
+            "SELECT embed_input_hash FROM knowledge_atoms WHERE id = ?1",
+            [&first.id],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(made_from, None);
+
+    // A row with no content hash, or missing from text search, is written.
+    for damage in [
+        "UPDATE knowledge_atoms SET content_hash = '' WHERE id = ?1",
+        "DELETE FROM atoms_fts WHERE id = ?1",
+    ] {
+        db.execute(damage, [&first.id]).unwrap();
+        store
+            .upsert_changed(std::slice::from_ref(&same))
+            .await
+            .unwrap();
+        let sound: bool = db
+            .query_row(
+                "SELECT content_hash != '' AND EXISTS (SELECT 1 FROM atoms_fts WHERE id = ?1)
+                 FROM knowledge_atoms WHERE id = ?1",
+                [&first.id],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert!(sound, "{damage}");
+    }
+}
+
+#[tokio::test]
+async fn batched_demotion_and_restore_pick_the_same_rows_as_one_at_a_time() {
+    for run in runs().await {
+        let (source, tag, store) = (&run.source, &run.tag, &run.store);
+        let row = |name: &str, text: &str, age: i64, reason: Option<&str>| {
+            let mut atom = atom(source, name, &format!("{text} of {tag}"));
+            atom.indexed_at = run.start - Duration::hours(age);
+            if let Some(reason) = reason {
+                atom.trust_lane = TrustLane::Quarantine;
+                atom.quarantine_reason = Some(reason.into());
+            }
+            atom
+        };
+        let atoms = [
+            row("newer", "shared", 1, None),
+            row("older", "shared", 2, None),
+            row("gone", "shared", 3, None),
+            row("junk", "shared", 0, Some("untagged")),
+            row("lone", "alone", 0, None),
+            // Superseded twins hold nothing, so both come back.
+            row("old-a", "replaced", 0, Some("pending_duplicate:x")),
+            row("old-b", "replaced", 0, Some("pending_duplicate:x")),
+        ];
+        store.upsert_batch(&atoms).await.unwrap();
+        let id = |name: &str| format!("{source}:{name}");
+        store
+            .mark_superseded(&[id("old-a"), id("old-b")], &id("lone"), run.start)
+            .await
+            .unwrap();
+        let state = |name: &'static str| {
+            let id = id(name);
+            async move {
+                let atom = store.get(&id).await.unwrap().unwrap();
+                (atom.trust_lane, atom.quarantine_reason)
+            }
+        };
+
+        let absent = HashSet::from([id("gone"), id("junk"), id("lone")]);
+        store.demote_duplicates(&absent).await.unwrap();
+        // The oldest holder that is not itself absent.
+        assert_eq!(
+            state("gone").await,
+            (
+                TrustLane::Quarantine,
+                Some(format!("pending_duplicate:{}", id("older")))
+            )
+        );
+        assert_eq!(state("junk").await.1.as_deref(), Some("untagged"));
+        assert_eq!(state("lone").await, (TrustLane::Trusted, None));
+
+        store
+            .restore_demoted(&[id("junk"), id("old-a"), id("old-b")])
+            .await
+            .unwrap();
+        assert_eq!(state("junk").await.1.as_deref(), Some("untagged"));
+        assert_eq!(state("old-a").await, (TrustLane::Trusted, None));
+        assert_eq!(state("old-b").await, (TrustLane::Trusted, None));
+        store.delete_source(source).await.unwrap();
+    }
+}
+
+#[tokio::test]
+async fn nothing_to_change_takes_no_write_lock() {
+    let run = runs().await.remove(0);
+    let store = &run.store;
+    let lone = atom(&run.source, "lone", "text nothing else holds");
+    let mut junk = atom(&run.source, "junk", "text held for another reason");
+    junk.trust_lane = TrustLane::Quarantine;
+    junk.quarantine_reason = Some("untagged".into());
+    store
+        .upsert_batch(&[lone.clone(), junk.clone()])
+        .await
+        .unwrap();
+    // Something is pending, though none of the ids cleared below.
+    let other = atom(&run.source, "other", "waiting for removal");
+    store.upsert(&other).await.unwrap();
+    store
+        .mark_pending_removal(std::slice::from_ref(&other.id), run.start)
+        .await
+        .unwrap();
+
+    // Another process holds the write lock; taking it would fail as busy.
+    let db = rusqlite::Connection::open(run._db.path().join("store.db")).unwrap();
+    db.execute_batch("BEGIN IMMEDIATE;").unwrap();
+    let ids = [lone.id.clone(), junk.id.clone()];
+    store
+        .demote_duplicates(&HashSet::from(ids.clone()))
+        .await
+        .unwrap();
+    store.restore_demoted(&ids).await.unwrap();
+    assert!(store.clear_pending_removal(&ids).await.unwrap().is_empty());
+    db.execute_batch("ROLLBACK;").unwrap();
 }

@@ -3,9 +3,10 @@
 //! Solo [`super::open_store`] stays SQLite. Personal atoms are refused (AE4).
 
 use super::{
-    reconcile_kept_key, reconcile_status_key, replacement_is_noop, replacement_set, restored_lane,
-    ArchivedAtom, DueRemoval, GateStanding, IngestionJob, Replacement, SearchFilter, SourceRow,
-    Store, DEFAULT_PROJECT, DUPLICATE_QUARANTINED, GATE_STANDING_COLUMNS, MIN_EMBEDDING_NORM,
+    demotions, last_per_id, reconcile_kept_key, reconcile_status_key, replacement_is_noop,
+    replacement_set, restorations, restored_lane, upsert_keeps_vector, ArchivedAtom, DueRemoval,
+    GateStanding, IngestionJob, LaneRow, Replacement, SearchFilter, SourceRow, Store,
+    DEFAULT_PROJECT, DUPLICATE_QUARANTINED, GATE_STANDING_COLUMNS, IN_CHUNK, MIN_EMBEDDING_NORM,
     PURGE_MIN_AGE_HOURS, PURGE_MIN_SCANS, RESTORED_KEY, TRUSTED_HOLDER,
 };
 use crate::error::{KurultaiError, Result};
@@ -679,6 +680,126 @@ impl PostgresStore {
         Ok(())
     }
 
+    /// The rows of `ids`, locked in id order until the transaction ends so no
+    /// other write can change one between this read and the update. Ids never
+    /// change, so inserts that reference a row are not blocked.
+    async fn locked_lane_rows(
+        tx: &mut Transaction<'_, sqlx::Postgres>,
+        ids: &[String],
+    ) -> std::result::Result<Vec<LaneRow>, sqlx::Error> {
+        // One statement, so the lock order is the database's own.
+        let rows: Vec<(String, String, Option<String>, String, bool)> = sqlx::query_as(
+            "SELECT id, trust_lane, quarantine_reason, content,
+                    superseded_at IS NULL AND NOT EXISTS
+                        (SELECT 1 FROM atom_pending_removal p WHERE p.atom_id = knowledge_atoms.id)
+             FROM knowledge_atoms WHERE id = ANY($1) ORDER BY id FOR NO KEY UPDATE",
+        )
+        .bind(ids)
+        .fetch_all(&mut **tx)
+        .await?;
+        Ok(rows
+            .into_iter()
+            .map(|(id, lane, reason, content, holds_when_trusted)| LaneRow {
+                id,
+                lane: TrustLane::parse(&lane),
+                reason,
+                content_hash: sha256_hex(&content),
+                holds_when_trusted,
+            })
+            .collect())
+    }
+
+    /// Trusted holders of the content of `rows`, oldest first per hash.
+    async fn holders(
+        tx: &mut Transaction<'_, sqlx::Postgres>,
+        rows: &[LaneRow],
+    ) -> std::result::Result<HashMap<String, Vec<String>>, sqlx::Error> {
+        let mut hashes: Vec<&str> = rows.iter().map(|r| r.content_hash.as_str()).collect();
+        hashes.sort_unstable();
+        hashes.dedup();
+        let sql = format!(
+            "SELECT content_hash, id FROM knowledge_atoms
+             WHERE content_hash = ANY($1) AND {TRUSTED_HOLDER}
+             ORDER BY indexed_at COLLATE \"C\", id COLLATE \"C\""
+        );
+        let mut out: HashMap<String, Vec<String>> = HashMap::new();
+        for chunk in hashes.chunks(IN_CHUNK) {
+            let found: Vec<(String, String)> = sqlx::query_as(&sql)
+                .bind(chunk)
+                .fetch_all(&mut **tx)
+                .await?;
+            for (hash, id) in found {
+                out.entry(hash).or_default().push(id);
+            }
+        }
+        Ok(out)
+    }
+
+    async fn try_demote_duplicates(
+        &self,
+        absent: &HashSet<String>,
+    ) -> std::result::Result<(), sqlx::Error> {
+        let ids: Vec<String> = absent.iter().cloned().collect();
+        let mut tx = self.pool.begin().await?;
+        // Before any row lock, the order every mark writer takes.
+        sqlx::query(PENDING_LOCK_SHARED).execute(&mut *tx).await?;
+        let rows = Self::locked_lane_rows(&mut tx, &ids).await?;
+        let holders = Self::holders(&mut tx, &rows).await?;
+        let (ids, reasons): (Vec<String>, Vec<String>) =
+            demotions(&rows, &holders, absent).into_iter().unzip();
+        if ids.is_empty() {
+            return Ok(());
+        }
+        sqlx::query(
+            "UPDATE knowledge_atoms a SET trust_lane = $1, quarantine_reason = d.reason
+             FROM UNNEST($2::text[], $3::text[]) AS d(id, reason) WHERE a.id = d.id",
+        )
+        .bind(TrustLane::Quarantine.as_str())
+        .bind(&ids)
+        .bind(&reasons)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await
+    }
+
+    async fn try_restore_demoted(&self, ids: &[String]) -> std::result::Result<(), sqlx::Error> {
+        let mut tx = self.pool.begin().await?;
+        // Before any row lock, the order every mark writer takes.
+        sqlx::query(PENDING_LOCK_SHARED).execute(&mut *tx).await?;
+        // Lock only rows that may change: `ids` is every file seen again.
+        let candidates: Vec<String> = sqlx::query_scalar(
+            "SELECT id FROM knowledge_atoms
+             WHERE id = ANY($1) AND quarantine_reason LIKE 'pending\\_duplicate:%'",
+        )
+        .bind(ids)
+        .fetch_all(&mut *tx)
+        .await?;
+        if candidates.is_empty() {
+            return Ok(());
+        }
+        let mut rows = Self::locked_lane_rows(&mut tx, &candidates).await?;
+        // Checked again under the lock.
+        rows.retain(|r| {
+            r.reason
+                .as_deref()
+                .is_some_and(|r| r.starts_with("pending_duplicate:"))
+        });
+        let holders = Self::holders(&mut tx, &rows).await?;
+        let restored = restorations(ids, &rows, &holders);
+        if restored.is_empty() {
+            return Ok(());
+        }
+        sqlx::query(
+            "UPDATE knowledge_atoms SET trust_lane = $1, quarantine_reason = NULL
+             WHERE id = ANY($2)",
+        )
+        .bind(TrustLane::Trusted.as_str())
+        .bind(&restored)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await
+    }
+
     async fn load_by_id(&self, id: &str) -> Result<Option<KnowledgeAtom>> {
         let sql = format!("SELECT {ATOM_SELECT} FROM knowledge_atoms WHERE id = $1");
         let row = sqlx::query(&sql)
@@ -895,6 +1016,57 @@ pub(crate) fn is_benign_catalog_race(err: &sqlx::Error) -> bool {
     }
 }
 
+/// Times a batched transaction is run when Postgres picks it to end a deadlock.
+const DEADLOCK_ATTEMPTS: u32 = 3;
+
+async fn retry_deadlock<F, Fut>(mut run: F) -> std::result::Result<(), sqlx::Error>
+where
+    F: FnMut() -> Fut,
+    Fut: std::future::Future<Output = std::result::Result<(), sqlx::Error>>,
+{
+    let mut attempt = 1;
+    loop {
+        match run().await {
+            Err(e)
+                if attempt < DEADLOCK_ATTEMPTS
+                    && e.as_database_error()
+                        .is_some_and(|db| db.code().as_deref() == Some("40P01")) =>
+            {
+                tracing::warn!(attempt, "deadlock; running the transaction again");
+                attempt += 1;
+            }
+            done => return done,
+        }
+    }
+}
+
+/// A stored vector, and the input hash and model that made it.
+type StoredVector = (Vec<f32>, Option<String>, Option<String>);
+
+async fn stored_vectors(
+    tx: &mut Transaction<'_, sqlx::Postgres>,
+    ids: &[&str],
+) -> std::result::Result<HashMap<String, StoredVector>, sqlx::Error> {
+    let rows: Vec<(String, Vector, Option<String>, Option<String>)> = sqlx::query_as(
+        "SELECT atom_id, embedding, embed_input_hash, embed_model FROM atoms_vec
+         WHERE atom_id = ANY($1)",
+    )
+    .bind(ids)
+    .fetch_all(&mut **tx)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(|(id, v, input, model)| (id, (v.to_vec(), input, model)))
+        .collect())
+}
+
+fn is_noop_over(atom: &KnowledgeAtom, old: &KnowledgeAtom, vector: Option<&StoredVector>) -> bool {
+    let provenance = vector.map_or((None, None), |(_, input, model)| {
+        (input.as_deref(), model.as_deref())
+    });
+    replacement_is_noop(atom, old, vector.map(|v| v.0.as_slice()), provenance)
+}
+
 /// Copy a row and its vector into the archive, then delete it. The caller owns
 /// the transaction.
 async fn archive_row(
@@ -989,6 +1161,69 @@ impl Store for PostgresStore {
         tx.commit()
             .await
             .map_err(|e| KurultaiError::Store(format!("commit batch: {e}")))
+    }
+
+    async fn upsert_changed(&self, atoms: &[KnowledgeAtom]) -> Result<()> {
+        let atoms = last_per_id(atoms);
+        let fail = |e: sqlx::Error| KurultaiError::Store(format!("upsert_changed: {e}"));
+        let mut tx = self.pool.begin().await.map_err(fail)?;
+        // Locked until the commit, so no write can fall between the comparison
+        // and the skip.
+        let ids: Vec<&str> = atoms.iter().map(|a| a.id.as_str()).collect();
+        let sql = format!(
+            "SELECT {ATOM_SELECT} FROM knowledge_atoms WHERE id = ANY($1) ORDER BY id FOR NO KEY UPDATE"
+        );
+        let mut stored: HashMap<String, KnowledgeAtom> = HashMap::new();
+        for row in sqlx::query(&sql)
+            .bind(&ids)
+            .fetch_all(&mut *tx)
+            .await
+            .map_err(fail)?
+        {
+            let atom = Self::atom_from_row(&row)?;
+            stored.insert(atom.id.clone(), atom);
+        }
+        // A row without its own content's hash gets it from the upsert.
+        let hashes: HashMap<String, String> = sqlx::query_as::<_, (String, String)>(
+            "SELECT id, content_hash FROM knowledge_atoms WHERE id = ANY($1)",
+        )
+        .bind(&ids)
+        .fetch_all(&mut *tx)
+        .await
+        .map_err(fail)?
+        .into_iter()
+        .collect();
+        let vectors = stored_vectors(&mut tx, &ids).await.map_err(fail)?;
+        for atom in atoms {
+            let vector = vectors.get(&atom.id);
+            let unchanged = stored.get(&atom.id).is_some_and(|old| {
+                is_noop_over(atom, old, vector)
+                    && hashes.get(&atom.id) == Some(&sha256_hex(&atom.content))
+                    && vector.is_none_or(|v| upsert_keeps_vector(atom, v.1.as_deref()))
+            });
+            if !unchanged {
+                Self::upsert_in_tx(&mut tx, atom, self.embed_dim, None).await?;
+            }
+        }
+        tx.commit().await.map_err(fail)
+    }
+
+    async fn demote_duplicates(&self, absent: &HashSet<String>) -> Result<()> {
+        if absent.is_empty() {
+            return Ok(());
+        }
+        retry_deadlock(|| self.try_demote_duplicates(absent))
+            .await
+            .map_err(|e| KurultaiError::Store(format!("demote_duplicates: {e}")))
+    }
+
+    async fn restore_demoted(&self, ids: &[String]) -> Result<()> {
+        if ids.is_empty() {
+            return Ok(());
+        }
+        retry_deadlock(|| self.try_restore_demoted(ids))
+            .await
+            .map_err(|e| KurultaiError::Store(format!("restore_demoted: {e}")))
     }
 
     async fn vector_search(
@@ -1533,6 +1768,18 @@ impl Store for PostgresStore {
             .collect())
     }
 
+    async fn pending_removal_ids_for(&self, source: &str) -> Result<HashSet<String>> {
+        let ids: Vec<String> = sqlx::query_scalar(
+            "SELECT p.atom_id FROM atom_pending_removal p
+             JOIN knowledge_atoms a ON a.id = p.atom_id WHERE a.source = $1",
+        )
+        .bind(source)
+        .fetch_all(&self.pool)
+        .await
+        .map_err(|e| KurultaiError::Store(format!("pending_removal_ids_for: {e}")))?;
+        Ok(ids.into_iter().collect())
+    }
+
     async fn pending_removal_ids(&self) -> Result<HashSet<String>> {
         let ids: Vec<String> = sqlx::query_scalar("SELECT atom_id FROM atom_pending_removal")
             .fetch_all(&self.pool)
@@ -1674,18 +1921,7 @@ impl Store for PostgresStore {
             .filter(|a| a.embedding.is_some() || a.trust_lane == TrustLane::Quarantine)
             .map(|a| a.id.as_str())
             .collect();
-        let rows: Vec<(String, Vector, Option<String>, Option<String>)> = sqlx::query_as(
-            "SELECT atom_id, embedding, embed_input_hash, embed_model FROM atoms_vec
-             WHERE atom_id = ANY($1)",
-        )
-        .bind(&compared)
-        .fetch_all(&mut *tx)
-        .await
-        .map_err(fail)?;
-        let vectors: HashMap<String, (Vec<f32>, Option<String>, Option<String>)> = rows
-            .into_iter()
-            .map(|(id, v, input, model)| (id, (v.to_vec(), input, model)))
-            .collect();
+        let vectors = stored_vectors(&mut tx, &compared).await.map_err(fail)?;
 
         let newer = |id: &str| {
             stored
@@ -1710,13 +1946,9 @@ impl Store for PostgresStore {
             .copied()
             .filter(|a| !newer(&a.id))
             .filter(|a| {
-                !stored.get(&a.id).is_some_and(|old| {
-                    let vector = vectors.get(&a.id);
-                    let provenance = vector.map_or((None, None), |(_, input, model)| {
-                        (input.as_deref(), model.as_deref())
-                    });
-                    replacement_is_noop(a, old, vector.map(|v| v.0.as_slice()), provenance)
-                })
+                !stored
+                    .get(&a.id)
+                    .is_some_and(|old| is_noop_over(a, old, vectors.get(&a.id)))
             })
             .collect();
 
@@ -3286,6 +3518,86 @@ mod tests {
         store.upsert(&atom).await.unwrap();
         store.delete_source(&src).await.unwrap();
         assert!(store.get(&id).await.unwrap().is_none());
+    }
+
+    #[tokio::test]
+    async fn upsert_changed_leaves_identical_rows_unwritten() {
+        let Some(store) = test_store().await else {
+            return;
+        };
+        let src = format!("changed-{}", uuid::Uuid::new_v4());
+        let mut atom = sample_team(
+            &format!("{src}:a"),
+            "Same",
+            "body",
+            Some(vec![1.0, 0.0, 0.0, 0.0]),
+        );
+        atom.source = src.clone();
+        store.upsert(&atom).await.unwrap();
+        let version = || async {
+            let (xmin,): (String,) =
+                sqlx::query_as("SELECT xmin::text FROM knowledge_atoms WHERE id = $1")
+                    .bind(&atom.id)
+                    .fetch_one(&store.pool)
+                    .await
+                    .unwrap();
+            xmin
+        };
+        let first = version().await;
+        let mut same = atom.clone();
+        same.embedding = None;
+        store
+            .upsert_changed(std::slice::from_ref(&same))
+            .await
+            .unwrap();
+        assert_eq!(version().await, first);
+        same.tags.push("more".into());
+        store
+            .upsert_changed(std::slice::from_ref(&same))
+            .await
+            .unwrap();
+        assert_ne!(version().await, first);
+        assert!(store.get(&atom.id).await.unwrap().unwrap().tags.len() == atom.tags.len() + 1);
+
+        // A vector made from other input is dropped, as an upsert drops it.
+        store.upsert(&atom).await.unwrap();
+        sqlx::query("UPDATE atoms_vec SET embed_input_hash = 'older' WHERE atom_id = $1")
+            .bind(&atom.id)
+            .execute(&store.pool)
+            .await
+            .unwrap();
+        let mut same = atom.clone();
+        same.embedding = None;
+        store
+            .upsert_changed(std::slice::from_ref(&same))
+            .await
+            .unwrap();
+        let (vectors,): (i64,) =
+            sqlx::query_as("SELECT COUNT(*) FROM atoms_vec WHERE atom_id = $1")
+                .bind(&atom.id)
+                .fetch_one(&store.pool)
+                .await
+                .unwrap();
+        assert_eq!(vectors, 0);
+
+        // A row with no content hash gets it back.
+        sqlx::query("UPDATE knowledge_atoms SET content_hash = '' WHERE id = $1")
+            .bind(&atom.id)
+            .execute(&store.pool)
+            .await
+            .unwrap();
+        store
+            .upsert_changed(std::slice::from_ref(&same))
+            .await
+            .unwrap();
+        let (hash,): (String,) =
+            sqlx::query_as("SELECT content_hash FROM knowledge_atoms WHERE id = $1")
+                .bind(&atom.id)
+                .fetch_one(&store.pool)
+                .await
+                .unwrap();
+        assert_eq!(hash, sha256_hex(&atom.content));
+        store.delete_source(&src).await.unwrap();
     }
 
     #[tokio::test]

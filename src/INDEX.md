@@ -3,7 +3,7 @@ index: kurultai/v1
 folder: src
 parent: INDEX.md
 updated: 2026-12-28
-version: 35
+version: 37
 ---
 
 # `src`
@@ -70,6 +70,8 @@ version: 35
 
 ## Recent
 
+- 2026-12-28 — review fixes for batched reconcile steps: lock strength, no idle write lock, stale input hash (#607 U4)
+- 2026-12-28 — batched duplicate and pending steps, unchanged atoms unwritten on full index (#607 U4)
 - 2026-12-27 — `receipts.rs` added: Keep Receipts tombstone receipt sync into `context_tombstone` collection
 - 2026-12-28 — reconcile follow-ups: kept paths, restored rows, config merge (#607 U5)
 - 2026-12-27 — reconcile surface: per-source mode, dry run, archive commands, status (#607 U5)
@@ -117,5 +119,3 @@ version: 35
 - 2026-09-04 — `http/`, `mcp/`, `ontology/`: message board REST, hey_* MCP tools, schema v12 sync, HubGate fixture updates
 - 2026-09-01 — `types.rs`: HUB-5 `SourceConfig::default_visibility_scope` helper (personal/team/company)
 - 2026-08-31 — `main.rs`: `init --doctor` diagnostic toggle reuses `doctor` spine
-- 2026-08-31 — review fixes: auth DB 500s, reason length, team atom validation, shared hub DDL
-- 2026-08-31 — HUB-4: ensure hub_activity table migrates alongside hub_api_keys
