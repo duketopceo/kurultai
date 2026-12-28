@@ -101,6 +101,8 @@ impl App {
         let mut pipeline = IndexPipeline::new(Arc::clone(&store), Arc::clone(&embedder));
         pipeline.with_late_embedder(Arc::clone(&late_embedder));
         pipeline.register_sources(&config.sources);
+        pipeline.configure_reconcile(&config.sources, crate::features::enabled("hub"))?;
+        pipeline.warn_retained().await;
         pipeline.with_classification(config.ontology.clone(), class_picker);
 
         tracing::info!(

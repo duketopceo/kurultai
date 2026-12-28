@@ -152,6 +152,7 @@ repos_changed="$(docker exec -u 0 "$CONTAINER" bash -c '
 ALLOWLIST="$1"
 CFG=/data/.config/kurultai/config.toml
 touch "$CFG"
+reconcile_line="$(awk "/^\[/ { r = /^\[sources\.repos\]/ } r && /^[ \t]*reconcile[ \t]*=/" "$CFG")"
 awk "
   /^# Managed by sync-and-reindex-repos\.sh/ { next }
   /^\[sources\.(repos|pond)\]/ { skip=1; next }
@@ -169,6 +170,9 @@ root_path = "/data/repos"
 EOF
 if [[ -n "$ALLOWLIST" ]]; then
   printf "repos = \"%s\"\n" "$ALLOWLIST" >> "$CFG.new"
+fi
+if [[ -n "$reconcile_line" ]]; then
+  printf "%s\n" "$reconcile_line" >> "$CFG.new"
 fi
 cat >> "$CFG.new" <<EOF
 

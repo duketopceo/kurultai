@@ -12,10 +12,13 @@ use chrono::{DateTime, Duration, Utc};
 use kurultai::connectors::github::GitHubConnector;
 use kurultai::connectors::json::JsonConnector;
 use kurultai::connectors::markdown::MarkdownConnector;
-use kurultai::connectors::Connector;
+use kurultai::connectors::{Connector, ConnectorRegistry};
 use kurultai::embed::{embed_input, Embedder};
 use kurultai::hashutil::sha256_hex;
-use kurultai::pipeline::{IndexPipeline, ReconcileMode, ReconcileReport, ReconcileSettings};
+use kurultai::pipeline::{
+    clear_reconcile, reconcile_overview, IndexPipeline, ReconcileMode, ReconcileReport,
+    ReconcileSettings,
+};
 use kurultai::store::{SearchFilter, SqliteVecStore, Store};
 use kurultai::types::{KnowledgeAtom, SourceConfig, SourceKind, TrustLane};
 use kurultai::Result;
@@ -745,4 +748,276 @@ async fn a_restored_row_is_not_deleted_by_a_later_index() {
         run.index(30).await;
         assert!(run.store.get(&id).await.unwrap().is_some(), "edited file");
     }
+}
+
+#[tokio::test]
+async fn replaced_text_stays_hidden_when_both_files_are_deleted() {
+    for run in runs().await {
+        run.filler();
+        run.write("a.md", "walrus");
+        let newer = run
+            .body("narwhal")
+            .replace("tags: [ops]", "tags: [ops]\nsupersedes: [a.md]");
+        fs::write(run.root.path().join("b.md"), newer).unwrap();
+        run.index(0).await;
+        assert!(run.found("walrus").await.is_empty(), "setup: a is replaced");
+
+        run.remove("a.md");
+        run.remove("b.md");
+        assert_eq!(run.index(1).await.marked, 2);
+        assert!(run.found("walrus").await.is_empty());
+        assert_eq!(run.index(26).await.purged, 2);
+        assert!(run.found("walrus").await.is_empty());
+    }
+}
+
+async fn indexed_in(run: &Run, mode: ReconcileMode, hours: i64) {
+    let connector = markdown(&run.source, run.root.path()).await;
+    let settings = ReconcileSettings {
+        mode,
+        ..run.apply(hours)
+    };
+    run.index_with(&connector, true, settings).await;
+}
+
+#[tokio::test]
+async fn leaving_apply_keeps_held_rows_until_cleared() {
+    for mode in [ReconcileMode::Off, ReconcileMode::Report] {
+        for run in runs().await {
+            run.filler();
+            run.write("gone.md", "walrus");
+            run.index(0).await;
+            run.remove("gone.md");
+            assert_eq!(run.index(1).await.marked, 1);
+
+            for hours in [30, 60] {
+                indexed_in(&run, mode, hours).await;
+                assert!(run.at("gone.md").await.is_some(), "{mode:?} {hours}");
+                assert_eq!(run.pending().await, 1);
+            }
+            let modes = [(run.source.clone(), mode)];
+            let state = reconcile_overview(run.store.as_ref(), &modes)
+                .await
+                .unwrap()
+                .remove(0);
+            assert_eq!((state.pending, state.kept_documents), (1, 1));
+
+            assert_eq!(
+                clear_reconcile(run.store.as_ref(), &run.source)
+                    .await
+                    .unwrap(),
+                1
+            );
+            indexed_in(&run, mode, 90).await;
+            assert!(run.at("gone.md").await.is_none());
+            assert!(run
+                .store
+                .list_archived(Some(&run.source))
+                .await
+                .unwrap()
+                .is_empty());
+        }
+    }
+}
+
+#[tokio::test]
+async fn rows_a_refusal_kept_survive_leaving_apply() {
+    for run in runs().await {
+        for i in 0..4 {
+            run.write(&format!("n{i}.md"), &format!("note number {i}"));
+        }
+        run.index(0).await;
+        for i in 0..3 {
+            run.remove(&format!("n{i}.md"));
+        }
+        assert!(run.index(1).await.refused);
+        assert_eq!(run.pending().await, 0);
+        indexed_in(&run, ReconcileMode::Report, 2).await;
+        indexed_in(&run, ReconcileMode::Report, 3).await;
+        assert_eq!(run.atoms().await.len(), 4);
+    }
+}
+
+#[tokio::test]
+async fn report_mode_still_removes_absent_rows_at_once() {
+    for run in runs().await {
+        run.filler();
+        run.write("gone.md", "walrus");
+        indexed_in(&run, ReconcileMode::Report, 0).await;
+        run.remove("gone.md");
+        indexed_in(&run, ReconcileMode::Report, 1).await;
+        assert!(run.at("gone.md").await.is_none());
+    }
+}
+
+#[tokio::test]
+async fn a_preview_writes_nothing() {
+    for run in runs().await {
+        run.filler();
+        run.write("gone.md", "walrus");
+        let mut registry = ConnectorRegistry::new();
+        registry.register(
+            run.source.clone(),
+            Box::new(markdown(&run.source, run.root.path()).await),
+        );
+        let mut pipeline = pipeline(&run.store, &run.source);
+        pipeline.with_reconcile(&run.source, run.apply(30));
+
+        let first = pipeline.preview(&registry).await.remove(0).1.unwrap();
+        assert_eq!(first.report.blocked.as_deref(), Some("NoBaseline"));
+        assert!(run.store.scan_root(&run.source).await.unwrap().is_none());
+        assert!(run.atoms().await.is_empty());
+
+        run.index(0).await;
+        run.remove("gone.md");
+        let status = run.store.reconcile_status(&run.source).await.unwrap();
+        let preview = pipeline.preview(&registry).await.remove(0).1.unwrap();
+        assert_eq!(preview.report.marked, 1);
+        assert_eq!((preview.would_remove, preview.would_purge), (0, 0));
+        assert_eq!(run.pending().await, 0);
+        assert_eq!(run.atoms().await.len(), 5);
+        assert_eq!(
+            run.store.reconcile_status(&run.source).await.unwrap(),
+            status
+        );
+
+        run.index(1).await;
+        let preview = pipeline.preview(&registry).await.remove(0).1.unwrap();
+        assert_eq!(preview.would_purge, 1);
+        assert_eq!(run.atoms().await.len(), 5);
+
+        pipeline.with_reconcile(&run.source, ReconcileSettings::default());
+        let preview = pipeline.preview(&registry).await.remove(0).1.unwrap();
+        assert_eq!((preview.would_remove, preview.kept), (0, 1));
+    }
+}
+
+#[tokio::test]
+async fn a_restored_row_can_be_listed_and_dropped_again() {
+    for run in runs().await {
+        run.filler();
+        run.write("gone.md", "walrus");
+        run.index(0).await;
+        let id = run.at("gone.md").await.unwrap().id;
+        assert!(!run.store.drop_restored(&id, Utc::now()).await.unwrap());
+        run.remove("gone.md");
+        run.index(1).await;
+        run.index(26).await;
+
+        let listed = run.store.list_archived(Some(&run.source)).await.unwrap();
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].id, id);
+        assert_eq!(listed[0].rel_path.as_deref(), Some("gone.md"));
+        assert!(run.store.restore_archived(&id).await.unwrap());
+        assert!(run.store.drop_restored(&id, Utc::now()).await.unwrap());
+        assert!(run.at("gone.md").await.is_none());
+        assert_eq!(
+            run.store
+                .list_archived(Some(&run.source))
+                .await
+                .unwrap()
+                .len(),
+            1
+        );
+        assert!(run.store.clear_scan_root(&run.source).await.unwrap());
+        assert!(!run.store.clear_scan_root(&run.source).await.unwrap());
+    }
+}
+
+#[test]
+fn folder_sources_report_by_default_and_the_key_overrides() {
+    let folder = config(SourceKind::Markdown, "notes", Path::new("."), &[]);
+    let partial = config(SourceKind::Inbox, "inbox", Path::new("."), &[]);
+    let applied = config(
+        SourceKind::Json,
+        "data",
+        Path::new("."),
+        &[("reconcile", "apply")],
+    );
+    let typo = config(
+        SourceKind::Json,
+        "data",
+        Path::new("."),
+        &[("reconcile", "aply")],
+    );
+    let mode = |c: &SourceConfig, shared| ReconcileMode::for_source(c, shared);
+    assert_eq!(mode(&folder, false).unwrap(), ReconcileMode::Report);
+    assert_eq!(mode(&folder, true).unwrap(), ReconcileMode::Off);
+    assert_eq!(mode(&partial, false).unwrap(), ReconcileMode::Off);
+    assert_eq!(mode(&applied, true).unwrap(), ReconcileMode::Apply);
+    assert!(mode(&typo, false).is_err());
+}
+
+#[tokio::test]
+async fn a_file_that_came_back_is_no_longer_held_outside_apply() {
+    for mode in [ReconcileMode::Off, ReconcileMode::Report] {
+        for run in runs().await {
+            run.filler();
+            run.write("gone.md", "walrus");
+            run.index(0).await;
+            run.remove("gone.md");
+            run.index(1).await;
+            run.write("gone.md", "walrus");
+            indexed_in(&run, mode, 2).await;
+            run.remove("gone.md");
+            indexed_in(&run, mode, 3).await;
+            assert!(run.at("gone.md").await.is_none(), "{mode:?}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_return_seen_only_by_a_poll_releases_the_path() {
+    for run in runs().await {
+        run.filler();
+        run.write("gone.md", "walrus");
+        run.index(0).await;
+        run.remove("gone.md");
+        run.index(1).await;
+        indexed_in(&run, ReconcileMode::Report, 2).await;
+
+        run.write("gone.md", "walrus");
+        let connector = markdown(&run.source, run.root.path()).await;
+        let settings = ReconcileSettings {
+            mode: ReconcileMode::Report,
+            ..run.apply(3)
+        };
+        run.index_with(&connector, false, settings).await;
+        let modes = [(run.source.clone(), ReconcileMode::Report)];
+        let state = reconcile_overview(run.store.as_ref(), &modes)
+            .await
+            .unwrap()
+            .remove(0);
+        assert_eq!((state.pending, state.kept_documents), (0, 0));
+
+        run.remove("gone.md");
+        indexed_in(&run, ReconcileMode::Report, 4).await;
+        assert!(run.at("gone.md").await.is_none());
+    }
+}
+
+#[tokio::test]
+async fn dropping_a_restored_row_releases_the_copy_it_held_back() {
+    let run = runs().await.remove(0);
+    run.filler();
+    run.write("gone.md", "walrus");
+    run.index(0).await;
+    let id = run.at("gone.md").await.unwrap().id;
+    run.remove("gone.md");
+    run.index(1).await;
+    run.index(26).await;
+    assert!(run.store.restore_archived(&id).await.unwrap());
+    run.write("copy.md", "walrus");
+    run.index(27).await;
+    let copy = run.at("copy.md").await.unwrap();
+    assert_eq!(copy.trust_lane, TrustLane::Quarantine);
+
+    let pipeline = pipeline(&run.store, &run.source);
+    assert!(pipeline.drop_restored(&id).await.unwrap());
+    assert_eq!(
+        run.at("copy.md").await.unwrap().trust_lane,
+        TrustLane::Trusted
+    );
+    assert_eq!(run.found("walrus").await, ["copy.md"]);
+    assert!(!pipeline.drop_restored(&id).await.unwrap());
 }

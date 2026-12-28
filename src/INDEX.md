@@ -2,8 +2,8 @@
 index: kurultai/v1
 folder: src
 parent: INDEX.md
-updated: 2026-12-27
-version: 32
+updated: 2026-12-28
+version: 34
 ---
 
 # `src`
@@ -54,7 +54,7 @@ version: 32
 | [`logging.rs`](logging.rs) | tracing-subscriber setup | `src/environment` · `src/error` | — | 2026-07-21 | 1 | 2026-08-16 indexed (v1 seed) |
 | [`connect.rs`](connect.rs) | `kurultai connect` device-authorization CLI — code → poll → omaseal/key-file → `wire_agent`; persistent seat-id + seat-scoped credential names | `src/error` · `src/mcp` · `src/security` · `src/webui` · `reqwest` | — | 2026-12-25 | 3 | 2026-12-25 clear error on a Cloudflare Access login redirect (#362) · 2026-09-19 seat file `<config>/seat-id` (`{hostname}-{rand}`) + `{lane}-{codename}-{seat}-agent-token` cred names · 2026-09-16 added |
 | [`login.rs`](login.rs) | `kurultai login` device-code flow for hosted agent tokens | `src/error` · `reqwest` · `dirs` | — | 2026-09-06 | 1 | 2026-09-06 added |
-| [`main.rs`](main.rs) |  CLI entry: init, index, search, ask [--web], eval, daemon [--demo], mcp [--broker], connect, login, export, broker, sweep  | — | — | 2026-12-25 | 22 | 2026-12-25 index prints good sources before failing · 2026-12-25 live judge and web search gate · 2026-12-25 `hub key issue --role` help drops remember (#115) · 2026-12-25 `hub key issue --role` help matches what each role can do (#115) |
+| [`main.rs`](main.rs) |  CLI entry: init, index, search, ask [--web], eval, daemon [--demo], mcp [--broker], connect, login, export, broker, sweep  | — | — | 2026-12-28 | 24 | 2026-12-28 reconcile commands reject unknown sources; dry run wording (#607) · 2026-12-27 `index --dry-run`, `--allow-mass-delete`, `reconcile` commands, status lines (#607) · 2026-12-25 index prints good sources before failing |
 | [`metrics.rs`](metrics.rs) | Prometheus text for GET /api/metrics + client-perf sample store | — | `src/http/mod.rs` | 2026-09-20 | 2 | 2026-09-20 client family: per-metric bounds (fps vs ms), `observe_client` + `ClientReport` for POST /api/metrics/client (#102) · 2026-08-16 indexed (v1 seed) |
 | [`project.rs`](project.rs) | project_id namespacing for shared-store sessions (#184) | — | `src/mcp/server.rs` | 2026-08-14 | 1 | 2026-08-16 indexed (v1 seed) |
 | [`sweep.rs`](sweep.rs) | Consolidation sweep (U5): content-hash dedupe→supersede, stale ontology prune, tier/quarantine census, Hey report post | `src/memory` · `src/store` · `src/types` | `src/main.rs` · `src/daemon/mod.rs` | 2026-10-04 | 1 | 2026-10-04 added (U5) |
@@ -69,6 +69,8 @@ version: 32
 
 ## Recent
 
+- 2026-12-28 — reconcile follow-ups: kept paths, restored rows, config merge (#607 U5)
+- 2026-12-27 — reconcile surface: per-source mode, dry run, archive commands, status (#607 U5)
 - 2026-12-27 — deleted-file reconcile, off by default (#607)
 - 2026-12-27 — duplicate handling for pending and superseded rows (#607 U2)
 - 2026-12-27 — folder scan manifest and root identity (#607)

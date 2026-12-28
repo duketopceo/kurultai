@@ -4,7 +4,7 @@ use crate::connectors::ConnectorRegistry;
 use crate::error::Result;
 use crate::http;
 use crate::mcp::BrainService;
-use crate::pipeline::IndexPipeline;
+use crate::pipeline::{IndexPipeline, ReconcileMode};
 use crate::security::validate_readable_path;
 use crate::types::{SourceConfig, SourceKind};
 use chrono::Timelike;
@@ -60,6 +60,8 @@ pub struct DaemonStatus {
     pub nightly_hour: std::sync::atomic::AtomicU8,
     /// Inbox tray roots for pending/failed counts in `/api/status`.
     pub inbox_roots: std::sync::Mutex<Vec<PathBuf>>,
+    /// Reconcile mode of each source, for `/api/status`. Not in `snapshot`.
+    pub reconcile_modes: std::sync::Mutex<Vec<(String, ReconcileMode)>>,
 }
 
 impl DaemonStatus {
@@ -252,6 +254,9 @@ pub async fn run(
         );
         status.touch_client_activity();
         status.set_inbox_roots(opts.inbox_roots.clone());
+        if let Ok(mut modes) = status.reconcile_modes.lock() {
+            *modes = pipeline.reconcile_modes(&connectors);
+        }
     }
 
     if opts.poll {

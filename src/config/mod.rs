@@ -71,6 +71,8 @@ pub fn validate(config: &Config) -> Result<()> {
             )));
         }
 
+        crate::pipeline::ReconcileMode::for_source(source, false)?;
+
         if source.enabled && matches!(source.kind, SourceKind::Markdown) {
             let root = source
                 .extra

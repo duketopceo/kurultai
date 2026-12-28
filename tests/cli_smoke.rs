@@ -729,3 +729,71 @@ fn demo_fixture_config_parses() {
     let cfg = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("demo/config.toml");
     kurultai::config::load_config_from(&cfg).expect("demo/config.toml parses");
 }
+
+#[test]
+fn dry_run_indexes_nothing_and_reconcile_commands_run() {
+    let tmp = tempfile::tempdir().unwrap();
+    let cfg = fixture_config(&tmp);
+    let cfg = cfg.to_str().unwrap();
+    bin()
+        .args(["--config", cfg, "index", "--full", "--dry-run"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("notes [report]"))
+        .stdout(predicate::str::contains("absent rows apply would hold: 0"));
+    bin()
+        .args(["--config", cfg, "status"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("Atoms:   0"))
+        .stdout(predicate::str::contains("notes [report] pending 0"));
+    bin()
+        .args(["--config", cfg, "index", "--dry-run"])
+        .assert()
+        .failure();
+    bin()
+        .args([
+            "--config",
+            cfg,
+            "index",
+            "--full",
+            "--allow-mass-delete",
+            "nope",
+        ])
+        .assert()
+        .failure();
+    bin()
+        .args([
+            "--config",
+            cfg,
+            "index",
+            "--full",
+            "--allow-mass-delete",
+            "notes",
+        ])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("reconcile report:"));
+    for args in [
+        &["reconcile", "archive", "list"][..],
+        &["reconcile", "reset-root", "notes"],
+        &["reconcile", "clear", "notes"],
+    ] {
+        bin().args(["--config", cfg]).args(args).assert().success();
+    }
+    bin()
+        .args(["--config", cfg, "reconcile", "archive", "restore", "nope"])
+        .assert()
+        .failure();
+    bin()
+        .args(["--config", cfg, "reconcile", "drop-restored", "nope"])
+        .assert()
+        .failure();
+    for command in ["reset-root", "clear"] {
+        bin()
+            .args(["--config", cfg, "reconcile", command, "ntoes"])
+            .assert()
+            .failure()
+            .stderr(predicate::str::contains("no source named ntoes"));
+    }
+}

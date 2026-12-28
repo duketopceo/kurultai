@@ -3,10 +3,10 @@
 //! Solo [`super::open_store`] stays SQLite. Personal atoms are refused (AE4).
 
 use super::{
-    reconcile_status_key, replacement_is_noop, replacement_set, restored_lane, DueRemoval,
-    GateStanding, IngestionJob, Replacement, SearchFilter, SourceRow, Store, DEFAULT_PROJECT,
-    DUPLICATE_QUARANTINED, GATE_STANDING_COLUMNS, MIN_EMBEDDING_NORM, PURGE_MIN_AGE_HOURS,
-    PURGE_MIN_SCANS, RESTORED_KEY, TRUSTED_HOLDER,
+    reconcile_kept_key, reconcile_status_key, replacement_is_noop, replacement_set, restored_lane,
+    ArchivedAtom, DueRemoval, GateStanding, IngestionJob, Replacement, SearchFilter, SourceRow,
+    Store, DEFAULT_PROJECT, DUPLICATE_QUARANTINED, GATE_STANDING_COLUMNS, MIN_EMBEDDING_NORM,
+    PURGE_MIN_AGE_HOURS, PURGE_MIN_SCANS, RESTORED_KEY, TRUSTED_HOLDER,
 };
 use crate::error::{KurultaiError, Result};
 use crate::hashutil::sha256_hex;
@@ -895,6 +895,46 @@ pub(crate) fn is_benign_catalog_race(err: &sqlx::Error) -> bool {
     }
 }
 
+/// Copy a row and its vector into the archive, then delete it. The caller owns
+/// the transaction.
+async fn archive_row(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    id: &str,
+    now: DateTime<Utc>,
+    detail: &serde_json::Value,
+) -> std::result::Result<(), sqlx::Error> {
+    sqlx::query(
+        "INSERT INTO atom_archive (atom_id, source, archived_at, row_json, vector_json)
+         SELECT a.id, a.source, $2, to_jsonb(a) - 'search_tsv',
+                (SELECT to_jsonb(v) FROM atoms_vec v WHERE v.atom_id = a.id)
+         FROM knowledge_atoms a WHERE a.id = $1
+         ON CONFLICT (atom_id) DO UPDATE SET
+             source = excluded.source, archived_at = excluded.archived_at,
+             row_json = excluded.row_json, vector_json = excluded.vector_json",
+    )
+    .bind(id)
+    .bind(now.to_rfc3339())
+    .execute(&mut **tx)
+    .await?;
+    sqlx::query(
+        "INSERT INTO quality_audit (action, atom_id, actor, detail_json)
+         VALUES ('purge_archived', $1, 'reconcile', $2)",
+    )
+    .bind(id)
+    .bind(detail.to_string())
+    .execute(&mut **tx)
+    .await?;
+    sqlx::query("DELETE FROM merge_candidates WHERE atom_a = $1 OR atom_b = $1")
+        .bind(id)
+        .execute(&mut **tx)
+        .await?;
+    sqlx::query("DELETE FROM knowledge_atoms WHERE id = $1")
+        .bind(id)
+        .execute(&mut **tx)
+        .await?;
+    Ok(())
+}
+
 #[async_trait::async_trait]
 impl Store for PostgresStore {
     async fn settings_list(&self) -> Result<Vec<(String, String)>> {
@@ -1211,7 +1251,8 @@ impl Store for PostgresStore {
         .rows_affected();
         sqlx::query(
             "UPDATE knowledge_atoms SET superseded_at = NULL, superseded_by = NULL
-             WHERE superseded_by IN (SELECT atom_id FROM atom_pending_removal)",
+             WHERE superseded_by IN (SELECT atom_id FROM atom_pending_removal)
+               AND id NOT IN (SELECT atom_id FROM atom_pending_removal)",
         )
         .execute(&mut *tx)
         .await
@@ -1321,43 +1362,11 @@ impl Store for PostgresStore {
         .await
         .map_err(fail)?;
         for (id, first_missing_at, scans) in &due {
-            sqlx::query(
-                "INSERT INTO atom_archive (atom_id, source, archived_at, row_json, vector_json)
-                 SELECT a.id, a.source, $2, to_jsonb(a) - 'search_tsv',
-                        (SELECT to_jsonb(v) FROM atoms_vec v WHERE v.atom_id = a.id)
-                 FROM knowledge_atoms a WHERE a.id = $1
-                 ON CONFLICT (atom_id) DO UPDATE SET
-                     source = excluded.source, archived_at = excluded.archived_at,
-                     row_json = excluded.row_json, vector_json = excluded.vector_json",
-            )
-            .bind(id)
-            .bind(now.to_rfc3339())
-            .execute(&mut *tx)
-            .await
-            .map_err(fail)?;
             let detail = serde_json::json!({
                 "first_missing_at": first_missing_at,
                 "scans": scans,
             });
-            sqlx::query(
-                "INSERT INTO quality_audit (action, atom_id, actor, detail_json)
-                 VALUES ('purge_archived', $1, 'reconcile', $2)",
-            )
-            .bind(id)
-            .bind(detail.to_string())
-            .execute(&mut *tx)
-            .await
-            .map_err(fail)?;
-            sqlx::query("DELETE FROM merge_candidates WHERE atom_a = $1 OR atom_b = $1")
-                .bind(id)
-                .execute(&mut *tx)
-                .await
-                .map_err(fail)?;
-            sqlx::query("DELETE FROM knowledge_atoms WHERE id = $1")
-                .bind(id)
-                .execute(&mut *tx)
-                .await
-                .map_err(fail)?;
+            archive_row(&mut tx, id, now, &detail).await.map_err(fail)?;
         }
         tx.commit().await.map_err(fail)?;
         Ok(due.into_iter().map(|d| d.0).collect())
@@ -1853,6 +1862,131 @@ impl Store for PostgresStore {
             .fetch_all(&self.pool)
             .await
             .map_err(|e| KurultaiError::Store(format!("trusted_by_content_hash: {e}")))
+    }
+
+    async fn clear_scan_root(&self, source: &str) -> Result<bool> {
+        let done = sqlx::query("DELETE FROM store_meta WHERE key = $1")
+            .bind(crate::store::scan_root_key(source))
+            .execute(&self.pool)
+            .await
+            .map_err(|e| KurultaiError::Store(format!("clear_scan_root: {e}")))?;
+        Ok(done.rows_affected() > 0)
+    }
+
+    async fn list_archived(&self, source: Option<&str>) -> Result<Vec<ArchivedAtom>> {
+        let sql = format!(
+            "SELECT atom_id, source, archived_at, COALESCE(row_json->>'title', ''),
+                    (SELECT {METADATA_JSONB}->>'rel_path'
+                     FROM (SELECT row_json->>'metadata_json' AS metadata_json) m)
+             FROM atom_archive WHERE $1::text IS NULL OR source = $1
+             ORDER BY archived_at COLLATE \"C\" DESC, atom_id"
+        );
+        let rows: Vec<(String, String, String, String, Option<String>)> = sqlx::query_as(&sql)
+            .bind(source)
+            .fetch_all(&self.pool)
+            .await
+            .map_err(|e| KurultaiError::Store(format!("list_archived: {e}")))?;
+        Ok(rows
+            .into_iter()
+            .map(|(id, source, archived_at, title, rel_path)| ArchivedAtom {
+                id,
+                source,
+                archived_at,
+                title,
+                rel_path,
+            })
+            .collect())
+    }
+
+    async fn drop_restored(&self, id: &str, now: DateTime<Utc>) -> Result<bool> {
+        let fail = |e: sqlx::Error| KurultaiError::Store(format!("drop_restored: {e}"));
+        let mut tx = self.pool.begin().await.map_err(fail)?;
+        sqlx::query(PENDING_LOCK)
+            .execute(&mut *tx)
+            .await
+            .map_err(fail)?;
+        let row: Option<(String, Option<String>)> = sqlx::query_as(&format!(
+            "SELECT source, {METADATA_JSONB}->>'rel_path' FROM knowledge_atoms
+             WHERE id = $1 AND ({METADATA_JSONB}->>'{RESTORED_KEY}') IS NOT NULL
+             FOR UPDATE"
+        ))
+        .bind(id)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(fail)?;
+        let Some((source, rel_path)) = row else {
+            return Ok(false);
+        };
+        sqlx::query(
+            "UPDATE knowledge_atoms SET superseded_at = NULL, superseded_by = NULL
+             WHERE superseded_by = $1
+               AND id NOT IN (SELECT atom_id FROM atom_pending_removal)",
+        )
+        .bind(id)
+        .execute(&mut *tx)
+        .await
+        .map_err(fail)?;
+        let detail = serde_json::json!({
+            "source": source,
+            "rel_path": rel_path,
+            "reason": "drop_restored",
+        });
+        archive_row(&mut tx, id, now, &detail).await.map_err(fail)?;
+        tx.commit().await.map_err(fail)?;
+        Ok(true)
+    }
+
+    async fn reconcile_counts(&self, source: &str) -> Result<(u64, u64)> {
+        let (pending, archived): (i64, i64) = sqlx::query_as(
+            "SELECT
+                (SELECT COUNT(*) FROM atom_pending_removal p
+                   JOIN knowledge_atoms a ON a.id = p.atom_id WHERE a.source = $1),
+                (SELECT COUNT(*) FROM atom_archive WHERE source = $1)",
+        )
+        .bind(source)
+        .fetch_one(&self.pool)
+        .await
+        .map_err(|e| KurultaiError::Store(format!("reconcile_counts: {e}")))?;
+        Ok((pending as u64, archived as u64))
+    }
+
+    async fn pending_would_purge(&self, ids: &[String], now: DateTime<Utc>) -> Result<u64> {
+        let cutoff = (now - chrono::Duration::hours(PURGE_MIN_AGE_HOURS)).to_rfc3339();
+        let due: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM atom_pending_removal
+             WHERE atom_id = ANY($1) AND first_missing_at COLLATE \"C\" <= $2
+               AND scans + (CASE WHEN COALESCE(last_scan_at, '') COLLATE \"C\" < $3
+                   THEN 1 ELSE 0 END) >= $4",
+        )
+        .bind(ids)
+        .bind(cutoff)
+        .bind(now.to_rfc3339())
+        .bind(PURGE_MIN_SCANS)
+        .fetch_one(&self.pool)
+        .await
+        .map_err(|e| KurultaiError::Store(format!("pending_would_purge: {e}")))?;
+        Ok(due as u64)
+    }
+
+    async fn record_reconcile_kept(&self, source: &str, paths: &str) -> Result<()> {
+        sqlx::query(
+            "INSERT INTO store_meta (key, value) VALUES ($1, $2)
+             ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+        )
+        .bind(reconcile_kept_key(source))
+        .bind(paths)
+        .execute(&self.pool)
+        .await
+        .map_err(|e| KurultaiError::Store(format!("record_reconcile_kept: {e}")))?;
+        Ok(())
+    }
+
+    async fn reconcile_kept(&self, source: &str) -> Result<Option<String>> {
+        sqlx::query_scalar("SELECT value FROM store_meta WHERE key = $1")
+            .bind(reconcile_kept_key(source))
+            .fetch_optional(&self.pool)
+            .await
+            .map_err(|e| KurultaiError::Store(format!("reconcile_kept: {e}")))
     }
 
     async fn scan_root(&self, source: &str) -> Result<Option<String>> {
