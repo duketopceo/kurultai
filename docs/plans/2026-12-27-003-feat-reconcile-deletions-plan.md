@@ -33,7 +33,7 @@ rows at once. The config setting and the CLI flags are U5.
   allowed, so later files cannot dilute it.
 - Refused and blocked rows keep their marks cleared as removed rows would, and an
   absent copy of text another file holds is quarantined.
-- A restored row is left alone until its file is read again.
+- A restored row is never removed by a replacement; only its own file rewrites it.
 - `scans` counts once per scan time (`last_scan_at`). A file seen again clears
   its pending row.
 - A pending copy whose text another live atom holds is quarantined as

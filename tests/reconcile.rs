@@ -339,6 +339,7 @@ async fn a_refused_rename_does_not_leave_the_copy_on_disk_to_be_folded_away() {
     for run in runs().await {
         run.write("before.md", "walrus");
         run.index(0).await;
+        let before = run.at("before.md").await.unwrap().id;
         fs::rename(
             run.root.path().join("before.md"),
             run.root.path().join("after.md"),
@@ -351,7 +352,7 @@ async fn a_refused_rename_does_not_leave_the_copy_on_disk_to_be_folded_away() {
             .await
             .unwrap()
             .iter()
-            .all(|(_, ids)| !ids.contains(&run.tag)));
+            .all(|(_, ids)| !ids.contains(&before)));
         assert_eq!(run.found("walrus").await, ["after.md"]);
         fs::rename(
             run.root.path().join("after.md"),
@@ -702,5 +703,46 @@ async fn a_renamed_file_keeps_hiding_what_it_supersedes() {
         }
         let by = run.at("old.md").await.unwrap().superseded_by.unwrap();
         assert_eq!(by, run.at("renamed.md").await.unwrap().id);
+    }
+}
+
+#[tokio::test]
+async fn a_returned_file_is_not_hidden_by_a_replacement_that_is_gone() {
+    for run in runs().await {
+        run.filler();
+        run.write("old.md", "walrus");
+        let newer = run
+            .body("narwhal")
+            .replace("tags: [ops]", "tags: [ops]\nsupersedes: [old.md]");
+        fs::write(run.root.path().join("new.md"), &newer).unwrap();
+        run.index(0).await;
+        run.remove("old.md");
+        run.write("new.md", "dugong");
+        run.index(1).await;
+        run.write("old.md", "walrus");
+        run.index(2).await;
+        assert_eq!(run.found("walrus").await, ["old.md"]);
+    }
+}
+
+#[tokio::test]
+async fn a_restored_row_is_not_deleted_by_a_later_index() {
+    for run in runs().await {
+        run.filler();
+        run.write("gone.md", "walrus");
+        run.index(0).await;
+        let id = run.at("gone.md").await.unwrap().id;
+        run.remove("gone.md");
+        run.index(1).await;
+        run.index(26).await;
+        assert!(run.store.restore_archived(&id).await.unwrap());
+
+        let connector = markdown(&run.source, run.root.path()).await;
+        run.index_with(&connector, true, ReconcileSettings::default())
+            .await;
+        assert!(run.store.get(&id).await.unwrap().is_some(), "off");
+        run.write("gone.md", "narwhal");
+        run.index(30).await;
+        assert!(run.store.get(&id).await.unwrap().is_some(), "edited file");
     }
 }

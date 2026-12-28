@@ -571,6 +571,12 @@ pub trait Store: Send + Sync {
         ))
     }
 
+    /// Clear supersede marks on these atoms made by atoms that no longer exist.
+    async fn clear_dangling_marks(&self, ids: &[String]) -> Result<()> {
+        let _ = ids;
+        Ok(())
+    }
+
     /// Drop the pending mark of these atoms. Returns those that had one.
     async fn clear_pending_removal(&self, ids: &[String]) -> Result<Vec<String>> {
         let _ = ids;
@@ -2388,7 +2394,9 @@ impl SqliteVecStore {
         {
             let mut stmt = conn
                 .prepare_cached(
-                    "SELECT rowid, id, indexed_at >= ?2 FROM knowledge_atoms WHERE source = ?1",
+                    "SELECT rowid, id, indexed_at >= ?2,
+                            json_extract(metadata_json, '$.reconcile_restored') IS NOT NULL
+                     FROM knowledge_atoms WHERE source = ?1",
                 )
                 .map_err(fail)?;
             let rows = stmt
@@ -2397,14 +2405,17 @@ impl SqliteVecStore {
                         r.get::<_, i64>(0)?,
                         r.get::<_, String>(1)?,
                         r.get::<_, bool>(2)?,
+                        r.get::<_, bool>(3)?,
                     ))
                 })
                 .map_err(fail)?;
             for row in rows {
-                let (rowid, id, is_newer) = row.map_err(fail)?;
+                // A restored row has no archive copy left, so only its file replaces it.
+                let (rowid, id, is_newer, restored) = row.map_err(fail)?;
                 if is_newer {
                     newer.insert(id);
                 } else if !incoming.contains(id.as_str())
+                    && !restored
                     && replacement.retain.is_none_or(|r| r.removable.contains(&id))
                 {
                     removed.push((rowid, id));
@@ -2552,6 +2563,20 @@ impl SqliteVecStore {
                 .map_err(fail)?
                 .execute([&atom.id])
                 .map_err(fail)?;
+        }
+
+        // A kept mark can outlive its maker; read again, the row must show.
+        if replacement.retain.is_some() {
+            for atom in atoms {
+                conn.prepare_cached(
+                    "UPDATE knowledge_atoms SET superseded_at = NULL, superseded_by = NULL
+                     WHERE id = ?1 AND superseded_by IS NOT NULL
+                       AND superseded_by NOT IN (SELECT id FROM knowledge_atoms)",
+                )
+                .map_err(fail)?
+                .execute([&atom.id])
+                .map_err(fail)?;
+            }
         }
 
         let now = Utc::now().to_rfc3339();
@@ -3666,6 +3691,21 @@ impl Store for SqliteVecStore {
         }
         self.bump_atom_epoch();
         Ok(cleared)
+    }
+
+    async fn clear_dangling_marks(&self, ids: &[String]) -> Result<()> {
+        let conn = self.lock()?;
+        for id in ids {
+            conn.execute(
+                "UPDATE knowledge_atoms SET superseded_at = NULL, superseded_by = NULL
+                 WHERE id = ?1 AND superseded_by IS NOT NULL
+                   AND superseded_by NOT IN (SELECT id FROM knowledge_atoms)",
+                [id],
+            )
+            .map_err(|e| KurultaiError::Store(format!("clear_dangling_marks: {e}")))?;
+        }
+        self.bump_atom_epoch();
+        Ok(())
     }
 
     async fn pending_due(&self, ids: &[String], now: DateTime<Utc>) -> Result<Vec<DueRemoval>> {

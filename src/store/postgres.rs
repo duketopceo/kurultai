@@ -22,6 +22,11 @@ use sqlx::postgres::{PgConnection, PgPool, PgPoolOptions, PgRow};
 use sqlx::{Connection, Row, Transaction};
 use std::collections::{HashMap, HashSet};
 
+/// Supersede marks on `$1` whose maker is gone.
+const DANGLING_MARKS: &str = "UPDATE knowledge_atoms SET superseded_at = NULL, superseded_by = NULL
+     WHERE id = ANY($1) AND superseded_by IS NOT NULL
+       AND superseded_by NOT IN (SELECT id FROM knowledge_atoms)";
+
 /// Held to the end of a transaction: shared by writers of supersede marks,
 /// exclusive for marking and purging pending rows.
 const PENDING_LOCK: &str = "SELECT pg_advisory_xact_lock(hashtext('atom_pending_removal'))";
@@ -1241,6 +1246,15 @@ impl Store for PostgresStore {
             .collect()
     }
 
+    async fn clear_dangling_marks(&self, ids: &[String]) -> Result<()> {
+        sqlx::query(DANGLING_MARKS)
+            .bind(ids)
+            .execute(&self.pool)
+            .await
+            .map_err(|e| KurultaiError::Store(format!("clear_dangling_marks: {e}")))?;
+        Ok(())
+    }
+
     async fn clear_pending_removal(&self, ids: &[String]) -> Result<Vec<String>> {
         sqlx::query_scalar(
             "DELETE FROM atom_pending_removal WHERE atom_id = ANY($1) RETURNING atom_id",
@@ -1673,6 +1687,13 @@ impl Store for PostgresStore {
             .keys()
             .map(String::as_str)
             .filter(|id| !incoming.contains(id) && !newer(id))
+            // A restored row has no archive copy left, so only its file
+            // replaces it.
+            .filter(|id| {
+                !stored
+                    .get(*id)
+                    .is_some_and(|a| a.metadata.contains_key(RESTORED_KEY))
+            })
             .filter(|id| replacement.retain.is_none_or(|r| r.removable.contains(*id)))
             .collect();
         let changed: Vec<&KnowledgeAtom> = atoms
@@ -1772,6 +1793,15 @@ impl Store for PostgresStore {
             .execute(&mut *tx)
             .await
             .map_err(fail)?;
+
+        // A kept mark can outlive its maker; read again, the row must show.
+        if replacement.retain.is_some() {
+            sqlx::query(DANGLING_MARKS)
+                .bind(&seen)
+                .execute(&mut *tx)
+                .await
+                .map_err(fail)?;
+        }
 
         let now = Utc::now().to_rfc3339();
         for (target, by) in replacement.supersedes {

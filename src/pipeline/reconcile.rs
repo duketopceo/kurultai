@@ -100,10 +100,7 @@ pub(crate) fn plan(
     for row in rows {
         let newer = row.indexed_at >= scan_started;
         // A restored row stays until its file is back and rewrites it.
-        let path = row
-            .rel_path
-            .as_deref()
-            .filter(|p| !row.restored || manifest.present_paths.contains(*p));
+        let path = row.rel_path.as_deref().filter(|_| !row.restored);
         if let Some(path) = path.filter(|_| !newer) {
             documents.insert(path);
         }

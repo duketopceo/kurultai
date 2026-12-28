@@ -779,6 +779,18 @@ impl IndexPipeline {
             );
         }
 
+        // Written before the replacement commits: without it, the next scan
+        // would count the new files and could get under the caps.
+        if let Some(plan) = plan.as_ref().filter(|_| mode == ReconcileMode::Apply) {
+            if plan.report.held.is_some() {
+                let json = serde_json::to_string(&plan.report)
+                    .map_err(|e| KurultaiError::Store(format!("encode reconcile status: {e}")))?;
+                self.store
+                    .record_reconcile_status(source_name, &json)
+                    .await?;
+            }
+        }
+
         if !enriched.is_empty() {
             if replace {
                 let replacement = Replacement {
@@ -809,6 +821,9 @@ impl IndexPipeline {
                 // Read again, so no longer waiting for removal.
                 let seen: Vec<String> = enriched.iter().map(|a| a.id.clone()).collect();
                 self.store.clear_pending_removal(&seen).await?;
+                if mode == ReconcileMode::Apply {
+                    self.store.clear_dangling_marks(&seen).await?;
+                }
                 self.apply_supersedes(source_name, &enriched).await;
             }
 
