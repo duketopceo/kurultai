@@ -4,7 +4,6 @@
 use crate::connectors::{Connector, Listing};
 use crate::embed::{Embedder, NullEmbedder};
 use crate::error::Result;
-use crate::memory::TierPolicy;
 use crate::pipeline::IndexPipeline;
 use crate::store::{SearchFilter, Store};
 use crate::types::{KnowledgeAtom, SourceConfig, TrustLane, VisibilityScope};
@@ -85,6 +84,20 @@ async fn visible(store: &Arc<dyn Store>) -> Vec<String> {
     ids
 }
 
+/// The sweep's dedupe step. `sweep::run` also prunes ontology tables, which a
+/// Postgres store does not have.
+async fn fold_duplicates(store: &Arc<dyn Store>) -> usize {
+    let groups = store.duplicate_content_groups().await.unwrap();
+    for (_, ids) in &groups {
+        let (keeper, rest) = ids.split_first().unwrap();
+        store
+            .mark_superseded(rest, keeper, Utc::now())
+            .await
+            .unwrap();
+    }
+    groups.len()
+}
+
 async fn pend(store: &Arc<dyn Store>, id: &str) {
     let recorded = store
         .mark_pending_removal(&[id.to_string()], Utc::now())
@@ -129,10 +142,7 @@ pub(crate) async fn rename_leaves_one_copy(store: Arc<dyn Store>) {
     super::near_dupe::run_near_dupe_pass(store.as_ref(), &embedder)
         .await
         .unwrap();
-    let report = crate::sweep::run(store.as_ref(), &TierPolicy::default(), false, false)
-        .await
-        .unwrap();
-    assert_eq!(report.dup_groups, 0);
+    assert_eq!(fold_duplicates(&store).await, 0);
 
     store.delete_atom("old-name").await.unwrap();
     assert_eq!(visible(&store).await, ["new-name"]);
@@ -144,9 +154,7 @@ pub(crate) async fn pending_keeper_releases_its_copies(store: Arc<dyn Store>) {
     old.indexed_at = Utc::now() - Duration::days(1);
     let new = atom("notes", "new-name", BODY);
     store.upsert_batch(&[old, new]).await.unwrap();
-    crate::sweep::run(store.as_ref(), &TierPolicy::default(), false, false)
-        .await
-        .unwrap();
+    assert_eq!(fold_duplicates(&store).await, 1);
     assert_eq!(visible(&store).await, ["old-name"]);
 
     pend(&store, "old-name").await;
