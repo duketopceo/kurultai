@@ -1758,7 +1758,7 @@ async fn print_preview(app: &App) -> Result<()> {
             "    refused: {} ({} of {} documents absent)",
             r.refused, r.absent_documents, r.documents
         );
-        println!("    would mark (apply): {}", r.marked);
+        println!("    absent rows apply would hold: {}", r.marked);
         println!("    would purge to archive (apply): {}", p.would_purge);
         println!("    rows a full index would delete now: {}", p.would_remove);
         if p.kept > 0 {
@@ -1771,10 +1771,26 @@ async fn print_preview(app: &App) -> Result<()> {
     failed.map_or(Ok(()), Err)
 }
 
+/// Refuse a name that is neither configured nor known to the store.
+async fn require_source(app: &App, source: &str) -> Result<()> {
+    let store = app.store.as_ref();
+    if app.config.sources.iter().any(|s| s.name == source)
+        || store.count_atoms_by_source(source).await? > 0
+        || store.scan_root(source).await?.is_some()
+        || store.reconcile_counts(source).await?.1 > 0
+    {
+        return Ok(());
+    }
+    Err(kurultai::KurultaiError::config(format!(
+        "no source named {source}, configured or stored"
+    )))
+}
+
 async fn run_reconcile(app: &App, command: &ReconcileCommands) -> Result<()> {
     let store = app.store.as_ref();
     match command {
         ReconcileCommands::ResetRoot { source } => {
+            require_source(app, source).await?;
             if store.clear_scan_root(source).await? {
                 println!(
                     "Root baseline of {source} removed. The next full index records a new one and removes nothing in apply mode."
@@ -1784,6 +1800,7 @@ async fn run_reconcile(app: &App, command: &ReconcileCommands) -> Result<()> {
             }
         }
         ReconcileCommands::Clear { source } => {
+            require_source(app, source).await?;
             let marks = clear_reconcile(store, source).await?;
             println!(
                 "Cleared {marks} pending mark(s) and the kept paths of {source}. In off or report mode the next full index deletes those rows without archiving them."
@@ -1818,7 +1835,7 @@ async fn run_reconcile(app: &App, command: &ReconcileCommands) -> Result<()> {
             println!("Restored {id}.");
         }
         ReconcileCommands::DropRestored { id } => {
-            if !store.drop_restored(id, chrono::Utc::now()).await? {
+            if !app.pipeline.drop_restored(id).await? {
                 return Err(kurultai::KurultaiError::config(format!(
                     "no restored atom {id} (its file may have been read again)"
                 )));

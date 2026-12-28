@@ -262,6 +262,32 @@ impl IndexPipeline {
         })
     }
 
+    /// Stop holding the kept paths of `source_name` whose file is `back`.
+    async fn unhold_paths(&self, source_name: &str, back: impl Fn(&str) -> bool) -> Result<()> {
+        let mut kept = reconcile::kept_paths(self.store.as_ref(), source_name).await?;
+        let held = kept.len();
+        kept.retain(|path| !back(path));
+        if kept.len() == held {
+            return Ok(());
+        }
+        let json = serde_json::to_string(&kept)
+            .map_err(|e| KurultaiError::Store(format!("encode reconcile kept: {e}")))?;
+        self.store.record_reconcile_kept(source_name, &json).await
+    }
+
+    /// Archive a restored atom again, and trust the next copy of its text if no
+    /// other atom holds it. False when no atom with this id is still restored.
+    pub async fn drop_restored(&self, id: &str) -> Result<bool> {
+        let Some(atom) = self.store.get(id).await? else {
+            return Ok(false);
+        };
+        if !self.store.drop_restored(id, chrono::Utc::now()).await? {
+            return Ok(false);
+        }
+        self.release_duplicate(&sha256_hex(&atom.content)).await?;
+        Ok(true)
+    }
+
     /// The kept paths of `source_name`, and every pending atom id.
     async fn held_rows(&self, source_name: &str) -> Result<(BTreeSet<String>, HashSet<String>)> {
         let kept = reconcile::kept_paths(self.store.as_ref(), source_name).await?;
@@ -1041,6 +1067,12 @@ impl IndexPipeline {
                 // Read again, so no longer waiting for removal.
                 let seen: Vec<String> = enriched.iter().map(|a| a.id.clone()).collect();
                 self.store.clear_pending_removal(&seen).await?;
+                let back: HashSet<&str> = enriched
+                    .iter()
+                    .filter_map(|a| a.metadata.get("rel_path").map(String::as_str))
+                    .collect();
+                self.unhold_paths(source_name, |path| back.contains(path))
+                    .await?;
                 if mode == ReconcileMode::Apply {
                     self.store.clear_dangling_marks(&seen).await?;
                 }
@@ -1127,14 +1159,8 @@ impl IndexPipeline {
             .as_ref()
             .filter(|_| replace && mode != ReconcileMode::Apply)
         {
-            let mut kept = reconcile::kept_paths(self.store.as_ref(), source_name).await?;
-            let held = kept.len();
-            kept.retain(|path| !manifest.present_paths.contains(path));
-            if kept.len() != held {
-                let json = serde_json::to_string(&kept)
-                    .map_err(|e| KurultaiError::Store(format!("encode reconcile kept: {e}")))?;
-                self.store.record_reconcile_kept(source_name, &json).await?;
-            }
+            self.unhold_paths(source_name, |path| manifest.present_paths.contains(path))
+                .await?;
         }
 
         // As in apply mode, a kept copy of text another file holds is not shown

@@ -2,8 +2,8 @@
 index: kurultai/v1
 folder: tests
 parent: INDEX.md
-updated: 2026-12-27
-version: 20
+updated: 2026-12-28
+version: 21
 ---
 
 # `tests`
@@ -19,7 +19,7 @@ version: 20
 
 | File | Does | Needs | Touches | Stamp | Ver | Changelog |
 |------|------|-------|---------|-------|-----|-----------|
-| [`reconcile.rs`](reconcile.rs) | Deleted-file reconcile: caps, purge timing, archive restore, renames and duplicates | `src/pipeline` · `src/store` | — | 2026-12-27 | 2 | 2026-12-27 mode switch, preview, restore and supersede cases (#607) · 2026-12-27 add (#607) |
+| [`reconcile.rs`](reconcile.rs) | Deleted-file reconcile: caps, purge timing, archive restore, renames and duplicates | `src/pipeline` · `src/store` | — | 2026-12-28 | 3 | 2026-12-28 poll return and drop-restored release cases (#607) · 2026-12-27 mode switch, preview, restore and supersede cases (#607) · 2026-12-27 add (#607) |
 | [`scan_manifest.rs`](scan_manifest.rs) | Folder scan manifests and root identity, on SQLite and Postgres | `src/connectors` · `src/pipeline` · `src/store` | — | 2026-12-27 | 1 | 2026-12-27 add (#607) |
 | [`acceptance_mcp_oauth.rs`](acceptance_mcp_oauth.rs) | Acceptance tests: MCP OAuth discovery, registration, consent, tokens and `/mcp` bearer validation | `src/http/oauth` · `src/store/oauth.rs` | — | 2026-12-22 | 1 | 2026-12-22 indexed |
 | [`acceptance_concurrency.rs`](acceptance_concurrency.rs) | Acceptance tests — multi-process SQLite safety (Track A: shared crew brain). | — | — | 2026-08-14 | 1 | 2026-08-16 indexed (v1 seed) |
@@ -36,14 +36,14 @@ version: 20
 | [`acceptance_write_policy.rs`](acceptance_write_policy.rs) | Acceptance tests — shared-store write containment (Track A / A2). | — | — | 2026-12-25 | 2 | 2026-12-25 `/api/remember` in the write-route cases · 2026-08-16 indexed (v1 seed) |
 | [`collections.rs`](collections.rs) | Typed collections integration: schema validation, coercion, idempotent/partial upsert, concurrency, containment, visibility delete scope, entity-backed relations, sweep, export, HTTP + MCP tools | `kurultai::collections` · `kurultai::store` · `kurultai::http` · `kurultai::mcp` | — | 2026-12-22 | 1 | 2026-12-22 added — typed collections U1 |
 | [`chaos.rs`](chaos.rs) | Chaos tests — SIGKILL mid-write WAL recovery, cold-start bound, disk pressure (ignored) — hermetic scratch DBs | spawned daemon subprocess | tmp dirs | 2026-09-30 | 1 | plan 2026-09-30-001 U4 |
-| [`cli_smoke.rs`](cli_smoke.rs) | Phase 1 CLI smoke (#5 / #23) — binary against fixture vault. | — | — | 2026-12-27 | 3 | 2026-12-27 dry run and reconcile commands (#607) · 2026-08-29 unset ambient hub flag in bin() · 2026-08-16 indexed (v1 seed) |
+| [`cli_smoke.rs`](cli_smoke.rs) | Phase 1 CLI smoke (#5 / #23) — binary against fixture vault. | — | — | 2026-12-28 | 4 | 2026-12-28 unknown reconcile source names (#607) · 2026-12-27 dry run and reconcile commands (#607) · 2026-08-29 unset ambient hub flag in bin() |
 | [`inbox_adapter_test.rs`](inbox_adapter_test.rs) | Inbox tray + dump format parity + gate heuristics (AE1–AE7). | — | — | 2026-08-14 | 1 | 2026-08-16 indexed (v1 seed) |
 | [`install_script_test.rs`](install_script_test.rs) | Personal installer script smoke (#72) — bash syntax + dry-run / help. | — | — | 2026-07-25 | 1 | 2026-08-16 indexed (v1 seed) |
 | [`json_ingestion_test.rs`](json_ingestion_test.rs) | Integration tests for U1.1–U1.3: schema migration v006, ingestion_jobs store | — | — | 2026-12-25 | 2 | 2026-12-25 `ontology` field · 2026-08-16 indexed (v1 seed) |
 | [`phase3_ask_test.rs`](phase3_ask_test.rs) | Phase 3 integration: extractive ask + who_knows on fixture vault. | — | — | 2026-07-23 | 1 | 2026-08-16 indexed (v1 seed) |
 | [`phase4_connectors_test.rs`](phase4_connectors_test.rs) | Phase 4: Dayflow fixture index → FTS hit. | — | — | 2026-08-12 | 1 | 2026-08-16 indexed (v1 seed) |
 | [`phase5_daemon_test.rs`](phase5_daemon_test.rs) | Phase 5: daemon poll_once indexes without full sync. | — | — | 2026-07-25 | 1 | 2026-08-16 indexed (v1 seed) |
-| [`sync_repos_script_test.rs`](sync_repos_script_test.rs) | Repo sync script allowlist against stub `git`/`docker`: unset without a list, multi-org write, abort on unlisted owner, bad entries | `bash` | `deploy/server-001/sync-and-reindex-repos.sh` | 2026-12-25 | 2 | 2026-12-25 missing-checkout abort and restart decision · 2026-12-25 added |
+| [`sync_repos_script_test.rs`](sync_repos_script_test.rs) | Repo sync script allowlist against stub `git`/`docker`: unset without a list, multi-org write, abort on unlisted owner, bad entries | `bash` | `deploy/server-001/sync-and-reindex-repos.sh` | 2026-12-28 | 3 | 2026-12-28 `reconcile` line survives the config merge (#607) · 2026-12-25 missing-checkout abort and restart decision · 2026-12-25 added |
 | [`retrieval_hybrid.rs`](retrieval_hybrid.rs) | Phase 2 (#23) hybrid retrieval integration — FTS ∥ vector → RRF → stub rerank. | — | — | 2026-12-25 | 2 | 2026-12-25 fixture gains `degraded` · 2026-08-16 indexed (v1 seed) |
 | [`stress_http.rs`](stress_http.rs) | HTTP stress test — 1000 mixed read/write requests against the Axum stack. | `kurultai` crate public HTTP API | — | 2026-08-31 | 1 | 2026-08-31 added stress test |
 | [`evals_search.rs`](evals_search.rs) |  Eval harness: run_eval over served fixture app, matcher variants, stub-judge nDCG, judge circuit-breaker, ignored live Jev smoke  | `src/eval` · `src/http` | `tests/fixtures/evals/` | 2026-09-18 | 3 | 2026-09-18 review_commits flagging-judge test · 2026-09-18 review_commits flagging-judge test · 2026-09-18 judge circuit-breaker test (FailingJudge → 3 calls then disabled) · 2026-09-17 added |
@@ -51,6 +51,7 @@ version: 20
 
 ## Recent
 
+- 2026-12-28 — reconcile follow-ups: kept paths, restored rows, config merge (#607 U5)
 - 2026-12-27 — reconcile surface: per-source mode, dry run, archive commands, status (#607 U5)
 - 2026-12-27 — deleted-file reconcile, off by default (#607)
 - 2026-12-27 — schema 27 expectation

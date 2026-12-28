@@ -2,8 +2,8 @@
 index: kurultai/v1
 folder: deploy
 parent: INDEX.md
-updated: 2026-12-25
-version: 4
+updated: 2026-12-28
+version: 5
 ---
 
 # `deploy`
@@ -21,6 +21,7 @@ _None._
 
 ## Recent
 
+- 2026-12-28 — reconcile follow-ups: kept paths, restored rows, config merge (#607 U5)
 - 2026-12-25 — `server-001/`: removed stale workflow template
 - 2026-12-25 — PR1 review fixes: admin-token compare, `can_post`, team-scoped atom list, Access JWT claims, repo sync guards
 - 2026-11-07 — added `selfhost/` proxy/tunnel examples

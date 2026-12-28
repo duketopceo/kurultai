@@ -965,3 +965,59 @@ async fn a_file_that_came_back_is_no_longer_held_outside_apply() {
         }
     }
 }
+
+#[tokio::test]
+async fn a_return_seen_only_by_a_poll_releases_the_path() {
+    for run in runs().await {
+        run.filler();
+        run.write("gone.md", "walrus");
+        run.index(0).await;
+        run.remove("gone.md");
+        run.index(1).await;
+        indexed_in(&run, ReconcileMode::Report, 2).await;
+
+        run.write("gone.md", "walrus");
+        let connector = markdown(&run.source, run.root.path()).await;
+        let settings = ReconcileSettings {
+            mode: ReconcileMode::Report,
+            ..run.apply(3)
+        };
+        run.index_with(&connector, false, settings).await;
+        let modes = [(run.source.clone(), ReconcileMode::Report)];
+        let state = reconcile_overview(run.store.as_ref(), &modes)
+            .await
+            .unwrap()
+            .remove(0);
+        assert_eq!((state.pending, state.kept_documents), (0, 0));
+
+        run.remove("gone.md");
+        indexed_in(&run, ReconcileMode::Report, 4).await;
+        assert!(run.at("gone.md").await.is_none());
+    }
+}
+
+#[tokio::test]
+async fn dropping_a_restored_row_releases_the_copy_it_held_back() {
+    let run = runs().await.remove(0);
+    run.filler();
+    run.write("gone.md", "walrus");
+    run.index(0).await;
+    let id = run.at("gone.md").await.unwrap().id;
+    run.remove("gone.md");
+    run.index(1).await;
+    run.index(26).await;
+    assert!(run.store.restore_archived(&id).await.unwrap());
+    run.write("copy.md", "walrus");
+    run.index(27).await;
+    let copy = run.at("copy.md").await.unwrap();
+    assert_eq!(copy.trust_lane, TrustLane::Quarantine);
+
+    let pipeline = pipeline(&run.store, &run.source);
+    assert!(pipeline.drop_restored(&id).await.unwrap());
+    assert_eq!(
+        run.at("copy.md").await.unwrap().trust_lane,
+        TrustLane::Trusted
+    );
+    assert_eq!(run.found("walrus").await, ["copy.md"]);
+    assert!(!pipeline.drop_restored(&id).await.unwrap());
+}

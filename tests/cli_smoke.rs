@@ -740,7 +740,7 @@ fn dry_run_indexes_nothing_and_reconcile_commands_run() {
         .assert()
         .success()
         .stdout(predicate::str::contains("notes [report]"))
-        .stdout(predicate::str::contains("would mark (apply): 0"));
+        .stdout(predicate::str::contains("absent rows apply would hold: 0"));
     bin()
         .args(["--config", cfg, "status"])
         .assert()
@@ -789,4 +789,11 @@ fn dry_run_indexes_nothing_and_reconcile_commands_run() {
         .args(["--config", cfg, "reconcile", "drop-restored", "nope"])
         .assert()
         .failure();
+    for command in ["reset-root", "clear"] {
+        bin()
+            .args(["--config", cfg, "reconcile", command, "ntoes"])
+            .assert()
+            .failure()
+            .stderr(predicate::str::contains("no source named ntoes"));
+    }
 }
