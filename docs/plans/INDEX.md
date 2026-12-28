@@ -3,7 +3,7 @@ index: kurultai/v1
 folder: docs/plans
 parent: docs/INDEX.md
 updated: 2026-12-27
-version: 19
+version: 20
 ---
 
 # `docs/plans`
@@ -19,6 +19,7 @@ _None._
 
 | File | Does | Needs | Touches | Stamp | Ver | Changelog |
 |------|------|-------|---------|-------|-----|-----------|
+| [`2026-12-27-003-feat-reconcile-deletions-plan.md`](2026-12-27-003-feat-reconcile-deletions-plan.md) | U3 of deleted-file reconcile: capped mark, 24h purge to archive, restore; off by default | #607 | `src/pipeline` · `src/store` · `src/quality` | 2026-12-27 | 1 | 2026-12-27 add |
 | [`2026-12-27-002-feat-dedupe-pending-plan.md`](2026-12-27-002-feat-dedupe-pending-plan.md) | U2 of deleted-file reconcile: pending-removal table and one deterministic keeper per content hash | #607 | `src/store` · `src/quality` · `src/pipeline` | 2026-12-27 | 1 | 2026-12-27 add |
 | [`2026-12-27-001-feat-scan-manifest-plan.md`](2026-12-27-001-feat-scan-manifest-plan.md) | U1 of deleted-file reconcile: folder scans report present and skipped paths plus root identity | #607 | `src/connectors` · `src/pipeline` · `src/store` | 2026-12-27 | 1 | 2026-12-27 add |
 | [`2026-12-25-002-feat-design-system-plan.md`](2026-12-25-002-feat-design-system-plan.md) | PR4 of 4: self-hosted fonts, one token set, shared components, legacy fixes | — | `website/src` · `docs/design` | 2026-12-25 | 1 | 2026-12-25 add |
