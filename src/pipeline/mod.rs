@@ -14,7 +14,7 @@ use crate::quality::gate::{evaluate_replacing, Replaced};
 use crate::quality::{apply_gate, evaluate};
 use crate::store::{Replacement, Retention, Store, ARCHIVE_KEEP_DAYS};
 use crate::types::{CorpusTier, KnowledgeAtom, OntologyConfig, SourceConfig, VisibilityScope};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -234,9 +234,9 @@ impl IndexPipeline {
         } else if settings.mode == ReconcileMode::Apply {
             plan.removable.len()
         } else {
-            let retained = self
-                .retained_rows(source_name, &rows, manifest.as_ref(), &incoming)
-                .await?;
+            let (held_paths, pending) = self.held_rows(source_name).await?;
+            let retained =
+                reconcile::retained(&rows, manifest.as_ref(), &incoming, &pending, &held_paths);
             kept = retained.len();
             rows.iter()
                 .filter(|r| {
@@ -262,18 +262,11 @@ impl IndexPipeline {
         })
     }
 
-    async fn retained_rows(
-        &self,
-        source_name: &str,
-        rows: &[crate::store::SourceRow],
-        manifest: Option<&Manifest>,
-        incoming: &HashSet<String>,
-    ) -> Result<HashSet<String>> {
+    /// The kept paths of `source_name`, and every pending atom id.
+    async fn held_rows(&self, source_name: &str) -> Result<(BTreeSet<String>, HashSet<String>)> {
         let kept = reconcile::kept_paths(self.store.as_ref(), source_name).await?;
         let pending = self.store.pending_removal_ids().await?;
-        Ok(reconcile::retained(
-            rows, manifest, incoming, &pending, &kept,
-        ))
+        Ok((kept, pending))
     }
 
     /// Attach a late-interaction embedder (multi-vector rerank lane).
@@ -780,10 +773,14 @@ impl IndexPipeline {
         // Rows apply mode held on to stay when the mode is changed, until the
         // owner clears them. Everything else is replaced as usual.
         let guard = if replace && mode != ReconcileMode::Apply {
-            let rows = self.store.source_rows(source_name).await?;
-            let absent = self
-                .retained_rows(source_name, &rows, manifest.as_ref(), &incoming)
-                .await?;
+            let (kept, pending) = self.held_rows(source_name).await?;
+            // Nothing held is the usual case, and needs no row read.
+            let rows = if kept.is_empty() && pending.is_empty() {
+                Vec::new()
+            } else {
+                self.store.source_rows(source_name).await?
+            };
+            let absent = reconcile::retained(&rows, manifest.as_ref(), &incoming, &pending, &kept);
             (!absent.is_empty()).then(|| {
                 tracing::warn!(
                     source = %source_name,
@@ -1002,7 +999,7 @@ impl IndexPipeline {
         // Also before the replacement, so a later change of mode cannot delete
         // what this run keeps.
         if let Some(plan) = plan.as_ref().filter(|_| mode == ReconcileMode::Apply) {
-            let mut kept = std::collections::BTreeSet::new();
+            let mut kept = BTreeSet::new();
             for row in self.store.source_rows(source_name).await? {
                 if plan.absent.contains(&row.id) {
                     kept.extend(row.rel_path);
