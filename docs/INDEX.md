@@ -3,7 +3,7 @@ index: kurultai/v1
 folder: docs
 parent: INDEX.md
 updated: 2026-12-28
-version: 23
+version: 24
 ---
 
 # `docs`
@@ -46,6 +46,7 @@ version: 23
 
 ## Recent
 
+- 2026-12-27 — plans/ added hot cache and search/recall hard abstain plan
 - 2026-12-27 — `keep-receipts.md` added: tombstone receipt sync + privacy contract
 - 2026-12-27 — deleted-file reconcile, off by default (#607)
 - 2026-12-27 — duplicate handling for pending and superseded rows (#607 U2)
