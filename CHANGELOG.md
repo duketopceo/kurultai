@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+**Blood experiments:**
+
+- The Blood `extract` port no longer reports code-like `@` tokens as people, matching the Rust filter. The oracle and compare printer now cover it. No product code changes.
+
 **Deleted-file reconcile performance ([#607](https://github.com/duketopceo/kurultai/issues/607)):**
 
 - Quarantining and restoring duplicate copies, clearing pending marks and counting what a dry run would purge now work in batches.

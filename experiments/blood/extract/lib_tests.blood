@@ -105,3 +105,44 @@ test "single_pass_scan_keeps_first_surface_form" {
     assert refs[1].1 == "C" && !refs[1].2
     assert refs[2].1 == "Zed" && !refs[2].2
 }
+
+test "mention_followed_by_slash_is_code" {
+    assert extract_references("import t from '@types/node'; see @acme/ui and @dir/").is_empty()
+}
+
+test "annotation_and_at_rule_words_are_not_people" {
+    assert extract_references("@apply @author @autowired @charset @classmethod @component @dataclass @deprecated @entity @example @extend @font-face @forward @import @include @inheritdoc @injectable @input @keyframes @layer @link @media @mixin @namespace @output @override @page @param @property @pytest @return @returns @see @since @staticmethod @supports @tailwind @test @throws @todo @ts-expect-error @ts-ignore @type @types @use").is_empty()
+    assert extract_references("@Override @MEDIA @Ts-Ignore @Font-Face").is_empty()
+    let refs = extract_references("@overrides @types-x @font")
+    assert refs.len() == 3
+}
+
+test "mention_dot_word_is_code" {
+    assert extract_references("@Foo.bar @cfg.2 @mod.é").is_empty()
+    let refs = extract_references("@ann. @bea.. @cal. d @dee._x @eve.")
+    assert refs.len() == 5
+    assert refs[0].0 == "ann" && refs[1].0 == "bea" && refs[2].0 == "cal"
+    assert refs[3].0 == "dee" && refs[4].0 == "eve"
+}
+
+test "mention_open_paren_is_code" {
+    assert extract_references("@Component({}) @Get('/x') @wraps(fn)").is_empty()
+    assert extract_references("@fay (really)").len() == 1
+}
+
+test "plain_person_still_extracts" {
+    let refs = extract_references("thanks @alice.")
+    assert refs.len() == 1
+    assert refs[0].0 == "alice" && refs[0].1 == "alice" && refs[0].2
+}
+
+test "code_tokens_do_not_take_cap_slots" {
+    let content: str = "@aa/x @override @ab.c @ac("
+    for i in 0..MAX_REFS_PER_ATOM {
+        content.push(" @p${i + 100}")
+    }
+    let refs = extract_references(content)
+    assert refs.len() == 64
+    assert refs[0].0 == "p100"
+    assert refs[63].0 == "p163"
+}

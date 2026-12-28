@@ -305,6 +305,29 @@ fn emit_edge_extract(move out: str) -> str {
     out.push("edge.extract.mention_scan.refs=${vis_refs(c_mention_scan)}\n")
     let a_mention_scan = extract.AtomStub { content: c_mention_scan.clone(), fm_supersedes: .None }
     out.push("edge.extract.mention_scan.supersedes=${vis_join(extract.extract_supersedes(a_mention_scan), ";")}\n")
+    let c_code_slash: str = "import t from '@types/node'; @acme/ui @dir/ @kim /not"
+    out.push("edge.extract.code_slash.refs=${vis_refs(c_code_slash)}\n")
+    let a_code_slash = extract.AtomStub { content: c_code_slash.clone(), fm_supersedes: .None }
+    out.push("edge.extract.code_slash.supersedes=${vis_join(extract.extract_supersedes(a_code_slash), ";")}\n")
+    let c_code_words: str = "@apply @author @autowired @charset @classmethod @component @dataclass @deprecated @entity @example @extend @font-face @forward @import @include @inheritdoc @injectable @input @keyframes @layer @link @media @mixin @namespace @output @override @page @param @property @pytest @return @returns @see @since @staticmethod @supports @tailwind @test @throws @todo @ts-expect-error @ts-ignore @type @types @use @Override @MEDIA @Ts-Ignore @overrides @types-x @font @ts"
+    out.push("edge.extract.code_words.refs=${vis_refs(c_code_words)}\n")
+    let a_code_words = extract.AtomStub { content: c_code_words.clone(), fm_supersedes: .None }
+    out.push("edge.extract.code_words.supersedes=${vis_join(extract.extract_supersedes(a_code_words), ";")}\n")
+    let c_code_dot: str = "@Foo.bar @cfg.2 @mod.é @ann. @bea.. @cal. d @dee._x @éx.y @zed."
+    out.push("edge.extract.code_dot.refs=${vis_refs(c_code_dot)}\n")
+    let a_code_dot = extract.AtomStub { content: c_code_dot.clone(), fm_supersedes: .None }
+    out.push("edge.extract.code_dot.supersedes=${vis_join(extract.extract_supersedes(a_code_dot), ";")}\n")
+    let c_code_paren: str = "@Component({}) @Get('/x') @wraps(fn) @fay (really) @gus)"
+    out.push("edge.extract.code_paren.refs=${vis_refs(c_code_paren)}\n")
+    let a_code_paren = extract.AtomStub { content: c_code_paren.clone(), fm_supersedes: .None }
+    out.push("edge.extract.code_paren.supersedes=${vis_join(extract.extract_supersedes(a_code_paren), ";")}\n")
+    let c_code_cap: str = "@aa/x @override @ab.c @ac("
+    for i in 0..64 {
+        c_code_cap.push(" @p${i + 100}")
+    }
+    out.push("edge.extract.code_cap.refs=${vis_refs(c_code_cap)}\n")
+    let a_code_cap = extract.AtomStub { content: c_code_cap.clone(), fm_supersedes: .None }
+    out.push("edge.extract.code_cap.supersedes=${vis_join(extract.extract_supersedes(a_code_cap), ";")}\n")
     let a_meta_brackets = extract.AtomStub { content: "", fm_supersedes: .Some("\u{a0}[[m1, '\"m2\"', \u{3000}m3\u{3000}]]\u{a0}") }
     out.push("edge.extract.meta_brackets=${vis_join(extract.extract_supersedes(a_meta_brackets), ";")}\n")
     out

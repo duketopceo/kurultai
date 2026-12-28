@@ -348,6 +348,15 @@ fn print_edge_extract() {
     print_edge_case("wiki_pad", "[[\u{a0}Padded\u{3000}|alias]] [[\u{b}Sec\u{c}#s]]");
     print_edge_case("wiki_nesting", "[[a[[b]]c]] [[[t]]] [[d#e|f]] [[g|h#i]] [[unclosed [[j");
     print_edge_case("mention_scan", "a @bob\n@carol-d_e, x@no @x @@dd @é1 @ab[[C]]@de [[@in]] @tail");
+    print_edge_case("code_slash", "import t from '@types/node'; @acme/ui @dir/ @kim /not");
+    print_edge_case("code_words", "@apply @author @autowired @charset @classmethod @component @dataclass @deprecated @entity @example @extend @font-face @forward @import @include @inheritdoc @injectable @input @keyframes @layer @link @media @mixin @namespace @output @override @page @param @property @pytest @return @returns @see @since @staticmethod @supports @tailwind @test @throws @todo @ts-expect-error @ts-ignore @type @types @use @Override @MEDIA @Ts-Ignore @overrides @types-x @font @ts");
+    print_edge_case("code_dot", "@Foo.bar @cfg.2 @mod.é @ann. @bea.. @cal. d @dee._x @éx.y @zed.");
+    print_edge_case("code_paren", "@Component({}) @Get('/x') @wraps(fn) @fay (really) @gus)");
+    let mut code_cap = String::from("@aa/x @override @ab.c @ac(");
+    for i in 0..64 {
+        code_cap.push_str(&format!(" @p{}", i + 100));
+    }
+    print_edge_case("code_cap", &code_cap);
     let mut meta_brackets = KnowledgeAtom::default();
     meta_brackets
         .metadata

@@ -2,8 +2,8 @@
 index: kurultai/v1
 folder: experiments/blood/oracle
 parent: experiments/blood/INDEX.md
-updated: 2026-12-25
-version: 3
+updated: 2026-12-28
+version: 4
 ---
 
 # `experiments/blood/oracle`
@@ -24,6 +24,7 @@ version: 3
 
 ## Recent
 
+- 2026-12-28 — Blood `extract` skips code-like `@` tokens as Rust does; new oracle cases
 - 2026-12-26 — oracle: follow `ontology` re-exports and `SearchResult.degraded`; compare.sh 128/128 on Blood 0.0.23
 - 2026-12-25 — Blood `dump`, `extract` and `gaps` match Rust trim, bracket, quote and lowercase rules; `extract` scans in one pass
 - 2026-12-25 — refresh `Cargo.lock` after rebase onto main dep bumps

@@ -5,6 +5,55 @@ fn is_ref_key(key: str) -> bool {
     key == "related" || key == "depends_on" || key == "references" || key == "links"
 }
 
+/// Rust `NOT_PEOPLE`: annotations, at-rules and doc tags. `word` is ASCII-lowercased.
+fn is_not_person(word: str) -> bool {
+    word == "apply"
+        || word == "author"
+        || word == "autowired"
+        || word == "charset"
+        || word == "classmethod"
+        || word == "component"
+        || word == "dataclass"
+        || word == "deprecated"
+        || word == "entity"
+        || word == "example"
+        || word == "extend"
+        || word == "font-face"
+        || word == "forward"
+        || word == "import"
+        || word == "include"
+        || word == "inheritdoc"
+        || word == "injectable"
+        || word == "input"
+        || word == "keyframes"
+        || word == "layer"
+        || word == "link"
+        || word == "media"
+        || word == "mixin"
+        || word == "namespace"
+        || word == "output"
+        || word == "override"
+        || word == "page"
+        || word == "param"
+        || word == "property"
+        || word == "pytest"
+        || word == "return"
+        || word == "returns"
+        || word == "see"
+        || word == "since"
+        || word == "staticmethod"
+        || word == "supports"
+        || word == "tailwind"
+        || word == "test"
+        || word == "throws"
+        || word == "todo"
+        || word == "ts-expect-error"
+        || word == "ts-ignore"
+        || word == "type"
+        || word == "types"
+        || word == "use"
+}
+
 @derive(Eq, Show)
 pub struct Mention {
     pub slug: str,
@@ -89,8 +138,23 @@ fn is_mention_char(c: std.text.Char) -> bool {
     std.text.is_alphanumeric(c) || c == 45 || c == 95
 }
 
-fn add_person(mut mentions: std.BTreeMap<str, Mention>, name: str) {
-    if name.len() >= 2 {
+/// Rust `is_code_token`: `at` is the byte just past the `@name`.
+fn is_code_token(name: str, content: str, at: u64) -> bool {
+    if at < content.len() {
+        let next = content.byte(at)
+        if next == '/' || next == '(' {
+            return true
+        }
+        if next == '.' && at + 1 < content.len() && std.text.is_alphanumeric(std.text.Char(std.text.scalar_at(content, at + 1))) {
+            return true
+        }
+    }
+    is_not_person(std.text.ascii_lower_str(name))
+}
+
+fn add_person(mut mentions: std.BTreeMap<str, Mention>, content: str, from: u64, end: u64) {
+    let name: str = owned(content[from..end])
+    if name.len() >= 2 && !is_code_token(name, content, end) {
         let slug: str = slugify(name)
         if !slug.is_empty() {
             add_mention(mut mentions, Mention { slug, name: name.clone(), is_person: true })
@@ -169,7 +233,7 @@ pub fn extract_references(content: str) -> Vec<(str, str, bool)> {
         let i: u64 = pair.0
         let ch: std.text.Char = pair.1
         if in_name && !is_mention_char(ch) {
-            add_person(mut mentions, owned(content[name_start..i]))
+            add_person(mut mentions, content, name_start, i)
             in_name = false
         }
         if ch == 91 {
@@ -195,7 +259,7 @@ pub fn extract_references(content: str) -> Vec<(str, str, bool)> {
         prev_word = std.text.is_alphanumeric(ch)
     }
     if in_name {
-        add_person(mut mentions, owned(content[name_start..]))
+        add_person(mut mentions, content, name_start, content.len())
     }
 
     let block = scan_frontmatter_block(content)
