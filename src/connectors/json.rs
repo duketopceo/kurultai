@@ -10,21 +10,19 @@
 //! Use **one source per mixed folder** (do not also point a `markdown` source at the same root).
 //! Stable `source_id` is relative path (+ record index for JSON) via the shared dump atomizer.
 
-use crate::connectors::manifest::scan_dump_root;
-use crate::connectors::{Connector, Listing, Scan};
+use crate::connectors::manifest::{config_digest, poll_dump_root, scan_dump_root};
+use crate::connectors::{Connector, Listing, PollResult, Scan};
 use crate::error::{KurultaiError, Result};
 use crate::security::validate_readable_path;
 use crate::types::{KnowledgeAtom, SourceConfig};
 use async_trait::async_trait;
 use std::path::PathBuf;
-use std::sync::Mutex;
-use std::time::SystemTime;
 
 /// Reads dump files from a local directory tree (JSON-primary, format-parity dumps).
 pub struct JsonConnector {
     source_name: String,
     root_path: Option<PathBuf>,
-    last_poll: Mutex<Option<SystemTime>>,
+    config_digest: String,
 }
 
 impl JsonConnector {
@@ -32,16 +30,28 @@ impl JsonConnector {
         Self {
             source_name: "json".into(),
             root_path: None,
-            last_poll: Mutex::new(None),
+            config_digest: String::new(),
         }
     }
 
-    fn scan_root(&self, since: Option<SystemTime>) -> Result<Scan> {
-        let root = self
-            .root_path
-            .as_ref()
-            .ok_or_else(|| KurultaiError::connector(&self.source_name, "not initialized"))?;
-        scan_dump_root(&self.source_name, root, since)
+    fn root(&self) -> Result<&std::path::Path> {
+        self.root_path
+            .as_deref()
+            .ok_or_else(|| KurultaiError::connector(&self.source_name, "not initialized"))
+    }
+
+    fn scan_root(&self) -> Result<Scan> {
+        scan_dump_root(&self.source_name, self.root()?, &self.config_digest)
+    }
+}
+
+impl JsonConnector {
+    pub(crate) fn validate_config(config: &SourceConfig) -> Result<()> {
+        let root = config.extra.get("root_path").ok_or_else(|| {
+            KurultaiError::connector(&config.name, "root_path required for json source")
+        })?;
+        validate_readable_path(root, "json root")?;
+        Ok(())
     }
 }
 
@@ -63,6 +73,7 @@ impl Connector for JsonConnector {
 
     async fn init(&mut self, config: &SourceConfig) -> Result<()> {
         self.source_name = config.name.clone();
+        self.config_digest = config_digest(config);
 
         let root = config.extra.get("root_path").ok_or_else(|| {
             KurultaiError::connector(&config.name, "root_path required for json source")
@@ -74,17 +85,11 @@ impl Connector for JsonConnector {
     }
 
     async fn poll(&self) -> Result<Vec<KnowledgeAtom>> {
-        let since = *self
-            .last_poll
-            .lock()
-            .map_err(|e| KurultaiError::connector(&self.source_name, format!("lock: {e}")))?;
-        let atoms = self.scan_root(since)?.atoms;
-        *self
-            .last_poll
-            .lock()
-            .map_err(|e| KurultaiError::connector(&self.source_name, format!("lock: {e}")))? =
-            Some(SystemTime::now());
-        Ok(atoms)
+        Ok(self.scan_root()?.atoms)
+    }
+
+    async fn poll_with_cursor(&self, cursor: Option<&str>) -> Result<PollResult> {
+        poll_dump_root(&self.source_name, self.root()?, &self.config_digest, cursor)
     }
 
     async fn full_sync(&self) -> Result<Vec<KnowledgeAtom>> {
@@ -92,13 +97,7 @@ impl Connector for JsonConnector {
     }
 
     async fn scan(&self) -> Result<Scan> {
-        let scan = self.scan_root(None)?;
-        *self
-            .last_poll
-            .lock()
-            .map_err(|e| KurultaiError::connector(&self.source_name, format!("lock: {e}")))? =
-            Some(SystemTime::now());
-        Ok(scan)
+        self.scan_root()
     }
 }
 

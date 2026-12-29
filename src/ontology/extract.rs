@@ -528,7 +528,7 @@ async fn held_ids(store: &dyn Store) -> Result<std::collections::HashSet<String>
 
 /// Delete the per-chunk `ent:<atom_id>` instances earlier extraction created,
 /// when nothing but the extractor's own outgoing links touch them.
-pub async fn drop_chunk_instances(store: &dyn Store, atoms: &[KnowledgeAtom]) -> Result<usize> {
+pub async fn drop_chunk_instances(store: &dyn Store, atoms: &[&KnowledgeAtom]) -> Result<usize> {
     let mut found = Vec::new();
     for atom in atoms {
         let id = format!("ent:{}", atom.id);

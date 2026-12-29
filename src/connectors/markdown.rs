@@ -1,14 +1,12 @@
 //! Markdown folder connector with dump format parity (md / json / ndjson / txt).
 
-use crate::connectors::manifest::scan_dump_root;
-use crate::connectors::{Connector, Listing, Scan};
+use crate::connectors::manifest::{config_digest, poll_dump_root, scan_dump_root};
+use crate::connectors::{Connector, Listing, PollResult, Scan};
 use crate::error::{KurultaiError, Result};
 use crate::security::validate_readable_path;
 use crate::types::{KnowledgeAtom, SourceConfig};
 use async_trait::async_trait;
 use std::path::PathBuf;
-use std::sync::Mutex;
-use std::time::SystemTime;
 
 /// Indexes dump files from any directory on disk (markdown-primary, format-parity dumps).
 ///
@@ -18,7 +16,7 @@ use std::time::SystemTime;
 pub struct MarkdownConnector {
     source_name: String,
     root_path: Option<PathBuf>,
-    last_poll: Mutex<Option<SystemTime>>,
+    config_digest: String,
 }
 
 impl MarkdownConnector {
@@ -26,7 +24,7 @@ impl MarkdownConnector {
         Self {
             source_name: "markdown".into(),
             root_path: None,
-            last_poll: Mutex::new(None),
+            config_digest: String::new(),
         }
     }
 
@@ -48,12 +46,20 @@ impl MarkdownConnector {
         ))
     }
 
-    fn scan_root(&self, since: Option<SystemTime>) -> Result<Scan> {
-        let root = self
-            .root_path
-            .as_ref()
-            .ok_or_else(|| KurultaiError::connector("markdown", "not initialized"))?;
-        scan_dump_root(&self.source_name, root, since)
+    pub(crate) fn validate_config(config: &SourceConfig) -> Result<()> {
+        let root = Self::resolve_root(config)?;
+        validate_readable_path(&root, "markdown root")?;
+        Ok(())
+    }
+
+    fn root(&self) -> Result<&std::path::Path> {
+        self.root_path
+            .as_deref()
+            .ok_or_else(|| KurultaiError::connector("markdown", "not initialized"))
+    }
+
+    fn scan_root(&self) -> Result<Scan> {
+        scan_dump_root(&self.source_name, self.root()?, &self.config_digest)
     }
 }
 
@@ -75,6 +81,7 @@ impl Connector for MarkdownConnector {
 
     async fn init(&mut self, config: &SourceConfig) -> Result<()> {
         self.source_name = config.name.clone();
+        self.config_digest = config_digest(config);
         let root = Self::resolve_root(config)?;
         let resolved = validate_readable_path(&root, "markdown root")?;
         tracing::debug!(root = %resolved.display(), "markdown connector initialized");
@@ -83,17 +90,11 @@ impl Connector for MarkdownConnector {
     }
 
     async fn poll(&self) -> Result<Vec<KnowledgeAtom>> {
-        let since = *self
-            .last_poll
-            .lock()
-            .map_err(|e| KurultaiError::connector("markdown", format!("lock: {e}")))?;
-        let atoms = self.scan_root(since)?.atoms;
-        *self
-            .last_poll
-            .lock()
-            .map_err(|e| KurultaiError::connector("markdown", format!("lock: {e}")))? =
-            Some(SystemTime::now());
-        Ok(atoms)
+        Ok(self.scan_root()?.atoms)
+    }
+
+    async fn poll_with_cursor(&self, cursor: Option<&str>) -> Result<PollResult> {
+        poll_dump_root(&self.source_name, self.root()?, &self.config_digest, cursor)
     }
 
     async fn full_sync(&self) -> Result<Vec<KnowledgeAtom>> {
@@ -101,13 +102,7 @@ impl Connector for MarkdownConnector {
     }
 
     async fn scan(&self) -> Result<Scan> {
-        let scan = self.scan_root(None)?;
-        *self
-            .last_poll
-            .lock()
-            .map_err(|e| KurultaiError::connector("markdown", format!("lock: {e}")))? =
-            Some(SystemTime::now());
-        Ok(scan)
+        self.scan_root()
     }
 }
 

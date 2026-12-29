@@ -16,9 +16,10 @@ pub use oauth::{
     OAuthCode, OAuthSeat, RefreshGrant, RefreshOutcome,
 };
 use rusqlite::{params, Connection, OptionalExtension};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::ops::Deref;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, PoisonError, TryLockError};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError, TryLockError};
 use zerocopy::AsBytes;
 
 /// Norm below this is treated as a zero / stub vector — never written to `atoms_vec`.
@@ -275,8 +276,10 @@ pub struct SearchFilter {
     pub hub_team_id: Option<String>,
     /// Exact `knowledge_atoms.source` match (graph / connector slices).
     pub source: Option<String>,
-    /// Exact `knowledge_atoms.source` exclusion (e.g. keep `repos` off the cortex).
-    pub exclude_source: Option<String>,
+    /// Exact `knowledge_atoms.source` exclusions (e.g. noisy sources, or
+    /// keeping `repos` off the cortex). Applied before SQL LIMIT where the
+    /// store supports it; Rust readers also enforce it.
+    pub exclude_sources: Vec<String>,
     /// Bi-temporal-lite (U4): return only atoms valid at this timestamp —
     /// `indexed_at <= t` and not superseded at `t`. Overrides
     /// `include_superseded`.
@@ -295,7 +298,7 @@ impl Default for SearchFilter {
             project: None,
             hub_team_id: None,
             source: None,
-            exclude_source: None,
+            exclude_sources: Vec::new(),
             as_of: None,
             include_superseded: false,
             provenance_scope: None,
@@ -305,10 +308,10 @@ impl Default for SearchFilter {
 
 pub use crate::project::{normalize_project, DEFAULT_PROJECT};
 
-/// vec0 KNN takes no WHERE predicates, so project scoping is applied in Rust.
-/// Widen `k` when scoped so other sessions' atoms cannot crowd out our own.
+/// vec0 KNN takes no WHERE predicates, so project/team/source filters are
+/// applied in Rust. Over-fetch first, then widen until the result is full or
+/// the index is exhausted — a cap would silently underfill exact limits.
 const VECTOR_PROJECT_OVERFETCH: usize = 8;
-const VECTOR_K_CAP: usize = 2_000;
 
 impl SearchFilter {
     /// Trust-lane-only filter (no project scoping) — the historical constructor.
@@ -318,7 +321,7 @@ impl SearchFilter {
             project: None,
             hub_team_id: None,
             source: None,
-            exclude_source: None,
+            exclude_sources: Vec::new(),
             as_of: None,
             include_superseded: false,
             provenance_scope: None,
@@ -370,6 +373,7 @@ impl SearchFilter {
     /// Hub lane ([`Self::admits`]) and provenance scope together.
     pub fn atom_visible(&self, atom: &KnowledgeAtom) -> bool {
         self.admits(atom)
+            && !self.source_excluded(&atom.source)
             && match &self.provenance_scope {
                 Some(scope) => crate::provenance::atom_matches_scope(atom, scope),
                 None => true,
@@ -385,13 +389,33 @@ impl SearchFilter {
         self
     }
 
-    /// Exclude one source from graph results (Brain cortex vs Repos strip).
+    /// Replace excluded sources with one source (graph / legacy callers).
     pub fn with_exclude_source(mut self, source: Option<&str>) -> Self {
-        self.exclude_source = source
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(str::to_string);
+        self.exclude_sources.clear();
+        if let Some(source) = source.map(str::trim).filter(|s| !s.is_empty()) {
+            self.exclude_sources.push(source.to_string());
+        }
         self
+    }
+
+    /// Add sources excluded from search results (deduplicated).
+    pub fn with_excluded_sources<I, S>(mut self, sources: I) -> Self
+    where
+        I: IntoIterator<Item = S>,
+        S: AsRef<str>,
+    {
+        for source in sources {
+            let source = source.as_ref().trim();
+            if !source.is_empty() && !self.source_excluded(source) {
+                self.exclude_sources.push(source.to_string());
+            }
+        }
+        self
+    }
+
+    /// True when `source` is explicitly excluded by this filter.
+    pub fn source_excluded(&self, source: &str) -> bool {
+        self.exclude_sources.iter().any(|s| s == source)
     }
 
     /// Scope to a project namespace. Empty / whitespace input clears the scope.
@@ -487,6 +511,49 @@ pub struct IngestionJob {
     pub error_message: Option<String>,
     pub created_at: String,
     pub completed_at: Option<String>,
+}
+
+/// Direction of a markdown chunk neighbor relative to its hit.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ChunkNeighborDirection {
+    Prev,
+    Next,
+}
+
+/// One neighbor chunk needed for a ranked markdown hit.
+#[derive(Debug, Clone)]
+pub struct ChunkNeighborRequest {
+    /// Hit atom id that will receive the neighbor text.
+    pub atom_id: String,
+    pub source: String,
+    pub rel_path: String,
+    pub chunk_index: u32,
+    pub direction: ChunkNeighborDirection,
+}
+
+fn group_chunk_neighbor_requests(
+    requests: &[ChunkNeighborRequest],
+) -> BTreeMap<(&str, &str), Vec<&ChunkNeighborRequest>> {
+    let mut groups: BTreeMap<(&str, &str), Vec<&ChunkNeighborRequest>> = BTreeMap::new();
+    for req in requests {
+        groups
+            .entry((req.source.as_str(), req.rel_path.as_str()))
+            .or_default()
+            .push(req);
+    }
+    groups
+}
+
+fn add_neighbor_matches(
+    group: &[&ChunkNeighborRequest],
+    by_index: &HashMap<u32, KnowledgeAtom>,
+    out: &mut HashMap<(String, ChunkNeighborDirection), KnowledgeAtom>,
+) {
+    for req in group {
+        if let Some(atom) = by_index.get(&req.chunk_index) {
+            out.insert((req.atom_id.clone(), req.direction), atom.clone());
+        }
+    }
 }
 
 /// Storage backend for knowledge atoms and their embeddings.
@@ -723,8 +790,13 @@ pub trait Store: Send + Sync {
     }
 
     /// [`Self::upsert_batch`], leaving rows it would not change unwritten.
-    async fn upsert_changed(&self, atoms: &[KnowledgeAtom]) -> Result<()> {
-        self.upsert_batch(atoms).await
+    /// Returns the IDs actually written.
+    async fn upsert_changed(&self, atoms: &[KnowledgeAtom]) -> Result<Vec<String>> {
+        self.upsert_batch(atoms).await?;
+        Ok(last_per_id(atoms)
+            .into_iter()
+            .map(|atom| atom.id.clone())
+            .collect())
     }
 
     /// Replace an atom's late-interaction token vectors (multi-vector lane).
@@ -847,6 +919,13 @@ pub trait Store: Send + Sync {
             .await?
             .filter(|atom| filter.admits(atom)))
     }
+
+    /// Resolve every markdown chunk neighbor in one store operation.
+    async fn get_chunk_neighbors(
+        &self,
+        requests: &[ChunkNeighborRequest],
+        filter: &SearchFilter,
+    ) -> Result<HashMap<(String, ChunkNeighborDirection), KnowledgeAtom>>;
 
     /// True when atom `id` already has `content_hash` and a stored vector (hash-skip re-embed).
     async fn has_fresh_embedding(
@@ -1052,6 +1131,39 @@ pub trait Store: Send + Sync {
         let _ = (source, identity);
         Err(KurultaiError::Store(
             "record_scan_root is not supported on this store".into(),
+        ))
+    }
+
+    /// Persisted incremental cursor for a folder source.
+    async fn scan_cursor(&self, source: &str) -> Result<Option<String>> {
+        let _ = source;
+        Err(KurultaiError::Store(
+            "scan_cursor is not supported on this store".into(),
+        ))
+    }
+
+    /// Persist an incremental cursor after a successful index.
+    async fn record_scan_cursor(&self, source: &str, cursor: &str) -> Result<()> {
+        let _ = (source, cursor);
+        Err(KurultaiError::Store(
+            "record_scan_cursor is not supported on this store".into(),
+        ))
+    }
+
+    /// Processor identity (embedders and ontology settings) the cursor was
+    /// recorded with. A change forces a full scan so vectors and classes catch up.
+    async fn scan_processor_scope(&self, source: &str) -> Result<Option<String>> {
+        let _ = source;
+        Err(KurultaiError::Store(
+            "scan_processor_scope is not supported on this store".into(),
+        ))
+    }
+
+    /// Persist the processor identity that matches the stored cursor.
+    async fn record_scan_processor_scope(&self, source: &str, scope: &str) -> Result<()> {
+        let _ = (source, scope);
+        Err(KurultaiError::Store(
+            "record_scan_processor_scope is not supported on this store".into(),
         ))
     }
 
@@ -1733,10 +1845,20 @@ pub fn remove_wal_sidecars(db: &std::path::Path) -> Result<()> {
 /// Upper bound on read-only connections per store.
 const MAX_READ_CONNS: usize = 8;
 
-/// Open the read-only connections that serve queries beside the writer. Only
-/// WAL lets readers run while the writer holds the database, so any other
-/// journal mode gets none and every call shares the writer.
-fn open_readers(writer: &Connection, path: &std::path::Path) -> Result<Vec<Mutex<Connection>>> {
+/// How a SQLite store supplies read connections. Short-lived CLI and MCP
+/// commands share the writer; the long-lived HTTP server opts into a lazy pool.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ReaderPoolMode {
+    /// No reader connections. Reads share the writer connection.
+    #[default]
+    WriterOnly,
+    /// Fixed slots that open a query-only connection only when a read needs one.
+    Lazy,
+}
+
+/// Allocate empty lazy-pool slots. Only WAL lets readers run while the writer
+/// holds the database, so any other journal mode gets no slots.
+fn lazy_reader_slots(writer: &Connection) -> Result<Vec<Mutex<Option<Connection>>>> {
     let mode: String = writer
         .query_row("PRAGMA journal_mode", [], |r| r.get(0))
         .map_err(|e| KurultaiError::Store(format!("read pragma journal_mode: {e}")))?;
@@ -1746,27 +1868,45 @@ fn open_readers(writer: &Connection, path: &std::path::Path) -> Result<Vec<Mutex
     let n = std::thread::available_parallelism()
         .map_or(2, std::num::NonZeroUsize::get)
         .clamp(2, MAX_READ_CONNS);
-    (0..n)
-        .map(|_| {
-            let conn = Connection::open(path).map_err(|e| {
-                KurultaiError::Store(format!("failed to open reader {}: {e}", path.display()))
-            })?;
-            conn.pragma_update(None, "busy_timeout", busy_timeout_ms())
-                .map_err(|e| KurultaiError::Store(format!("set reader busy_timeout: {e}")))?;
-            conn.pragma_update(None, "query_only", "ON")
-                .map_err(|e| KurultaiError::Store(format!("set reader query_only: {e}")))?;
-            Ok(Mutex::new(conn))
-        })
-        .collect()
+    Ok((0..n).map(|_| Mutex::new(None)).collect())
 }
 
-/// The reader pool, or none (every call shares the writer) if it cannot be
-/// opened, e.g. when the process is out of file descriptors.
-fn reader_pool(writer: &Connection, path: &std::path::Path) -> Vec<Mutex<Connection>> {
-    open_readers(writer, path).unwrap_or_else(|err| {
-        tracing::warn!(error = %err, "no read connections; reads will wait on the writer");
-        Vec::new()
-    })
+fn reader_pool(writer: &Connection, mode: ReaderPoolMode) -> Vec<Mutex<Option<Connection>>> {
+    match mode {
+        ReaderPoolMode::WriterOnly => Vec::new(),
+        ReaderPoolMode::Lazy => lazy_reader_slots(writer).unwrap_or_else(|err| {
+            tracing::warn!(error = %err, "no read connections; reads will wait on the writer");
+            Vec::new()
+        }),
+    }
+}
+
+fn open_lazy_reader(path: &std::path::Path) -> Result<Connection> {
+    let conn = Connection::open(path).map_err(|e| {
+        KurultaiError::Store(format!("failed to open reader {}: {e}", path.display()))
+    })?;
+    conn.pragma_update(None, "busy_timeout", busy_timeout_ms())
+        .map_err(|e| KurultaiError::Store(format!("set reader busy_timeout: {e}")))?;
+    conn.pragma_update(None, "query_only", "ON")
+        .map_err(|e| KurultaiError::Store(format!("set reader query_only: {e}")))?;
+    Ok(conn)
+}
+
+/// A read connection guard: either a writer fallback or a lazily opened reader.
+enum ReadGuard<'a> {
+    Writer(std::sync::MutexGuard<'a, Connection>),
+    Reader(std::sync::MutexGuard<'a, Option<Connection>>),
+}
+
+impl Deref for ReadGuard<'_> {
+    type Target = Connection;
+
+    fn deref(&self) -> &Connection {
+        match self {
+            ReadGuard::Writer(conn) => conn,
+            ReadGuard::Reader(slot) => slot.as_ref().expect("lazy reader slot populated"),
+        }
+    }
 }
 
 /// Rowids that have a vector. Reads no vector data, which vec0 makes costly.
@@ -2002,7 +2142,6 @@ fn replacement_is_noop(
         && atom.question == stored.question
         && atom.resolution == stored.resolution
         && atom.tags == stored.tags
-        && atom.source_updated_at == stored.source_updated_at
         && atom.metadata == stored.metadata
         && atom.trust_lane == stored.trust_lane
         && atom.quarantine_reason == stored.quarantine_reason
@@ -2039,33 +2178,58 @@ fn same_vector(new: Option<&[f32]>, old: &[f32]) -> bool {
     })
 }
 
-/// Neighbor-chunk lookup. The two `json_extract` expressions must stay
-/// textually equal to `idx_atoms_chunk` (see `migrations::ensure_chunk_index`)
-/// or SQLite scans every atom of the source.
+/// Chunk lookup prefix shared by single-row and batched neighbor lookups.
+/// The `json_extract` expressions must stay textually equal to
+/// `idx_atoms_chunk` (see `migrations::ensure_chunk_index`) or SQLite scans
+/// every atom of the source.
+fn chunk_lookup_prefix() -> &'static str {
+    "source = ?1
+     AND json_extract(metadata_json, '$.rel_path') = ?2
+     AND CAST(json_extract(metadata_json, '$.chunk_index') AS INTEGER)"
+}
+
 fn chunk_meta_sql() -> String {
     format!(
         "SELECT {} FROM knowledge_atoms
-         WHERE source = ?1
-           AND json_extract(metadata_json, '$.rel_path') = ?2
-           AND CAST(json_extract(metadata_json, '$.chunk_index') AS INTEGER) = ?3
+         WHERE {} = ?3
            AND {}
          LIMIT 1",
         ATOM_COLUMNS,
+        chunk_lookup_prefix(),
         sqlite_team_lane_sql(4)
+    )
+}
+
+fn chunk_neighbors_sql(chunk_len: usize) -> String {
+    let placeholders = (0..chunk_len)
+        .map(|i| format!("?{}", i + 3))
+        .collect::<Vec<_>>()
+        .join(", ");
+    format!(
+        "SELECT {}, CAST(json_extract(metadata_json, '$.chunk_index') AS INTEGER)
+           AS matched_chunk_index FROM knowledge_atoms
+         WHERE {} IN ({placeholders})
+           AND {}",
+        ATOM_COLUMNS,
+        chunk_lookup_prefix(),
+        sqlite_team_lane_sql(chunk_len + 3)
     )
 }
 
 pub struct SqliteVecStore {
     /// The only connection that writes.
     conn: Mutex<Connection>,
-    /// Read-only connections; empty outside WAL.
-    readers: Vec<Mutex<Connection>>,
+    /// Lazy read slots; absent until an explicit pool is enabled.
+    readers: OnceLock<Vec<Mutex<Option<Connection>>>>,
     next_reader: std::sync::atomic::AtomicUsize,
+    reader_open_warned: std::sync::atomic::AtomicBool,
     path: PathBuf,
     embed_dim: usize,
     atom_epoch: std::sync::atomic::AtomicU64,
     /// Access times not yet written because another writer held the lock.
     pending_touches: Mutex<std::collections::HashMap<String, String>>,
+    #[cfg(test)]
+    neighbor_batch_calls: std::sync::atomic::AtomicUsize,
 }
 
 /// Most access times held back while the store is busy.
@@ -2074,6 +2238,16 @@ const MAX_PENDING_TOUCHES: usize = 10_000;
 impl SqliteVecStore {
     /// Open (or create) the database, run migrations, register sqlite-vec, create `atoms_vec`.
     pub fn open(path: PathBuf, embed_dim: usize) -> Result<Self> {
+        Self::open_with_reader_pool(path, embed_dim, ReaderPoolMode::WriterOnly)
+    }
+
+    /// Open with an explicit reader-pool mode. Default is writer-only; serve
+    /// opts into a lazy pool that opens readers on demand.
+    pub fn open_with_reader_pool(
+        path: PathBuf,
+        embed_dim: usize,
+        reader_pool_mode: ReaderPoolMode,
+    ) -> Result<Self> {
         register_sqlite_vec();
 
         let conn = Connection::open(&path)
@@ -2092,22 +2266,28 @@ impl SqliteVecStore {
         if let Err(err) = migrations::ensure_chunk_index(&conn) {
             tracing::warn!(error = %err, "chunk index not created; search will be slow");
         }
-        let readers = reader_pool(&conn, &path);
-
-        tracing::debug!(
-            path = %path.display(),
-            embed_dim,
-            "sqlite store opened"
-        );
-        Ok(Self {
+        let store = Self {
             conn: Mutex::new(conn),
-            readers,
+            readers: OnceLock::new(),
             next_reader: std::sync::atomic::AtomicUsize::new(0),
+            reader_open_warned: std::sync::atomic::AtomicBool::new(false),
             path,
             embed_dim,
             atom_epoch: std::sync::atomic::AtomicU64::new(0),
             pending_touches: Mutex::default(),
-        })
+            #[cfg(test)]
+            neighbor_batch_calls: std::sync::atomic::AtomicUsize::new(0),
+        };
+        if reader_pool_mode == ReaderPoolMode::Lazy {
+            store.enable_lazy_reader_pool();
+        }
+        tracing::debug!(
+            path = %store.path.display(),
+            embed_dim = store.embed_dim,
+            lazy_readers = store.reader_slots().len(),
+            "sqlite store opened"
+        );
+        Ok(store)
     }
 
     /// Read-only open for audits: rejects missing files, skips migrations and vec setup.
@@ -2142,12 +2322,15 @@ impl SqliteVecStore {
         );
         Ok(Self {
             conn: Mutex::new(conn),
-            readers: Vec::new(),
+            readers: OnceLock::new(),
             next_reader: std::sync::atomic::AtomicUsize::new(0),
+            reader_open_warned: std::sync::atomic::AtomicBool::new(false),
             path,
             embed_dim,
             atom_epoch: std::sync::atomic::AtomicU64::new(0),
             pending_touches: Mutex::default(),
+            #[cfg(test)]
+            neighbor_batch_calls: std::sync::atomic::AtomicUsize::new(0),
         })
     }
 
@@ -2469,27 +2652,121 @@ impl SqliteVecStore {
             .map_err(|e| KurultaiError::Store(format!("lock poisoned: {e}")))
     }
 
-    /// A connection for a read that writes nothing: the first idle reader, or
-    /// a wait on the next one in turn. Falls back to the writer without readers.
-    fn read(&self) -> Result<std::sync::MutexGuard<'_, Connection>> {
-        let n = self.readers.len();
+    /// Enable the lazy reader pool after bootstrap reads are done. Allocates
+    /// empty slots only; no connection opens until a read needs one.
+    pub fn enable_lazy_reader_pool(&self) {
+        if self.readers.get().is_some() {
+            return;
+        }
+        let slots = match self.lock() {
+            Ok(writer) => reader_pool(&writer, ReaderPoolMode::Lazy),
+            Err(err) => {
+                tracing::warn!(error = %err, "no read connections; reads will wait on the writer");
+                Vec::new()
+            }
+        };
+        let _ = self.readers.set(slots);
+    }
+
+    fn reader_slots(&self) -> &[Mutex<Option<Connection>>] {
+        self.readers.get().map(Vec::as_slice).unwrap_or(&[])
+    }
+
+    fn populate_reader(&self, slot: &mut Option<Connection>) -> Result<()> {
+        if slot.is_none() {
+            match open_lazy_reader(&self.path) {
+                Ok(conn) => *slot = Some(conn),
+                Err(err) => {
+                    if !self
+                        .reader_open_warned
+                        .swap(true, std::sync::atomic::Ordering::Relaxed)
+                    {
+                        tracing::warn!(
+                            error = %err,
+                            path = %self.path.display(),
+                            "lazy sqlite reader open failed; falling back to the writer"
+                        );
+                    }
+                    return Err(err);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    #[cfg(test)]
+    pub(crate) fn neighbor_batch_calls(&self) -> usize {
+        self.neighbor_batch_calls
+            .load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    /// A connection for a read that writes nothing: the first idle or empty
+    /// lazy reader slot, or a wait on the next one in turn. Falls back to the
+    /// writer when no pool is configured or a reader cannot be opened.
+    fn read(&self) -> Result<ReadGuard<'_>> {
+        let readers = self.reader_slots();
+        let n = readers.len();
         if n == 0 {
-            return self.lock();
+            return Ok(ReadGuard::Writer(self.lock()?));
         }
         let start = self
             .next_reader
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        // Sequential reads reuse an already-open idle slot. New slots open
+        // only when concurrent reads cannot find an idle one.
         for i in 0..n {
-            match self.readers[start.wrapping_add(i) % n].try_lock() {
-                Ok(conn) => return Ok(conn),
+            let idx = start.wrapping_add(i) % n;
+            if let Ok(slot) = readers[idx].try_lock() {
+                if slot.is_some() {
+                    return Ok(ReadGuard::Reader(slot));
+                }
+            }
+        }
+        for i in 0..n {
+            let idx = start.wrapping_add(i) % n;
+            match readers[idx].try_lock() {
+                Ok(mut slot) if slot.is_none() => {
+                    if self.populate_reader(&mut slot).is_err() {
+                        drop(slot);
+                        return Ok(ReadGuard::Writer(self.lock()?));
+                    }
+                    return Ok(ReadGuard::Reader(slot));
+                }
+                Ok(slot) if slot.is_some() => return Ok(ReadGuard::Reader(slot)),
+                Ok(_) => {}
                 // A panic cannot leave a read-only connection half-written.
-                Err(TryLockError::Poisoned(p)) => return Ok(p.into_inner()),
+                Err(TryLockError::Poisoned(p)) => {
+                    let mut slot = p.into_inner();
+                    if slot.is_none() && self.populate_reader(&mut slot).is_err() {
+                        drop(slot);
+                        return Ok(ReadGuard::Writer(self.lock()?));
+                    }
+                    return Ok(ReadGuard::Reader(slot));
+                }
                 Err(TryLockError::WouldBlock) => {}
             }
         }
-        Ok(self.readers[start % n]
+        let mut slot = readers[start % n]
             .lock()
-            .unwrap_or_else(PoisonError::into_inner))
+            .unwrap_or_else(PoisonError::into_inner);
+        if slot.is_none() && self.populate_reader(&mut slot).is_err() {
+            drop(slot);
+            return Ok(ReadGuard::Writer(self.lock()?));
+        }
+        Ok(ReadGuard::Reader(slot))
+    }
+
+    /// Number of reader connections currently open. Test hook only.
+    #[cfg(test)]
+    pub(crate) fn open_reader_count(&self) -> usize {
+        self.reader_slots()
+            .iter()
+            .filter(|slot| match slot.try_lock() {
+                Ok(guard) => guard.is_some(),
+                Err(TryLockError::WouldBlock) => true,
+                Err(TryLockError::Poisoned(p)) => p.get_ref().is_some(),
+            })
+            .count()
     }
 
     /// `?` placeholders for an `IN` list of `n` values.
@@ -2638,7 +2915,7 @@ impl SqliteVecStore {
         changed: &[&KnowledgeAtom],
         replacement: &Replacement<'_>,
         embed_dim: usize,
-    ) -> Result<usize> {
+    ) -> Result<(usize, usize)> {
         use std::collections::{HashMap, HashSet};
         let fail = |e: rusqlite::Error| KurultaiError::Store(format!("replace_source: {e}"));
         let incoming: HashSet<&str> = atoms.iter().map(|a| a.id.as_str()).collect();
@@ -2821,17 +3098,19 @@ impl SqliteVecStore {
                 .map_err(fail)?;
         }
 
+        let mut meta_touched = 0usize;
         // A kept mark can outlive its maker; read again, the row must show.
         if replacement.retain.is_some() {
             for atom in atoms {
-                conn.prepare_cached(
-                    "UPDATE knowledge_atoms SET superseded_at = NULL, superseded_by = NULL
-                     WHERE id = ?1 AND superseded_by IS NOT NULL
-                       AND superseded_by NOT IN (SELECT id FROM knowledge_atoms)",
-                )
-                .map_err(fail)?
-                .execute([&atom.id])
-                .map_err(fail)?;
+                meta_touched += conn
+                    .prepare_cached(
+                        "UPDATE knowledge_atoms SET superseded_at = NULL, superseded_by = NULL
+                         WHERE id = ?1 AND superseded_by IS NOT NULL
+                           AND superseded_by NOT IN (SELECT id FROM knowledge_atoms)",
+                    )
+                    .map_err(fail)?
+                    .execute([&atom.id])
+                    .map_err(fail)?;
             }
         }
 
@@ -2844,15 +3123,16 @@ impl SqliteVecStore {
                 .get(target)
                 .filter(|(_, was)| was == by)
                 .map_or(now.as_str(), |(at, _)| at.as_str());
-            conn.prepare_cached(
-                "UPDATE knowledge_atoms SET superseded_at = ?1, superseded_by = ?2
-                 WHERE id = ?3 AND superseded_at IS NULL",
-            )
-            .map_err(fail)?
-            .execute(params![since, by, target])
-            .map_err(fail)?;
+            meta_touched += conn
+                .prepare_cached(
+                    "UPDATE knowledge_atoms SET superseded_at = ?1, superseded_by = ?2
+                     WHERE id = ?3 AND superseded_at IS NULL",
+                )
+                .map_err(fail)?
+                .execute(params![since, by, target])
+                .map_err(fail)?;
         }
-        Ok(changed.len() + removed.len())
+        Ok((changed.len() + removed.len(), meta_touched))
     }
 
     /// `fts_cleared` says the caller already removed this atom's FTS row.
@@ -3126,6 +3406,15 @@ pub(crate) fn scan_root_key(source: &str) -> String {
     format!("scan_root:{source}")
 }
 
+/// Meta key of a folder source's incremental scan cursor.
+pub(crate) fn scan_cursor_key(source: &str) -> String {
+    format!("scan_cursor:{source}")
+}
+
+pub(crate) fn scan_processor_scope_key(source: &str) -> String {
+    format!("scan_processor_scope:{source}")
+}
+
 #[async_trait::async_trait]
 impl Store for SqliteVecStore {
     async fn upsert(&self, atom: &KnowledgeAtom) -> Result<()> {
@@ -3159,7 +3448,7 @@ impl Store for SqliteVecStore {
         }
     }
 
-    async fn upsert_changed(&self, atoms: &[KnowledgeAtom]) -> Result<()> {
+    async fn upsert_changed(&self, atoms: &[KnowledgeAtom]) -> Result<Vec<String>> {
         let atoms = last_per_id(atoms);
         let fail = |e: rusqlite::Error| KurultaiError::Store(format!("upsert_changed: {e}"));
         let conn = self.lock()?;
@@ -3172,21 +3461,14 @@ impl Store for SqliteVecStore {
             .into_iter()
             .map(|a| a.id.as_str())
             .collect();
-        {
+        let mut need_search_row: Vec<&KnowledgeAtom> = Vec::new();
+        if changed.len() < atoms.len() {
             let mut stored = tx
                 .prepare_cached(
                     "SELECT embed_input_hash, content_hash FROM knowledge_atoms WHERE id = ?1",
                 )
                 .map_err(fail)?;
-            // Read once: looking one id up scans the whole FTS table.
-            let searchable: HashSet<String> = tx
-                .prepare_cached("SELECT id FROM atoms_fts")
-                .map_err(fail)?
-                .query_map([], |r| r.get(0))
-                .map_err(fail)?
-                .collect::<std::result::Result<_, _>>()
-                .map_err(fail)?;
-            for atom in &atoms {
+            for atom in atoms.iter().copied() {
                 if changed.contains(atom.id.as_str()) {
                     continue;
                 }
@@ -3197,21 +3479,43 @@ impl Store for SqliteVecStore {
                 // atom is quarantined, whether or not a vector is stored.
                 let clears = !upsert_keeps_vector(atom, made_from.as_deref())
                     || (atom.trust_lane == TrustLane::Quarantine && made_from.is_some());
-                // A missing hash or search row is repaired by the upsert.
-                if clears || hash != sha256_hex(&atom.content) || !searchable.contains(&atom.id) {
+                if clears || hash != sha256_hex(&atom.content) {
+                    changed.insert(atom.id.as_str());
+                } else {
+                    need_search_row.push(atom);
+                }
+            }
+        }
+        if !need_search_row.is_empty() {
+            // Read once: looking one id up scans the whole FTS table.
+            let searchable: HashSet<String> = tx
+                .prepare_cached("SELECT id FROM atoms_fts")
+                .map_err(fail)?
+                .query_map([], |r| r.get(0))
+                .map_err(fail)?
+                .collect::<std::result::Result<_, _>>()
+                .map_err(fail)?;
+            for atom in need_search_row {
+                if !searchable.contains(&atom.id) {
                     changed.insert(atom.id.as_str());
                 }
             }
         }
         if changed.is_empty() {
-            return Ok(());
+            return Ok(Vec::new());
         }
-        for atom in atoms.iter().filter(|a| changed.contains(a.id.as_str())) {
+        let to_write: Vec<&KnowledgeAtom> = atoms
+            .iter()
+            .copied()
+            .filter(|a| changed.contains(a.id.as_str()))
+            .collect();
+        let written: Vec<String> = to_write.iter().map(|a| a.id.clone()).collect();
+        for atom in to_write {
             Self::upsert_sync(&tx, atom, self.embed_dim, false)?;
         }
         tx.commit().map_err(fail)?;
         self.bump_atom_epoch();
-        Ok(())
+        Ok(written)
     }
 
     async fn demote_duplicates(&self, absent: &HashSet<String>) -> Result<()> {
@@ -3311,29 +3615,48 @@ impl Store for SqliteVecStore {
         }
 
         let conn = self.read()?;
-        // Predicates live in SQL so project scoping happens BEFORE LIMIT — an
-        // in-memory retain() after truncation silently drops matching atoms once
-        // several sessions share one store.
+        // Predicates live in SQL so project/source scoping happens BEFORE LIMIT —
+        // an in-memory retain() after truncation silently underfills shared stores.
         let mut predicates = String::new();
+        let mut pvals: Vec<Box<dyn rusqlite::ToSql>> =
+            vec![Box::new(fts_query), Box::new(limit as i64)];
+        let mut pnum = 3usize;
         if filter.trusted_only {
             predicates.push_str(" AND a.trust_lane = 'trusted'");
         }
-        let project = filter.project_scope();
-        if project.is_some() {
+        if let Some(p) = filter.project_scope() {
             predicates.push_str(&format!(
-                " AND COALESCE(json_extract(a.metadata_json, '$.project_id'), '{DEFAULT_PROJECT}') = ?3"
+                " AND COALESCE(json_extract(a.metadata_json, '$.project_id'), '{DEFAULT_PROJECT}') = ?{pnum}"
             ));
+            pvals.push(Box::new(p.to_string()));
+            pnum += 1;
         }
-        let (sup_pred, sup_ts) = filter.supersede_predicate(if project.is_some() { 4 } else { 3 });
+        let (sup_pred, sup_ts) = filter.supersede_predicate(pnum);
         predicates.push_str(&sup_pred);
-        let team = filter.hub_team_scope();
-        if team.is_some() {
-            let n = 3 + usize::from(project.is_some()) + usize::from(sup_ts.is_some());
+        if let Some(ts) = sup_ts {
+            pvals.push(Box::new(ts));
+            pnum += 1;
+        }
+        if let Some(team) = filter.hub_team_scope() {
             predicates.push_str(&format!(
                 " AND (a.visibility = 'company' OR (a.visibility = 'team' \
                  AND CASE WHEN json_valid(a.metadata_json) \
-                 THEN json_extract(a.metadata_json, '$.team_id') END = ?{n}))"
+                 THEN json_extract(a.metadata_json, '$.team_id') END = ?{pnum}))"
             ));
+            pvals.push(Box::new(team.to_string()));
+            pnum += 1;
+        }
+        if !filter.exclude_sources.is_empty() {
+            let placeholders: Vec<String> = (0..filter.exclude_sources.len())
+                .map(|i| format!("?{}", pnum + i))
+                .collect();
+            predicates.push_str(&format!(
+                " AND a.source NOT IN ({})",
+                placeholders.join(", ")
+            ));
+            for source in &filter.exclude_sources {
+                pvals.push(Box::new(source.clone()));
+            }
         }
         let sql = format!(
             r#"
@@ -3350,17 +3673,6 @@ impl Store for SqliteVecStore {
             .map_err(|e| KurultaiError::Store(format!("fts_search_ids prepare: {e}")))?;
 
         let row_map = |r: &rusqlite::Row<'_>| Ok((r.get::<_, String>(0)?, r.get::<_, f64>(1)?));
-        let mut pvals: Vec<Box<dyn rusqlite::ToSql>> =
-            vec![Box::new(fts_query), Box::new(limit as i64)];
-        if let Some(p) = project {
-            pvals.push(Box::new(p));
-        }
-        if let Some(ts) = sup_ts {
-            pvals.push(Box::new(ts));
-        }
-        if let Some(t) = team {
-            pvals.push(Box::new(t));
-        }
         let rows = stmt
             .query_map(rusqlite::params_from_iter(pvals.iter()), row_map)
             .map_err(|e| KurultaiError::Store(format!("fts_search_ids query: {e}")))?;
@@ -3395,23 +3707,21 @@ impl Store for SqliteVecStore {
             return Ok(vec![]);
         }
 
-        // Over-fetch when filtering trusted so k-nearest still fills after lane filter.
-        // vec0 KNN cannot take arbitrary WHERE predicates, so lane and project are
-        // applied in Rust — over-fetch harder when project-scoped so a session's own
-        // atoms are not crowded out of the k window by other sessions on the box.
-        // Superseded rows are filtered post-KNN like trust lane — over-fetch
-        // so excluded rows don't starve the result window.
+        // vec0 KNN cannot take arbitrary WHERE predicates, so lane, project, team,
+        // and source exclusions are applied in Rust. Over-fetch first; the loop
+        // below widens until full or exhausted so exact limits cannot be starved.
+        let project = filter.project_scope();
+        let team = filter.hub_team_scope();
+        let excluded = !filter.exclude_sources.is_empty();
         let needs_post_filter =
-            filter.trusted_only || filter.as_of.is_some() || !filter.include_superseded;
+            filter.trusted_only || filter.as_of.is_some() || !filter.include_superseded || excluded;
         let mut k = if needs_post_filter {
             (limit.saturating_mul(3)).max(limit)
         } else {
             limit
         };
-        let project = filter.project_scope();
-        let team = filter.hub_team_scope();
-        if project.is_some() || team.is_some() {
-            k = k.saturating_mul(VECTOR_PROJECT_OVERFETCH).min(VECTOR_K_CAP);
+        if project.is_some() || team.is_some() || excluded {
+            k = k.saturating_mul(VECTOR_PROJECT_OVERFETCH);
         }
 
         let conn = self.read()?;
@@ -3422,7 +3732,8 @@ impl Store for SqliteVecStore {
                        COALESCE(json_extract(a.metadata_json, '$.project_id'), 'default'),
                        a.indexed_at, a.superseded_at, a.visibility,
                        CASE WHEN json_valid(a.metadata_json)
-                            THEN json_extract(a.metadata_json, '$.team_id') END
+                            THEN json_extract(a.metadata_json, '$.team_id') END,
+                       a.source
                 FROM atoms_vec v
                 JOIN knowledge_atoms a ON a.rowid = v.rowid
                 WHERE v.embedding MATCH ?1 AND k = ?2
@@ -3431,11 +3742,12 @@ impl Store for SqliteVecStore {
             )
             .map_err(|e| KurultaiError::Store(format!("vector_search_ids prepare: {e}")))?;
 
-        // A team lane can hide most of a neighbourhood, so a short result widens
-        // the window, up to the cap, until the index has no more neighbours.
+        // Post-filtered rows can hide most of a neighbourhood; widen until the
+        // requested limit is filled or the index returns fewer than k rows.
         loop {
+            let k_query = i64::try_from(k).unwrap_or(i64::MAX);
             let rows = stmt
-                .query_map(params![query_embed.as_bytes(), k as i64], |r| {
+                .query_map(params![query_embed.as_bytes(), k_query], |r| {
                     Ok((
                         r.get::<_, String>(0)?,
                         r.get::<_, f64>(1)?,
@@ -3446,12 +3758,13 @@ impl Store for SqliteVecStore {
                         r.get::<_, String>(6)?,
                         // A non-string `team_id` matches no team.
                         r.get::<_, String>(7).ok(),
+                        r.get::<_, String>(8)?,
                     ))
                 })
                 .map_err(|e| KurultaiError::Store(format!("vector_search_ids query: {e}")))?;
 
             let mut out = Vec::new();
-            let mut seen = 0;
+            let mut seen: usize = 0;
             for row in rows {
                 seen += 1;
                 let (
@@ -3463,7 +3776,11 @@ impl Store for SqliteVecStore {
                     superseded_raw,
                     visibility,
                     atom_team,
+                    atom_source,
                 ) = row.map_err(|e| KurultaiError::Store(format!("vector_search_ids row: {e}")))?;
+                if filter.source_excluded(&atom_source) {
+                    continue;
+                }
                 if let Some(t) = team {
                     let admitted = visibility == "company"
                         || (visibility == "team" && atom_team.as_deref() == Some(t));
@@ -3493,11 +3810,10 @@ impl Store for SqliteVecStore {
                     break;
                 }
             }
-            let done = team.is_none() || out.len() >= limit || seen < k || k >= VECTOR_K_CAP;
-            if done {
+            if out.len() >= limit || seen < k || k >= (i64::MAX as usize) {
                 return Ok(out);
             }
-            k = k.saturating_mul(2).min(VECTOR_K_CAP);
+            k = k.saturating_mul(2);
         }
     }
 
@@ -3578,15 +3894,18 @@ impl Store for SqliteVecStore {
         let tx =
             rusqlite::Transaction::new_unchecked(&conn, rusqlite::TransactionBehavior::Immediate)
                 .map_err(|e| KurultaiError::Store(format!("begin replace_source: {e}")))?;
-        let written =
+        let (written, meta_touched) =
             Self::replace_source_in_tx(&tx, source, &atoms, &changed, replacement, self.embed_dim)?;
         tx.commit()
             .map_err(|e| KurultaiError::Store(format!("commit replace_source: {e}")))?;
-        self.bump_atom_epoch();
+        if written > 0 || meta_touched > 0 {
+            self.bump_atom_epoch();
+        }
         tracing::debug!(
             source,
             atoms = atoms.len(),
             written,
+            meta_touched,
             locked_ms = locked.elapsed().as_millis() as u64,
             "source replaced"
         );
@@ -3691,6 +4010,60 @@ impl Store for SqliteVecStore {
         )
         .optional()
         .map_err(|e| KurultaiError::Store(format!("get_by_chunk_meta: {e}")))
+    }
+
+    async fn get_chunk_neighbors(
+        &self,
+        requests: &[ChunkNeighborRequest],
+        filter: &SearchFilter,
+    ) -> Result<HashMap<(String, ChunkNeighborDirection), KnowledgeAtom>> {
+        #[cfg(test)]
+        self.neighbor_batch_calls
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let mut out = HashMap::new();
+        let groups = group_chunk_neighbor_requests(requests);
+        if groups.is_empty() {
+            return Ok(out);
+        }
+        let conn = self.read()?;
+        for ((source, rel_path), group) in groups {
+            let indices: BTreeSet<u32> = group.iter().map(|req| req.chunk_index).collect();
+            let indices: Vec<u32> = indices.into_iter().collect();
+            let mut by_index: HashMap<u32, KnowledgeAtom> = HashMap::new();
+            for chunk in indices.chunks(IN_CHUNK) {
+                let sql = chunk_neighbors_sql(chunk.len());
+                let mut binds: Vec<rusqlite::types::Value> = Vec::with_capacity(chunk.len() + 4);
+                binds.push(rusqlite::types::Value::Text(source.to_string()));
+                binds.push(rusqlite::types::Value::Text(rel_path.to_string()));
+                binds.extend(
+                    chunk
+                        .iter()
+                        .map(|idx| rusqlite::types::Value::Integer(*idx as i64)),
+                );
+                binds.push(match filter.hub_team_scope() {
+                    Some(team) => rusqlite::types::Value::Text(team.to_string()),
+                    None => rusqlite::types::Value::Null,
+                });
+                let mut stmt = conn.prepare(&sql).map_err(|e| {
+                    KurultaiError::Store(format!("get_chunk_neighbors prepare: {e}"))
+                })?;
+                let rows = stmt
+                    .query_map(rusqlite::params_from_iter(binds.iter()), |row| {
+                        Ok((row_to_atom(row)?, row.get::<_, i64>("matched_chunk_index")?))
+                    })
+                    .map_err(|e| KurultaiError::Store(format!("get_chunk_neighbors query: {e}")))?;
+                for row in rows {
+                    let (atom, matched) = row.map_err(|e| {
+                        KurultaiError::Store(format!("get_chunk_neighbors row: {e}"))
+                    })?;
+                    if let Ok(idx) = u32::try_from(matched) {
+                        by_index.entry(idx).or_insert(atom);
+                    }
+                }
+            }
+            add_neighbor_matches(&group, &by_index, &mut out);
+        }
+        Ok(out)
     }
 
     async fn has_fresh_embedding(
@@ -4692,15 +5065,16 @@ impl Store for SqliteVecStore {
         policy: TierPolicy,
     ) -> Result<Vec<GraphNode>> {
         let conn = self.read()?;
-        let mut conditions: Vec<&str> = Vec::new();
+        let mut conditions: Vec<String> = Vec::new();
         if filter.trusted_only {
-            conditions.push("trust_lane = 'trusted'");
+            conditions.push("trust_lane = 'trusted'".into());
         }
         if filter.source.is_some() {
-            conditions.push("source = ?");
+            conditions.push("source = ?".into());
         }
-        if filter.exclude_source.is_some() {
-            conditions.push("source != ?");
+        if !filter.exclude_sources.is_empty() {
+            let placeholders = vec!["?"; filter.exclude_sources.len()].join(", ");
+            conditions.push(format!("source NOT IN ({placeholders})"));
         }
         let where_sql = if conditions.is_empty() {
             String::new()
@@ -4725,7 +5099,7 @@ impl Store for SqliteVecStore {
         if let Some(ref s) = filter.source {
             binds.push(rusqlite::types::Value::Text(s.clone()));
         }
-        if let Some(ref s) = filter.exclude_source {
+        for s in &filter.exclude_sources {
             binds.push(rusqlite::types::Value::Text(s.clone()));
         }
         binds.push(rusqlite::types::Value::Integer(fetch_cap as i64));
@@ -4896,6 +5270,26 @@ impl Store for SqliteVecStore {
         )
         .map_err(|e| KurultaiError::Store(format!("record_scan_root: {e}")))?;
         Ok(())
+    }
+
+    async fn scan_cursor(&self, source: &str) -> Result<Option<String>> {
+        let conn = self.read()?;
+        migrations::meta_get(&conn, &scan_cursor_key(source))
+    }
+
+    async fn record_scan_cursor(&self, source: &str, cursor: &str) -> Result<()> {
+        let conn = self.lock()?;
+        migrations::meta_set(&conn, &scan_cursor_key(source), cursor)
+    }
+
+    async fn scan_processor_scope(&self, source: &str) -> Result<Option<String>> {
+        let conn = self.read()?;
+        migrations::meta_get(&conn, &scan_processor_scope_key(source))
+    }
+
+    async fn record_scan_processor_scope(&self, source: &str, scope: &str) -> Result<()> {
+        let conn = self.lock()?;
+        migrations::meta_set(&conn, &scan_processor_scope_key(source), scope)
     }
 
     async fn count_atoms_by_source(&self, source: &str) -> Result<usize> {
@@ -6797,7 +7191,7 @@ fn restore_atom(conn: &Connection, id: &str, embed_dim: usize) -> Result<bool> {
 
 /// Hub lane for single-row lookups; parameter `n` is the team id, NULL when
 /// unscoped. Mirrors [`SearchFilter::admits`].
-fn sqlite_team_lane_sql(n: u8) -> String {
+fn sqlite_team_lane_sql(n: usize) -> String {
     format!(
         "(?{n} IS NULL OR visibility = 'company' \
          OR (visibility = 'team' AND json_extract(metadata_json, '$.team_id') = ?{n}))"
@@ -7669,6 +8063,64 @@ mod tests {
     }
 
     #[test]
+    fn chunk_neighbor_batch_lookup_uses_the_expression_index() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = SqliteVecStore::open(dir.path().join("store.db"), 4).unwrap();
+        let conn = store.read().unwrap();
+        let mut stmt = conn
+            .prepare(&format!("EXPLAIN QUERY PLAN {}", chunk_neighbors_sql(2)))
+            .unwrap();
+        let plan: Vec<String> = stmt
+            .query_map(params!["s", "p", 0_i64, 1_i64, None::<String>], |r| {
+                r.get(3)
+            })
+            .unwrap()
+            .collect::<std::result::Result<_, _>>()
+            .unwrap();
+        let plan = plan.join("\n");
+        assert!(
+            plan.contains("idx_atoms_chunk (source=? AND <expr>=? AND <expr>=?)"),
+            "neighbor batch lookup scans the whole source: {plan}"
+        );
+    }
+
+    #[tokio::test]
+    async fn chunk_neighbors_span_multiple_sqlite_batches() {
+        let store = temp_store(4);
+        let last = IN_CHUNK as u32 + 5;
+        let atoms: Vec<KnowledgeAtom> = (0..=last)
+            .map(|idx| {
+                let mut atom =
+                    sample_atom(&format!("c{idx}"), "big", &format!("neighbor {idx}"), None);
+                atom.visibility = VisibilityScope::Team;
+                atom.metadata.insert("team_id".into(), "eng".into());
+                atom.metadata.insert("rel_path".into(), "big.md".into());
+                atom.metadata.insert("chunk_index".into(), idx.to_string());
+                atom
+            })
+            .collect();
+        store.upsert_batch(&atoms).await.unwrap();
+        let requests: Vec<ChunkNeighborRequest> = (0..=last)
+            .map(|idx| ChunkNeighborRequest {
+                atom_id: format!("hit{idx}"),
+                source: "markdown".into(),
+                rel_path: "big.md".into(),
+                chunk_index: idx,
+                direction: ChunkNeighborDirection::Prev,
+            })
+            .collect();
+        let filter = SearchFilter::default().with_hub_team(Some("eng"));
+        let got = store.get_chunk_neighbors(&requests, &filter).await.unwrap();
+        assert_eq!(got.len(), requests.len());
+        for req in &requests {
+            let atom = got
+                .get(&(req.atom_id.clone(), req.direction))
+                .expect("neighbor returned");
+            assert_eq!(atom.id, format!("c{}", req.chunk_index));
+        }
+    }
+
+    #[test]
     fn open_survives_metadata_the_chunk_index_cannot_parse() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("store.db");
@@ -7688,9 +8140,84 @@ mod tests {
     }
 
     #[test]
-    fn search_reads_do_not_wait_on_the_writer_connection() {
+    fn default_open_leaves_the_reader_pool_empty() {
         let dir = tempfile::tempdir().unwrap();
-        let store = Arc::new(SqliteVecStore::open(dir.path().join("store.db"), 4).unwrap());
+        let store = SqliteVecStore::open(dir.path().join("store.db"), 4).unwrap();
+        assert!(store.readers.get().is_none());
+        assert_eq!(store.open_reader_count(), 0);
+        assert_eq!(store.count_sync().unwrap(), 0);
+    }
+
+    #[test]
+    fn deferred_lazy_pool_stays_empty_through_bootstrap_reads() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = SqliteVecStore::open(dir.path().join("store.db"), 4).unwrap();
+        for _ in 0..3 {
+            assert_eq!(store.count_sync().unwrap(), 0);
+        }
+        assert_eq!(store.open_reader_count(), 0);
+        store.enable_lazy_reader_pool();
+        assert_eq!(store.open_reader_count(), 0);
+        assert_eq!(store.count_sync().unwrap(), 0);
+        assert_eq!(store.open_reader_count(), 1);
+    }
+
+    #[test]
+    fn lazy_pool_opens_one_sequential_reader_and_caps_concurrency() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Arc::new(
+            SqliteVecStore::open_with_reader_pool(
+                dir.path().join("store.db"),
+                4,
+                ReaderPoolMode::Lazy,
+            )
+            .unwrap(),
+        );
+        assert_eq!(store.open_reader_count(), 0);
+        let cap = store.readers.get().unwrap().len();
+        assert!((2..=MAX_READ_CONNS).contains(&cap));
+
+        for _ in 0..4 {
+            let guard = store.read().unwrap();
+            assert_eq!(store.open_reader_count(), 1);
+            drop(guard);
+        }
+
+        let (tx, rx) = std::sync::mpsc::channel();
+        let barrier = Arc::new(std::sync::Barrier::new(cap + 1));
+        std::thread::scope(|scope| {
+            for _ in 0..cap {
+                let store = Arc::clone(&store);
+                let tx = tx.clone();
+                let barrier = Arc::clone(&barrier);
+                scope.spawn(move || {
+                    let guard = store.read().unwrap();
+                    tx.send(()).unwrap();
+                    barrier.wait();
+                    drop(guard);
+                });
+            }
+            for _ in 0..cap {
+                rx.recv_timeout(std::time::Duration::from_secs(10))
+                    .expect("all lazy readers opened concurrently");
+            }
+            assert_eq!(store.open_reader_count(), cap);
+            assert!(store.open_reader_count() <= MAX_READ_CONNS);
+            barrier.wait();
+        });
+    }
+
+    #[test]
+    fn lazy_pool_search_reads_do_not_wait_on_the_writer_connection() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Arc::new(
+            SqliteVecStore::open_with_reader_pool(
+                dir.path().join("store.db"),
+                4,
+                ReaderPoolMode::Lazy,
+            )
+            .unwrap(),
+        );
         let writer = store.lock().unwrap();
         let (tx, rx) = std::sync::mpsc::channel();
         let reader = Arc::clone(&store);
@@ -7716,6 +8243,40 @@ mod tests {
         drop(writer);
         thread.join().unwrap();
         assert!(finished.is_ok(), "a search read blocked on the writer lock");
+        assert_eq!(store.open_reader_count(), 1);
+    }
+
+    #[test]
+    fn default_store_reads_while_another_connection_holds_a_write_lock() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("store.db");
+        let store = Arc::new(SqliteVecStore::open(path.clone(), 4).unwrap());
+        assert!(store.readers.get().is_none());
+
+        let other = Connection::open(&path).unwrap();
+        other.execute_batch("BEGIN IMMEDIATE;").unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let reader = Arc::clone(&store);
+        let thread = std::thread::spawn(move || {
+            let rt = tokio::runtime::Builder::new_current_thread()
+                .build()
+                .unwrap();
+            rt.block_on(async {
+                reader
+                    .fts_search_ids("deploy", 10, SearchFilter::default())
+                    .await
+                    .unwrap();
+            });
+            tx.send(()).unwrap();
+        });
+        let finished = rx.recv_timeout(std::time::Duration::from_secs(10));
+        let _ = other.execute_batch("ROLLBACK;");
+        thread.join().unwrap();
+        assert!(
+            finished.is_ok(),
+            "default writer-backed read blocked on another connection's write lock"
+        );
+        assert_eq!(store.open_reader_count(), 0);
     }
 
     #[test]
@@ -7750,40 +8311,40 @@ mod tests {
     #[test]
     fn reads_recover_a_poisoned_reader() {
         let dir = tempfile::tempdir().unwrap();
-        let store = SqliteVecStore::open(dir.path().join("store.db"), 4).unwrap();
-        for reader in &store.readers {
-            let panicked = std::thread::scope(|s| {
-                s.spawn(|| {
-                    let _held = reader.lock().unwrap();
-                    panic!("poison this reader");
-                })
-                .join()
-            });
-            assert!(panicked.is_err() && reader.is_poisoned());
-        }
+        let store = SqliteVecStore::open_with_reader_pool(
+            dir.path().join("store.db"),
+            4,
+            ReaderPoolMode::Lazy,
+        )
+        .unwrap();
+        // Prime the first lazy slot, then poison it.
         assert_eq!(store.count_sync().unwrap(), 0);
-
-        // Same with every reader busy, so the blocking wait is the path taken.
-        let held: Vec<_> = store
-            .readers
-            .iter()
-            .map(|r| r.lock().unwrap_or_else(std::sync::PoisonError::into_inner))
-            .collect();
-        std::thread::scope(|s| {
-            let count = s.spawn(|| store.count_sync());
-            std::thread::sleep(std::time::Duration::from_millis(100));
-            drop(held);
-            assert_eq!(count.join().unwrap().unwrap(), 0);
+        assert_eq!(store.open_reader_count(), 1);
+        let panicked = std::thread::scope(|s| {
+            s.spawn(|| {
+                let _held = store.readers.get().unwrap()[0].lock().unwrap();
+                panic!("poison this reader");
+            })
+            .join()
         });
+        assert!(panicked.is_err() && store.readers.get().unwrap()[0].is_poisoned());
+        assert_eq!(store.count_sync().unwrap(), 0);
     }
 
     #[test]
-    fn reader_open_failure_leaves_an_empty_pool() {
+    fn reader_open_failure_falls_back_to_the_writer() {
         let dir = tempfile::tempdir().unwrap();
-        let store = SqliteVecStore::open(dir.path().join("store.db"), 4).unwrap();
+        let mut store = SqliteVecStore::open_with_reader_pool(
+            dir.path().join("store.db"),
+            4,
+            ReaderPoolMode::Lazy,
+        )
+        .unwrap();
         let unopenable = dir.path().join("missing").join("store.db");
-        let writer = store.lock().unwrap();
-        assert!(reader_pool(&writer, &unopenable).is_empty());
+        assert!(open_lazy_reader(&unopenable).is_err());
+        store.path = unopenable;
+        assert_eq!(store.count_sync().unwrap(), 0);
+        assert_eq!(store.open_reader_count(), 0);
     }
 
     #[test]
@@ -7906,6 +8467,32 @@ mod tests {
             .unwrap();
         let ids: Vec<&str> = hits.iter().map(|(id, _)| id.as_str()).collect();
         assert_eq!(ids, ["eng-far"]);
+    }
+
+    #[tokio::test]
+    async fn vector_search_excluded_source_widens_to_exhaustion() {
+        let store = temp_store(4);
+        for i in 0..200 {
+            let near = 0.9 - i as f32 * 0.0005;
+            let mut atom = sample_atom(&format!("pond-{i}"), "Pond", "noise", Some(vec![near; 4]));
+            atom.source = "pond".into();
+            store.upsert(&atom).await.unwrap();
+        }
+        for i in 0..5 {
+            let mut atom = sample_atom(&format!("note-{i}"), "Note", "visible", Some(vec![0.2; 4]));
+            atom.source = "notes".into();
+            store.upsert(&atom).await.unwrap();
+        }
+
+        let filter = SearchFilter::default().with_excluded_sources(["pond"]);
+        for limit in 1..=5 {
+            let hits = store
+                .vector_search_ids(&[0.9; 4], limit, filter.clone())
+                .await
+                .unwrap();
+            assert_eq!(hits.len(), limit, "limit {limit}");
+            assert!(hits.iter().all(|(id, _)| id.starts_with("note-")));
+        }
     }
 
     #[tokio::test]

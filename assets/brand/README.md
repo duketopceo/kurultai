@@ -1,4 +1,6 @@
-# Kurultai brand assets (PROPOSAL, awaiting owner sign-off)
+# Kurultai brand assets (owner-selected direction: Tono Ring)
+
+Owner selected Option A, Tono Ring, on 2026-12-29 from the CLI art preview.
 
 Hand-written SVG. No AI image generation, no raster sources, no stock icons.
 
@@ -17,6 +19,19 @@ At 16 px (`preview-mark-16.png`, `preview-mark-16-light.png`) the ring, the X an
 ## Wordmark
 
 Monoline capitals drawn as stroked paths (3.2 stroke, round caps and joins), 28 units tall, 10 units between letters. No font is needed, so it renders the same everywhere. The mark sits to the left at 1:1.
+
+## CLI banner
+
+The terminal banner in `src/art.rs` renders the same tono ring as a monochrome, box-drawing mark with a wordmark beneath.
+
+| Variant | Surface | Columns | Lines |
+|---|---|---|---|
+| Compact Unicode | `init`, `status` | 23 | 5 |
+| Wide Unicode | `--help` | 67 | 6 |
+| Compact ASCII | `--plain` / `KURULTAI_PLAIN` | 23 | 5 |
+| Wide ASCII | `--plain` help | 67 | 6 |
+
+Wide art requires an 80-column terminal; compact requires 40. Default `auto` shows art only on a TTY; explicit `banner = true` opts into non-TTY output when width allows. `NO_COLOR` keeps Unicode art; `--plain` and `KURULTAI_PLAIN` select ASCII. `mcp` never prints art.
 
 ## Files
 

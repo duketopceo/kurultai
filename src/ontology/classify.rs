@@ -123,9 +123,9 @@ pub struct Candidate {
 
 /// Group one batch of indexed atoms into documents. Activity sources and any
 /// document with a quarantined chunk are left out.
-pub fn candidates(atoms: &[KnowledgeAtom]) -> Vec<Candidate> {
+pub fn candidates(atoms: &[&KnowledgeAtom]) -> Vec<Candidate> {
     let mut documents: BTreeMap<String, Vec<&KnowledgeAtom>> = BTreeMap::new();
-    for atom in atoms {
+    for &atom in atoms {
         if SKIPPED_SOURCES.contains(&atom.source.as_str()) || !has_stable_identity(atom) {
             continue;
         }

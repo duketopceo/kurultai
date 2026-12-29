@@ -3,17 +3,16 @@
 //! Tray finalization runs after the index pipeline gates and upserts (see
 //! [`finalize_inbox_batch`]). Parse failures are moved immediately during collect.
 
-use crate::connectors::Connector;
+use crate::connectors::manifest::{config_digest, scan_dump_files};
+use crate::connectors::{Connector, PollResult, Scan};
 use crate::error::{KurultaiError, Result};
 use crate::ingest::dump::{self, INBOX_META_PATH, INBOX_META_ROOT};
 use crate::security::validate_readable_path;
 use crate::types::{KnowledgeAtom, SourceConfig, TrustLane};
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
+use chrono::Utc;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
-use std::time::SystemTime;
 
 const PROCESSED: &str = "processed";
 const FAILED: &str = "failed";
@@ -22,7 +21,7 @@ const FAILED: &str = "failed";
 pub struct InboxConnector {
     source_name: String,
     root_path: Option<PathBuf>,
-    last_poll: Mutex<Option<SystemTime>>,
+    config_digest: String,
 }
 
 impl InboxConnector {
@@ -30,55 +29,65 @@ impl InboxConnector {
         Self {
             source_name: "inbox".into(),
             root_path: None,
-            last_poll: Mutex::new(None),
+            config_digest: String::new(),
         }
     }
 
-    fn collect_atoms(&self, since: Option<SystemTime>) -> Result<Vec<KnowledgeAtom>> {
+    pub(crate) fn validate_config(config: &SourceConfig) -> Result<()> {
+        let root = config.extra.get("root_path").ok_or_else(|| {
+            KurultaiError::connector(&config.name, "root_path required for inbox source")
+        })?;
+        validate_readable_path(root, "inbox root")?;
+        Ok(())
+    }
+
+    fn collect(&self, cursor: Option<&str>) -> Result<Scan> {
         let root = self
             .root_path
             .as_ref()
             .ok_or_else(|| KurultaiError::connector(&self.source_name, "not initialized"))?;
 
         ensure_tray_dirs(root)?;
-
+        let scan = scan_dump_files(
+            &self.source_name,
+            root,
+            &[PROCESSED, FAILED],
+            &self.config_digest,
+            cursor,
+        )?;
         let mut atoms = Vec::new();
-        dump::walk_dump_files(root, &[PROCESSED, FAILED], &mut |path| {
-            let meta = fs::metadata(path).map_err(|e| {
-                KurultaiError::connector(&self.source_name, format!("stat {}: {e}", path.display()))
-            })?;
-            let mtime = meta.modified().ok();
-            if let (Some(since), Some(mtime)) = (since, mtime) {
-                if mtime <= since {
-                    return Ok(());
-                }
-            }
-
-            let updated = mtime
-                .and_then(|t| t.duration_since(SystemTime::UNIX_EPOCH).ok())
-                .map(|d| DateTime::from_timestamp(d.as_secs() as i64, 0).unwrap_or_else(Utc::now))
-                .unwrap_or_else(Utc::now);
-
-            match dump::atomize_path(&self.source_name, root, path, updated) {
+        let mut next_cursor = scan.next_cursor;
+        for file in scan.changed {
+            match dump::atomize_path(&self.source_name, root, &file.path, file.updated) {
                 Ok(mut file_atoms) => {
-                    let abs = path.to_string_lossy().into_owned();
+                    let abs = file.path.to_string_lossy().into_owned();
                     let root_s = root.to_string_lossy().into_owned();
                     for a in &mut file_atoms {
                         a.metadata.insert(INBOX_META_PATH.into(), abs.clone());
                         a.metadata.insert(INBOX_META_ROOT.into(), root_s.clone());
                     }
                     atoms.extend(file_atoms);
-                    Ok(())
                 }
                 Err(e) => {
                     // Parse / format failure → failed/ + reason; no atoms stored for this file.
-                    let _ = move_to_failed(root, path, &e.to_string());
-                    Ok(())
+                    // If the move fails, leave the cursor unadvanced so the file retries.
+                    if let Err(move_err) = move_to_failed(root, &file.path, &e.to_string()) {
+                        tracing::warn!(
+                            source = %self.source_name,
+                            file = %file.path.display(),
+                            error = %move_err,
+                            "inbox parse failure could not move to failed; retrying next poll"
+                        );
+                        next_cursor = None;
+                    }
                 }
             }
-        })?;
-
-        Ok(atoms)
+        }
+        Ok(Scan {
+            atoms,
+            manifest: None,
+            cursor: next_cursor,
+        })
     }
 }
 
@@ -96,6 +105,7 @@ impl Connector for InboxConnector {
 
     async fn init(&mut self, config: &SourceConfig) -> Result<()> {
         self.source_name = config.name.clone();
+        self.config_digest = config_digest(config);
         let root = config.extra.get("root_path").ok_or_else(|| {
             KurultaiError::connector(&config.name, "root_path required for inbox source")
         })?;
@@ -107,27 +117,23 @@ impl Connector for InboxConnector {
     }
 
     async fn poll(&self) -> Result<Vec<KnowledgeAtom>> {
-        let since = *self
-            .last_poll
-            .lock()
-            .map_err(|e| KurultaiError::connector(&self.source_name, format!("lock: {e}")))?;
-        let atoms = self.collect_atoms(since)?;
-        *self
-            .last_poll
-            .lock()
-            .map_err(|e| KurultaiError::connector(&self.source_name, format!("lock: {e}")))? =
-            Some(SystemTime::now());
-        Ok(atoms)
+        Ok(self.scan().await?.atoms)
+    }
+
+    async fn poll_with_cursor(&self, cursor: Option<&str>) -> Result<PollResult> {
+        let scan = self.collect(cursor)?;
+        Ok(PollResult {
+            atoms: scan.atoms,
+            cursor: scan.cursor,
+        })
     }
 
     async fn full_sync(&self) -> Result<Vec<KnowledgeAtom>> {
-        let atoms = self.collect_atoms(None)?;
-        *self
-            .last_poll
-            .lock()
-            .map_err(|e| KurultaiError::connector(&self.source_name, format!("lock: {e}")))? =
-            Some(SystemTime::now());
-        Ok(atoms)
+        Ok(self.scan().await?.atoms)
+    }
+
+    async fn scan(&self) -> Result<Scan> {
+        self.collect(None)
     }
 }
 
@@ -316,6 +322,46 @@ mod tests {
         assert!(!dir.path().join("bad.json").exists());
         let failed_dir = dir.path().join(FAILED);
         assert!(failed_dir.read_dir().unwrap().any(|e| e
+            .unwrap()
+            .file_name()
+            .to_string_lossy()
+            .starts_with("bad")));
+    }
+
+    #[tokio::test]
+    async fn failed_quarantine_move_keeps_cursor_for_retry() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let mut connector = InboxConnector::new();
+        connector
+            .init(&SourceConfig {
+                name: "tray".into(),
+                kind: SourceKind::Inbox,
+                enabled: true,
+                poll_interval_secs: 60,
+                extra: HashMap::from([("root_path".into(), root.to_string_lossy().into_owned())]),
+            })
+            .await
+            .unwrap();
+        fs::remove_dir_all(root.join(FAILED)).unwrap();
+        fs::write(root.join(FAILED), "blocked").unwrap();
+        fs::write(root.join("bad.json"), "not json{{{{").unwrap();
+
+        let first = connector.scan().await.unwrap();
+        assert!(first.atoms.is_empty());
+        assert!(
+            first.cursor.is_none(),
+            "failed move must not advance cursor"
+        );
+        assert!(root.join("bad.json").exists());
+
+        fs::remove_file(root.join(FAILED)).unwrap();
+        fs::create_dir_all(root.join(FAILED)).unwrap();
+        let retry = connector.scan().await.unwrap();
+        assert!(retry.atoms.is_empty());
+        assert!(retry.cursor.is_some());
+        assert!(!root.join("bad.json").exists());
+        assert!(root.join(FAILED).read_dir().unwrap().any(|e| e
             .unwrap()
             .file_name()
             .to_string_lossy()

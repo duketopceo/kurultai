@@ -2,8 +2,8 @@
 index: kurultai/v1
 folder: src/mcp
 parent: src/INDEX.md
-updated: 2026-12-27
-version: 12
+updated: 2026-12-29
+version: 14
 ---
 
 # `src/mcp`
@@ -19,7 +19,7 @@ _None._
 
 | File | Does | Needs | Touches | Stamp | Ver | Changelog |
 |------|------|-------|---------|-------|-----|-----------|
-| [`brain.rs`](brain.rs) | BrainService implementing AgentRead; `ask_with_web` ephemeral web augmentation + Jev sufficiency gate | `src/activity` · `src/brain` · `src/embed` · `src/eval` · `src/web` | `src/daemon/mod.rs` · `src/doctor.rs` · `src/http/mcp.rs` · `src/http/mod.rs` · `src/mcp/server.rs` | 2026-12-27 | 13 | 2026-12-27 `reconcile_overview` (#607) · 2026-12-25 remembered vectors record their model (#622) · 2026-12-25 remove unused `get_in_scope` and `with_noisy_sources` |
+| [`brain.rs`](brain.rs) | BrainService implementing AgentRead; `ask_with_web` ephemeral web augmentation + Jev sufficiency gate | `src/activity` · `src/brain` · `src/embed` · `src/eval` · `src/web` | `src/daemon/mod.rs` · `src/doctor.rs` · `src/http/mcp.rs` · `src/http/mod.rs` · `src/mcp/server.rs` | 2026-12-29 | 15 | 2026-12-29 batched markdown neighbor expansion; one post-expansion hub lane filter · 2026-12-28 noisy sources excluded in search predicates; policy results widen to exact limit · 2026-12-27 `reconcile_overview` (#607) |
 | [`broker_stdio.rs`](broker_stdio.rs) | `mcp --broker` stdio↔broker relay: frames → `POST /mcp` with `X-Kurultai-Session` | `src/mcp/server.rs` · `reqwest` | `src/main.rs` | 2026-09-30 | 1 | 2026-09-30 added — agent lane holds no upstream credentials (plan 2026-09-28-001 U3) |
 | [`init.rs`](init.rs) | kurultai init --agent cursor/claude/codex/hermes | `src/config` · `src/error` | `src/daemon/mod.rs` · `src/doctor.rs` · `src/http/mcp.rs` · `src/http/mod.rs` · `src/mcp/server.rs` | 2026-08-12 | 1 | 2026-08-16 indexed (v1 seed) |
 | [`interface.rs`](interface.rs) | AgentRead trait | `src/synthesize` · `src/types` | `src/daemon/mod.rs` · `src/doctor.rs` · `src/http/mcp.rs` · `src/http/mod.rs` · `src/mcp/server.rs` | 2026-07-23 | 1 | 2026-08-16 indexed (v1 seed) |
@@ -28,6 +28,8 @@ _None._
 
 ## Recent
 
+- 2026-12-29 — `brain.rs`: batched markdown neighbor expansion with one post-expansion hub lane filter (U6)
+- 2026-12-28 — `brain.rs`: push noisy-source exclusions into store search; widen policy searches until exact limit or exhaustion
 - 2026-12-27 — reconcile surface: per-source mode, dry run, archive commands, status (#607 U5)
 - 2026-12-25 — `brain.rs`: remembered vectors record their model (#622)
 - 2026-12-25 — dead code: unused `run_stdio`, `get_in_scope`, `with_noisy_sources` removed

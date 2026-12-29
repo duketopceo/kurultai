@@ -149,7 +149,7 @@ pub(crate) async fn rename_leaves_one_copy(store: Arc<dyn Store>) {
     assert_eq!(get(&store, "new-name").await.trust_lane, TrustLane::Trusted);
 
     let embedder: Arc<dyn Embedder> = Arc::new(NullEmbedder::new(4));
-    super::near_dupe::run_near_dupe_pass(store.as_ref(), &embedder)
+    super::near_dupe::run_near_dupe_pass(store.as_ref(), &embedder, None)
         .await
         .unwrap();
     assert_eq!(fold_duplicates(&store).await, 0);
@@ -290,7 +290,7 @@ pub(crate) async fn duplicate_views_skip_pending_and_superseded(store: Arc<dyn S
     assert_eq!(candidates, ["live"]);
 
     let embedder: Arc<dyn Embedder> = Arc::new(NullEmbedder::new(4));
-    let ran = super::near_dupe::run_near_dupe_pass(store.as_ref(), &embedder)
+    let ran = super::near_dupe::run_near_dupe_pass(store.as_ref(), &embedder, None)
         .await
         .unwrap();
     assert_eq!(ran, (0, 0));

@@ -180,6 +180,16 @@ pub async fn serve_with(
     status: Arc<DaemonStatus>,
     opts: ServeOptions,
 ) -> crate::Result<()> {
+    serve_with_ready(brain, status, opts, None).await
+}
+
+/// Like [`serve_with`], optionally signaling after the listener binds.
+pub(crate) async fn serve_with_ready(
+    brain: BrainService,
+    status: Arc<DaemonStatus>,
+    opts: ServeOptions,
+    ready: Option<tokio::sync::oneshot::Sender<()>>,
+) -> crate::Result<()> {
     let brain = Arc::new(brain);
     let mut hub = opts.hub;
     if hub.auth == HubAuth::None && hub.api_keys.is_empty() {
@@ -287,6 +297,9 @@ pub async fn serve_with(
         auth = ?hub.auth,
         "http daemon listening"
     );
+    if let Some(ready) = ready {
+        let _ = ready.send(());
+    }
     axum::serve(
         listener,
         app.into_make_service_with_connect_info::<SocketAddr>(),
@@ -1960,7 +1973,7 @@ mod tests {
     use crate::mcp::interface::AgentRead;
     use crate::pipeline::IndexPipeline;
     use crate::rerank::NullReranker;
-    use crate::store::{SqliteVecStore, Store};
+    use crate::store::{ReaderPoolMode, SqliteVecStore, Store};
     use crate::synthesize::ExtractiveSynthesizer;
     use crate::synthesize::Synthesizer;
     use crate::types::SearchResult;
@@ -2009,6 +2022,66 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(resp.status(), StatusCode::OK);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn lazy_reader_pool_serves_concurrent_search_requests() {
+        let dir = std::env::temp_dir().join(format!(
+            "kurultai-http-lazy-{}-{}",
+            std::process::id(),
+            HTTP_FIXTURE_SEQ.fetch_add(1, Ordering::Relaxed)
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let store = Arc::new(
+            SqliteVecStore::open_with_reader_pool(dir.join("store.db"), 4, ReaderPoolMode::Lazy)
+                .unwrap(),
+        );
+        assert_eq!(store.open_reader_count(), 0);
+        let atom = crate::types::KnowledgeAtom {
+            id: "lazy-1".into(),
+            source: "markdown".into(),
+            source_id: "/lazy-1.md".into(),
+            title: "Lazy pool fixture".into(),
+            summary: "lazy reader concurrency".into(),
+            content: "LAZYPOOL_TOKEN concurrent search fixture".into(),
+            tags: vec!["test".into()],
+            source_updated_at: chrono::Utc::now(),
+            indexed_at: chrono::Utc::now(),
+            ..Default::default()
+        };
+        store.upsert(&atom).await.unwrap();
+        let brain = Arc::new(BrainService::new(
+            Arc::clone(&store) as Arc<dyn Store>,
+            Arc::new(NullEmbedder::new(4)) as Arc<dyn Embedder>,
+            Arc::new(NullReranker::new()),
+            Arc::new(ExtractiveSynthesizer::new()) as Arc<dyn Synthesizer>,
+        ));
+        let app = router(app_state(
+            brain,
+            Arc::new(crate::daemon::DaemonStatus::default()),
+            MetricsRegistry::shared(),
+            HubGate::default(),
+        ));
+        let mut tasks = Vec::new();
+        for i in 0..12 {
+            let app = app.clone();
+            tasks.push(tokio::spawn(async move {
+                app.oneshot(
+                    Request::builder()
+                        .uri(format!("/search?q=LAZYPOOL_TOKEN&limit=5&req={i}"))
+                        .body(Body::empty())
+                        .unwrap(),
+                )
+                .await
+                .unwrap()
+                .status()
+            }));
+        }
+        for task in tasks {
+            assert_eq!(task.await.unwrap(), StatusCode::OK);
+        }
+        let opened = store.open_reader_count();
+        assert!((1..=8).contains(&opened), "opened {opened} lazy readers");
     }
 
     #[tokio::test]
@@ -2124,7 +2197,7 @@ mod tests {
             brain.store().as_ref(),
             &crate::types::OntologyConfig::default(),
             None,
-            crate::ontology::classify::candidates(&[atom]),
+            crate::ontology::classify::candidates(&[&atom]),
         )
         .await
         .unwrap();
@@ -3468,6 +3541,18 @@ mod tests {
             _chunk_index: u32,
         ) -> crate::Result<Option<crate::types::KnowledgeAtom>> {
             Ok(None)
+        }
+        async fn get_chunk_neighbors(
+            &self,
+            _requests: &[crate::store::ChunkNeighborRequest],
+            _filter: &crate::store::SearchFilter,
+        ) -> crate::Result<
+            std::collections::HashMap<
+                (String, crate::store::ChunkNeighborDirection),
+                crate::types::KnowledgeAtom,
+            >,
+        > {
+            Ok(std::collections::HashMap::new())
         }
         async fn has_fresh_embedding(
             &self,

@@ -2,13 +2,13 @@
 index: kurultai/v1
 folder: assets/brand
 parent: assets/INDEX.md
-updated: 2026-10-10
-version: 1
+updated: 2026-12-29
+version: 2
 ---
 
 # `assets/brand`
 
-**Does:** Logo and wordmark proposal (hand-written SVG) with PNG previews
+**Does:** Owner-selected Tono Ring logo, wordmark, CLI banner guidance and PNG previews
 **Up:** [`../INDEX.md`](../INDEX.md) · **Protocol:** [`../../docs/agent-index.md`](../../docs/agent-index.md)
 
 ## Children
@@ -19,7 +19,7 @@ _None._
 
 | File | Does | Needs | Touches | Stamp | Ver | Changelog |
 |------|------|-------|---------|-------|-----|-----------|
-| [`README.md`](README.md) | Mark construction and file guide | DESIGN.md | — | 2026-10-10 | 1 | 2026-10-10 created (repo program) |
+| [`README.md`](README.md) | Tono Ring mark, wordmark, CLI banner guide | DESIGN.md | — | 2026-12-29 | 2 | 2026-12-29 owner selected Option A; CLI banner behavior documented · 2026-10-10 created (repo program) |
 | [`logo-dark.svg`](logo-dark.svg) | Mark, dark backgrounds | — | — | 2026-10-10 | 1 | 2026-10-10 created (repo program) |
 | [`logo.svg`](logo.svg) | Mark, light backgrounds | — | — | 2026-10-10 | 1 | 2026-10-10 created (repo program) |
 | [`preview-mark-16-light.png`](preview-mark-16-light.png) | 16 px legibility check, light | — | — | 2026-10-10 | 1 | 2026-10-10 created (repo program) |
@@ -34,4 +34,5 @@ _None._
 
 ## Recent
 
+- 2026-12-29 — owner selected Option A Tono Ring; CLI banner policy documented
 - 2026-10-10 — proposal added; owner signs off logos
