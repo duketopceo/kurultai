@@ -1,0 +1,72 @@
+{
+  "hits": [
+    {
+      "atom": {
+        "content": "one body",
+        "id": "id-1",
+        "indexed_at": "2026-01-01T00:00:00Z",
+        "metadata": {},
+        "resolution": null,
+        "source": "pond",
+        "source_id": "o0",
+        "summary": "",
+        "tags": [
+          "note"
+        ],
+        "title": "One Pond",
+        "trust_lane": "trusted"
+      },
+      "matched_by": [
+        "fts"
+      ],
+      "rank": 1,
+      "score": 0.5
+    },
+    {
+      "atom": {
+        "content": "two body",
+        "id": "id-1",
+        "indexed_at": "2026-01-01T00:00:00Z",
+        "metadata": {},
+        "resolution": null,
+        "source": "pond",
+        "source_id": "o1",
+        "summary": "",
+        "tags": [
+          "note"
+        ],
+        "title": "Two Pond",
+        "trust_lane": "trusted"
+      },
+      "matched_by": [
+        "fts"
+      ],
+      "rank": 1,
+      "score": 0.5
+    },
+    {
+      "atom": {
+        "content": "one note",
+        "id": "id-1",
+        "indexed_at": "2026-01-01T00:00:00Z",
+        "metadata": {},
+        "resolution": null,
+        "source": "notes",
+        "source_id": "o2",
+        "summary": "",
+        "tags": [
+          "note"
+        ],
+        "title": "One Note",
+        "trust_lane": "trusted"
+      },
+      "matched_by": [
+        "fts"
+      ],
+      "rank": 1,
+      "score": 0.5
+    }
+  ],
+  "limit": 1,
+  "op": "diversify_by_source"
+}

@@ -1,0 +1,204 @@
+{
+  "hits": [
+    {
+      "atom": {
+        "content": "body",
+        "id": "id-1",
+        "indexed_at": "2026-01-01T00:00:00Z",
+        "metadata": {},
+        "resolution": null,
+        "source": "Pond",
+        "source_id": "p0",
+        "summary": "",
+        "tags": [
+          "note"
+        ],
+        "title": "Cap P0",
+        "trust_lane": "trusted"
+      },
+      "matched_by": [
+        "fts"
+      ],
+      "rank": 1,
+      "score": 0.5
+    },
+    {
+      "atom": {
+        "content": "body",
+        "id": "id-1",
+        "indexed_at": "2026-01-01T00:00:00Z",
+        "metadata": {},
+        "resolution": null,
+        "source": "pond",
+        "source_id": "q0",
+        "summary": "",
+        "tags": [
+          "note"
+        ],
+        "title": "Low Q0",
+        "trust_lane": "trusted"
+      },
+      "matched_by": [
+        "fts"
+      ],
+      "rank": 1,
+      "score": 0.5
+    },
+    {
+      "atom": {
+        "content": "body",
+        "id": "id-1",
+        "indexed_at": "2026-01-01T00:00:00Z",
+        "metadata": {},
+        "resolution": null,
+        "source": "Pond",
+        "source_id": "p1",
+        "summary": "",
+        "tags": [
+          "note"
+        ],
+        "title": "Cap P1",
+        "trust_lane": "trusted"
+      },
+      "matched_by": [
+        "fts"
+      ],
+      "rank": 1,
+      "score": 0.5
+    },
+    {
+      "atom": {
+        "content": "body",
+        "id": "id-1",
+        "indexed_at": "2026-01-01T00:00:00Z",
+        "metadata": {},
+        "resolution": null,
+        "source": "Pond",
+        "source_id": "p2",
+        "summary": "",
+        "tags": [
+          "note"
+        ],
+        "title": "Cap P2",
+        "trust_lane": "trusted"
+      },
+      "matched_by": [
+        "fts"
+      ],
+      "rank": 1,
+      "score": 0.5
+    },
+    {
+      "atom": {
+        "content": "body",
+        "id": "id-1",
+        "indexed_at": "2026-01-01T00:00:00Z",
+        "metadata": {},
+        "resolution": null,
+        "source": "Pond",
+        "source_id": "p3",
+        "summary": "",
+        "tags": [
+          "note"
+        ],
+        "title": "Cap P3",
+        "trust_lane": "trusted"
+      },
+      "matched_by": [
+        "fts"
+      ],
+      "rank": 1,
+      "score": 0.5
+    },
+    {
+      "atom": {
+        "content": "body",
+        "id": "id-1",
+        "indexed_at": "2026-01-01T00:00:00Z",
+        "metadata": {},
+        "resolution": null,
+        "source": "pond",
+        "source_id": "q1",
+        "summary": "",
+        "tags": [
+          "note"
+        ],
+        "title": "Low Q1",
+        "trust_lane": "trusted"
+      },
+      "matched_by": [
+        "fts"
+      ],
+      "rank": 1,
+      "score": 0.5
+    },
+    {
+      "atom": {
+        "content": "body",
+        "id": "id-1",
+        "indexed_at": "2026-01-01T00:00:00Z",
+        "metadata": {},
+        "resolution": null,
+        "source": "pond",
+        "source_id": "q2",
+        "summary": "",
+        "tags": [
+          "note"
+        ],
+        "title": "Low Q2",
+        "trust_lane": "trusted"
+      },
+      "matched_by": [
+        "fts"
+      ],
+      "rank": 1,
+      "score": 0.5
+    },
+    {
+      "atom": {
+        "content": "body",
+        "id": "id-1",
+        "indexed_at": "2026-01-01T00:00:00Z",
+        "metadata": {},
+        "resolution": null,
+        "source": "pond",
+        "source_id": "q3",
+        "summary": "",
+        "tags": [
+          "note"
+        ],
+        "title": "Low Q3",
+        "trust_lane": "trusted"
+      },
+      "matched_by": [
+        "fts"
+      ],
+      "rank": 1,
+      "score": 0.5
+    },
+    {
+      "atom": {
+        "content": "body",
+        "id": "id-1",
+        "indexed_at": "2026-01-01T00:00:00Z",
+        "metadata": {},
+        "resolution": null,
+        "source": "naïve",
+        "source_id": "u0",
+        "summary": "",
+        "tags": [
+          "note"
+        ],
+        "title": "Unicode U0",
+        "trust_lane": "trusted"
+      },
+      "matched_by": [
+        "fts"
+      ],
+      "rank": 1,
+      "score": 0.5
+    }
+  ],
+  "limit": 10,
+  "op": "diversify_by_source"
+}

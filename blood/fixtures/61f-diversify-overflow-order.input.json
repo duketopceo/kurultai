@@ -1,0 +1,183 @@
+{
+  "hits": [
+    {
+      "atom": {
+        "content": "body",
+        "id": "id-1",
+        "indexed_at": "2026-01-01T00:00:00Z",
+        "metadata": {},
+        "resolution": null,
+        "source": "alpha",
+        "source_id": "a0",
+        "summary": "",
+        "tags": [
+          "note"
+        ],
+        "title": "Alpha 0",
+        "trust_lane": "trusted"
+      },
+      "matched_by": [
+        "fts"
+      ],
+      "rank": 1,
+      "score": 0.9
+    },
+    {
+      "atom": {
+        "content": "body",
+        "id": "id-1",
+        "indexed_at": "2026-01-01T00:00:00Z",
+        "metadata": {},
+        "resolution": null,
+        "source": "beta",
+        "source_id": "b0",
+        "summary": "",
+        "tags": [
+          "note"
+        ],
+        "title": "Beta 0",
+        "trust_lane": "trusted"
+      },
+      "matched_by": [
+        "fts"
+      ],
+      "rank": 2,
+      "score": 0.8
+    },
+    {
+      "atom": {
+        "content": "body",
+        "id": "id-1",
+        "indexed_at": "2026-01-01T00:00:00Z",
+        "metadata": {},
+        "resolution": null,
+        "source": "alpha",
+        "source_id": "a1",
+        "summary": "",
+        "tags": [
+          "note"
+        ],
+        "title": "Alpha 1",
+        "trust_lane": "trusted"
+      },
+      "matched_by": [
+        "vec"
+      ],
+      "rank": 3,
+      "score": 0.7
+    },
+    {
+      "atom": {
+        "content": "body",
+        "id": "id-1",
+        "indexed_at": "2026-01-01T00:00:00Z",
+        "metadata": {},
+        "resolution": null,
+        "source": "beta",
+        "source_id": "b1",
+        "summary": "",
+        "tags": [
+          "note"
+        ],
+        "title": "Beta 1",
+        "trust_lane": "trusted"
+      },
+      "matched_by": [
+        "fts",
+        "multi_hop"
+      ],
+      "rank": 4,
+      "score": 0.6
+    },
+    {
+      "atom": {
+        "content": "body",
+        "id": "id-1",
+        "indexed_at": "2026-01-01T00:00:00Z",
+        "metadata": {},
+        "resolution": null,
+        "source": "alpha",
+        "source_id": "a2",
+        "summary": "",
+        "tags": [
+          "note"
+        ],
+        "title": "Alpha 2",
+        "trust_lane": "trusted"
+      },
+      "matched_by": [
+        "fts"
+      ],
+      "rank": 5,
+      "score": 0.5
+    },
+    {
+      "atom": {
+        "content": "body",
+        "id": "id-1",
+        "indexed_at": "2026-01-01T00:00:00Z",
+        "metadata": {},
+        "resolution": null,
+        "source": "beta",
+        "source_id": "b2",
+        "summary": "",
+        "tags": [
+          "note"
+        ],
+        "title": "Beta 2",
+        "trust_lane": "trusted"
+      },
+      "matched_by": [
+        "fts"
+      ],
+      "rank": 6,
+      "score": 0.4
+    },
+    {
+      "atom": {
+        "content": "body",
+        "id": "id-1",
+        "indexed_at": "2026-01-01T00:00:00Z",
+        "metadata": {},
+        "resolution": null,
+        "source": "alpha",
+        "source_id": "a3",
+        "summary": "",
+        "tags": [
+          "note"
+        ],
+        "title": "Alpha 3",
+        "trust_lane": "trusted"
+      },
+      "matched_by": [
+        "fts"
+      ],
+      "rank": 7,
+      "score": 0.3
+    },
+    {
+      "atom": {
+        "content": "body",
+        "id": "id-1",
+        "indexed_at": "2026-01-01T00:00:00Z",
+        "metadata": {},
+        "resolution": null,
+        "source": "gamma",
+        "source_id": "c0",
+        "summary": "",
+        "tags": [
+          "note"
+        ],
+        "title": "Gamma 0",
+        "trust_lane": "trusted"
+      },
+      "matched_by": [
+        "fts"
+      ],
+      "rank": 8,
+      "score": 0.2
+    }
+  ],
+  "limit": 8,
+  "op": "diversify_by_source"
+}

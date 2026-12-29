@@ -6,7 +6,7 @@ Transcribed from Rust source at kurultai@82d77bc (read-only checkout):
   src/query/hybrid.rs, src/rerank/mod.rs, src/store/mod.rs (FTS query),
   src/ingest/dump.rs, src/project.rs, src/write_policy.rs,
   src/memory/tier.rs, src/synthesize/mod.rs, src/types.rs (Citation),
-  src/query/context.rs.
+  src/query/context.rs, src/mcp/brain.rs (diversify_by_source).
 It is NOT upstream code and upstream was not executed for parity. This module
 generates golden fixtures and independently checks the Blood port.
 """
@@ -28,6 +28,7 @@ MAX_CHUNK_WORDS = 400
 SYNTH_MAX_HITS = 8
 SYNTH_EXCERPT_CAP = 400
 DEFAULT_EXCERPT_CAP = 400
+MAX_HITS_PER_SOURCE = 3
 QUALITY_SCORE_KEY = "quality_score"
 DEFAULT_PROJECT = "default"
 BOILERPLATE = [
@@ -892,6 +893,41 @@ def extractive_answer(question: str, hits: list[dict[str, Any]]) -> dict[str, An
     return out
 
 
+def diversify_by_source(hits: list[dict[str, Any]], limit: int) -> list[dict[str, Any]]:
+    counts: dict[str, int] = {}
+    kept: list[dict[str, Any]] = []
+    overflow: list[dict[str, Any]] = []
+    for hit in hits:
+        source = hit["atom"]["source"]
+        n = counts.get(source, 0)
+        if n < MAX_HITS_PER_SOURCE:
+            counts[source] = n + 1
+            kept.append(hit)
+            if len(kept) >= limit:
+                return kept
+        else:
+            overflow.append(hit)
+    for hit in overflow:
+        if len(kept) >= limit:
+            break
+        kept.append(hit)
+    return kept
+
+
+def diversify_hits_out(hits: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    return [
+        {
+            "id": h["atom"]["id"],
+            "source": h["atom"]["source"],
+            "source_id": h["atom"]["source_id"],
+            "score": h["score"],
+            "rank": h["rank"],
+            "matched_by": h["matched_by"],
+        }
+        for h in hits
+    ]
+
+
 def who_knows_from_hits(hits: list[dict[str, Any]]) -> list[dict[str, Any]]:
     out: list[dict[str, Any]] = []
     for hit in hits:
@@ -1174,6 +1210,9 @@ def run(inp: dict[str, Any]) -> dict[str, Any]:
     if op == "who_knows":
         hits = parse_search_results(inp["hits"])
         return {"who_knows": who_knows_from_hits(hits)}
+    if op == "diversify_by_source":
+        hits = parse_search_results(inp["hits"])
+        return {"hits": diversify_hits_out(diversify_by_source(hits, int(inp["limit"])))}
     if op == "context_chunk_coords":
         atom = parse_atom(inp["atom"])
         return {"coords": chunk_coords(atom)}

@@ -1,0 +1,54 @@
+{
+  "hits": [
+    {
+      "id": "id-1",
+      "matched_by": [
+        "fts"
+      ],
+      "rank": 1,
+      "score": 0.9,
+      "source": "pond",
+      "source_id": "p0"
+    },
+    {
+      "id": "id-1",
+      "matched_by": [
+        "fts"
+      ],
+      "rank": 2,
+      "score": 0.8,
+      "source": "pond",
+      "source_id": "p1"
+    },
+    {
+      "id": "id-1",
+      "matched_by": [
+        "fts"
+      ],
+      "rank": 3,
+      "score": 0.7,
+      "source": "pond",
+      "source_id": "p2"
+    },
+    {
+      "id": "id-1",
+      "matched_by": [
+        "fts"
+      ],
+      "rank": 9,
+      "score": 0.5,
+      "source": "notes",
+      "source_id": "n1"
+    },
+    {
+      "id": "id-1",
+      "matched_by": [
+        "fts"
+      ],
+      "rank": 4,
+      "score": 0.6,
+      "source": "pond",
+      "source_id": "p3"
+    }
+  ]
+}

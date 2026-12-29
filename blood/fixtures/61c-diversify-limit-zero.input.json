@@ -1,0 +1,50 @@
+{
+  "hits": [
+    {
+      "atom": {
+        "content": "zero body",
+        "id": "id-1",
+        "indexed_at": "2026-01-01T00:00:00Z",
+        "metadata": {},
+        "resolution": null,
+        "source": "pond",
+        "source_id": "z0",
+        "summary": "",
+        "tags": [
+          "note"
+        ],
+        "title": "Zero Pond",
+        "trust_lane": "trusted"
+      },
+      "matched_by": [
+        "fts"
+      ],
+      "rank": 1,
+      "score": 0.5
+    },
+    {
+      "atom": {
+        "content": "zero note",
+        "id": "id-1",
+        "indexed_at": "2026-01-01T00:00:00Z",
+        "metadata": {},
+        "resolution": null,
+        "source": "notes",
+        "source_id": "z1",
+        "summary": "",
+        "tags": [
+          "note"
+        ],
+        "title": "Zero Note",
+        "trust_lane": "trusted"
+      },
+      "matched_by": [
+        "fts"
+      ],
+      "rank": 1,
+      "score": 0.5
+    }
+  ],
+  "limit": 0,
+  "op": "diversify_by_source"
+}

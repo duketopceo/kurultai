@@ -6,6 +6,7 @@
 
 use crate::blood_core::{BloodCore, BloodCoreError, BloodQlError, BloodQlPlan, BloodQlResult};
 use crate::ingest::dump;
+use crate::mcp::brain::diversify_by_source;
 use crate::memory::{classify, TierPolicy};
 use crate::project::{normalize_project, resolve_project_from};
 use crate::quality::gate::{evaluate as rust_gate, GateOutcome};
@@ -452,6 +453,30 @@ async fn rust_oracle(input: &Value) -> Value {
             let hits = parse_search_results(input.get("hits").expect("who_knows missing hits"));
             json!({"who_knows": who_knows_from_hits(&hits)})
         }
+        "diversify_by_source" => {
+            let hits =
+                parse_search_results(input.get("hits").expect("diversify_by_source missing hits"));
+            let limit_u64 = input
+                .get("limit")
+                .and_then(Value::as_u64)
+                .expect("diversify_by_source missing u64 limit");
+            let limit = usize::try_from(limit_u64).unwrap_or(usize::MAX);
+            let out = diversify_by_source(hits, limit);
+            let hits: Vec<Value> = out
+                .iter()
+                .map(|r| {
+                    json!({
+                        "id": &r.atom.id,
+                        "source": &r.atom.source,
+                        "source_id": &r.atom.source_id,
+                        "score": r.score,
+                        "rank": r.rank as u64,
+                        "matched_by": &r.matched_by,
+                    })
+                })
+                .collect();
+            json!({"hits": hits})
+        }
         "context_chunk_coords" => {
             let atom = parse_atom(
                 input
@@ -607,7 +632,7 @@ async fn blood_core_matches_rust_oracle_on_all_fixtures() {
         })
         .collect();
     paths.sort();
-    assert_eq!(paths.len(), 116, "unexpected Blood fixture count");
+    assert_eq!(paths.len(), 123, "unexpected Blood fixture count");
 
     let mut bloodql_count = 0usize;
     let mut oracle_count = 0usize;
@@ -675,7 +700,7 @@ async fn blood_core_matches_rust_oracle_on_all_fixtures() {
         }
     }
     assert_eq!(bloodql_count, 23, "BloodQL fixture count");
-    assert_eq!(oracle_count, 93, "Rust differential fixture count");
+    assert_eq!(oracle_count, 100, "Rust differential fixture count");
 }
 
 #[tokio::test]

@@ -384,6 +384,64 @@ def main():
         "op": "context_merge", "parts": ["🚀x", "y"], "cap": 1,
     })
 
+    pond_hits = [search_hit("pond", f"p{i}", f"Pond {i}", f"body {i}", score=0.9 - i * 0.1, rank=i + 1) for i in range(8)]
+    pond_hits.insert(3, search_hit("notes", "n1", "Note 1", "note body", score=0.5, rank=9))
+    write_case("61-diversify-cap-source", {
+        "op": "diversify_by_source", "hits": pond_hits, "limit": 5,
+    })
+    write_case("61b-diversify-all-same-source", {
+        "op": "diversify_by_source",
+        "hits": [search_hit("pond", f"s{i}", f"Same {i}", f"body {i}") for i in range(6)],
+        "limit": 5,
+    })
+    write_case("61c-diversify-limit-zero", {
+        "op": "diversify_by_source",
+        "hits": [
+            search_hit("pond", "z0", "Zero Pond", "zero body"),
+            search_hit("notes", "z1", "Zero Note", "zero note"),
+        ],
+        "limit": 0,
+    })
+    write_case("61d-diversify-empty", {"op": "diversify_by_source", "hits": [], "limit": 3})
+    write_case("61e-diversify-limit-one", {
+        "op": "diversify_by_source",
+        "hits": [
+            search_hit("pond", "o0", "One Pond", "one body"),
+            search_hit("pond", "o1", "Two Pond", "two body"),
+            search_hit("notes", "o2", "One Note", "one note"),
+        ],
+        "limit": 1,
+    })
+    write_case("61f-diversify-overflow-order", {
+        "op": "diversify_by_source",
+        "hits": [
+            search_hit("alpha", "a0", "Alpha 0", "body", score=0.9, rank=1, matched=["fts"]),
+            search_hit("beta", "b0", "Beta 0", "body", score=0.8, rank=2, matched=["fts"]),
+            search_hit("alpha", "a1", "Alpha 1", "body", score=0.7, rank=3, matched=["vec"]),
+            search_hit("beta", "b1", "Beta 1", "body", score=0.6, rank=4, matched=["fts", "multi_hop"]),
+            search_hit("alpha", "a2", "Alpha 2", "body", score=0.5, rank=5, matched=["fts"]),
+            search_hit("beta", "b2", "Beta 2", "body", score=0.4, rank=6, matched=["fts"]),
+            search_hit("alpha", "a3", "Alpha 3", "body", score=0.3, rank=7, matched=["fts"]),
+            search_hit("gamma", "c0", "Gamma 0", "body", score=0.2, rank=8, matched=["fts"]),
+        ],
+        "limit": 8,
+    })
+    write_case("61g-diversify-case-unicode", {
+        "op": "diversify_by_source",
+        "hits": [
+            search_hit("Pond", "p0", "Cap P0", "body"),
+            search_hit("pond", "q0", "Low Q0", "body"),
+            search_hit("Pond", "p1", "Cap P1", "body"),
+            search_hit("Pond", "p2", "Cap P2", "body"),
+            search_hit("Pond", "p3", "Cap P3", "body"),
+            search_hit("pond", "q1", "Low Q1", "body"),
+            search_hit("pond", "q2", "Low Q2", "body"),
+            search_hit("pond", "q3", "Low Q3", "body"),
+            search_hit("naïve", "u0", "Unicode U0", "body"),
+        ],
+        "limit": 10,
+    })
+
     write_case("30-project-normalize", {"op": "project_normalize", "project": "  Team-Alpha  "})
     write_case("30b-project-normalize-long", {
         "op": "project_normalize", "project": "A" * 70 + "tail",

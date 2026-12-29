@@ -1,0 +1,138 @@
+{
+  "hits": [
+    {
+      "atom": {
+        "content": "body 0",
+        "id": "id-1",
+        "indexed_at": "2026-01-01T00:00:00Z",
+        "metadata": {},
+        "resolution": null,
+        "source": "pond",
+        "source_id": "s0",
+        "summary": "",
+        "tags": [
+          "note"
+        ],
+        "title": "Same 0",
+        "trust_lane": "trusted"
+      },
+      "matched_by": [
+        "fts"
+      ],
+      "rank": 1,
+      "score": 0.5
+    },
+    {
+      "atom": {
+        "content": "body 1",
+        "id": "id-1",
+        "indexed_at": "2026-01-01T00:00:00Z",
+        "metadata": {},
+        "resolution": null,
+        "source": "pond",
+        "source_id": "s1",
+        "summary": "",
+        "tags": [
+          "note"
+        ],
+        "title": "Same 1",
+        "trust_lane": "trusted"
+      },
+      "matched_by": [
+        "fts"
+      ],
+      "rank": 1,
+      "score": 0.5
+    },
+    {
+      "atom": {
+        "content": "body 2",
+        "id": "id-1",
+        "indexed_at": "2026-01-01T00:00:00Z",
+        "metadata": {},
+        "resolution": null,
+        "source": "pond",
+        "source_id": "s2",
+        "summary": "",
+        "tags": [
+          "note"
+        ],
+        "title": "Same 2",
+        "trust_lane": "trusted"
+      },
+      "matched_by": [
+        "fts"
+      ],
+      "rank": 1,
+      "score": 0.5
+    },
+    {
+      "atom": {
+        "content": "body 3",
+        "id": "id-1",
+        "indexed_at": "2026-01-01T00:00:00Z",
+        "metadata": {},
+        "resolution": null,
+        "source": "pond",
+        "source_id": "s3",
+        "summary": "",
+        "tags": [
+          "note"
+        ],
+        "title": "Same 3",
+        "trust_lane": "trusted"
+      },
+      "matched_by": [
+        "fts"
+      ],
+      "rank": 1,
+      "score": 0.5
+    },
+    {
+      "atom": {
+        "content": "body 4",
+        "id": "id-1",
+        "indexed_at": "2026-01-01T00:00:00Z",
+        "metadata": {},
+        "resolution": null,
+        "source": "pond",
+        "source_id": "s4",
+        "summary": "",
+        "tags": [
+          "note"
+        ],
+        "title": "Same 4",
+        "trust_lane": "trusted"
+      },
+      "matched_by": [
+        "fts"
+      ],
+      "rank": 1,
+      "score": 0.5
+    },
+    {
+      "atom": {
+        "content": "body 5",
+        "id": "id-1",
+        "indexed_at": "2026-01-01T00:00:00Z",
+        "metadata": {},
+        "resolution": null,
+        "source": "pond",
+        "source_id": "s5",
+        "summary": "",
+        "tags": [
+          "note"
+        ],
+        "title": "Same 5",
+        "trust_lane": "trusted"
+      },
+      "matched_by": [
+        "fts"
+      ],
+      "rank": 1,
+      "score": 0.5
+    }
+  ],
+  "limit": 5,
+  "op": "diversify_by_source"
+}
