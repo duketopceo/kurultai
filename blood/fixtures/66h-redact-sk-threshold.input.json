@@ -1,0 +1,4 @@
+{
+  "op": "redact_secrets",
+  "text": "sk-abcde tail"
+}

@@ -542,6 +542,21 @@ def main():
         ("65k-environment-invalid-non-ascii", "Stäging"),
     ]:
         write_case(name, {"op": "environment_profile", "raw": raw})
+    for name, text in [
+        ("66-redact-bearer-basic", "Authorization: Bearer FAKE_TOKEN_FOR_UNIT_TEST_ONLY"),
+        ("66b-redact-bearer-empty-token", "Bearer "),
+        ("66c-redact-bearer-immediate-space", "Bearer  next token"),
+        ("66d-redact-bearer-unicode-whitespace", "Bearer abc\u00a0tail"),
+        ("66e-redact-bearer-unicode-token", "Bearer sécret tail"),
+        ("66f-redact-bearer-only-first", "Bearer a Bearer b"),
+        ("66g-redact-sk-short", "sk-abcd"),
+        ("66h-redact-sk-threshold", "sk-abcde tail"),
+        ("66i-redact-sk-live", "key sk_live_abcde12345 tail"),
+        ("66j-redact-sk-test", "sk_test_abcde12345"),
+        ("66k-redact-prefix-order", "sk-abcde sk_live_abcdefgh"),
+        ("66l-redact-unicode-before-sk", "é sk-abcde"),
+    ]:
+        write_case(name, {"op": "redact_secrets", "text": text})
 
     write_case("30-project-normalize", {"op": "project_normalize", "project": "  Team-Alpha  "})
     write_case("30b-project-normalize-long", {

@@ -20,6 +20,7 @@ use crate::query::{
     hit_excerpt, merge_budgeted, neighbor_snippet, RRF_K,
 };
 use crate::rerank::apply_rerank_order;
+use crate::security::redact_secrets;
 use crate::store::{sanitize_fts_query, SqliteVecStore, Store};
 use crate::synthesize::{extractive_answer, graph_chain_from_hits, who_knows_from_hits};
 use crate::types::{normalize_soft_labels, KnowledgeAtom, SearchResult, SoftLabel, TrustLane};
@@ -350,6 +351,9 @@ async fn rust_oracle(input: &Value) -> Value {
                 }),
                 Err(err) => json!({"ok": false, "error": err.to_string()}),
             }
+        }
+        "redact_secrets" => {
+            json!({"redacted": redact_secrets(str_field(input, "text"))})
         }
         "vector_cosine" => rust_vector_cosine(input),
         "fts_sanitize" => json!({"query": sanitize_fts_query(str_field(input, "query"))}),
@@ -703,7 +707,7 @@ async fn blood_core_matches_rust_oracle_on_all_fixtures() {
         })
         .collect();
     paths.sort();
-    assert_eq!(paths.len(), 153, "unexpected Blood fixture count");
+    assert_eq!(paths.len(), 165, "unexpected Blood fixture count");
 
     let mut bloodql_count = 0usize;
     let mut oracle_count = 0usize;
@@ -771,7 +775,7 @@ async fn blood_core_matches_rust_oracle_on_all_fixtures() {
         }
     }
     assert_eq!(bloodql_count, 23, "BloodQL fixture count");
-    assert_eq!(oracle_count, 130, "Rust differential fixture count");
+    assert_eq!(oracle_count, 142, "Rust differential fixture count");
 }
 
 #[tokio::test]

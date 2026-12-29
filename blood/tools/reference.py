@@ -5,6 +5,7 @@ Transcribed from Rust source at kurultai@82d77bc (read-only checkout):
   src/quality/gate.rs, src/quality/merge.rs, src/query/rrf.rs,
   src/query/hybrid.rs, src/rerank/mod.rs, src/store/mod.rs (FTS query),
   src/ingest/dump.rs, src/project.rs, src/environment.rs, src/write_policy.rs,
+  src/security/redact.rs,
   src/memory/tier.rs, src/synthesize/mod.rs, src/types.rs (Citation, SoftLabel),
   src/query/context.rs, src/brain/mod.rs (AgentAtomView excerpt),
   src/mcp/brain.rs (diversify_by_source).
@@ -407,6 +408,45 @@ def environment_profile(raw: str) -> dict[str, Any]:
         "cli_log_filter": ENVIRONMENT_CLI_LOG[env],
         "requires_embed_api_key": env != "dev",
     }
+
+
+# ── Secret redaction ─────────────────────────────────────────────────────────
+
+def is_rust_whitespace(c: int) -> bool:
+    return (
+        9 <= c <= 13
+        or c in (32, 133, 160, 5760, 8232, 8233, 8239, 8287, 12288)
+        or 8192 <= c <= 8202
+    )
+
+
+def redact_secrets(text: str) -> str:
+    out = text
+    idx = out.find("Bearer ")
+    if idx != -1:
+        end = idx + 7
+        while end < len(out) and not is_rust_whitespace(ord(out[end])):
+            end += 1
+        if end > idx + 7:
+            out = out[:idx] + "Bearer ***" + out[end:]
+    for prefix in ("sk-", "sk_live_", "sk_test_"):
+        start = out.find(prefix)
+        if start != -1:
+            end = start
+            while end < len(out):
+                o = ord(out[end])
+                ok = (
+                    48 <= o <= 57
+                    or 65 <= o <= 90
+                    or 97 <= o <= 122
+                    or o in (95, 45)
+                )
+                if not ok:
+                    break
+                end += 1
+            if end - start > len(prefix) + 4:
+                out = out[:start] + prefix + "***" + out[end:]
+    return out
 
 
 # ── Write policy ─────────────────────────────────────────────────────────────
@@ -1332,6 +1372,8 @@ def run(inp: dict[str, Any]) -> dict[str, Any]:
         return {"project": resolve_project(inp.get("explicit"), inp.get("env"))}
     if op == "environment_profile":
         return environment_profile(str(inp["raw"]))
+    if op == "redact_secrets":
+        return {"redacted": redact_secrets(str(inp["text"]))}
     if op == "write_policy":
         return write_policy(inp)
     if op == "actor_transport":

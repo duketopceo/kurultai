@@ -2,12 +2,12 @@
 index: kurultai/v1
 folder: blood/fixtures
 updated: 2026-12-28
-version: 8
+version: 9
 ---
 
 # `blood/fixtures/`
 
-**Does:** Golden JSON fixtures for Blood-vs-Python-reference parity. Each `*.input.json` has a matching `*.expected.json`; `99-malformed.input.txt` expects a nonzero exit with empty stdout. The `56*` fixtures cover JSON/NDJSON record atomization; the `57*` fixtures cover extractive synthesis, citation metadata, graph chain, and `who_knows` helpers; the `58*`–`60*` fixtures cover markdown context coordinates, excerpts, and budgeted merging; the `61*` fixtures cover MCP source diversification; the `62*` fixtures cover the adapted BloodDB vector cosine kernel; the `63*` fixtures cover soft-label normalization; the `64*` fixtures cover agent atom view excerpt derivation; the `65*` fixtures cover deployment environment profile parsing and defaults.
+**Does:** Golden JSON fixtures for Blood-vs-Python-reference parity. Each `*.input.json` has a matching `*.expected.json`; `99-malformed.input.txt` expects a nonzero exit with empty stdout. The `56*` fixtures cover JSON/NDJSON record atomization; the `57*` fixtures cover extractive synthesis, citation metadata, graph chain, and `who_knows` helpers; the `58*`–`60*` fixtures cover markdown context coordinates, excerpts, and budgeted merging; the `61*` fixtures cover MCP source diversification; the `62*` fixtures cover the adapted BloodDB vector cosine kernel; the `63*` fixtures cover soft-label normalization; the `64*` fixtures cover agent atom view excerpt derivation; the `65*` fixtures cover deployment environment profile parsing and defaults; the `66*` fixtures cover secret redaction.
 
 **Up:** [`../INDEX.md`](../INDEX.md)
 
@@ -321,6 +321,30 @@ version: 8
 | `65j-environment-invalid-empty.input.json` | parity fixture | — | — | 2026-12-28 | 1 | environment profile defaults |
 | `65k-environment-invalid-non-ascii.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | environment profile defaults |
 | `65k-environment-invalid-non-ascii.input.json` | parity fixture | — | — | 2026-12-28 | 1 | environment profile defaults |
+| `66-redact-bearer-basic.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | secret redaction |
+| `66-redact-bearer-basic.input.json` | parity fixture | — | — | 2026-12-28 | 1 | secret redaction |
+| `66b-redact-bearer-empty-token.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | secret redaction |
+| `66b-redact-bearer-empty-token.input.json` | parity fixture | — | — | 2026-12-28 | 1 | secret redaction |
+| `66c-redact-bearer-immediate-space.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | secret redaction |
+| `66c-redact-bearer-immediate-space.input.json` | parity fixture | — | — | 2026-12-28 | 1 | secret redaction |
+| `66d-redact-bearer-unicode-whitespace.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | secret redaction |
+| `66d-redact-bearer-unicode-whitespace.input.json` | parity fixture | — | — | 2026-12-28 | 1 | secret redaction |
+| `66e-redact-bearer-unicode-token.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | secret redaction |
+| `66e-redact-bearer-unicode-token.input.json` | parity fixture | — | — | 2026-12-28 | 1 | secret redaction |
+| `66f-redact-bearer-only-first.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | secret redaction |
+| `66f-redact-bearer-only-first.input.json` | parity fixture | — | — | 2026-12-28 | 1 | secret redaction |
+| `66g-redact-sk-short.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | secret redaction |
+| `66g-redact-sk-short.input.json` | parity fixture | — | — | 2026-12-28 | 1 | secret redaction |
+| `66h-redact-sk-threshold.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | secret redaction |
+| `66h-redact-sk-threshold.input.json` | parity fixture | — | — | 2026-12-28 | 1 | secret redaction |
+| `66i-redact-sk-live.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | secret redaction |
+| `66i-redact-sk-live.input.json` | parity fixture | — | — | 2026-12-28 | 1 | secret redaction |
+| `66j-redact-sk-test.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | secret redaction |
+| `66j-redact-sk-test.input.json` | parity fixture | — | — | 2026-12-28 | 1 | secret redaction |
+| `66k-redact-prefix-order.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | secret redaction |
+| `66k-redact-prefix-order.input.json` | parity fixture | — | — | 2026-12-28 | 1 | secret redaction |
+| `66l-redact-unicode-before-sk.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | secret redaction |
+| `66l-redact-unicode-before-sk.input.json` | parity fixture | — | — | 2026-12-28 | 1 | secret redaction |
 | `99-malformed.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | initial fixture set |
 | `99-malformed.input.txt` | parity fixture | — | — | 2026-12-28 | 1 | initial fixture set |
 
@@ -335,3 +359,4 @@ version: 8
 - 2026-12-28 — add 5 soft-label normalization cases (134 parity fixtures total).
 - 2026-12-28 — add 9 agent atom view excerpt cases (143 parity fixtures total).
 - 2026-12-28 — add 11 deployment environment profile cases (154 parity fixtures total).
+- 2026-12-28 — add 12 secret redaction cases (166 parity fixtures total).

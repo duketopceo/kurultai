@@ -1,0 +1,4 @@
+{
+  "op": "redact_secrets",
+  "text": "key sk_live_abcde12345 tail"
+}

@@ -3,7 +3,7 @@
 //   src/quality/gate.rs, src/quality/merge.rs, src/query/rrf.rs, src/types.rs,
 //   src/query/hybrid.rs, src/rerank/mod.rs, src/store/mod.rs (FTS query),
 //   src/ingest/dump.rs, src/project.rs, src/environment.rs, src/write_policy.rs,
-//   src/memory/tier.rs, src/brain/mod.rs (AgentAtomView excerpt),
+//   src/security/redact.rs, src/memory/tier.rs, src/brain/mod.rs (AgentAtomView excerpt),
 //   src/mcp/brain.rs (source diversification).
 // Storage (SQLite/sqlite-vec), embeddings, LLMs, HTTP/TLS, OS watch and MCP
 // transport stay in the Rust host. This package owns pure decisions only.
@@ -725,6 +725,71 @@ pub fn environment_cli_log_filter(env: EnvironmentKind) -> str {
 
 pub fn environment_requires_embed_api_key(env: EnvironmentKind) -> bool {
     env != EnvironmentKind.Dev
+}
+
+// ── Secret redaction (src/security/redact.rs) ──────────────────────────────
+
+pub fn is_rust_whitespace(c: u32) -> bool {
+    (c >= 9u32 && c <= 13u32)
+        || c == 32u32
+        || c == 133u32
+        || c == 160u32
+        || c == 5760u32
+        || (c >= 8192u32 && c <= 8202u32)
+        || c == 8232u32
+        || c == 8233u32
+        || c == 8239u32
+        || c == 8287u32
+        || c == 12288u32
+}
+
+pub fn redact_secrets(input: str) -> str {
+    let out = input.clone()
+    let bearer = try out.find("Bearer ")
+    if bearer.is_ok() {
+        let idx = bearer.ok() ?? 0
+        let rest = out[idx + 7..out.len()].clone()
+        let token = ""
+        for c in rest.chars() {
+            if is_rust_whitespace(c) {
+                break
+            }
+            std.text.push_scalar(mut token, c)
+        }
+        let token_len = token.len()
+        if token_len > 0 {
+            let before = out[0..idx].clone()
+            let after = out[idx + 7 + token_len..out.len()].clone()
+            out = "${before}Bearer ***${after}"
+        }
+    }
+    let prefixes: Vec<str> = ["sk-", "sk_live_", "sk_test_"]
+    for prefix in prefixes {
+        let found = try out.find(prefix.clone())
+        if found.is_ok() {
+            let start = found.ok() ?? 0
+            let tail = out[start..out.len()].clone()
+            let matched = 0u64
+            for c in tail.chars() {
+                let ascii_ok = (c >= 48u32 && c <= 57u32)
+                    || (c >= 65u32 && c <= 90u32)
+                    || (c >= 97u32 && c <= 122u32)
+                    || c == 95u32
+                    || c == 45u32
+                if !ascii_ok {
+                    break
+                }
+                matched = matched + 1
+            }
+            if matched > prefix.len() + 4u64 {
+                let before = out[0..start].clone()
+                let after = out[start + matched..out.len()].clone()
+                let replacement = "${prefix}***"
+                out = "${before}${replacement}${after}"
+            }
+        }
+    }
+    out
 }
 
 // ── Write policy (src/write_policy.rs) ──────────────────────────────────────
@@ -2653,6 +2718,12 @@ pub fn run_op(root: std.json.Value) -> std.json.Value fails { BadInput } {
         }
         return o.finish()
     }
+    if op == "redact_secrets" {
+        let text = as_str(field(root, "text")?)?
+        let o = std.json.object()
+        o.push("redacted", std.json.Value.Str { value: redact_secrets(text) })
+        return o.finish()
+    }
     if op == "write_policy" {
         let mode_s = str_field_or(root.clone(), "mode", "solo")? 
         let mode = if mode_s == "shared_closed" { WriteMode.SharedClosed } else { WriteMode.Solo }
@@ -3927,6 +3998,22 @@ test "deployment environment profiles" {
     }
     assert environment_error("Stäging".clone()) == "configuration error: invalid environment 'stäging' — expected dev, staging, or prod"
     assert environment_error("".clone()) == "configuration error: invalid environment '' — expected dev, staging, or prod"
+}
+
+test "secret redaction" {
+    assert redact_secrets("Authorization: Bearer FAKE_TOKEN_FOR_UNIT_TEST_ONLY".clone()) == "Authorization: Bearer ***"
+    assert redact_secrets("Bearer ".clone()) == "Bearer "
+    assert redact_secrets("Bearer  next".clone()) == "Bearer  next"
+    assert is_rust_whitespace(160u32)
+    assert redact_secrets("Bearer abc tail".clone()) == "Bearer *** tail"
+    assert redact_secrets("Bearer sécret tail".clone()) == "Bearer *** tail"
+    assert redact_secrets("Bearer a Bearer b".clone()) == "Bearer *** Bearer b"
+    assert redact_secrets("sk-abcd".clone()) == "sk-abcd"
+    assert redact_secrets("sk-abcde tail".clone()) == "sk-*** tail"
+    assert redact_secrets("key sk_live_abcde12345 tail".clone()) == "key sk_live_*** tail"
+    assert redact_secrets("sk_test_abcde12345".clone()) == "sk_test_***"
+    assert redact_secrets("sk-abcde sk_live_abcdefgh".clone()) == "sk-*** sk_live_***"
+    assert redact_secrets("é sk-abcde".clone()) == "é sk-***"
 }
 
 fn assert_ql_error(input: str, expected_code: str) {

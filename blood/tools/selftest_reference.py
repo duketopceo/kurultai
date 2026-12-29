@@ -137,6 +137,22 @@ def main() -> int:
     assert ref.environment_profile("Stäging")["error"] == (
         "configuration error: invalid environment 'stäging' — expected dev, staging, or prod"
     )
+
+    # Secret redaction.
+    assert ref.redact_secrets("Authorization: Bearer FAKE_TOKEN_FOR_UNIT_TEST_ONLY") == (
+        "Authorization: Bearer ***"
+    )
+    assert ref.redact_secrets("Bearer ") == "Bearer "
+    assert ref.redact_secrets("Bearer  next token") == "Bearer  next token"
+    assert ref.redact_secrets("Bearer abc\xa0tail") == "Bearer ***\xa0tail"
+    assert ref.redact_secrets("Bearer sécret tail") == "Bearer *** tail"
+    assert ref.redact_secrets("Bearer a Bearer b") == "Bearer *** Bearer b"
+    assert ref.redact_secrets("sk-abcd") == "sk-abcd"
+    assert ref.redact_secrets("sk-abcde tail") == "sk-*** tail"
+    assert ref.redact_secrets("key sk_live_abcde12345 tail") == "key sk_live_*** tail"
+    assert ref.redact_secrets("sk_test_abcde12345") == "sk_test_***"
+    assert ref.redact_secrets("sk-abcde sk_live_abcdefgh") == "sk-*** sk_live_***"
+    assert ref.redact_secrets("é sk-abcde") == "é sk-***"
     wp = ref.write_policy({"mode": "shared_closed", "transport": "mcp", "agent_id": "cursor",
                            "namespace": "team-a", "metadata": {"write_transport": "spoof"}})
     assert wp["contains_writes"] is True and wp["promote_allowed"] is False

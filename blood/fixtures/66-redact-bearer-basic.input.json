@@ -1,0 +1,4 @@
+{
+  "op": "redact_secrets",
+  "text": "Authorization: Bearer FAKE_TOKEN_FOR_UNIT_TEST_ONLY"
+}
