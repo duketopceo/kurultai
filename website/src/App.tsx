@@ -34,7 +34,6 @@ export function App() {
   const [state, dispatch] = useReducer(reducer, initialState);
   const [selected, setSelected] = useState<Atom | null>(null);
   const [live, setLive] = useState(true);
-  const [loadMsg, setLoadMsg] = useState('Loading memories…');
   const [codeRepos, setCodeRepos] = useState<{ name: string; count: number }[]>([]);
   const [codeReposError, setCodeReposError] = useState<string | null>(null);
   const [loadTier, setLoadTier] = useState<LoadTier>(savedLoadTier);
@@ -63,7 +62,6 @@ export function App() {
     graphAbortRef.current = ac;
     try {
       dbg('fetchGraph start, tier:', tier);
-      setLoadMsg(`Loading ${tier}…`);
       const t0 = performance.now();
       const cap = LOAD_TIER_CAPS[tier];
       const [brainAtoms, repoList, onto] = await Promise.all([
@@ -83,12 +81,10 @@ export function App() {
       const elapsed = performance.now() - t0;
       dbg(`fetchGraph done: ${atoms.length} cortex + ${repoList.repos?.length ?? 0} repos in ${elapsed.toFixed(0)}ms (tier: ${tier})`);
       reportPerf('tier_load_ms', elapsed, perfTierOf(tier));
-      setLoadMsg(`${atoms.length} memories · ${tier}`);
       dispatch({ type: 'SET_ATOMS', atoms, total: brainAtoms.length });
     } catch (e) {
       if ((e as Error)?.name !== 'AbortError') {
         dbg('fetchGraph error:', e);
-        setLoadMsg('Failed to load memories — check daemon');
       }
     }
   }, [loadTier]);

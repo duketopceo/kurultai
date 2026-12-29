@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+**Stale code removal:**
+
+- Removed an unread state value in the dashboard and an unread field in the 3D view; `ui/` is rebuilt. No behaviour change.
+- Agent connection prompt: the who-knows route is `/who_knows`, request body field names and the `login` command match the code, and the reference to a CLI command that does not exist is gone.
+
 **Blood experiments:**
 
 - The Blood `extract` port no longer reports code-like `@` tokens as people, matching the Rust filter. The oracle and compare printer now cover it. No product code changes.

@@ -2,7 +2,7 @@
 index: kurultai/v1
 folder: .
 updated: 2026-12-28
-version: 50
+version: 51
 ---
 
 # `.`
@@ -75,6 +75,7 @@ Live product queue: [`docs/plans/phase-6-next-work-orders.md`](docs/plans/phase-
 
 ## Recent
 
+- 2026-12-28 — stale code removed from `website/`, `ui/` rebuilt, stale doc references fixed
 - 2026-12-28 — `experiments/blood/`: Blood `extract` skips code-like `@` tokens as Rust does; new oracle cases
 - 2026-12-27 — `docs/plans/2026-12-27-001`: hot cache and search/recall hard abstain plan
 - 2026-12-28 — review fixes for batched reconcile steps: lock strength, no idle write lock, stale input hash (#607 U4)

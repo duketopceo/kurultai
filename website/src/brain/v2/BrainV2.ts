@@ -311,7 +311,6 @@ export class BrainV2 {
   private pixel = false;
   private bg!: Mesh;
   private bgMat!: ShaderMaterial;
-  private theme: BrainTheme = 'dark';
   private effects = true;
   private cortexCenter = new Vector3();
   private cortexRadius = 1;
@@ -502,7 +501,6 @@ export class BrainV2 {
 
   /** Light = near-black ink on paper (normal blending); dark = white additive light on black. */
   setTheme(t: BrainTheme) {
-    this.theme = t;
     lightNow = t === 'light';
     const pal = PALETTE[t];
     THEME.uInk.value.set(pal.ink[0], pal.ink[1], pal.ink[2]);
