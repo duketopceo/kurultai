@@ -1,6 +1,6 @@
 // kurultai_core: Blood port of Kurultai's deterministic retrieval + ingest core.
 // Semantics mirror Rust sources at kurultai@82d77bc (2026-12-28):
-//   src/quality/gate.rs, src/quality/merge.rs, src/query/rrf.rs,
+//   src/quality/gate.rs, src/quality/merge.rs, src/query/rrf.rs, src/types.rs,
 //   src/query/hybrid.rs, src/rerank/mod.rs, src/store/mod.rs (FTS query),
 //   src/ingest/dump.rs, src/project.rs, src/write_policy.rs, src/memory/tier.rs,
 //   src/mcp/brain.rs (source diversification).
@@ -13,6 +13,7 @@ const MIN_TRUSTED_CHARS: u64 = 80
 const MAX_PROJECT_LEN: u64 = 64
 const RRF_K: f64 = 60.0
 const SOFT_LABEL_BOOST_ALPHA: f64 = 0.5
+const SOFT_LABEL_MAX: u64 = 16
 const QUALITY_BOOST_ALPHA: f64 = 0.15
 const MAX_CHUNK_WORDS: u64 = 400
 const QUALITY_SCORE_KEY: str = "quality_score"
@@ -450,6 +451,24 @@ fn query_matches_soft_label(query_lc: str, labels: Vec<SoftLabel>) -> Option<f32
         }
     }
     best
+}
+
+pub fn normalize_soft_labels(labels: Vec<SoftLabel>) -> Vec<SoftLabel> {
+    let out: Vec<SoftLabel> = []
+    let limit = if labels.len() < SOFT_LABEL_MAX { labels.len() } else { SOFT_LABEL_MAX }
+    for i in 0..limit {
+        let l = labels[i].clone()
+        let name = l.name.trim().clone()
+        if name.len() > 0 {
+            out.push(SoftLabel {
+                label_id: l.label_id,
+                name: name,
+                score: clamp01_f32(l.score),
+                aliases: l.aliases.clone(),
+            })
+        }
+    }
+    out
 }
 
 pub fn apply_soft_label_boost(query: str, results: Vec<Ranked>) -> Vec<Ranked> {
@@ -1646,6 +1665,23 @@ fn ranked_json(r: Ranked) -> std.json.Value {
     o.finish()
 }
 
+fn soft_label_json(l: SoftLabel) -> std.json.Value {
+    let o = std.json.object()
+    o.push("label_id", std.json.Value.from_i64(l.label_id))
+    o.push("name", std.json.Value.Str { value: l.name.clone() })
+    o.push("score", std.json.Value.from_f64(l.score.to_f64()))
+    o.push("aliases", json_str_list(l.aliases.clone()))
+    o.finish()
+}
+
+fn soft_labels_json(ls: Vec<SoftLabel>) -> std.json.Value {
+    let vals: Vec<std.json.Value> = []
+    for i in 0..ls.len() {
+        vals.push(soft_label_json(ls[i].clone()))
+    }
+    std.json.Value.List { items: vals.items }
+}
+
 fn ranked_list_json(rs: Vec<Ranked>) -> std.json.Value {
     let vals: Vec<std.json.Value> = []
     for r in rs {
@@ -2584,6 +2620,15 @@ pub fn run_op(root: std.json.Value) -> std.json.Value fails { BadInput } {
         let hits = parse_search_hits(field(root.clone(), "hits")?)?
         let limit = as_u64(field(root, "limit")?)?
         return diversify_hits_json(diversify_by_source(hits, limit))
+    }
+    if op == "normalize_soft_labels" {
+        let labels = match opt_field(root.clone(), "labels") {
+            .Some(x) => parse_soft_labels(x)?,
+            .None => [],
+        }
+        let o = std.json.object()
+        o.push("labels", soft_labels_json(normalize_soft_labels(labels)))
+        return o.finish()
     }
     if op == "vector_cosine" {
         let query = parse_f32_vector(field(root.clone(), "query")?)?
@@ -3610,6 +3655,34 @@ test "blooddb vector cosine helper" {
     assert zero.is_none()
     let empty: Option<str> = try run_raw("{\"op\":\"vector_cosine\",\"query\":[],\"row\":[]}")
     assert empty.is_none()
+}
+
+test "soft label normalization" {
+    let labels: Vec<SoftLabel> = [
+        SoftLabel { label_id: 7, name: "  infra\t".clone(), score: 1.5, aliases: ["ops".clone()] },
+        SoftLabel { label_id: 8, name: "   ".clone(), score: 0.5, aliases: [] },
+        SoftLabel { label_id: 9, name: "low".clone(), score: -0.25, aliases: ["floor".clone()] },
+    ]
+    let out = normalize_soft_labels(labels)
+    assert out.len() == 2
+    assert out[0].label_id == 7
+    assert out[0].name == "infra"
+    assert out[0].score == 1.0
+    assert out[0].aliases.len() == 1
+    assert out[0].aliases[0] == "ops"
+    assert out[1].name == "low"
+    assert out[1].score == 0.0
+    let many: Vec<SoftLabel> = []
+    for i in 0..17 {
+        let nm = if i < 2 { "   " } else { "label".clone() }
+        many.push(SoftLabel { label_id: i.to_i64(), name: nm, score: 0.5, aliases: [] })
+    }
+    let capped = normalize_soft_labels(many)
+    assert capped.len() == 14
+    assert capped[0].label_id == 2
+    assert capped[13].label_id == 15
+    let empty = normalize_soft_labels([])
+    assert empty.len() == 0
 }
 
 test "json cli smoke and malformed input" {

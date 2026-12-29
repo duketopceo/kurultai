@@ -5,7 +5,7 @@ Transcribed from Rust source at kurultai@82d77bc (read-only checkout):
   src/quality/gate.rs, src/quality/merge.rs, src/query/rrf.rs,
   src/query/hybrid.rs, src/rerank/mod.rs, src/store/mod.rs (FTS query),
   src/ingest/dump.rs, src/project.rs, src/write_policy.rs,
-  src/memory/tier.rs, src/synthesize/mod.rs, src/types.rs (Citation),
+  src/memory/tier.rs, src/synthesize/mod.rs, src/types.rs (Citation, SoftLabel),
   src/query/context.rs, src/mcp/brain.rs (diversify_by_source).
 It is NOT upstream code and upstream was not executed for parity. This module
 generates golden fixtures and independently checks the Blood port.
@@ -26,6 +26,7 @@ MIN_TRUSTED_CHARS = 80
 MAX_PROJECT_LEN = 64
 RRF_K = 60.0
 SOFT_LABEL_BOOST_ALPHA = 0.5
+SOFT_LABEL_MAX = 16
 QUALITY_BOOST_ALPHA = 0.15
 MAX_CHUNK_WORDS = 400
 SYNTH_MAX_HITS = 8
@@ -274,6 +275,20 @@ def query_matches_soft_label(query_lc: str, labels: list[dict[str, Any]]) -> flo
             if a and a in query_lc:
                 best = sl["score"] if best is None else max(best, sl["score"])
     return best
+
+
+def normalize_soft_labels(labels: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    out = []
+    for l in labels[:SOFT_LABEL_MAX]:
+        name = l["name"].strip()
+        if name:
+            out.append({
+                "label_id": l["label_id"],
+                "name": name,
+                "score": f32(min(max(l["score"], 0.0), 1.0)),
+                "aliases": list(l["aliases"]),
+            })
+    return out
 
 
 def apply_soft_label_boost(query: str, results: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -1245,6 +1260,9 @@ def run(inp: dict[str, Any]) -> dict[str, Any]:
     if op == "diversify_by_source":
         hits = parse_search_results(inp["hits"])
         return {"hits": diversify_hits_out(diversify_by_source(hits, int(inp["limit"])))}
+    if op == "normalize_soft_labels":
+        labels = parse_soft_labels(inp.get("labels"))
+        return {"labels": normalize_soft_labels(labels)}
     if op == "vector_cosine":
         return vector_cosine(inp["query"], inp["row"])
     if op == "context_chunk_coords":

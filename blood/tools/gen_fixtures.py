@@ -460,6 +460,47 @@ def main():
         "row": list(range(17, 0, -1)),
     })
 
+    write_case("63-normalize-soft-labels", {
+        "op": "normalize_soft_labels",
+        "labels": [
+            {"label_id": 7, "name": "  infra\t", "score": 1.5, "aliases": ["ops", "sre"]},
+            {"label_id": 8, "name": " low ", "score": -0.25, "aliases": []},
+            {"label_id": 9, "name": "mid", "score": 0.333333333333, "aliases": ["core"]},
+            {"label_id": 10, "name": "\nhigh\r", "score": 0.99999999, "aliases": []},
+        ],
+    })
+    write_case("63b-normalize-soft-labels-empty-names", {
+        "op": "normalize_soft_labels",
+        "labels": [
+            {"label_id": 1, "name": "", "score": 0.5, "aliases": []},
+            {"label_id": 2, "name": "   ", "score": 0.5, "aliases": ["kept"]},
+            {"label_id": 3, "name": "\t\n", "score": 0.5, "aliases": []},
+            {"label_id": 4, "name": " kept ", "score": 0.5, "aliases": []},
+        ],
+    })
+    write_case("63c-normalize-soft-labels-cap-before-filter", {
+        "op": "normalize_soft_labels",
+        "labels": [
+            {"label_id": i, "name": "   " if i < 2 else f"label-{i}", "score": 0.5,
+             "aliases": [] if i % 3 else [f"a{i}"]}
+            for i in range(17)
+        ],
+    })
+    write_case("63d-normalize-soft-labels-boundaries", {
+        "op": "normalize_soft_labels",
+        "labels": [
+            {"label_id": 0, "name": "zero", "score": 0.0, "aliases": []},
+            {"label_id": 1, "name": "one", "score": 1.0, "aliases": []},
+            {"label_id": 2, "name": "below", "score": -0.0001, "aliases": []},
+            {"label_id": 3, "name": "above", "score": 1.0001, "aliases": ["x"]},
+            {"label_id": 4, "name": "f32-round", "score": 0.123456789, "aliases": ["a", "b"]},
+        ],
+    })
+    write_case("63e-normalize-soft-labels-empty", {
+        "op": "normalize_soft_labels",
+        "labels": [],
+    })
+
     write_case("30-project-normalize", {"op": "project_normalize", "project": "  Team-Alpha  "})
     write_case("30b-project-normalize-long", {
         "op": "project_normalize", "project": "A" * 70 + "tail",

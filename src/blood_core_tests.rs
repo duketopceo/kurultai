@@ -20,7 +20,7 @@ use crate::query::{
 use crate::rerank::apply_rerank_order;
 use crate::store::{sanitize_fts_query, SqliteVecStore, Store};
 use crate::synthesize::{extractive_answer, graph_chain_from_hits, who_knows_from_hits};
-use crate::types::{KnowledgeAtom, SearchResult, SoftLabel, TrustLane};
+use crate::types::{normalize_soft_labels, KnowledgeAtom, SearchResult, SoftLabel, TrustLane};
 use crate::write_policy::{
     actor_transport, promote_allowed, WriteContext, WriteMode, WriteTransport,
 };
@@ -306,6 +306,22 @@ fn rust_vector_cosine(input: &Value) -> Value {
 async fn rust_oracle(input: &Value) -> Value {
     let op = str_field(input, "op");
     match op {
+        "normalize_soft_labels" => {
+            let labels = parse_soft_labels(input.get("labels"));
+            let normalized = normalize_soft_labels(&labels);
+            let labels: Vec<Value> = normalized
+                .iter()
+                .map(|l| {
+                    json!({
+                        "label_id": l.label_id,
+                        "name": l.name,
+                        "score": l.score,
+                        "aliases": l.aliases,
+                    })
+                })
+                .collect();
+            json!({"labels": labels})
+        }
         "vector_cosine" => rust_vector_cosine(input),
         "fts_sanitize" => json!({"query": sanitize_fts_query(str_field(input, "query"))}),
         "gate" => rust_gate_fixture(input).await,
@@ -658,7 +674,7 @@ async fn blood_core_matches_rust_oracle_on_all_fixtures() {
         })
         .collect();
     paths.sort();
-    assert_eq!(paths.len(), 128, "unexpected Blood fixture count");
+    assert_eq!(paths.len(), 133, "unexpected Blood fixture count");
 
     let mut bloodql_count = 0usize;
     let mut oracle_count = 0usize;
@@ -726,7 +742,7 @@ async fn blood_core_matches_rust_oracle_on_all_fixtures() {
         }
     }
     assert_eq!(bloodql_count, 23, "BloodQL fixture count");
-    assert_eq!(oracle_count, 105, "Rust differential fixture count");
+    assert_eq!(oracle_count, 110, "Rust differential fixture count");
 }
 
 #[tokio::test]

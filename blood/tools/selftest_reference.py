@@ -135,6 +135,22 @@ def main() -> int:
     assert atoms[0]["id"] == ref.atom_id("notes", atoms[0]["source_id"], atoms[0]["metadata"]["content_hash"])
     assert ref.atomize_markdown("notes", "empty.md", "---\ntitle: X\n---\n") == []
 
+    # Soft label normalization.
+    labels = ref.parse_soft_labels([
+        {"label_id": 7, "name": "  infra\t", "score": 1.5, "aliases": ["ops"]},
+        {"label_id": 8, "name": "   ", "score": 0.5, "aliases": []},
+        {"label_id": 9, "name": " low ", "score": -0.25, "aliases": []},
+    ])
+    normalized = ref.normalize_soft_labels(labels)
+    assert [(l["label_id"], l["name"], l["score"], l["aliases"]) for l in normalized] == [
+        (7, "infra", 1.0, ["ops"]), (9, "low", 0.0, [])]
+    many = ref.parse_soft_labels(
+        [{"label_id": i, "name": "   " if i < 2 else "label", "score": 0.5,
+          "aliases": []} for i in range(17)])
+    capped = ref.normalize_soft_labels(many)
+    assert [l["label_id"] for l in capped] == list(range(2, 16))
+    assert ref.normalize_soft_labels([]) == []
+
     # BloodDB vector cosine semantics.
     assert ref.vector_cosine([3, 4], [3, 4]) == {"score": 1.0, "query_energy": 25.0}
     assert ref.vector_cosine([1, 0, 0], [0, 1, 0]) == {"score": 0.0, "query_energy": 1.0}

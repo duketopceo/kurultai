@@ -7,7 +7,7 @@ version: 6
 
 # `blood/fixtures/`
 
-**Does:** Golden JSON fixtures for Blood-vs-Python-reference parity. Each `*.input.json` has a matching `*.expected.json`; `99-malformed.input.txt` expects a nonzero exit with empty stdout. The `56*` fixtures cover JSON/NDJSON record atomization; the `57*` fixtures cover extractive synthesis, citation metadata, graph chain, and `who_knows` helpers; the `58*`–`60*` fixtures cover markdown context coordinates, excerpts, and budgeted merging; the `61*` fixtures cover MCP source diversification; the `62*` fixtures cover the adapted BloodDB vector cosine kernel.
+**Does:** Golden JSON fixtures for Blood-vs-Python-reference parity. Each `*.input.json` has a matching `*.expected.json`; `99-malformed.input.txt` expects a nonzero exit with empty stdout. The `56*` fixtures cover JSON/NDJSON record atomization; the `57*` fixtures cover extractive synthesis, citation metadata, graph chain, and `who_knows` helpers; the `58*`–`60*` fixtures cover markdown context coordinates, excerpts, and budgeted merging; the `61*` fixtures cover MCP source diversification; the `62*` fixtures cover the adapted BloodDB vector cosine kernel; the `63*` fixtures cover soft-label normalization.
 
 **Up:** [`../INDEX.md`](../INDEX.md)
 
@@ -271,6 +271,16 @@ version: 6
 | `62d-vector-cosine-mixed.input.json` | parity fixture | — | — | 2026-12-28 | 1 | BloodDB vector cosine |
 | `62e-vector-cosine-simd-tail.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | BloodDB vector cosine |
 | `62e-vector-cosine-simd-tail.input.json` | parity fixture | — | — | 2026-12-28 | 1 | BloodDB vector cosine |
+| `63-normalize-soft-labels.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | soft-label normalization |
+| `63-normalize-soft-labels.input.json` | parity fixture | — | — | 2026-12-28 | 1 | soft-label normalization |
+| `63b-normalize-soft-labels-empty-names.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | soft-label normalization |
+| `63b-normalize-soft-labels-empty-names.input.json` | parity fixture | — | — | 2026-12-28 | 1 | soft-label normalization |
+| `63c-normalize-soft-labels-cap-before-filter.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | soft-label normalization |
+| `63c-normalize-soft-labels-cap-before-filter.input.json` | parity fixture | — | — | 2026-12-28 | 1 | soft-label normalization |
+| `63d-normalize-soft-labels-boundaries.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | soft-label normalization |
+| `63d-normalize-soft-labels-boundaries.input.json` | parity fixture | — | — | 2026-12-28 | 1 | soft-label normalization |
+| `63e-normalize-soft-labels-empty.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | soft-label normalization |
+| `63e-normalize-soft-labels-empty.input.json` | parity fixture | — | — | 2026-12-28 | 1 | soft-label normalization |
 | `99-malformed.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | initial fixture set |
 | `99-malformed.input.txt` | parity fixture | — | — | 2026-12-28 | 1 | initial fixture set |
 
@@ -282,3 +292,4 @@ version: 6
 - 2026-12-28 — add 11 markdown context coordinate, excerpt, and budgeted-merge cases (117 parity fixtures total).
 - 2026-12-28 — add 7 source diversification cap, overflow, limit-edge, and Unicode cases (124 parity fixtures total).
 - 2026-12-28 — add 5 BloodDB vector cosine cases (129 parity fixtures total).
+- 2026-12-28 — add 5 soft-label normalization cases (134 parity fixtures total).
