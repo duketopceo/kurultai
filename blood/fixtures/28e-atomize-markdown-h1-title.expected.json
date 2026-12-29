@@ -1,0 +1,25 @@
+{
+  "atoms": [
+    {
+      "content": "# Real H1\nBody text.",
+      "id": "c5a12bf6b01ce486f1b71895ac27c8d627e1c05c122e33b9bb91050b2941bb7f",
+      "indexed_at": "",
+      "metadata": {
+        "chunk_count": "1",
+        "chunk_index": "0",
+        "content_hash": "f7273d32b757cdbcf529b495879991be5fe453a2b983dec1c615a84c6263a697",
+        "doc_title": "Real H1",
+        "doc_type": "Guide",
+        "quality_score": "0.2313",
+        "rel_path": "dir/index.md"
+      },
+      "resolution": null,
+      "source": "notes",
+      "source_id": "dir/index.md",
+      "summary": "# Real H1\nBody text.",
+      "tags": [],
+      "title": "index",
+      "trust_lane": "trusted"
+    }
+  ]
+}

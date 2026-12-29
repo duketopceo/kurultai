@@ -1,0 +1,24 @@
+{
+  "answer": "Based on indexed atoms:\n-  (markdown/docs/empty.md): ",
+  "citations": [
+    {
+      "atom_id": "id-1",
+      "excerpt": "",
+      "file_path": "docs/empty.md",
+      "source": "markdown",
+      "source_id": "docs/empty.md",
+      "title": "",
+      "title_hash": "e3b0c44298fc1c14",
+      "url": null
+    }
+  ],
+  "confidence": 0.95,
+  "graph_chain": [
+    "docs/empty.md"
+  ],
+  "question": "Anything?",
+  "sources_used": [
+    "markdown"
+  ],
+  "synthesizer": "extractive"
+}

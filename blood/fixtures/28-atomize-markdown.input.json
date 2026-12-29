@@ -1,0 +1,6 @@
+{
+  "op": "atomize_markdown",
+  "rel_path": "notes/file.md",
+  "source": "notes",
+  "text": "---\ntitle: My Note\ntags: [alpha, beta]\ntype: Runbook\nsupersedes: old-note\nrelated: [a, b]\n---\n## Intro\nHello #ignored world.\n## Details\nMore text #beta\n"
+}

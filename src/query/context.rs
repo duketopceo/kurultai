@@ -97,13 +97,13 @@ fn neighbor_visible(
         && filter.atom_visible(atom)
 }
 
-fn chunk_coords(atom: &KnowledgeAtom) -> Option<(String, u32)> {
+pub(crate) fn chunk_coords(atom: &KnowledgeAtom) -> Option<(String, u32)> {
     let rel = atom.metadata.get("rel_path")?.clone();
     let idx: u32 = atom.metadata.get("chunk_index")?.parse().ok()?;
     Some((rel, idx))
 }
 
-fn hit_excerpt(atom: &KnowledgeAtom) -> String {
+pub(crate) fn hit_excerpt(atom: &KnowledgeAtom) -> String {
     if !atom.summary.trim().is_empty() {
         atom.summary.clone()
     } else {
@@ -111,7 +111,7 @@ fn hit_excerpt(atom: &KnowledgeAtom) -> String {
     }
 }
 
-fn neighbor_snippet(atom: &KnowledgeAtom) -> String {
+pub(crate) fn neighbor_snippet(atom: &KnowledgeAtom) -> String {
     let raw = if !atom.summary.trim().is_empty() {
         atom.summary.as_str()
     } else {
@@ -120,7 +120,7 @@ fn neighbor_snippet(atom: &KnowledgeAtom) -> String {
     raw.chars().take(120).collect()
 }
 
-fn merge_budgeted(parts: &[String], cap: usize) -> String {
+pub(crate) fn merge_budgeted(parts: &[String], cap: usize) -> String {
     let mut out = String::new();
     for (i, part) in parts.iter().enumerate() {
         let sep = if i == 0 { "" } else { "\n" };

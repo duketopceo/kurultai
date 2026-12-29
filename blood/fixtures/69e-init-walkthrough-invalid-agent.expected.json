@@ -1,0 +1,4 @@
+{
+  "error": "configuration error: unsupported agent 'bad agent' — supports: cursor, claude, codex, hermes, all, none",
+  "ok": false
+}

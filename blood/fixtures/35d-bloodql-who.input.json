@@ -1,0 +1,4 @@
+{
+  "op": "bloodql",
+  "query": "who_knows \"who owns sqlite?\" trusted"
+}

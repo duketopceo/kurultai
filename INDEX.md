@@ -22,6 +22,7 @@ Live product queue: [`docs/plans/phase-6-next-work-orders.md`](docs/plans/phase-
 ## Children
 
 - [`.github/`](.github/INDEX.md) — CI, templates, CODEOWNERS
+- [`blood/`](blood/INDEX.md) — Blood rewrite core, parity fixtures, research notes
 - [`.compound-engineering/`](.compound-engineering/INDEX.md) — Compound Engineering per-checkout local configuration
 - [`.devcontainer/`](.devcontainer/INDEX.md) — Local dev-container dogfood definitions (Debian + Ubuntu)
 - [`assets/`](assets/INDEX.md) — Brand assets (owner-selected Tono Ring)
@@ -75,6 +76,8 @@ Live product queue: [`docs/plans/phase-6-next-work-orders.md`](docs/plans/phase-
 
 ## Recent
 
+- 2026-12-29 — sync `origin/main` into `feat/blood-core-rewrite`; Blood runtime dispatch preserves main retrieval degradation, scoping, and temporal filters
+- 2026-12-28 — Blood FTS sanitizer runtime wiring, Unicode whitespace fix, and read-test/index coverage.
 - 2026-12-29 — perf recovery U7 review fixes: KURULTAI_BANNER env override disables plugin art, unknown TTY width falls back to compact, MCP help guard skips global value flags, docs/indexes updated
 - 2026-12-29 — perf recovery U7: owner-selected Tono Ring CLI banner (compact/wide, Unicode/ASCII), width/TTY policy, docs and CLI smoke tests
 - 2026-12-29 — perf recovery U8 review: `--size` stops cargo-bloat process tree on timeout before restore; Windows uses `kurultai.exe`

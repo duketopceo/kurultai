@@ -1,0 +1,24 @@
+{
+  "atoms": [
+    {
+      "content": "Plain body paragraph with #tag_one and #tag_two.",
+      "id": "47e35739323ebf779e11fc143c59bcb99c2fb9f7fa8e78f8507c206c8c39000a",
+      "indexed_at": "",
+      "metadata": {
+        "chunk_count": "1",
+        "chunk_index": "0",
+        "content_hash": "74ec88586890ed715e9d91f5c60f6a9c1ad597a315ac1d23447e7feaca79f516",
+        "doc_title": "my-note_v1.md",
+        "quality_score": "0.2562",
+        "rel_path": "dir/my-note_v1.md"
+      },
+      "resolution": null,
+      "source": "notes",
+      "source_id": "dir/my-note_v1.md",
+      "summary": "Plain body paragraph with #tag_one and #tag_two.",
+      "tags": [],
+      "title": "my note v1",
+      "trust_lane": "trusted"
+    }
+  ]
+}

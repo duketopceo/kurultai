@@ -1,0 +1,58 @@
+{
+  "atoms": [
+    {
+      "content": "[notes/file.md > My Note > Intro]\nHello #ignored world.",
+      "id": "ab9df72537452cadb3976b0d2f4fd3b1e9f36c2bbbc25caa961dc2f439290cdf",
+      "indexed_at": "",
+      "metadata": {
+        "chunk_count": "2",
+        "chunk_index": "0",
+        "content_hash": "42f7169eb08650aa86d1c6ebd1dbcb3adb324bf2c94e0e74a1111dc51cfec9d7",
+        "doc_title": "My Note",
+        "doc_type": "Runbook",
+        "fm_related": "[a, b]",
+        "fm_supersedes": "old-note",
+        "heading": "Intro",
+        "quality_score": "0.2459",
+        "rel_path": "notes/file.md"
+      },
+      "resolution": null,
+      "source": "notes",
+      "source_id": "notes/file.md#Intro#c0",
+      "summary": "[notes/file.md > My Note > Intro]\nHello #ignored world.",
+      "tags": [
+        "alpha",
+        "beta"
+      ],
+      "title": "My Note — Intro",
+      "trust_lane": "trusted"
+    },
+    {
+      "content": "[notes/file.md > My Note > Details]\nMore text #beta",
+      "id": "1a135b7f2e22bc860d780932227af1e78e13afc41f63154ac5b02bb6c63f865f",
+      "indexed_at": "",
+      "metadata": {
+        "chunk_count": "2",
+        "chunk_index": "1",
+        "content_hash": "39defb864b8e960c64f8529215a55838cceb4e3b2ce59b056cba0af06121fe9f",
+        "doc_title": "My Note",
+        "doc_type": "Runbook",
+        "fm_related": "[a, b]",
+        "fm_supersedes": "old-note",
+        "heading": "Details",
+        "quality_score": "0.2434",
+        "rel_path": "notes/file.md"
+      },
+      "resolution": null,
+      "source": "notes",
+      "source_id": "notes/file.md#Details#c1",
+      "summary": "[notes/file.md > My Note > Details]\nMore text #beta",
+      "tags": [
+        "alpha",
+        "beta"
+      ],
+      "title": "My Note — Details",
+      "trust_lane": "trusted"
+    }
+  ]
+}

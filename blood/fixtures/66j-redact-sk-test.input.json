@@ -1,0 +1,4 @@
+{
+  "op": "redact_secrets",
+  "text": "sk_test_abcde12345"
+}

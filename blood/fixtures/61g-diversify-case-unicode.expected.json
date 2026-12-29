@@ -1,0 +1,94 @@
+{
+  "hits": [
+    {
+      "id": "id-1",
+      "matched_by": [
+        "fts"
+      ],
+      "rank": 1,
+      "score": 0.5,
+      "source": "Pond",
+      "source_id": "p0"
+    },
+    {
+      "id": "id-1",
+      "matched_by": [
+        "fts"
+      ],
+      "rank": 1,
+      "score": 0.5,
+      "source": "pond",
+      "source_id": "q0"
+    },
+    {
+      "id": "id-1",
+      "matched_by": [
+        "fts"
+      ],
+      "rank": 1,
+      "score": 0.5,
+      "source": "Pond",
+      "source_id": "p1"
+    },
+    {
+      "id": "id-1",
+      "matched_by": [
+        "fts"
+      ],
+      "rank": 1,
+      "score": 0.5,
+      "source": "Pond",
+      "source_id": "p2"
+    },
+    {
+      "id": "id-1",
+      "matched_by": [
+        "fts"
+      ],
+      "rank": 1,
+      "score": 0.5,
+      "source": "pond",
+      "source_id": "q1"
+    },
+    {
+      "id": "id-1",
+      "matched_by": [
+        "fts"
+      ],
+      "rank": 1,
+      "score": 0.5,
+      "source": "pond",
+      "source_id": "q2"
+    },
+    {
+      "id": "id-1",
+      "matched_by": [
+        "fts"
+      ],
+      "rank": 1,
+      "score": 0.5,
+      "source": "naïve",
+      "source_id": "u0"
+    },
+    {
+      "id": "id-1",
+      "matched_by": [
+        "fts"
+      ],
+      "rank": 1,
+      "score": 0.5,
+      "source": "Pond",
+      "source_id": "p3"
+    },
+    {
+      "id": "id-1",
+      "matched_by": [
+        "fts"
+      ],
+      "rank": 1,
+      "score": 0.5,
+      "source": "pond",
+      "source_id": "q3"
+    }
+  ]
+}

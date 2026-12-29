@@ -1,0 +1,11 @@
+{
+  "ok": true,
+  "plan": {
+    "limit": 10,
+    "op": "recall",
+    "project": null,
+    "query": "onboarding",
+    "tags": [],
+    "trusted_only": true
+  }
+}

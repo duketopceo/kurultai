@@ -1,0 +1,9 @@
+{
+  "cap": 5,
+  "op": "context_merge",
+  "parts": [
+    "",
+    "abc",
+    "def"
+  ]
+}

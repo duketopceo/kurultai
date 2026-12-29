@@ -1,0 +1,6 @@
+{
+  "op": "atomize_json",
+  "rel_path": "dumps/empty.json",
+  "source": "notes",
+  "text": "[]"
+}

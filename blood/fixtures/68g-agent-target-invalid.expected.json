@@ -1,0 +1,4 @@
+{
+  "error": "configuration error: unsupported agent 'bogus' — supports: cursor, claude, codex, hermes, all, none",
+  "ok": false
+}

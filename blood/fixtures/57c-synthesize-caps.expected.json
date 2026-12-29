@@ -1,0 +1,113 @@
+{
+  "answer": "Based on indexed atoms:\n- Long summary (notes/note-shared): éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé\n- Long content (notes/note-one): 🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀\n- Substring summary (github/note-two): short summary 2\n- Duplicate shared (notes/note-shared): third content and it is not a substring issue\n- Multi hop four (web/note-four): fourth content body",
+  "citations": [
+    {
+      "atom_id": "id-1",
+      "excerpt": "éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé",
+      "source": "notes",
+      "source_id": "note-shared",
+      "title": "Long summary",
+      "title_hash": "ac1ca6428ffc02a8",
+      "url": null
+    },
+    {
+      "atom_id": "id-1",
+      "excerpt": "🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀",
+      "excerpt_end": 400,
+      "excerpt_start": 0,
+      "source": "notes",
+      "source_id": "note-one",
+      "title": "Long content",
+      "title_hash": "d3988c06fc6413a6",
+      "url": null
+    },
+    {
+      "atom_id": "id-1",
+      "excerpt": "short summary 2",
+      "excerpt_end": 27,
+      "excerpt_start": 12,
+      "file_path": "note-two",
+      "source": "github",
+      "source_id": "note-two",
+      "title": "Substring summary",
+      "title_hash": "5a1cbb4550302213",
+      "url": "https://example.test/2"
+    },
+    {
+      "atom_id": "id-1",
+      "excerpt": "third content and it is not a substring issue",
+      "excerpt_end": 45,
+      "excerpt_start": 0,
+      "source": "notes",
+      "source_id": "note-shared",
+      "title": "Duplicate shared",
+      "title_hash": "23ce726f4c53cea2",
+      "url": null
+    },
+    {
+      "excerpt": "fourth content body",
+      "excerpt_end": 19,
+      "excerpt_start": 0,
+      "source": "web",
+      "source_id": "note-four",
+      "title": "Multi hop four",
+      "title_hash": "ccfdeed67e0e226c",
+      "url": null
+    },
+    {
+      "excerpt": "body content for hit 5",
+      "excerpt_end": 22,
+      "excerpt_start": 0,
+      "source": "web",
+      "source_id": "note-5",
+      "title": "Note 5",
+      "title_hash": "f82ae46dd18d565c",
+      "url": null
+    },
+    {
+      "atom_id": "id-1",
+      "excerpt": "body content for hit 6",
+      "excerpt_end": 22,
+      "excerpt_start": 0,
+      "source": "notes",
+      "source_id": "note-6",
+      "title": "Note 6",
+      "title_hash": "7f832a482426c4ab",
+      "url": null
+    },
+    {
+      "atom_id": "id-1",
+      "excerpt": "body content for hit 7",
+      "excerpt_end": 22,
+      "excerpt_start": 0,
+      "file_path": "note-7",
+      "source": "github",
+      "source_id": "note-7",
+      "title": "Note 7",
+      "title_hash": "aa956129f93ebfd1",
+      "url": null
+    }
+  ],
+  "confidence": 0.355,
+  "graph_chain": [
+    "note-shared",
+    "note-one",
+    "note-5",
+    "note-6",
+    "note-7",
+    "note-two",
+    "note-four"
+  ],
+  "question": "Show all capped citations",
+  "sources_used": [
+    "notes",
+    "notes",
+    "github",
+    "notes",
+    "web",
+    "web",
+    "notes",
+    "github"
+  ],
+  "synthesizer": "extractive"
+}

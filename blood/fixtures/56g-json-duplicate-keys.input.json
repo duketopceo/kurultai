@@ -1,0 +1,6 @@
+{
+  "op": "atomize_json",
+  "rel_path": "dumps/dupe.json",
+  "source": "notes",
+  "text": "{\"note\":\"body\",\"dup\":\"first\",\"z\":1,\"dup\":\"second\",\"nested\":{\"b\":1,\"a\":2,\"b\":3},\"tags\":\"t1,t2\"}"
+}

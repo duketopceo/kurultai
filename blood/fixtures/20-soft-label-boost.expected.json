@@ -1,0 +1,29 @@
+{
+  "results": [
+    {
+      "id": "r2",
+      "matched_by": [
+        "fts",
+        "soft_label"
+      ],
+      "rank": 0,
+      "score": 0.9600000023841858
+    },
+    {
+      "id": "r1",
+      "matched_by": [
+        "vector"
+      ],
+      "rank": 1,
+      "score": 0.9
+    },
+    {
+      "id": "r3",
+      "matched_by": [
+        "fts"
+      ],
+      "rank": 2,
+      "score": 0.7
+    }
+  ]
+}

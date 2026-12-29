@@ -1,0 +1,31 @@
+{
+  "labels": [
+    {
+      "aliases": [],
+      "label_id": 1,
+      "name": "",
+      "score": 0.5
+    },
+    {
+      "aliases": [
+        "kept"
+      ],
+      "label_id": 2,
+      "name": "   ",
+      "score": 0.5
+    },
+    {
+      "aliases": [],
+      "label_id": 3,
+      "name": "\t\n",
+      "score": 0.5
+    },
+    {
+      "aliases": [],
+      "label_id": 4,
+      "name": " kept ",
+      "score": 0.5
+    }
+  ],
+  "op": "normalize_soft_labels"
+}

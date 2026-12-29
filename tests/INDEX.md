@@ -19,6 +19,16 @@ version: 28
 
 | File | Does | Needs | Touches | Stamp | Ver | Changelog |
 |------|------|-------|---------|-------|-----|-----------|
+| [`blood_sidecar.rs`](blood_sidecar.rs) | Blood sidecar integration: typed BloodQL, store-backed gate parity, missing binary, feature default | `src/blood_core` · `src/store` · `src/quality` | — | 2026-12-28 | 1 | 2026-12-28 added Phase 2 tests |
+| [`blood_sidecar_config.rs`](blood_sidecar_config.rs) | Sidecar timeout env tests: bounded parsing, invalid values, configured timeout enforcement | `src/blood_core` | — | 2026-12-29 | 1 | 2026-12-29 indexed |
+| [`blood_sidecar_hardening.rs`](blood_sidecar_hardening.rs) | Sidecar boundary hardening tests: process-group timeout cleanup, invalid binary paths, output/stderr caps | `src/blood_core` | — | 2026-12-29 | 1 | 2026-12-29 indexed |
+| [`blood_hook.rs`](blood_hook.rs) | Runtime flag test: gate dispatches to Blood, flag-off and missing-binary fall back to Rust | `src/blood_core` · `src/quality` · `src/store` | — | 2026-12-28 | 1 | 2026-12-28 added runtime hook test |
+| [`blood_fts_sidecar.rs`](blood_fts_sidecar.rs) | Runtime FTS sanitizer test: Blood dispatch, validated output, Unicode whitespace, fallbacks | `src/blood_core` · `src/store` | — | 2026-12-28 | 1 | 2026-12-28 added FTS sanitizer runtime test |
+| [`blood_rrf_sidecar.rs`](blood_rrf_sidecar.rs) | Runtime RRF fusion test: Blood dispatch, request arm parity, real-binary parity, fallbacks | `src/blood_core` · `src/query` · `src/store` | — | 2026-12-28 | 1 | 2026-12-28 added RRF runtime sidecar test |
+| [`blood_ranking_sidecar.rs`](blood_ranking_sidecar.rs) | Runtime ranking tests: soft-label boost, quality boost, and rerank-order dispatch, request shape, real-binary parity, and fallbacks | `src/blood_core` · `src/query` · `src/store` | — | 2026-12-28 | 1 | 2026-12-28 added ranking runtime sidecar test |
+| [`blood_reads_cli.rs`](blood_reads_cli.rs) | CLI BloodQL read tests: plans, FTS sanitizer, RRF and ranking log assertions, feature gate and fallback | `src/blood_core` · `src/query` | — | 2026-12-28 | 3 | 2026-12-28 updated CLI read tests for ranking dispatch logging |
+| [`blood_reads_http.rs`](blood_reads_http.rs) | HTTP BloodQL read tests: plans, FTS sanitizer, RRF and ranking log assertions, auth gate and fail-closed fallback | `src/blood_core` · `src/http` · `src/query` | — | 2026-12-29 | 4 | 2026-12-29 send hub key on gated legacy read aliases after main sync |
+| [`blood_reads_mcp.rs`](blood_reads_mcp.rs) | MCP BloodQL read tests: plans, FTS sanitizer, RRF and ranking log assertions, auth gate and fail-closed fallback | `src/blood_core` · `src/mcp` · `src/query` | — | 2026-12-29 | 4 | 2026-12-29 retain temporary store directory across searches |
 | [`reconcile.rs`](reconcile.rs) | Deleted-file reconcile: caps, purge timing, archive restore, renames and duplicates | `src/pipeline` · `src/store` | — | 2026-12-28 | 6 | 2026-12-28 `upsert_changed` written IDs · 2026-12-28 no-write-lock and stale input hash cases (#607) · 2026-12-28 batch chunking and unchanged-atom cases (#607) |
 | [`bench_reconcile.rs`](bench_reconcile.rs) | Ignored timing run of full index over a large synthetic source | `src/pipeline` · `src/store` | — | 2026-12-28 | 1 | 2026-12-28 add (#607) |
 | [`scan_manifest.rs`](scan_manifest.rs) | Folder scan manifests and root identity, on SQLite and Postgres | `src/connectors` · `src/pipeline` · `src/store` | — | 2026-12-27 | 1 | 2026-12-27 add (#607) |
@@ -53,6 +63,11 @@ version: 28
 
 ## Recent
 
+- 2026-12-29 — `blood_reads_mcp.rs` keeps the temp store alive; `blood_reads_http.rs` sends hub auth on gated legacy aliases after main sync.
+- 2026-12-29 — sync `origin/main`; Blood read suites cover main scoping and degraded outcomes
+- 2026-12-28 — add ranking runtime sidecar test and assert ranking dispatch in read suites.
+- 2026-12-28 — add FTS sanitizer sidecar and BloodQL read integration test rows; assert sanitizer dispatch in read suites.
+- 2026-12-28 — added Blood sidecar integration tests
 - 2026-12-29 — `cli_smoke.rs`: KURULTAI_BANNER off, plugin plain consumer, MCP global-flag help and protocol stream regressions
 - 2026-12-29 — `cli_smoke.rs`: Tono Ring banner modes, 40/80 width gates, ASCII fallback, NO_COLOR and MCP leak checks
 - 2026-12-28 — `ontology_auto_classify.rs`: incremental multi-chunk candidate/anchor tests; `inbox_adapter_test.rs`: incremental cursor and finalize retry

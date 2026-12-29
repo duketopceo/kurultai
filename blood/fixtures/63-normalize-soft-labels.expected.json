@@ -1,0 +1,33 @@
+{
+  "labels": [
+    {
+      "aliases": [
+        "ops",
+        "sre"
+      ],
+      "label_id": 7,
+      "name": "infra",
+      "score": 1.0
+    },
+    {
+      "aliases": [],
+      "label_id": 8,
+      "name": "low",
+      "score": 0.0
+    },
+    {
+      "aliases": [
+        "core"
+      ],
+      "label_id": 9,
+      "name": "mid",
+      "score": 0.3333333432674408
+    },
+    {
+      "aliases": [],
+      "label_id": 10,
+      "name": "high",
+      "score": 1.0
+    }
+  ]
+}

@@ -1,0 +1,14 @@
+{
+  "agent": "claude",
+  "config_path": "/tmp/config.toml",
+  "docs": {
+    "dir": "/tmp/docs",
+    "starter_written": false
+  },
+  "indexed": false,
+  "mcp_paths": [
+    "/tmp/a/mcp.json",
+    "/tmp/b/mcp.json"
+  ],
+  "op": "init_walkthrough"
+}

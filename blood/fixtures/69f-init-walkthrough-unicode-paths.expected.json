@@ -1,0 +1,4 @@
+{
+  "ok": true,
+  "text": "Config: /tmp/kurultai config/café.toml\nDocs folder: /tmp/docs café\n  Starter note: welcome.md (tagged so it is searchable)\n\nMCP wired: /tmp/agent → mcp.json\nRestart the agent(s) to load the kurultai MCP server.\n\nIndexed sources (full).\n\nWithout an API key (FTS-only — works now):\n  kurultai search \"welcome\"\n  kurultai daemon --port 8421\n  # Brain UI → http://127.0.0.1:8421/ui/\n\nWith embeddings / LLM ask:\n  export OPENROUTER_API_KEY=...   # or KURULTAI_API_KEY\n  kurultai index --full\n  kurultai ask \"what is in my notes?\"\n\nDrop more markdown in the docs folder (YAML tags: required). Then index again.\n"
+}

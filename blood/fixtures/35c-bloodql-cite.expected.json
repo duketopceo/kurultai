@@ -1,0 +1,11 @@
+{
+  "ok": true,
+  "plan": {
+    "limit": 1,
+    "op": "cite",
+    "project": "default",
+    "query": "some quote",
+    "tags": [],
+    "trusted_only": true
+  }
+}

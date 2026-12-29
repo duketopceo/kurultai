@@ -1,0 +1,12 @@
+{
+  "config": {
+    "embed_dim": 3072,
+    "embed_model": "openai/text-embedding-3-large",
+    "environment": "dev",
+    "poll_interval_secs": 300,
+    "reranker_model": null,
+    "sources": [],
+    "storage_path": " "
+  },
+  "op": "config_validate"
+}

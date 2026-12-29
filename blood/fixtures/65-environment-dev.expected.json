@@ -1,0 +1,7 @@
+{
+  "cli_log_filter": "warn",
+  "default_log_filter": "kurultai=debug,info",
+  "environment": "dev",
+  "ok": true,
+  "storage_relative": ".local/share/kurultai/dev/store.db"
+}

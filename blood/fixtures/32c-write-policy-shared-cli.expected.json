@@ -1,0 +1,8 @@
+{
+  "actor": "cli",
+  "contains_writes": false,
+  "promote_allowed": true,
+  "stamped": {
+    "write_transport": "cli"
+  }
+}

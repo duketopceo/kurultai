@@ -1,0 +1,230 @@
+{
+  "hits": [
+    {
+      "atom": {
+        "content": "body zero without summary phrase",
+        "id": "id-1",
+        "indexed_at": "2026-01-01T00:00:00Z",
+        "metadata": {},
+        "resolution": null,
+        "source": "notes",
+        "source_id": "note-shared",
+        "summary": "ééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé",
+        "tags": [
+          "note"
+        ],
+        "title": "Long summary",
+        "trust_lane": "trusted"
+      },
+      "matched_by": [
+        "fts",
+        "vector"
+      ],
+      "rank": 1,
+      "score": 0.1
+    },
+    {
+      "atom": {
+        "content": "🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀",
+        "id": "id-1",
+        "indexed_at": "2026-01-01T00:00:00Z",
+        "metadata": {},
+        "resolution": null,
+        "source": "notes",
+        "source_id": "note-one",
+        "summary": "",
+        "tags": [
+          "note"
+        ],
+        "title": "Long content",
+        "trust_lane": "trusted"
+      },
+      "matched_by": [
+        "fts"
+      ],
+      "rank": 1,
+      "score": 0.2
+    },
+    {
+      "atom": {
+        "content": "prefix café short summary 2 suffix",
+        "id": "id-1",
+        "indexed_at": "2026-01-01T00:00:00Z",
+        "metadata": {
+          "source_uri": "https://example.test/2"
+        },
+        "resolution": null,
+        "source": "github",
+        "source_id": "note-two",
+        "summary": "short summary 2",
+        "tags": [
+          "note"
+        ],
+        "title": "Substring summary",
+        "trust_lane": "trusted"
+      },
+      "matched_by": [
+        "fts",
+        "multi_hop"
+      ],
+      "rank": 1,
+      "score": 0.3
+    },
+    {
+      "atom": {
+        "content": "third content and it is not a substring issue",
+        "id": "id-1",
+        "indexed_at": "2026-01-01T00:00:00Z",
+        "metadata": {},
+        "resolution": null,
+        "source": "notes",
+        "source_id": "note-shared",
+        "summary": "",
+        "tags": [
+          "note"
+        ],
+        "title": "Duplicate shared",
+        "trust_lane": "trusted"
+      },
+      "matched_by": [
+        "fts"
+      ],
+      "rank": 1,
+      "score": 0.4
+    },
+    {
+      "atom": {
+        "content": "fourth content body",
+        "id": "id-1",
+        "indexed_at": "2026-01-01T00:00:00Z",
+        "metadata": {},
+        "resolution": null,
+        "source": "web",
+        "source_id": "note-four",
+        "summary": "",
+        "tags": [
+          "note"
+        ],
+        "title": "Multi hop four",
+        "trust_lane": "trusted"
+      },
+      "matched_by": [
+        "multi_hop"
+      ],
+      "rank": 1,
+      "score": 0.5
+    },
+    {
+      "atom": {
+        "content": "body content for hit 5",
+        "id": "id-1",
+        "indexed_at": "2026-01-01T00:00:00Z",
+        "metadata": {},
+        "resolution": null,
+        "source": "web",
+        "source_id": "note-5",
+        "summary": "",
+        "tags": [
+          "note"
+        ],
+        "title": "Note 5",
+        "trust_lane": "trusted"
+      },
+      "matched_by": [
+        "fts"
+      ],
+      "rank": 1,
+      "score": 0.99
+    },
+    {
+      "atom": {
+        "content": "body content for hit 6",
+        "id": "id-1",
+        "indexed_at": "2026-01-01T00:00:00Z",
+        "metadata": {},
+        "resolution": null,
+        "source": "notes",
+        "source_id": "note-6",
+        "summary": "",
+        "tags": [
+          "note"
+        ],
+        "title": "Note 6",
+        "trust_lane": "trusted"
+      },
+      "matched_by": [
+        "fts"
+      ],
+      "rank": 1,
+      "score": 0.99
+    },
+    {
+      "atom": {
+        "content": "body content for hit 7",
+        "id": "id-1",
+        "indexed_at": "2026-01-01T00:00:00Z",
+        "metadata": {},
+        "resolution": null,
+        "source": "github",
+        "source_id": "note-7",
+        "summary": "",
+        "tags": [
+          "note"
+        ],
+        "title": "Note 7",
+        "trust_lane": "trusted"
+      },
+      "matched_by": [
+        "fts"
+      ],
+      "rank": 1,
+      "score": 0.99
+    },
+    {
+      "atom": {
+        "content": "body content for hit 8",
+        "id": "id-1",
+        "indexed_at": "2026-01-01T00:00:00Z",
+        "metadata": {},
+        "resolution": null,
+        "source": "web",
+        "source_id": "note-8",
+        "summary": "",
+        "tags": [
+          "note"
+        ],
+        "title": "Note 8",
+        "trust_lane": "trusted"
+      },
+      "matched_by": [
+        "fts"
+      ],
+      "rank": 1,
+      "score": 0.99
+    },
+    {
+      "atom": {
+        "content": "body content for hit 9",
+        "id": "id-1",
+        "indexed_at": "2026-01-01T00:00:00Z",
+        "metadata": {},
+        "resolution": null,
+        "source": "notes",
+        "source_id": "note-9",
+        "summary": "",
+        "tags": [
+          "note"
+        ],
+        "title": "Note 9",
+        "trust_lane": "trusted"
+      },
+      "matched_by": [
+        "fts"
+      ],
+      "rank": 1,
+      "score": 0.99
+    }
+  ],
+  "op": "synthesize_extractive",
+  "question": "Show all capped citations"
+}

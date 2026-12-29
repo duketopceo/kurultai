@@ -1,0 +1,5 @@
+{
+  "a": "alpha beta alpha gamma",
+  "b": "gamma delta beta",
+  "op": "jaccard"
+}

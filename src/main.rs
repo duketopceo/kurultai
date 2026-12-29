@@ -813,7 +813,7 @@ async fn main() -> Result<()> {
         Commands::WhoKnows { ref topic, limit } => {
             let app = bootstrap_app(&cli).await?;
             let brain = brain_from_app(&app);
-            let entries = brain.who_knows(topic, limit).await?;
+            let entries = brain.who_knows_via_blood(topic, limit).await?;
             if entries.is_empty() {
                 println!("No sources matched.");
             } else {
@@ -849,7 +849,7 @@ async fn main() -> Result<()> {
                         )
                     })
                     .collect(),
-                None => brain.search_views(query, limit).await?,
+                None => brain.search_views_via_blood(query, limit).await?,
             };
             if views.is_empty() {
                 println!("No results.");

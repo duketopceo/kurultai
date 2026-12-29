@@ -1,0 +1,14 @@
+{
+  "agent": "ALL",
+  "config_path": "/Users/test/My Config/config.toml",
+  "docs": {
+    "dir": "/Users/test/Documents/kurultai",
+    "starter_written": true
+  },
+  "indexed": true,
+  "mcp_paths": [
+    "/Users/test/.cursor/mcp.json",
+    "/Users/test/.claude.json"
+  ],
+  "op": "init_walkthrough"
+}

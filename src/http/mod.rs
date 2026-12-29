@@ -1712,7 +1712,7 @@ async fn search_post(
     let timer = TimedObserve::start(Arc::clone(&state.metrics), MetricOp::Search);
     match state
         .brain
-        .search_scoped_hub_ctx(
+        .search_scoped_hub_ctx_via_blood(
             &body.query,
             body.limit,
             body.include_quarantine,
@@ -1748,7 +1748,7 @@ async fn recall_post(
     state.status.touch_client_activity();
     match state
         .brain
-        .recall_for_agent_ctx(
+        .recall_for_agent_ctx_via_blood(
             &crate::project::resolve_project(body.project.as_deref()),
             &body.query,
             body.limit,
@@ -1779,7 +1779,7 @@ async fn search_get(
     let timer = TimedObserve::start(Arc::clone(&state.metrics), MetricOp::Search);
     match state
         .brain
-        .search_scoped_hub_ctx(
+        .search_scoped_hub_ctx_via_blood(
             &query.q,
             query.limit,
             query.include_quarantine,
@@ -1900,7 +1900,7 @@ async fn cite_post(
     let timer = TimedObserve::start(Arc::clone(&state.metrics), MetricOp::Cite);
     match state
         .brain
-        .cite_for_caller(
+        .cite_for_caller_via_blood(
             &body.source,
             &body.source_id,
             principal.team_id(),
@@ -1941,7 +1941,7 @@ async fn who_knows_post(
     let timer = TimedObserve::start(Arc::clone(&state.metrics), MetricOp::WhoKnows);
     match state
         .brain
-        .who_knows_for_caller(
+        .who_knows_for_caller_via_blood(
             &body.topic,
             body.limit,
             principal.team_id(),

@@ -1,0 +1,7 @@
+{
+  "error": {
+    "code": "unknown_op",
+    "message": "op must be search, recall, cite, or who_knows"
+  },
+  "ok": false
+}

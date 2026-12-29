@@ -1,0 +1,13 @@
+{
+  "agent": "NoNe",
+  "config_path": "/tmp/config.toml",
+  "docs": {
+    "dir": "/tmp/docs",
+    "starter_written": false
+  },
+  "indexed": true,
+  "mcp_paths": [
+    "/tmp/should-be-ignored.json"
+  ],
+  "op": "init_walkthrough"
+}

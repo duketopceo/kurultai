@@ -1,0 +1,8 @@
+{
+  "actor": "http",
+  "contains_writes": true,
+  "promote_allowed": false,
+  "stamped": {
+    "write_transport": "http"
+  }
+}

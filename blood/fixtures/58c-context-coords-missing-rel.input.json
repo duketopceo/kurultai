@@ -1,0 +1,20 @@
+{
+  "atom": {
+    "content": "Kurultai stores knowledge atoms with content hashes, tags, project metadata, trusted lanes, and citation excerpts for agents.",
+    "id": "id-1",
+    "indexed_at": "2026-01-01T00:00:00Z",
+    "metadata": {
+      "chunk_index": "2"
+    },
+    "resolution": null,
+    "source": "test",
+    "source_id": "src-1",
+    "summary": "",
+    "tags": [
+      "note"
+    ],
+    "title": "Title",
+    "trust_lane": "trusted"
+  },
+  "op": "context_chunk_coords"
+}

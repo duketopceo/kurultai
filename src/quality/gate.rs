@@ -66,6 +66,23 @@ pub async fn evaluate_replacing(
     atom: &KnowledgeAtom,
     replaced: Option<&Replaced<'_>>,
 ) -> Result<GateOutcome> {
+    #[cfg(feature = "blood-core")]
+    if replaced.is_none() && crate::blood_core::runtime_enabled() {
+        match crate::blood_core::BloodCore::from_env() {
+            Ok(core) => {
+                match crate::blood_core::evaluate_gate_via_store(&core, store, atom).await {
+                    Ok(outcome) => return Ok(outcome),
+                    Err(err) => {
+                        tracing::warn!(error = %err, "Blood gate sidecar failed; using Rust gate")
+                    }
+                }
+            }
+            Err(err) => {
+                tracing::warn!(error = %err, "Blood gate sidecar unavailable; using Rust gate")
+            }
+        }
+    }
+
     if !has_non_empty_tags(&atom.tags) {
         return Ok(GateOutcome::Quarantine {
             reason: "untagged".into(),

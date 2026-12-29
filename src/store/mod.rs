@@ -3609,7 +3609,7 @@ impl Store for SqliteVecStore {
             return Ok(vec![]);
         }
 
-        let fts_query = sanitize_fts_query(query);
+        let fts_query = effective_fts_query(query).await;
         if fts_query.is_empty() {
             return Ok(vec![]);
         }
@@ -6888,6 +6888,51 @@ fn parse_ontology_link(raw: OntologyLinkRaw) -> Option<OntologyLink> {
     })
 }
 
+async fn effective_fts_query(query: &str) -> String {
+    #[cfg(feature = "blood-core")]
+    if crate::blood_core::runtime_enabled() && fts_query_within_bounds(query) {
+        match crate::blood_core::BloodCore::from_env() {
+            Ok(core) => match core.fts_sanitize(query).await {
+                Ok(sanitized) => return sanitized,
+                Err(err) => {
+                    tracing::warn!(error = %err, "Blood FTS sanitizer failed; using Rust sanitizer")
+                }
+            },
+            Err(err) => {
+                tracing::warn!(error = %err, "Blood FTS sanitizer unavailable; using Rust sanitizer")
+            }
+        }
+    }
+    sanitize_fts_query(query)
+}
+
+/// Whether `query` fits the term/word bounds enforced by [`sanitize_fts_query`].
+/// Oversized queries stay on the capped Rust sanitizer instead of the older Blood one.
+#[cfg(feature = "blood-core")]
+fn fts_query_within_bounds(query: &str) -> bool {
+    let mut terms = 0usize;
+    let mut words = 0usize;
+    for raw in query.split_whitespace() {
+        if !raw.chars().any(|c| c.is_alphanumeric()) {
+            continue;
+        }
+        let cleaned: String = raw
+            .chars()
+            .filter(|c| c.is_alphanumeric() || *c == '_' || *c == '-')
+            .collect();
+        if STOPWORDS.contains(&cleaned.to_ascii_lowercase().as_str()) {
+            continue;
+        }
+        terms += 1;
+        for piece in cleaned.split_inclusive(['-', '_']) {
+            if !piece.trim_end_matches(['-', '_']).is_empty() {
+                words += 1;
+            }
+        }
+    }
+    terms <= MAX_FTS_TERMS && words <= MAX_FTS_WORDS
+}
+
 /// Most quoted terms one MATCH expression may AND together. FTS5 cost grows
 /// faster than linearly with the term count, and one query holds a reader.
 const MAX_FTS_TERMS: usize = 32;
@@ -6899,7 +6944,7 @@ const MAX_FTS_WORDS: usize = 64;
 ///
 /// Queries past [`MAX_FTS_TERMS`] drop repeated terms and then keep the first
 /// ones; [`MAX_FTS_WORDS`] cuts the rest. Shorter queries are left as typed.
-fn sanitize_fts_query(query: &str) -> String {
+pub(crate) fn sanitize_fts_query(query: &str) -> String {
     let mut terms: Vec<String> = query
         .split_whitespace()
         .filter(|t| t.chars().any(|c| c.is_alphanumeric()))

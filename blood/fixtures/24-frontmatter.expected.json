@@ -1,0 +1,8 @@
+{
+  "body": "# Body\n",
+  "fields": {
+    "empty": "",
+    "tags": "[a, \"b\"]",
+    "title": "My Note"
+  }
+}

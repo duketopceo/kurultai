@@ -1,0 +1,7 @@
+{
+  "error": {
+    "code": "duplicate_clause",
+    "message": "project specified more than once"
+  },
+  "ok": false
+}

@@ -5,7 +5,7 @@ use crate::embed::Embedder;
 use crate::error::Result;
 use crate::ingest::dump::QUALITY_SCORE_KEY;
 use crate::provenance::FEATURE_PROVENANCE_SCOPE;
-use crate::query::rrf::{candidate_limit, fuse_rrf_ids, RRF_K};
+use crate::query::rrf::{candidate_limit, fuse_rrf_ids, FusedId, RRF_K};
 use crate::rerank::{apply_rerank_order, Reranker};
 use crate::store::{SearchFilter, Store};
 use crate::types::{KnowledgeAtom, SearchResult, TrustLane};
@@ -61,7 +61,7 @@ fn resort_by_score(results: &mut [SearchResult]) {
 }
 
 /// Post-RRF boost when the query matches a soft label (#113).
-fn apply_soft_label_boost(query: &str, results: &mut [SearchResult]) {
+pub(crate) fn apply_soft_label_boost(query: &str, results: &mut [SearchResult]) {
     let q = query.to_lowercase();
     let mut boosted = false;
     for r in results.iter_mut() {
@@ -79,7 +79,7 @@ fn apply_soft_label_boost(query: &str, results: &mut [SearchResult]) {
 }
 
 /// Post-RRF light boost from atom `quality_score` metadata (trusted only).
-fn apply_quality_score_boost(results: &mut [SearchResult]) {
+pub(crate) fn apply_quality_score_boost(results: &mut [SearchResult]) {
     let mut boosted = false;
     for r in results.iter_mut() {
         if r.atom.trust_lane != TrustLane::Trusted {
@@ -104,6 +104,95 @@ fn apply_quality_score_boost(results: &mut [SearchResult]) {
     if boosted {
         resort_by_score(results);
     }
+}
+
+/// Fuse ranked arms through the gated Blood sidecar, falling back to Rust on any failure.
+async fn fuse_rrf_runtime(arms: &[(Vec<(String, f64)>, &'static str)]) -> Vec<FusedId> {
+    #[cfg(feature = "blood-core")]
+    if crate::blood_core::runtime_enabled() {
+        match crate::blood_core::BloodCore::from_env() {
+            Ok(core) => match core.fuse_rrf_ids(arms).await {
+                Ok(fused) => return fused,
+                Err(err) => tracing::warn!(
+                    error = %err,
+                    "Blood RRF sidecar failed; using Rust RRF"
+                ),
+            },
+            Err(err) => tracing::warn!(
+                error = %err,
+                "Blood RRF sidecar unavailable; using Rust RRF"
+            ),
+        }
+    }
+    fuse_rrf_ids(arms, RRF_K)
+}
+
+/// Apply soft-label boost through the gated Blood sidecar, falling back to Rust.
+async fn soft_label_boost_runtime(
+    query: &str,
+    mut results: Vec<SearchResult>,
+) -> Vec<SearchResult> {
+    #[cfg(feature = "blood-core")]
+    if crate::blood_core::runtime_enabled() {
+        match crate::blood_core::BloodCore::from_env() {
+            Ok(core) => match core.soft_label_boost(query, &results).await {
+                Ok(updated) => return updated,
+                Err(err) => tracing::warn!(
+                    error = %err,
+                    "Blood soft-label boost sidecar failed; using Rust boost"
+                ),
+            },
+            Err(err) => tracing::warn!(
+                error = %err,
+                "Blood soft-label boost sidecar unavailable; using Rust boost"
+            ),
+        }
+    }
+    apply_soft_label_boost(query, &mut results);
+    results
+}
+
+/// Apply quality-score boost through the gated Blood sidecar, falling back to Rust.
+async fn quality_boost_runtime(mut results: Vec<SearchResult>) -> Vec<SearchResult> {
+    #[cfg(feature = "blood-core")]
+    if crate::blood_core::runtime_enabled() {
+        match crate::blood_core::BloodCore::from_env() {
+            Ok(core) => match core.quality_boost(&results).await {
+                Ok(updated) => return updated,
+                Err(err) => tracing::warn!(
+                    error = %err,
+                    "Blood quality boost sidecar failed; using Rust boost"
+                ),
+            },
+            Err(err) => tracing::warn!(
+                error = %err,
+                "Blood quality boost sidecar unavailable; using Rust boost"
+            ),
+        }
+    }
+    apply_quality_score_boost(&mut results);
+    results
+}
+
+/// Apply rerank order through the gated Blood sidecar, falling back to Rust.
+async fn rerank_order_runtime(results: Vec<SearchResult>, order: &[String]) -> Vec<SearchResult> {
+    #[cfg(feature = "blood-core")]
+    if crate::blood_core::runtime_enabled() {
+        match crate::blood_core::BloodCore::from_env() {
+            Ok(core) => match core.rerank_order(&results, order).await {
+                Ok(updated) => return updated,
+                Err(err) => tracing::warn!(
+                    error = %err,
+                    "Blood rerank order sidecar failed; using Rust rerank order"
+                ),
+            },
+            Err(err) => tracing::warn!(
+                error = %err,
+                "Blood rerank order sidecar unavailable; using Rust rerank order"
+            ),
+        }
+    }
+    apply_rerank_order(results, order)
 }
 
 /// Hybrid results plus which retrieval arms degraded (failed and were skipped).
@@ -222,7 +311,7 @@ pub async fn hybrid_search_outcome(
         degraded.push("vector".into());
     }
 
-    let mut fused = fuse_rrf_ids(&[(fts_hits, "fts"), (vec_hits, "vector")], RRF_K);
+    let mut fused = fuse_rrf_runtime(&[(fts_hits, "fts"), (vec_hits, "vector")]).await;
     fused.truncate(fetch_cap);
 
     let ids: Vec<String> = fused.iter().map(|f| f.id.clone()).collect();
@@ -253,8 +342,8 @@ pub async fn hybrid_search_outcome(
         r.rank = i;
     }
 
-    apply_soft_label_boost(query, &mut results);
-    apply_quality_score_boost(&mut results);
+    results = soft_label_boost_runtime(query, results).await;
+    results = quality_boost_runtime(results).await;
 
     if reranker.is_live() && !results.is_empty() {
         let candidates: Vec<(String, String)> = results
@@ -266,7 +355,7 @@ pub async fn hybrid_search_outcome(
             .collect();
         match reranker.rerank(query, &candidates).await {
             Ok(order) if !order.is_empty() => {
-                results = apply_rerank_order(results, &order);
+                results = rerank_order_runtime(results, &order).await;
             }
             Ok(_) => {}
             Err(err) => {

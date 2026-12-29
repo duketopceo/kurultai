@@ -1,0 +1,34 @@
+{
+  "labels": [
+    {
+      "aliases": [
+        "ops",
+        "sre"
+      ],
+      "label_id": 7,
+      "name": "  infra\t",
+      "score": 1.5
+    },
+    {
+      "aliases": [],
+      "label_id": 8,
+      "name": " low ",
+      "score": -0.25
+    },
+    {
+      "aliases": [
+        "core"
+      ],
+      "label_id": 9,
+      "name": "mid",
+      "score": 0.333333333333
+    },
+    {
+      "aliases": [],
+      "label_id": 10,
+      "name": "\nhigh\r",
+      "score": 0.99999999
+    }
+  ],
+  "op": "normalize_soft_labels"
+}

@@ -1,0 +1,13 @@
+{
+  "agent": "Codex",
+  "config_path": "/tmp/kurultai config/café.toml",
+  "docs": {
+    "dir": "/tmp/docs café",
+    "starter_written": true
+  },
+  "indexed": true,
+  "mcp_paths": [
+    "/tmp/agent → mcp.json"
+  ],
+  "op": "init_walkthrough"
+}

@@ -1,6 +1,8 @@
 //! Brain facade — AgentRead / AgentWrite over the SQLite store.
 
 use crate::activity::ActivityLog;
+#[cfg(feature = "blood-core")]
+use crate::blood_core::{BloodCore, BloodQlOp, BloodQlPlan};
 use crate::brain::{AgentAtomView, DEFAULT_EXCERPT_CAP};
 use crate::embed::Embedder;
 use crate::error::{KurultaiError, Result};
@@ -1052,6 +1054,418 @@ fn citation_from_atom(atom: &KnowledgeAtom, score: f64, include_url: bool) -> Ci
         c.url = None;
     }
     c
+}
+
+#[cfg(feature = "blood-core")]
+impl BrainService {
+    /// Validate one host-built read plan through Blood, exact-match only.
+    ///
+    /// Any transport error, rejection, or plan mismatch logs and returns `None`
+    /// so the caller executes the existing Rust path with original arguments.
+    async fn plan_blood_read(&self, expected: BloodQlPlan) -> Option<BloodQlPlan> {
+        if !crate::blood_core::runtime_enabled() {
+            return None;
+        }
+        let core = match BloodCore::from_env() {
+            Ok(core) => core,
+            Err(error) => {
+                tracing::warn!(%error, "Blood read plan unavailable; using Rust read path");
+                return None;
+            }
+        };
+        match crate::blood_core::plan_read_exact(&core, &expected).await {
+            Ok(plan) => Some(plan),
+            Err(error) => {
+                tracing::warn!(
+                    %error,
+                    op = ?expected.op,
+                    "Blood read plan not applied; using Rust read path"
+                );
+                None
+            }
+        }
+    }
+
+    /// CLI search read path with optional BloodQL plan validation.
+    pub async fn search_views_via_blood(
+        &self,
+        query: &str,
+        limit: usize,
+    ) -> Result<Vec<AgentAtomView>> {
+        self.search_views_scoped_via_blood(query, limit, false, None)
+            .await
+    }
+
+    /// Search views with optional BloodQL plan validation.
+    pub async fn search_views_scoped_via_blood(
+        &self,
+        query: &str,
+        limit: usize,
+        include_quarantine: bool,
+        source: Option<&str>,
+    ) -> Result<Vec<AgentAtomView>> {
+        Ok(self
+            .search_views_hub_ctx_via_blood(query, limit, include_quarantine, source, None, None)
+            .await?
+            .0)
+    }
+
+    /// Search views with caller lane/provenance scope and BloodQL validation.
+    pub async fn search_views_hub_ctx_via_blood(
+        &self,
+        query: &str,
+        limit: usize,
+        include_quarantine: bool,
+        source: Option<&str>,
+        hub_team_id: Option<&str>,
+        caller_ctx: Option<&WriteContext>,
+    ) -> Result<(Vec<AgentAtomView>, Vec<String>)> {
+        let (results, degraded) = self
+            .search_scoped_hub_ctx_via_blood(
+                query,
+                limit,
+                include_quarantine,
+                source,
+                hub_team_id,
+                caller_ctx,
+            )
+            .await?;
+        Ok((results.iter().map(view_from_result).collect(), degraded))
+    }
+
+    /// HTTP/MCP/CLI scoped search read path returning raw store hits.
+    pub async fn search_scoped_via_blood(
+        &self,
+        query: &str,
+        limit: usize,
+        include_quarantine: bool,
+        source: Option<&str>,
+    ) -> Result<Vec<SearchResult>> {
+        Ok(self
+            .search_scoped_hub_ctx_via_blood(query, limit, include_quarantine, source, None, None)
+            .await?
+            .0)
+    }
+
+    /// Scoped search with caller lane/provenance scope and BloodQL validation.
+    pub async fn search_scoped_hub_ctx_via_blood(
+        &self,
+        query: &str,
+        limit: usize,
+        include_quarantine: bool,
+        source: Option<&str>,
+        hub_team_id: Option<&str>,
+        caller_ctx: Option<&WriteContext>,
+    ) -> Result<(Vec<SearchResult>, Vec<String>)> {
+        if let Ok(plan_limit) = u64::try_from(limit) {
+            let expected = BloodQlPlan {
+                op: BloodQlOp::Search,
+                query: query.to_string(),
+                project: None,
+                limit: plan_limit,
+                trusted_only: !include_quarantine,
+                tags: Vec::new(),
+            };
+            if let Some(plan) = self.plan_blood_read(expected).await {
+                return self
+                    .search_scoped_hub_ctx(
+                        &plan.query,
+                        plan.limit as usize,
+                        !plan.trusted_only,
+                        source,
+                        hub_team_id,
+                        caller_ctx,
+                    )
+                    .await;
+            }
+        }
+        self.search_scoped_hub_ctx(
+            query,
+            limit,
+            include_quarantine,
+            source,
+            hub_team_id,
+            caller_ctx,
+        )
+        .await
+    }
+
+    /// MCP recall read path with optional BloodQL plan validation.
+    pub async fn recall_for_agent_via_blood(
+        &self,
+        project: &str,
+        query: &str,
+        limit: usize,
+        include_quarantine: bool,
+    ) -> Result<Vec<AgentAtomView>> {
+        Ok(self
+            .recall_for_agent_ctx_via_blood(project, query, limit, include_quarantine, None, None)
+            .await?
+            .0)
+    }
+
+    /// Recall with caller lane/provenance scope and BloodQL validation.
+    pub async fn recall_for_agent_ctx_via_blood(
+        &self,
+        project: &str,
+        query: &str,
+        limit: usize,
+        include_quarantine: bool,
+        hub_team_id: Option<&str>,
+        caller_ctx: Option<&WriteContext>,
+    ) -> Result<(Vec<AgentAtomView>, Vec<String>)> {
+        let normalized_project = normalize_project(project);
+        let effective_limit = limit.max(1);
+        if let Ok(plan_limit) = u64::try_from(effective_limit) {
+            let expected = BloodQlPlan {
+                op: BloodQlOp::Recall,
+                query: query.to_string(),
+                project: Some(normalized_project.clone()),
+                limit: plan_limit,
+                trusted_only: !include_quarantine,
+                tags: Vec::new(),
+            };
+            if let Some(plan) = self.plan_blood_read(expected).await {
+                let planned_project = plan.project.as_deref().unwrap_or(&normalized_project);
+                return self
+                    .recall_for_agent_ctx(
+                        planned_project,
+                        &plan.query,
+                        plan.limit as usize,
+                        !plan.trusted_only,
+                        hub_team_id,
+                        caller_ctx,
+                    )
+                    .await;
+            }
+        }
+        self.recall_for_agent_ctx(
+            project,
+            query,
+            limit,
+            include_quarantine,
+            hub_team_id,
+            caller_ctx,
+        )
+        .await
+    }
+
+    /// MCP cite read path with optional BloodQL plan validation.
+    pub async fn cite_via_blood(&self, source: &str, source_id: &str) -> Result<Option<Citation>> {
+        self.cite_for_caller_via_blood(source, source_id, None, None)
+            .await
+    }
+
+    /// Cite with caller lane/provenance scope and BloodQL validation.
+    pub async fn cite_for_caller_via_blood(
+        &self,
+        source: &str,
+        source_id: &str,
+        hub_team_id: Option<&str>,
+        caller_ctx: Option<&WriteContext>,
+    ) -> Result<Option<Citation>> {
+        let expected = BloodQlPlan {
+            op: BloodQlOp::Cite,
+            query: format!("{source}/{source_id}"),
+            project: None,
+            limit: 1,
+            trusted_only: true,
+            tags: Vec::new(),
+        };
+        if let Some(plan) = self.plan_blood_read(expected).await {
+            if let Some((planned_source, planned_source_id)) = plan.query.split_once('/') {
+                if planned_source == source && planned_source_id == source_id {
+                    return self
+                        .cite_for_caller(planned_source, planned_source_id, hub_team_id, caller_ctx)
+                        .await;
+                }
+            }
+            tracing::warn!(
+                "Blood cite plan did not map back to source/source_id; using Rust cite path"
+            );
+        }
+        self.cite_for_caller(source, source_id, hub_team_id, caller_ctx)
+            .await
+    }
+
+    /// MCP/CLI who_knows read path with optional BloodQL plan validation.
+    pub async fn who_knows_via_blood(
+        &self,
+        topic: &str,
+        limit: usize,
+    ) -> Result<Vec<WhoKnowsEntry>> {
+        self.who_knows_for_caller_via_blood(topic, limit, None, None)
+            .await
+    }
+
+    /// Who-knows with caller lane/provenance scope and BloodQL validation.
+    pub async fn who_knows_for_caller_via_blood(
+        &self,
+        topic: &str,
+        limit: usize,
+        hub_team_id: Option<&str>,
+        caller_ctx: Option<&WriteContext>,
+    ) -> Result<Vec<WhoKnowsEntry>> {
+        let effective_limit = limit.max(1);
+        if let Ok(plan_limit) = u64::try_from(effective_limit) {
+            let expected = BloodQlPlan {
+                op: BloodQlOp::WhoKnows,
+                query: topic.to_string(),
+                project: None,
+                limit: plan_limit,
+                trusted_only: true,
+                tags: Vec::new(),
+            };
+            if let Some(plan) = self.plan_blood_read(expected).await {
+                return self
+                    .who_knows_for_caller(&plan.query, plan.limit as usize, hub_team_id, caller_ctx)
+                    .await;
+            }
+        }
+        self.who_knows_for_caller(topic, limit, hub_team_id, caller_ctx)
+            .await
+    }
+}
+
+#[cfg(not(feature = "blood-core"))]
+impl BrainService {
+    /// Feature-off builds stay on the original Rust read paths verbatim.
+    pub async fn search_views_via_blood(
+        &self,
+        query: &str,
+        limit: usize,
+    ) -> Result<Vec<AgentAtomView>> {
+        self.search_views_scoped(query, limit, false, None).await
+    }
+
+    pub async fn search_views_scoped_via_blood(
+        &self,
+        query: &str,
+        limit: usize,
+        include_quarantine: bool,
+        source: Option<&str>,
+    ) -> Result<Vec<AgentAtomView>> {
+        self.search_views_scoped(query, limit, include_quarantine, source)
+            .await
+    }
+
+    pub async fn search_views_hub_ctx_via_blood(
+        &self,
+        query: &str,
+        limit: usize,
+        include_quarantine: bool,
+        source: Option<&str>,
+        hub_team_id: Option<&str>,
+        caller_ctx: Option<&WriteContext>,
+    ) -> Result<(Vec<AgentAtomView>, Vec<String>)> {
+        let (results, degraded) = self
+            .search_scoped_hub_ctx(
+                query,
+                limit,
+                include_quarantine,
+                source,
+                hub_team_id,
+                caller_ctx,
+            )
+            .await?;
+        Ok((results.iter().map(view_from_result).collect(), degraded))
+    }
+
+    pub async fn search_scoped_via_blood(
+        &self,
+        query: &str,
+        limit: usize,
+        include_quarantine: bool,
+        source: Option<&str>,
+    ) -> Result<Vec<SearchResult>> {
+        self.search_scoped(query, limit, include_quarantine, source)
+            .await
+    }
+
+    pub async fn search_scoped_hub_ctx_via_blood(
+        &self,
+        query: &str,
+        limit: usize,
+        include_quarantine: bool,
+        source: Option<&str>,
+        hub_team_id: Option<&str>,
+        caller_ctx: Option<&WriteContext>,
+    ) -> Result<(Vec<SearchResult>, Vec<String>)> {
+        self.search_scoped_hub_ctx(
+            query,
+            limit,
+            include_quarantine,
+            source,
+            hub_team_id,
+            caller_ctx,
+        )
+        .await
+    }
+
+    pub async fn recall_for_agent_via_blood(
+        &self,
+        project: &str,
+        query: &str,
+        limit: usize,
+        include_quarantine: bool,
+    ) -> Result<Vec<AgentAtomView>> {
+        self.recall_for_agent(project, query, limit, include_quarantine)
+            .await
+    }
+
+    pub async fn recall_for_agent_ctx_via_blood(
+        &self,
+        project: &str,
+        query: &str,
+        limit: usize,
+        include_quarantine: bool,
+        hub_team_id: Option<&str>,
+        caller_ctx: Option<&WriteContext>,
+    ) -> Result<(Vec<AgentAtomView>, Vec<String>)> {
+        self.recall_for_agent_ctx(
+            project,
+            query,
+            limit,
+            include_quarantine,
+            hub_team_id,
+            caller_ctx,
+        )
+        .await
+    }
+
+    pub async fn cite_via_blood(&self, source: &str, source_id: &str) -> Result<Option<Citation>> {
+        self.cite_scoped(source, source_id, None).await
+    }
+
+    pub async fn cite_for_caller_via_blood(
+        &self,
+        source: &str,
+        source_id: &str,
+        hub_team_id: Option<&str>,
+        caller_ctx: Option<&WriteContext>,
+    ) -> Result<Option<Citation>> {
+        self.cite_for_caller(source, source_id, hub_team_id, caller_ctx)
+            .await
+    }
+
+    pub async fn who_knows_via_blood(
+        &self,
+        topic: &str,
+        limit: usize,
+    ) -> Result<Vec<WhoKnowsEntry>> {
+        self.who_knows_with_team(topic, limit, None).await
+    }
+
+    pub async fn who_knows_for_caller_via_blood(
+        &self,
+        topic: &str,
+        limit: usize,
+        hub_team_id: Option<&str>,
+        caller_ctx: Option<&WriteContext>,
+    ) -> Result<Vec<WhoKnowsEntry>> {
+        self.who_knows_for_caller(topic, limit, hub_team_id, caller_ctx)
+            .await
+    }
 }
 
 #[async_trait::async_trait]

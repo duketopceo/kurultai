@@ -1,0 +1,22 @@
+{
+  "atoms": [
+    {
+      "content": "Plain text line one.\nLine two.",
+      "id": "798271248b1c70c6b9eba63e310f1d4932636621e6f6e7852a361fbe7af9b083",
+      "indexed_at": "",
+      "metadata": {
+        "content_hash": "a4bb7d6421d5be9771effdcf275fa3cb778fcc579cbf3c786754628acaaca361",
+        "doc_title": "alpha-note.md",
+        "quality_score": "0.2413",
+        "rel_path": "dir/alpha-note.md"
+      },
+      "resolution": null,
+      "source": "notes",
+      "source_id": "dir/alpha-note.md",
+      "summary": "Plain text line one.\nLine two.",
+      "tags": [],
+      "title": "alpha note",
+      "trust_lane": "trusted"
+    }
+  ]
+}

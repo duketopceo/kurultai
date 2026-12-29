@@ -1,0 +1,55 @@
+{
+  "results": [
+    {
+      "id": "f",
+      "matched_by": [
+        "fts",
+        "quality"
+      ],
+      "rank": 0,
+      "score": 0.69
+    },
+    {
+      "id": "c",
+      "matched_by": [
+        "fts"
+      ],
+      "rank": 1,
+      "score": 0.6
+    },
+    {
+      "id": "a",
+      "matched_by": [
+        "fts",
+        "quality"
+      ],
+      "rank": 2,
+      "score": 0.56
+    },
+    {
+      "id": "b",
+      "matched_by": [
+        "fts"
+      ],
+      "rank": 3,
+      "score": 0.55
+    },
+    {
+      "id": "d",
+      "matched_by": [
+        "fts"
+      ],
+      "rank": 4,
+      "score": 0.4
+    },
+    {
+      "id": "e",
+      "matched_by": [
+        "fts",
+        "quality"
+      ],
+      "rank": 5,
+      "score": 0.22999999999999998
+    }
+  ]
+}

@@ -1,0 +1,14 @@
+{
+  "hits": [
+    {
+      "id": "id-1",
+      "matched_by": [
+        "fts"
+      ],
+      "rank": 1,
+      "score": 0.5,
+      "source": "pond",
+      "source_id": "o0"
+    }
+  ]
+}

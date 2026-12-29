@@ -49,13 +49,13 @@ version: 45
 | [`doctor.rs`](doctor.rs) | kurultai doctor PASS/FAIL/WARN diagnostics | `src/config` · `src/embed` · `src/environment` · `src/error` · `src/mcp` | — | 2026-08-13 | 1 | 2026-08-16 indexed (v1 seed) |
 | [`environment.rs`](environment.rs) | KURULTAI_ENV paths (dev/staging/prod store locations) | `src/error` | `src/app/context.rs` · `src/config/loader.rs` · `src/doctor.rs` · `src/logging.rs` · `src/types.rs` | 2026-12-25 | 2 | 2026-12-25 remove unused `requires_embed_api_key` · 2026-08-16 indexed (v1 seed) |
 | [`error.rs`](error.rs) | KurultaiError and Result | — | `src/app/context.rs` · `src/config/loader.rs` · `src/config/mod.rs` · `src/connectors/appflowy.rs` · `src/connectors/dayflow.rs` | 2026-07-18 | 1 | 2026-08-16 indexed (v1 seed) |
-| [`features.rs`](features.rs) | Versioned feature flags (fts, brain_ui, mcp_http, shared_write, remote_ingest, hub, web_search) | — | — | 2026-12-25 | 8 | 2026-12-25 tests follow fallible `set` · 2026-12-25 feature ids match any case · 2026-12-25 env `false` beats stored values · 2026-12-25 stored web_search override · 2026-10-03 `remote_ingest` flag (non-loopback /ingest) · 2026-09-17 `web_search` flag (ask --web) |
+| [`features.rs`](features.rs) | Versioned feature flags (fts, brain_ui, mcp_http, shared_write, remote_ingest, hub, web_search, blood_core) | — | — | 2026-12-29 | 9 | 2026-12-29 `blood_core` Cargo feature flag (default off) · 2026-12-25 tests follow fallible `set` · 2026-12-25 feature ids match any case · 2026-12-25 env `false` beats stored values · 2026-12-25 stored web_search override · 2026-10-03 `remote_ingest` flag (non-loopback /ingest) · 2026-09-17 `web_search` flag (ask --web) |
 | [`hashutil.rs`](hashutil.rs) | Content hashing for incremental index skip | — | `src/connectors/dayflow.rs` · `src/connectors/github.rs` · `src/connectors/pond.rs` · `src/http/auth.rs` · `src/http/ingest.rs` | 2026-12-22 | 3 | 2026-12-22 `hex_encode` shared with OAuth · 2026-08-16 indexed (v1 seed) |
 | [`lib.rs`](lib.rs) | Crate root: module graph and public error/env re-exports | — | — | 2026-12-25 | 8 | 2026-12-25 add settings module · 2026-09-17 `eval` + `web` module exports · 2026-09-16 `connect` module export |
 | [`logging.rs`](logging.rs) | tracing-subscriber setup | `src/environment` · `src/error` | — | 2026-07-21 | 1 | 2026-08-16 indexed (v1 seed) |
 | [`connect.rs`](connect.rs) | `kurultai connect` device-authorization CLI — code → poll → omaseal/key-file → `wire_agent`; persistent seat-id + seat-scoped credential names | `src/error` · `src/mcp` · `src/security` · `src/webui` · `reqwest` | — | 2026-12-25 | 3 | 2026-12-25 clear error on a Cloudflare Access login redirect (#362) · 2026-09-19 seat file `<config>/seat-id` (`{hostname}-{rand}`) + `{lane}-{codename}-{seat}-agent-token` cred names · 2026-09-16 added |
 | [`login.rs`](login.rs) | `kurultai login` device-code flow for hosted agent tokens | `src/error` · `reqwest` · `dirs` | — | 2026-09-06 | 1 | 2026-09-06 added |
-| [`main.rs`](main.rs) |  CLI entry: init, index, search, ask [--web], eval, daemon [--demo], mcp [--broker], connect, login, export, broker, sweep  | — | — | 2026-12-29 | 28 | 2026-12-29 MCP help guard skips --env/--log values · 2026-12-28 command-scoped lazy index runtime; status/search skip connectors · 2026-12-28 serve opts into lazy reader pool; other commands stay writer-only |
+| [`main.rs`](main.rs) |  CLI entry: init, index, search, ask [--web], eval, daemon [--demo], mcp [--broker], connect, login, export, broker, sweep  | — | — | 2026-12-29 | 29 | 2026-12-29 Blood read dispatch preserved with temporal search filters · 2026-12-29 MCP help guard skips --env/--log values · 2026-12-28 command-scoped lazy index runtime; status/search skip connectors · 2026-12-28 serve opts into lazy reader pool; other commands stay writer-only |
 | [`metrics.rs`](metrics.rs) | Prometheus text for GET /api/metrics + client-perf sample store | — | `src/http/mod.rs` | 2026-09-20 | 2 | 2026-09-20 client family: per-metric bounds (fps vs ms), `observe_client` + `ClientReport` for POST /api/metrics/client (#102) · 2026-08-16 indexed (v1 seed) |
 | [`project.rs`](project.rs) | project_id namespacing for shared-store sessions (#184) | — | `src/mcp/server.rs` | 2026-08-14 | 1 | 2026-08-16 indexed (v1 seed) |
 | [`sweep.rs`](sweep.rs) | Consolidation sweep (U5): content-hash dedupe→supersede, stale ontology prune, tier/quarantine census, Hey report post | `src/memory` · `src/store` · `src/types` | `src/main.rs` · `src/daemon/mod.rs` | 2026-10-04 | 1 | 2026-10-04 added (U5) |
@@ -70,6 +70,11 @@ version: 45
 
 ## Recent
 
+- 2026-12-29 — `blood_core.rs` / `blood_core_tests.rs`: sync main struct fields and Blood fixture counts for the `origin/main` merge.
+- 2026-12-29 — `main.rs`: Blood read dispatch preserved with temporal search filters
+- 2026-12-28 — add strict Blood ranking validation for soft-label boost, quality boost, and rerank order.
+- 2026-12-28 — validate Blood FTS sanitizer output and document runtime FTS wiring.
+- 2026-12-28 — added Blood sidecar boundary and differential tests
 - 2026-12-29 — perf recovery U7 review fixes: banner env override, unknown-TTY compact fallback, MCP global-flag guard
 - 2026-12-29 — perf recovery U7: Tono Ring compact/wide Unicode + ASCII CLI art with TTY, width, NO_COLOR and plain policy
 - 2026-12-29 — perf recovery U6: batched markdown neighbor expansion in store/query/brain; required batch method with Postgres team-scope and SQLite multi-chunk tests

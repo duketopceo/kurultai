@@ -1,0 +1,28 @@
+{
+  "hits": [
+    {
+      "atom": {
+        "content": "",
+        "id": "id-1",
+        "indexed_at": "2026-01-01T00:00:00Z",
+        "metadata": {},
+        "resolution": null,
+        "source": "markdown",
+        "source_id": "docs/empty.md",
+        "summary": "",
+        "tags": [
+          "note"
+        ],
+        "title": "",
+        "trust_lane": "trusted"
+      },
+      "matched_by": [
+        "fts"
+      ],
+      "rank": 1,
+      "score": 5.0
+    }
+  ],
+  "op": "synthesize_extractive",
+  "question": "Anything?"
+}

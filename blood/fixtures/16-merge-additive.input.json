@@ -1,0 +1,42 @@
+{
+  "loser": {
+    "content": "Kurultai stores knowledge atoms with content hashes, tags, project metadata, trusted lanes, and citation excerpts for agents.",
+    "id": "l",
+    "indexed_at": "2026-01-01T00:00:00Z",
+    "metadata": {
+      "x": "2",
+      "y": "3"
+    },
+    "resolution": "Chosen",
+    "source": "test",
+    "source_id": "src-1",
+    "summary": "",
+    "tags": [
+      "b",
+      "c",
+      "a"
+    ],
+    "title": "Title",
+    "trust_lane": "trusted"
+  },
+  "op": "merge_additive",
+  "survivor": {
+    "content": "Kurultai stores knowledge atoms with content hashes, tags, project metadata, trusted lanes, and citation excerpts for agents.",
+    "id": "s",
+    "indexed_at": "2026-01-01T00:00:00Z",
+    "metadata": {
+      "rel_path": "a.md",
+      "x": "1"
+    },
+    "resolution": null,
+    "source": "test",
+    "source_id": "src-1",
+    "summary": "",
+    "tags": [
+      "a",
+      "b"
+    ],
+    "title": "Title",
+    "trust_lane": "trusted"
+  }
+}

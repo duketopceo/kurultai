@@ -1,0 +1,13 @@
+{
+  "config": {
+    "embed_backend": "bad",
+    "embed_dim": 0,
+    "embed_model": "",
+    "environment": "dev",
+    "poll_interval_secs": 300,
+    "reranker_model": null,
+    "sources": [],
+    "storage_path": ""
+  },
+  "op": "config_validate"
+}

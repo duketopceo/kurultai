@@ -1,0 +1,39 @@
+{
+  "labels": [
+    {
+      "aliases": [],
+      "label_id": 0,
+      "name": "zero",
+      "score": 0.0
+    },
+    {
+      "aliases": [],
+      "label_id": 1,
+      "name": "one",
+      "score": 1.0
+    },
+    {
+      "aliases": [],
+      "label_id": 2,
+      "name": "below",
+      "score": 0.0
+    },
+    {
+      "aliases": [
+        "x"
+      ],
+      "label_id": 3,
+      "name": "above",
+      "score": 1.0
+    },
+    {
+      "aliases": [
+        "a",
+        "b"
+      ],
+      "label_id": 4,
+      "name": "f32-round",
+      "score": 0.12345679104328156
+    }
+  ]
+}

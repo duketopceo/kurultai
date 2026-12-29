@@ -1,0 +1,19 @@
+{
+  "fused": [
+    {
+      "id": "dup",
+      "matched_by": [
+        "fts"
+      ],
+      "score": 0.03252247488101534
+    },
+    {
+      "id": "z",
+      "matched_by": [
+        "fts",
+        "vector"
+      ],
+      "score": 0.032266458495966696
+    }
+  ]
+}

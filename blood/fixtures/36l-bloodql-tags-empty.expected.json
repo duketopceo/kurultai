@@ -1,0 +1,7 @@
+{
+  "error": {
+    "code": "invalid_tags",
+    "message": "tags must not contain empty entries"
+  },
+  "ok": false
+}

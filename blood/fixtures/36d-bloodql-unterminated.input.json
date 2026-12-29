@@ -1,0 +1,4 @@
+{
+  "op": "bloodql",
+  "query": "search \"foo"
+}

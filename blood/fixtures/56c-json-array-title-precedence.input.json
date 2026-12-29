@@ -1,0 +1,6 @@
+{
+  "op": "atomize_json",
+  "rel_path": "dumps/precedence.json",
+  "source": "notes",
+  "text": "[{\"title\":7,\"name\":\"Name\",\"content\":false,\"body\":\"Body\",\"text\":\"Text\",\"tags\":\" a, ,b \",\"id\":\"x\",\"k\":\"v\",\"n\":9},{\"name\":\"OnlyName\",\"text\":\"T\",\"tags\":[\"solo\",null,3]},{\"title\":\"Named\",\"content\":\"C\",\"tags\":42}]"
+}

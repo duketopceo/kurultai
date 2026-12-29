@@ -1,0 +1,7 @@
+{
+  "cli_log_filter": "error",
+  "default_log_filter": "kurultai=info,warn",
+  "environment": "staging",
+  "ok": true,
+  "storage_relative": ".local/share/kurultai/staging/store.db"
+}

@@ -1,0 +1,6 @@
+{
+  "op": "atomize_markdown",
+  "rel_path": "dir/my-note_v1.md",
+  "source": "notes",
+  "text": "Plain body paragraph with #tag_one and #tag_two.\n"
+}

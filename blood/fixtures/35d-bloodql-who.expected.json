@@ -1,0 +1,11 @@
+{
+  "ok": true,
+  "plan": {
+    "limit": 10,
+    "op": "who_knows",
+    "project": null,
+    "query": "who owns sqlite?",
+    "tags": [],
+    "trusted_only": true
+  }
+}

@@ -1,0 +1,4 @@
+{
+  "op": "bloodql",
+  "query": "cite foo limit 2"
+}

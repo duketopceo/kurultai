@@ -1,0 +1,33 @@
+{
+  "a": {
+    "content": "Kurultai stores knowledge atoms with content hashes, tags, project metadata, trusted lanes, and citation excerpts for agents.",
+    "id": "q",
+    "indexed_at": "2020-01-01",
+    "metadata": {},
+    "resolution": null,
+    "source": "test",
+    "source_id": "src-1",
+    "summary": "",
+    "tags": [
+      "note"
+    ],
+    "title": "Title",
+    "trust_lane": "quarantine"
+  },
+  "b": {
+    "content": "Kurultai stores knowledge atoms with content hashes, tags, project metadata, trusted lanes, and citation excerpts for agents.",
+    "id": "t",
+    "indexed_at": "2027-01-01",
+    "metadata": {},
+    "resolution": null,
+    "source": "test",
+    "source_id": "src-1",
+    "summary": "",
+    "tags": [
+      "note"
+    ],
+    "title": "Title",
+    "trust_lane": "trusted"
+  },
+  "op": "survivor"
+}

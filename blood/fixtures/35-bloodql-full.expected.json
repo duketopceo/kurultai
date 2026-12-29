@@ -1,0 +1,14 @@
+{
+  "ok": true,
+  "plan": {
+    "limit": 5,
+    "op": "search",
+    "project": "team-a",
+    "query": "kurultai deploy",
+    "tags": [
+      "ops",
+      "release"
+    ],
+    "trusted_only": false
+  }
+}
