@@ -344,6 +344,46 @@ def main():
         "hits": [search_hit("markdown", "docs/empty.md", "", "", score=5.0, summary="", metadata={})],
     })
 
+    write_case("58-context-coords", {
+        "op": "context_chunk_coords",
+        "atom": atom(metadata={"rel_path": "docs/guide.md", "chunk_index": "+3"}),
+    })
+    write_case("58b-context-coords-bad-index", {
+        "op": "context_chunk_coords",
+        "atom": atom(metadata={"rel_path": "docs/guide.md", "chunk_index": "-1"}),
+    })
+    write_case("58c-context-coords-missing-rel", {
+        "op": "context_chunk_coords",
+        "atom": atom(metadata={"chunk_index": "2"}),
+    })
+    write_case("59-context-excerpts-summary", {
+        "op": "context_excerpts",
+        "atom": atom(summary="Start " + ("é" * 410) + " end", content="body fallback"),
+    })
+    write_case("59b-context-excerpts-fallback", {
+        "op": "context_excerpts",
+        "atom": atom(summary=" \t\n ", content=("é" * 210) + ("🚀" * 210)),
+    })
+    write_case("59c-context-excerpts-empty", {
+        "op": "context_excerpts",
+        "atom": atom(summary="", content=""),
+    })
+    write_case("60-context-merge-budget", {
+        "op": "context_merge", "parts": ["HIT", "é-prev", "nextlong"], "cap": 15,
+    })
+    write_case("60b-context-merge-newline-cap", {
+        "op": "context_merge", "parts": ["abc", "def"], "cap": 4,
+    })
+    write_case("60c-context-merge-empty-part", {
+        "op": "context_merge", "parts": ["", "abc", "def"], "cap": 5,
+    })
+    write_case("60d-context-merge-zero-cap", {
+        "op": "context_merge", "parts": ["abc", "def"], "cap": 0,
+    })
+    write_case("60e-context-merge-one-char", {
+        "op": "context_merge", "parts": ["🚀x", "y"], "cap": 1,
+    })
+
     write_case("30-project-normalize", {"op": "project_normalize", "project": "  Team-Alpha  "})
     write_case("30b-project-normalize-long", {
         "op": "project_normalize", "project": "A" * 70 + "tail",

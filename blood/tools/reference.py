@@ -5,7 +5,8 @@ Transcribed from Rust source at kurultai@82d77bc (read-only checkout):
   src/quality/gate.rs, src/quality/merge.rs, src/query/rrf.rs,
   src/query/hybrid.rs, src/rerank/mod.rs, src/store/mod.rs (FTS query),
   src/ingest/dump.rs, src/project.rs, src/write_policy.rs,
-  src/memory/tier.rs, src/synthesize/mod.rs, src/types.rs (Citation).
+  src/memory/tier.rs, src/synthesize/mod.rs, src/types.rs (Citation),
+  src/query/context.rs.
 It is NOT upstream code and upstream was not executed for parity. This module
 generates golden fixtures and independently checks the Blood port.
 """
@@ -26,6 +27,7 @@ QUALITY_BOOST_ALPHA = 0.15
 MAX_CHUNK_WORDS = 400
 SYNTH_MAX_HITS = 8
 SYNTH_EXCERPT_CAP = 400
+DEFAULT_EXCERPT_CAP = 400
 QUALITY_SCORE_KEY = "quality_score"
 DEFAULT_PROJECT = "default"
 BOILERPLATE = [
@@ -906,6 +908,52 @@ def who_knows_from_hits(hits: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return out
 
 
+# ── Markdown context expansion helpers ──────────────────────────────────────
+
+def parse_rust_u32(s: str) -> int | None:
+    digits = s[1:] if s.startswith("+") else s
+    if not digits or not digits.isascii() or not digits.isdigit():
+        return None
+    n = int(digits)
+    return n if n <= 2**32 - 1 else None
+
+
+def chunk_coords(atom: dict[str, Any]) -> dict[str, Any] | None:
+    meta = atom["metadata"]
+    if "rel_path" not in meta or "chunk_index" not in meta:
+        return None
+    idx = parse_rust_u32(meta["chunk_index"])
+    if idx is None:
+        return None
+    return {"rel_path": meta["rel_path"], "chunk_index": idx}
+
+
+def hit_excerpt(atom: dict[str, Any]) -> str:
+    if atom["summary"].strip():
+        return atom["summary"]
+    return atom["content"][:DEFAULT_EXCERPT_CAP]
+
+
+def neighbor_snippet(atom: dict[str, Any]) -> str:
+    raw = atom["summary"] if atom["summary"].strip() else atom["content"]
+    return raw[:120]
+
+
+def merge_budgeted(parts: list[str], cap: int) -> str:
+    out = ""
+    for i, part in enumerate(parts):
+        sep = "" if i == 0 else "\n"
+        remaining = max(0, cap - len(out))
+        if remaining == 0:
+            break
+        room = max(0, remaining - len(sep))
+        if room == 0:
+            break
+        out += sep
+        out += part[:room]
+    return out[:cap]
+
+
 # ── BloodQL reference parser/planner ─────────────────────────────────────────
 
 def tokenize_bloodql(text: str) -> list[str] | None:
@@ -1126,6 +1174,14 @@ def run(inp: dict[str, Any]) -> dict[str, Any]:
     if op == "who_knows":
         hits = parse_search_results(inp["hits"])
         return {"who_knows": who_knows_from_hits(hits)}
+    if op == "context_chunk_coords":
+        atom = parse_atom(inp["atom"])
+        return {"coords": chunk_coords(atom)}
+    if op == "context_excerpts":
+        atom = parse_atom(inp["atom"])
+        return {"hit_excerpt": hit_excerpt(atom), "neighbor_snippet": neighbor_snippet(atom)}
+    if op == "context_merge":
+        return {"merged": merge_budgeted([str(x) for x in inp["parts"]], int(inp["cap"]))}
     if op == "project_normalize":
         return {"project": normalize_project(str(inp["project"]))}
     if op == "resolve_project":

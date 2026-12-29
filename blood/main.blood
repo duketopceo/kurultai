@@ -16,6 +16,7 @@ const QUALITY_BOOST_ALPHA: f64 = 0.15
 const MAX_CHUNK_WORDS: u64 = 400
 const QUALITY_SCORE_KEY: str = "quality_score"
 const DEFAULT_PROJECT: str = "default"
+const DEFAULT_EXCERPT_CAP: u64 = 400
 const PROJECT_ENV: str = "KURULTAI_PROJECT"
 
 @derive(Eq)
@@ -1893,6 +1894,92 @@ pub fn who_knows_from_hits(hits: Vec<SearchHit>) -> Vec<WhoKnowsEntry> {
     out
 }
 
+// ── Markdown context expansion helpers (src/query/context.rs) ───────────────
+
+pub struct ContextCoords {
+    rel_path: str,
+    chunk_index: u64,
+}
+
+fn parse_rust_u32(s: str) -> Option<u64> {
+    let plus_allowed = true
+    let digits_seen = false
+    let n: u64 = 0
+    for c in s.chars() {
+        if plus_allowed && c == 43u32 {
+            plus_allowed = false
+            continue
+        }
+        plus_allowed = false
+        if c < 48u32 || c > 57u32 {
+            return Option.None
+        }
+        let d = c - 48u32
+        if n > (4294967295u64 - d.to_u64()) / 10 {
+            return Option.None
+        }
+        n = n * 10 + d.to_u64()
+        digits_seen = true
+    }
+    if !digits_seen {
+        return Option.None
+    }
+    Option.Some(n)
+}
+
+pub fn chunk_coords(atom: Atom) -> Option<ContextCoords> {
+    let rel = match atom.metadata.lookup("rel_path") {
+        .Some(v) => v.clone(),
+        .None => return Option.None,
+    }
+    let raw_idx = match atom.metadata.lookup("chunk_index") {
+        .Some(v) => v.clone(),
+        .None => return Option.None,
+    }
+    let idx = match parse_rust_u32(raw_idx) {
+        .Some(v) => v,
+        .None => return Option.None,
+    }
+    Option.Some(ContextCoords { rel_path: rel, chunk_index: idx })
+}
+
+pub fn hit_excerpt(atom: Atom) -> str {
+    if !atom.summary.trim().is_empty() {
+        atom.summary.clone()
+    } else {
+        take_chars(atom.content.clone(), DEFAULT_EXCERPT_CAP)
+    }
+}
+
+pub fn neighbor_snippet(atom: Atom) -> str {
+    let raw = if !atom.summary.trim().is_empty() {
+        atom.summary.clone()
+    } else {
+        atom.content.clone()
+    }
+    take_chars(raw, 120)
+}
+
+pub fn merge_budgeted(parts: Vec<str>, cap: u64) -> str {
+    let out = ""
+    for i in 0..parts.len() {
+        let sep = if i == 0 { "" } else { "\n" }
+        let used = count_chars(out.clone())
+        if used >= cap {
+            break
+        }
+        let remaining = cap - used
+        let sep_len = count_chars(sep.clone())
+        if remaining <= sep_len {
+            break
+        }
+        let room = remaining - sep_len
+        out = "${out}${sep}"
+        out = "${out}${take_chars(parts[i].clone(), room)}"
+    }
+    take_chars(out, cap)
+}
+
 fn citation_json(c: CitationView) -> std.json.Value {
     let o = std.json.object()
     o.push("source", std.json.Value.Str { value: c.source.clone() })
@@ -2278,6 +2365,37 @@ pub fn run_op(root: std.json.Value) -> std.json.Value fails { BadInput } {
     if op == "who_knows" {
         let hits = parse_search_hits(field(root, "hits")?)?
         return who_knows_json(hits)
+    }
+    if op == "context_chunk_coords" {
+        let atom = parse_atom(field(root, "atom")?)?
+        let o = std.json.object()
+        match chunk_coords(atom) {
+            .Some(c) => {
+                let co = std.json.object()
+                co.push("rel_path", std.json.Value.Str { value: c.rel_path.clone() })
+                co.push("chunk_index", std.json.Value.from_u64(c.chunk_index))
+                o.push("coords", co.finish())
+            },
+            .None => o.push("coords", std.json.Value.Null),
+        }
+        return o.finish()
+    }
+    if op == "context_excerpts" {
+        let atom = parse_atom(field(root, "atom")?)?
+        let hit = hit_excerpt(atom.clone())
+        let near = neighbor_snippet(atom)
+        let o = std.json.object()
+        o.push("hit_excerpt", std.json.Value.Str { value: hit })
+        o.push("neighbor_snippet", std.json.Value.Str { value: near })
+        return o.finish()
+    }
+    if op == "context_merge" {
+        let parts = parse_str_list(field(root.clone(), "parts")?)?
+        let cap = as_u64(field(root, "cap")?)?
+        let merged = merge_budgeted(parts, cap)
+        let o = std.json.object()
+        o.push("merged", std.json.Value.Str { value: merged })
+        return o.finish()
     }
     if op == "bloodql" {
         let query = as_str(field(root, "query")?)? 
@@ -3139,6 +3257,72 @@ test "synthesis pure helpers" {
     assert wk[0].sample_titles.len() == 2
     let bad_hits: Option<Vec<SearchHit>> = try parse_search_hits(std.json.Value.Str { value: "x".clone() })
     assert bad_hits.is_none()
+}
+
+test "query context pure helpers" {
+    let atom = Atom {
+        id: "a".clone(),
+        source: "markdown".clone(),
+        source_id: "docs/a.md#c1".clone(),
+        title: "A".clone(),
+        summary: "  ".clone(),
+        content: "🚀é".clone(),
+        resolution: Option.None,
+        tags: [],
+        metadata: Map.new<str, str>(),
+        trust_lane: TrustLane.Trusted,
+        indexed_at: "".clone(),
+        soft_labels: [],
+    }
+    match parse_rust_u32("+3".clone()) {
+        Option.Some(v) => assert v == 3,
+        Option.None => assert false,
+    }
+    match parse_rust_u32("4294967295".clone()) {
+        Option.Some(v) => assert v == 4294967295,
+        Option.None => assert false,
+    }
+    assert parse_rust_u32("4294967296".clone()).is_none()
+    assert parse_rust_u32("-1".clone()).is_none()
+    assert parse_rust_u32(" 3".clone()).is_none()
+    assert parse_rust_u32("5 ".clone()).is_none()
+    let with_meta = atom.clone()
+    with_meta.metadata.insert("rel_path".clone(), "docs/a.md".clone())
+    with_meta.metadata.insert("chunk_index".clone(), "+2".clone())
+    match chunk_coords(with_meta) {
+        Option.Some(c) => {
+            assert c.rel_path == "docs/a.md"
+            assert c.chunk_index == 2
+        },
+        Option.None => assert false,
+    }
+    let missing = Atom {
+        id: "b".clone(),
+        source: "markdown".clone(),
+        source_id: "docs/b.md".clone(),
+        title: "B".clone(),
+        summary: "summary".clone(),
+        content: "body".clone(),
+        resolution: Option.None,
+        tags: [],
+        metadata: Map.new<str, str>(),
+        trust_lane: TrustLane.Trusted,
+        indexed_at: "".clone(),
+        soft_labels: [],
+    }
+    assert chunk_coords(missing).is_none()
+    assert hit_excerpt(atom.clone()) == "🚀é"
+    assert neighbor_snippet(atom) == "🚀é"
+    let parts: Vec<str> = ["HIT".clone(), "é-prev".clone(), "nextlong".clone()]
+    let merged = merge_budgeted(parts.clone(), 15)
+    assert merged == "HIT\né-prev\nnext"
+    let two: Vec<str> = ["abc".clone(), "def".clone()]
+    let capped = merge_budgeted(two, 4)
+    assert capped == "abc"
+    let with_empty: Vec<str> = ["".clone(), "abc".clone(), "def".clone()]
+    let empty_first = merge_budgeted(with_empty, 5)
+    assert empty_first == "\nabc"
+    assert merge_budgeted(parts, 0) == ""
 }
 
 test "json cli smoke and malformed input" {

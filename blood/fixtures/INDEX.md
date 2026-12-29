@@ -2,12 +2,12 @@
 index: kurultai/v1
 folder: blood/fixtures
 updated: 2026-12-28
-version: 3
+version: 4
 ---
 
 # `blood/fixtures/`
 
-**Does:** Golden JSON fixtures for Blood-vs-Python-reference parity. Each `*.input.json` has a matching `*.expected.json`; `99-malformed.input.txt` expects a nonzero exit with empty stdout. The `56*` fixtures cover JSON/NDJSON record atomization; the `57*` fixtures cover extractive synthesis, citation metadata, graph chain, and `who_knows` helpers.
+**Does:** Golden JSON fixtures for Blood-vs-Python-reference parity. Each `*.input.json` has a matching `*.expected.json`; `99-malformed.input.txt` expects a nonzero exit with empty stdout. The `56*` fixtures cover JSON/NDJSON record atomization; the `57*` fixtures cover extractive synthesis, citation metadata, graph chain, and `who_knows` helpers; the `58*`–`60*` fixtures cover markdown context coordinates, excerpts, and budgeted merging.
 
 **Up:** [`../INDEX.md`](../INDEX.md)
 
@@ -225,6 +225,28 @@ version: 3
 | `57f-graph-chain.input.json` | parity fixture | — | — | 2026-12-28 | 1 | extractive synthesis and who_knows |
 | `57g-synthesize-empty-fields.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | extractive synthesis and who_knows |
 | `57g-synthesize-empty-fields.input.json` | parity fixture | — | — | 2026-12-28 | 1 | extractive synthesis and who_knows |
+| `58-context-coords.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | markdown context helpers |
+| `58-context-coords.input.json` | parity fixture | — | — | 2026-12-28 | 1 | markdown context helpers |
+| `58b-context-coords-bad-index.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | markdown context helpers |
+| `58b-context-coords-bad-index.input.json` | parity fixture | — | — | 2026-12-28 | 1 | markdown context helpers |
+| `58c-context-coords-missing-rel.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | markdown context helpers |
+| `58c-context-coords-missing-rel.input.json` | parity fixture | — | — | 2026-12-28 | 1 | markdown context helpers |
+| `59-context-excerpts-summary.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | markdown context helpers |
+| `59-context-excerpts-summary.input.json` | parity fixture | — | — | 2026-12-28 | 1 | markdown context helpers |
+| `59b-context-excerpts-fallback.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | markdown context helpers |
+| `59b-context-excerpts-fallback.input.json` | parity fixture | — | — | 2026-12-28 | 1 | markdown context helpers |
+| `59c-context-excerpts-empty.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | markdown context helpers |
+| `59c-context-excerpts-empty.input.json` | parity fixture | — | — | 2026-12-28 | 1 | markdown context helpers |
+| `60-context-merge-budget.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | markdown context helpers |
+| `60-context-merge-budget.input.json` | parity fixture | — | — | 2026-12-28 | 1 | markdown context helpers |
+| `60b-context-merge-newline-cap.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | markdown context helpers |
+| `60b-context-merge-newline-cap.input.json` | parity fixture | — | — | 2026-12-28 | 1 | markdown context helpers |
+| `60c-context-merge-empty-part.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | markdown context helpers |
+| `60c-context-merge-empty-part.input.json` | parity fixture | — | — | 2026-12-28 | 1 | markdown context helpers |
+| `60d-context-merge-zero-cap.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | markdown context helpers |
+| `60d-context-merge-zero-cap.input.json` | parity fixture | — | — | 2026-12-28 | 1 | markdown context helpers |
+| `60e-context-merge-one-char.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | markdown context helpers |
+| `60e-context-merge-one-char.input.json` | parity fixture | — | — | 2026-12-28 | 1 | markdown context helpers |
 | `99-malformed.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | initial fixture set |
 | `99-malformed.input.txt` | parity fixture | — | — | 2026-12-28 | 1 | initial fixture set |
 
@@ -233,3 +255,4 @@ version: 3
 - 2026-12-28 — initial 92-case parity fixture set.
 - 2026-12-28 — add 7 JSON/NDJSON atomization cases (99 parity fixtures total).
 - 2026-12-28 — add 7 synthesis/citation/graph-chain/`who_knows` cases (106 parity fixtures total).
+- 2026-12-28 — add 11 markdown context coordinate, excerpt, and budgeted-merge cases (117 parity fixtures total).

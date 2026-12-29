@@ -13,7 +13,8 @@ use crate::quality::merge::{
     bodies_similar, has_merge_conflict, jaccard, merge_additive, normalize_body, survivor_loser,
 };
 use crate::query::{
-    apply_quality_score_boost, apply_soft_label_boost, candidate_limit, fuse_rrf_ids, RRF_K,
+    apply_quality_score_boost, apply_soft_label_boost, candidate_limit, chunk_coords, fuse_rrf_ids,
+    hit_excerpt, merge_budgeted, neighbor_snippet, RRF_K,
 };
 use crate::rerank::apply_rerank_order;
 use crate::store::{sanitize_fts_query, SqliteVecStore, Store};
@@ -451,6 +452,35 @@ async fn rust_oracle(input: &Value) -> Value {
             let hits = parse_search_results(input.get("hits").expect("who_knows missing hits"));
             json!({"who_knows": who_knows_from_hits(&hits)})
         }
+        "context_chunk_coords" => {
+            let atom = parse_atom(
+                input
+                    .get("atom")
+                    .expect("context_chunk_coords missing atom"),
+            );
+            match chunk_coords(&atom) {
+                Some((rel_path, chunk_index)) => json!({
+                    "coords": {"rel_path": rel_path, "chunk_index": chunk_index}
+                }),
+                None => json!({"coords": null}),
+            }
+        }
+        "context_excerpts" => {
+            let atom = parse_atom(input.get("atom").expect("context_excerpts missing atom"));
+            json!({
+                "hit_excerpt": hit_excerpt(&atom),
+                "neighbor_snippet": neighbor_snippet(&atom),
+            })
+        }
+        "context_merge" => {
+            let parts = parse_str_list(input.get("parts"));
+            let cap_u64 = input
+                .get("cap")
+                .and_then(Value::as_u64)
+                .expect("context_merge missing u64 cap");
+            let cap = usize::try_from(cap_u64).unwrap_or(usize::MAX);
+            json!({"merged": merge_budgeted(&parts, cap)})
+        }
         "project_normalize" => json!({"project": normalize_project(str_field(input, "project"))}),
         "resolve_project" => {
             let explicit = opt_str_field(input, "explicit");
@@ -577,7 +607,7 @@ async fn blood_core_matches_rust_oracle_on_all_fixtures() {
         })
         .collect();
     paths.sort();
-    assert_eq!(paths.len(), 105, "unexpected Blood fixture count");
+    assert_eq!(paths.len(), 116, "unexpected Blood fixture count");
 
     let mut bloodql_count = 0usize;
     let mut oracle_count = 0usize;
@@ -645,7 +675,7 @@ async fn blood_core_matches_rust_oracle_on_all_fixtures() {
         }
     }
     assert_eq!(bloodql_count, 23, "BloodQL fixture count");
-    assert_eq!(oracle_count, 82, "Rust differential fixture count");
+    assert_eq!(oracle_count, 93, "Rust differential fixture count");
 }
 
 #[tokio::test]
