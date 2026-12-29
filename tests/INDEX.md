@@ -20,6 +20,8 @@ version: 26
 | File | Does | Needs | Touches | Stamp | Ver | Changelog |
 |------|------|-------|---------|-------|-----|-----------|
 | [`blood_sidecar.rs`](blood_sidecar.rs) | Blood sidecar integration: typed BloodQL, store-backed gate parity, missing binary, feature default | `src/blood_core` · `src/store` · `src/quality` | — | 2026-12-28 | 1 | 2026-12-28 added Phase 2 tests |
+| [`blood_sidecar_config.rs`](blood_sidecar_config.rs) | Sidecar timeout env tests: bounded parsing, invalid values, configured timeout enforcement | `src/blood_core` | — | 2026-12-29 | 1 | 2026-12-29 indexed |
+| [`blood_sidecar_hardening.rs`](blood_sidecar_hardening.rs) | Sidecar boundary hardening tests: process-group timeout cleanup, invalid binary paths, output/stderr caps | `src/blood_core` | — | 2026-12-29 | 1 | 2026-12-29 indexed |
 | [`blood_hook.rs`](blood_hook.rs) | Runtime flag test: gate dispatches to Blood, flag-off and missing-binary fall back to Rust | `src/blood_core` · `src/quality` · `src/store` | — | 2026-12-28 | 1 | 2026-12-28 added runtime hook test |
 | [`blood_fts_sidecar.rs`](blood_fts_sidecar.rs) | Runtime FTS sanitizer test: Blood dispatch, validated output, Unicode whitespace, fallbacks | `src/blood_core` · `src/store` | — | 2026-12-28 | 1 | 2026-12-28 added FTS sanitizer runtime test |
 | [`blood_rrf_sidecar.rs`](blood_rrf_sidecar.rs) | Runtime RRF fusion test: Blood dispatch, request arm parity, real-binary parity, fallbacks | `src/blood_core` · `src/query` · `src/store` | — | 2026-12-28 | 1 | 2026-12-28 added RRF runtime sidecar test |
