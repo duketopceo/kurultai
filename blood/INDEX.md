@@ -21,8 +21,8 @@ version: 1
 | File | Does | Needs | Touches | Stamp | Ver | Changelog |
 |------|------|-------|---------|-------|-----|-----------|
 | [`.gitignore`](.gitignore) | Ignores built `kurultai-core` and Python cache | — | — | 2026-12-28 | 1 | added with Blood branch |
-| [`README.md`](README.md) | Branch scope, ported/not-ported list, build/verify commands, BloodQL grammar | `package.blood` | — | 2026-12-28 | 5 | document sidecar boundary hardening and test evidence |
-| [`PARITY-STATUS.md`](PARITY-STATUS.md) | Verified vs unverified claim boundary and known limits | — | — | 2026-12-28 | 5 | add sidecar boundary hardening evidence |
+| [`README.md`](README.md) | Branch scope, ported/not-ported list, build/verify commands, BloodQL grammar | `package.blood` | — | 2026-12-28 | 6 | document configurable sidecar timeout env and test evidence |
+| [`PARITY-STATUS.md`](PARITY-STATUS.md) | Verified vs unverified claim boundary and known limits | — | — | 2026-12-28 | 6 | add sidecar timeout env evidence |
 | [`RESEARCH.md`](RESEARCH.md) | Repo/architecture research, rewrite blockers, BloodQL assessment, phased plan, evidence files | — | — | 2026-12-28 | 1 | initial research notes |
 | [`main.blood`](main.blood) | Deterministic core, JSON CLI, BloodQL parser/planner, inline tests | `package.blood` | — | 2026-12-28 | 2 | port JSON/NDJSON record atomization |
 | [`package.blood`](package.blood) | Blood package manifest, toolchain 0.0.23 | — | — | 2026-12-28 | 1 | initial package |
@@ -33,3 +33,4 @@ version: 1
 - 2026-12-28 — document opt-in gate and MCP/CLI/HTTP BloodQL read-plan validation with test evidence.
 - 2026-12-28 — port JSON/NDJSON record atomization with Rust differential oracle, fixtures, and malformed rejection tests.
 - 2026-12-28 — harden the Blood sidecar boundary with timeouts, process-group cleanup, bounded output, binary validation, environment scrubbing, and integration tests.
+- 2026-12-28 — add bounded `KURULTAI_BLOOD_CORE_TIMEOUT_MS` configuration with fallback on invalid values and integration tests.

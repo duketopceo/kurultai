@@ -27,8 +27,15 @@ pub const FEATURE_ID: &str = "blood_core";
 /// Env override for the compiled Blood JSON CLI binary.
 pub const BINARY_ENV: &str = "KURULTAI_BLOOD_CORE_BIN";
 
+/// Env override for one sidecar invocation's wall-clock timeout in milliseconds.
+pub const TIMEOUT_ENV: &str = "KURULTAI_BLOOD_CORE_TIMEOUT_MS";
+
+/// Default wall-clock limit for one sidecar invocation, in milliseconds.
+pub const DEFAULT_TIMEOUT_MS: u64 = 5_000;
+/// Maximum configurable wall-clock limit for one sidecar invocation, in milliseconds.
+pub const MAX_TIMEOUT_MS: u64 = 60_000;
 /// Default wall-clock limit for one sidecar invocation.
-pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(5);
+pub const DEFAULT_TIMEOUT: Duration = Duration::from_millis(DEFAULT_TIMEOUT_MS);
 /// Maximum stdout accepted from one sidecar invocation.
 pub const MAX_STDOUT_BYTES: usize = 1024 * 1024;
 /// Maximum stderr accepted from one sidecar invocation.
@@ -52,6 +59,8 @@ pub enum BloodCoreError {
     },
     #[error("Blood core sidecar timed out after {timeout_ms}ms at {}", .path.display())]
     TimedOut { path: PathBuf, timeout_ms: u64 },
+    #[error("invalid KURULTAI_BLOOD_CORE_TIMEOUT_MS: {reason}")]
+    InvalidTimeout { reason: String },
     #[error("Blood core sidecar {stream} exceeded {limit} bytes")]
     OutputLimit { stream: &'static str, limit: usize },
     #[error("serialize Blood sidecar request: {0}")]
@@ -88,6 +97,32 @@ pub fn default_binary_path() -> PathBuf {
 /// Whether the runtime flag is on. Defaults off in the feature catalog.
 pub fn runtime_enabled() -> bool {
     crate::features::enabled(FEATURE_ID)
+}
+
+fn invalid_timeout() -> BloodCoreError {
+    BloodCoreError::InvalidTimeout {
+        reason: format!("must be an integer from 1 to {MAX_TIMEOUT_MS} milliseconds"),
+    }
+}
+
+fn parse_timeout_ms(raw: &str) -> Result<Duration, BloodCoreError> {
+    if raw.is_empty() || !raw.bytes().all(|b| b.is_ascii_digit()) {
+        return Err(invalid_timeout());
+    }
+    let ms = raw.parse::<u64>().map_err(|_| invalid_timeout())?;
+    if !(1..=MAX_TIMEOUT_MS).contains(&ms) {
+        return Err(invalid_timeout());
+    }
+    Ok(Duration::from_millis(ms))
+}
+
+fn timeout_from_env() -> Result<Duration, BloodCoreError> {
+    match std::env::var(TIMEOUT_ENV) {
+        Err(std::env::VarError::NotPresent) => Ok(DEFAULT_TIMEOUT),
+        Err(std::env::VarError::NotUnicode(_)) => Err(invalid_timeout()),
+        Ok(raw) if raw.is_empty() => Ok(DEFAULT_TIMEOUT),
+        Ok(raw) => parse_timeout_ms(&raw),
+    }
 }
 
 fn validate_binary(path: &Path) -> Result<(), BloodCoreError> {
@@ -197,13 +232,23 @@ impl BloodCore {
     }
 
     /// Construct a client using the env override or the branch build path.
+    ///
+    /// `KURULTAI_BLOOD_CORE_TIMEOUT_MS` overrides the timeout when set to an
+    /// integer from 1 to 60000; an empty value keeps the default. Invalid
+    /// values return an error so callers fall back to the Rust path.
     pub fn from_env() -> Result<Self, BloodCoreError> {
         let path = default_binary_path();
         validate_binary(&path)?;
+        let timeout = timeout_from_env()?;
         Ok(Self {
             binary: path,
-            timeout: DEFAULT_TIMEOUT,
+            timeout,
         })
+    }
+
+    /// The configured wall-clock timeout for one sidecar invocation.
+    pub fn timeout(&self) -> Duration {
+        self.timeout
     }
 
     fn timeout_error(&self) -> BloodCoreError {
@@ -829,6 +874,37 @@ mod tests {
         match parse_plan_response(&response).unwrap() {
             BloodQlResult::Rejected(err) => assert_eq!(err.code, "unknown_op"),
             BloodQlResult::Plan(plan) => panic!("unexpected plan: {plan:?}"),
+        }
+    }
+
+    #[test]
+    fn timeout_parser_enforces_bounds() {
+        assert_eq!(parse_timeout_ms("1").unwrap(), Duration::from_millis(1));
+        assert_eq!(
+            parse_timeout_ms("5000").unwrap(),
+            Duration::from_millis(5000)
+        );
+        assert_eq!(
+            parse_timeout_ms("60000").unwrap(),
+            Duration::from_millis(60000)
+        );
+        for bad in [
+            "",
+            "0",
+            "60001",
+            "-1",
+            "+100",
+            "1.5",
+            "abc",
+            " 100",
+            "100 ",
+            "999999999999999999999999999999",
+        ] {
+            let err = parse_timeout_ms(bad).unwrap_err();
+            assert!(
+                matches!(err, BloodCoreError::InvalidTimeout { .. }),
+                "expected InvalidTimeout for {bad:?}, got {err:?}"
+            );
         }
     }
 

@@ -94,4 +94,23 @@ printf '%s' '{"outcome":"quarantine","reason":"from_sidecar"}'
         0,
         "fallback gate must not write to Rust storage"
     );
+
+    std::env::set_var("KURULTAI_BLOOD_CORE_BIN", &script);
+    std::env::set_var("KURULTAI_BLOOD_CORE_TIMEOUT_MS", "not-a-number");
+    let out = evaluate(&store as &dyn Store, &a)
+        .await
+        .expect("gate with invalid timeout config");
+    assert_eq!(
+        out,
+        GateOutcome::Trusted,
+        "invalid timeout config must fall back to the Rust gate"
+    );
+    assert_eq!(
+        store
+            .count()
+            .await
+            .expect("count after invalid timeout fallback"),
+        0,
+        "invalid timeout fallback must not write to Rust storage"
+    );
 }
