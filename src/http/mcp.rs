@@ -10,11 +10,13 @@
 //! - `GET /mcp` — auth probe: 401 challenge when unauthenticated, else 405
 //! - `GET /mcp/sse` — SSE bootstrap: `endpoint` event points at `POST /mcp`
 
+use super::auth::extract_bearer;
 use crate::http::oauth::OAuthConfig;
 #[cfg(feature = "postgres")]
 use crate::http::HubAuth;
 use crate::http::HubGate;
 use crate::mcp::{handle_message_with, BrainService, ToolSurface};
+use crate::security::secrets_equal;
 use crate::write_policy::{WriteContext, WriteTransport};
 use axum::extract::State;
 use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
@@ -61,30 +63,6 @@ pub(crate) fn routes(state: McpHttpState) -> Router {
         .route("/mcp", post(mcp_post).get(mcp_get))
         .route("/mcp/sse", get(mcp_sse))
         .with_state(state)
-}
-
-fn secrets_equal(a: &str, b: &str) -> bool {
-    if a.len() != b.len() {
-        return false;
-    }
-    a.bytes()
-        .zip(b.bytes())
-        .fold(0u8, |acc, (x, y)| acc | (x ^ y))
-        == 0
-}
-
-fn extract_bearer(headers: &HeaderMap) -> Option<String> {
-    let value = headers.get(header::AUTHORIZATION)?.to_str().ok()?;
-    let lower = value.to_ascii_lowercase();
-    if !lower.starts_with("bearer ") {
-        return None;
-    }
-    let token = value["bearer ".len()..].trim();
-    if token.is_empty() {
-        None
-    } else {
-        Some(token.to_string())
-    }
 }
 
 /// How the caller authenticated on `/mcp`.

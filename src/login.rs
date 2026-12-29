@@ -6,6 +6,7 @@
 //! `~/.config/kurultai/credentials.toml` file as a fallback.
 
 use crate::error::KurultaiError;
+use crate::security::binary_available;
 use crate::Result;
 use serde::Deserialize;
 use std::collections::BTreeMap;
@@ -32,11 +33,8 @@ struct DeviceCodeResponse {
 }
 
 #[derive(Debug, Deserialize)]
-#[allow(dead_code)]
 struct DeviceTokenResponse {
     access_token: String,
-    token_type: String,
-    expires_in: u64,
 }
 
 #[derive(Debug, Deserialize)]
@@ -150,15 +148,6 @@ fn open_browser(url: &str) {
             .stderr(std::process::Stdio::null())
             .spawn();
     }
-}
-
-fn binary_available(name: &str) -> bool {
-    Command::new(name)
-        .arg("--version")
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .spawn()
-        .is_ok()
 }
 
 fn save_credential(account: &str, token: &str) -> Result<()> {

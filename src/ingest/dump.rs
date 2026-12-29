@@ -357,7 +357,7 @@ fn flush_chunk(chunks: &mut Vec<Chunk>, heading: &str, body: &mut String) {
     body.clear();
 }
 
-fn split_by_words(text: &str, max_words: usize) -> Vec<String> {
+pub(crate) fn split_by_words(text: &str, max_words: usize) -> Vec<String> {
     let words: Vec<&str> = text.split_whitespace().collect();
     if words.len() <= max_words {
         return vec![text.trim().to_string()];

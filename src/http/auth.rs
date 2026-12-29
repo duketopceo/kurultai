@@ -1,6 +1,7 @@
 //! Hub REST auth (public-mode API keys). Solo/loopback default is no auth.
 
 use crate::hashutil::sha256_hex;
+use crate::security::secrets_equal;
 use crate::store::{Agent, AgentCredential, Store};
 use crate::write_policy::{WriteContext, WriteMode, WriteTransport};
 use axum::extract::{FromRequestParts, Request, State};
@@ -188,16 +189,6 @@ pub fn resolve_hub_gate_from_env() -> HubGate {
 
 pub fn resolve_bind_all_from_env() -> bool {
     parse_hub_bind_all(std::env::var("KURULTAI_HUB_BIND").ok().as_deref())
-}
-
-fn secrets_equal(a: &str, b: &str) -> bool {
-    if a.len() != b.len() {
-        return false;
-    }
-    a.bytes()
-        .zip(b.bytes())
-        .fold(0u8, |acc, (x, y)| acc | (x ^ y))
-        == 0
 }
 
 pub(crate) fn extract_bearer(headers: &HeaderMap) -> Option<String> {
