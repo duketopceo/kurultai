@@ -2,7 +2,7 @@
 index: kurultai/v1
 folder: .
 updated: 2026-12-28
-version: 52
+version: 53
 ---
 
 # `.`
@@ -32,7 +32,7 @@ Live product queue: [`docs/plans/phase-6-next-work-orders.md`](docs/plans/phase-
 - [`launch/`](launch/INDEX.md) — Remotion launch film project ("One brain. Every agent." — 1080p + square + readme loop)
 - [`plans/`](plans/INDEX.md) — Legacy root-level plans (prefer docs/plans/)
 - [`plugin/`](plugin/INDEX.md) — Agent Zero plugin (tools, daemon proxy, embedded Brain UI)
-- [`scripts/`](scripts/INDEX.md) — Install, UI build, closeout, index audit
+- [`scripts/`](scripts/INDEX.md) — Install, UI build, closeout, index audit, local perf harness
 - [`skills/`](skills/INDEX.md) — Repo-shipped agent skills
 - [`src/`](src/INDEX.md) — Rust CLI + daemon (main product)
 - [`tests/`](tests/INDEX.md) — Rust integration + acceptance tests
@@ -75,6 +75,7 @@ Live product queue: [`docs/plans/phase-6-next-work-orders.md`](docs/plans/phase-
 
 ## Recent
 
+- 2026-12-28 — `scripts/bench/`: reproducible local perf harness with temp fixture, limit checks, RSS, and JSON summary
 - 2026-12-28 — Kurultai search: noisy sources excluded before limits; SQLite KNN widens to exhaustion
 - 2026-12-28 — stale code removed from `website/`, `ui/` rebuilt, stale doc references fixed
 - 2026-12-28 — `experiments/blood/`: Blood `extract` skips code-like `@` tokens as Rust does; new oracle cases

@@ -2,18 +2,18 @@
 index: kurultai/v1
 folder: scripts
 parent: INDEX.md
-updated: 2026-12-25
-updated: 2026-11-07
-version: 9
+updated: 2026-12-28
+version: 10
 ---
 
 # `scripts`
 
-**Does:** Install, UI build, index audit
+**Does:** Install, UI build, index audit, local perf harness
 **Up:** [`INDEX.md`](../INDEX.md) · **Protocol:** [`docs/agent-index.md`](../docs/agent-index.md)
 
 ## Children
 
+- [`bench/`](bench/INDEX.md) — Local perf harness
 - [`install/`](install/INDEX.md) — Install helpers
 
 ## Files
@@ -34,6 +34,7 @@ version: 9
 
 ## Recent
 
+- 2026-12-28 — `bench/perf-smoke.py`: generated-store benchmark with exact limit checks, interleaved baseline, high-load skipping
 - 2026-12-25 — `build-ui.sh` clears stale fonts
 - 2026-11-08 — `bake-cortex.mjs`: bake the brain v2 cortex (decimated mesh + lobes) from brain.glb
 - 2026-11-07 — `ui-smoke.mjs` defaults to v2 (`--brain v1` for the legacy tab probe); checks the new badge
