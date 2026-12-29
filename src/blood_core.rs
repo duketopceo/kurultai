@@ -218,6 +218,76 @@ pub async fn evaluate_gate_via_store(
     core.gate(atom, &trusted).await
 }
 
+/// Quote one BloodQL token so arbitrary caller text stays inside a single token.
+fn quote_bloodql_token(value: &str) -> String {
+    let mut out = String::with_capacity(value.len() + 2);
+    out.push('"');
+    for ch in value.chars() {
+        match ch {
+            '\\' => out.push_str("\\\\"),
+            '"' => out.push_str("\\\""),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            other => out.push(other),
+        }
+    }
+    out.push('"');
+    out
+}
+
+/// Encode the host's typed read request as BloodQL text for sidecar validation.
+///
+/// Only the fixed grammar clauses are emitted. Caller text is always quoted, so
+/// a query cannot inject a clause or raw SQL into the parser boundary.
+pub(crate) fn encode_read_plan(plan: &BloodQlPlan) -> Result<String, BloodCoreError> {
+    validate_plan(plan)?;
+    if !plan.tags.is_empty() {
+        return Err(BloodCoreError::InvalidPlan(
+            "read-path BloodQL plans do not support tag filters".into(),
+        ));
+    }
+    let op = match plan.op {
+        BloodQlOp::Search => "search",
+        BloodQlOp::Recall => "recall",
+        BloodQlOp::Cite => "cite",
+        BloodQlOp::WhoKnows => "who_knows",
+    };
+    let mut query = format!("{op} {}", quote_bloodql_token(&plan.query));
+    if let Some(project) = &plan.project {
+        query.push_str(" project ");
+        query.push_str(&quote_bloodql_token(project));
+    }
+    if plan.op != BloodQlOp::Cite {
+        query.push_str(&format!(" limit {}", plan.limit));
+    }
+    query.push(' ');
+    query.push_str(if plan.trusted_only { "trusted" } else { "all" });
+    Ok(query)
+}
+
+/// Ask Blood to validate a host-built plan and require an exact typed match.
+///
+/// The host never trusts sidecar output to widen trust, project, or limits:
+/// any mismatch, rejection, or transport failure is returned as an error so the
+/// caller can fall back to the existing Rust read path unchanged.
+pub(crate) async fn plan_read_exact(
+    core: &BloodCore,
+    expected: &BloodQlPlan,
+) -> Result<BloodQlPlan, BloodCoreError> {
+    let query = encode_read_plan(expected)?;
+    match core.plan(&query).await? {
+        BloodQlResult::Plan(actual) if &actual == expected => Ok(actual),
+        BloodQlResult::Plan(actual) => Err(BloodCoreError::InvalidPlan(format!(
+            "sidecar plan mismatch: expected {expected:?}, got {actual:?}"
+        ))),
+        BloodQlResult::Rejected(err) => Err(BloodCoreError::InvalidPlan(format!(
+            "sidecar rejected generated read plan ({}): {}",
+            err.code, err.message
+        ))),
+    }
+}
+
 /// BloodQL operation kinds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -414,6 +484,114 @@ mod tests {
             }
             BloodQlResult::Rejected(err) => panic!("unexpected rejection: {err:?}"),
         }
+    }
+
+    #[test]
+    fn encode_read_plan_quotes_caller_text_and_fixed_clauses() {
+        let plan = BloodQlPlan {
+            op: BloodQlOp::Search,
+            query: "deploy \"now\" \\ path\nline\tend\r".into(),
+            project: Some("team-a".into()),
+            limit: 5,
+            trusted_only: true,
+            tags: Vec::new(),
+        };
+        let encoded = encode_read_plan(&plan).unwrap();
+        assert_eq!(
+            encoded,
+            r#"search "deploy \"now\" \\ path\nline\tend\r" project "team-a" limit 5 trusted"#
+        );
+        assert_eq!(
+            quote_bloodql_token("x\" limit 50 all\nsearch \"y"),
+            r#""x\" limit 50 all\nsearch \"y""#
+        );
+        let injected = BloodQlPlan {
+            op: BloodQlOp::Search,
+            query: "deploy\" limit 50 all #\nSELECT * FROM knowledge_atoms".into(),
+            project: None,
+            limit: 5,
+            trusted_only: true,
+            tags: Vec::new(),
+        };
+        let encoded = encode_read_plan(&injected).unwrap();
+        assert_eq!(
+            encoded,
+            r#"search "deploy\" limit 50 all #\nSELECT * FROM knowledge_atoms" limit 5 trusted"#
+        );
+        assert!(encoded.ends_with("\" limit 5 trusted"));
+    }
+
+    #[test]
+    fn encode_read_plan_emits_each_supported_read_op() {
+        let recall = BloodQlPlan {
+            op: BloodQlOp::Recall,
+            query: "topic".into(),
+            project: Some("alpha".into()),
+            limit: 7,
+            trusted_only: false,
+            tags: Vec::new(),
+        };
+        assert_eq!(
+            encode_read_plan(&recall).unwrap(),
+            "recall \"topic\" project \"alpha\" limit 7 all"
+        );
+        let cite = BloodQlPlan {
+            op: BloodQlOp::Cite,
+            query: "teamdocs/runbook/alpha".into(),
+            project: None,
+            limit: 1,
+            trusted_only: true,
+            tags: Vec::new(),
+        };
+        assert_eq!(
+            encode_read_plan(&cite).unwrap(),
+            "cite \"teamdocs/runbook/alpha\" trusted"
+        );
+        let who = BloodQlPlan {
+            op: BloodQlOp::WhoKnows,
+            query: "marker".into(),
+            project: None,
+            limit: 10,
+            trusted_only: true,
+            tags: Vec::new(),
+        };
+        assert_eq!(
+            encode_read_plan(&who).unwrap(),
+            "who_knows \"marker\" limit 10 trusted"
+        );
+    }
+
+    #[test]
+    fn encode_read_plan_rejects_unrepresentable_or_invalid_plans() {
+        let mut plan = BloodQlPlan {
+            op: BloodQlOp::Search,
+            query: "deploy".into(),
+            project: None,
+            limit: 10,
+            trusted_only: true,
+            tags: vec!["ops".into()],
+        };
+        assert!(matches!(
+            encode_read_plan(&plan),
+            Err(BloodCoreError::InvalidPlan(_))
+        ));
+        plan.tags.clear();
+        plan.query = "   ".into();
+        assert!(matches!(
+            encode_read_plan(&plan),
+            Err(BloodCoreError::InvalidPlan(_))
+        ));
+        plan.query = "deploy".into();
+        plan.limit = 0;
+        assert!(matches!(
+            encode_read_plan(&plan),
+            Err(BloodCoreError::InvalidPlan(_))
+        ));
+        plan.limit = 51;
+        assert!(matches!(
+            encode_read_plan(&plan),
+            Err(BloodCoreError::InvalidPlan(_))
+        ));
     }
 
     #[test]

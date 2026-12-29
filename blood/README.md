@@ -4,7 +4,7 @@ This directory is the isolated Blood rewrite of Kurultai's deterministic core on
 
 The Blood package (`package.blood`, toolchain `0.0.23`) compiles to a single binary with a JSON CLI. It ports pure decision logic from the Rust crate at `82d77bc664ac7a02e2064d2bd480ba39e99c069c` and proves the port against an independent Python reference, golden fixtures, and a Rust differential oracle.
 
-Phase 1/2 wiring adds an optional Blood sidecar behind Cargo feature `blood-core` (default off) and runtime flag `blood_core` (default off). Storage, network, CLI, MCP, and HTTP behavior stay in the Rust host. BloodQL remains an internal typed plan boundary, never raw SQL, and is not executed by the retrieval pipeline yet.
+Phase 1/2 wiring adds an optional Blood sidecar behind Cargo feature `blood-core` (default off) and runtime flag `blood_core` (default off). Storage, SQL execution, network, auth, and HTTP behavior stay in the Rust host. When the feature and runtime flag are on, MCP and CLI read paths validate host-built BloodQL typed plans with Blood, then execute the existing Rust store calls. BloodQL remains an internal typed plan boundary, never raw SQL; any rejection, mismatch, or sidecar failure falls back to the original Rust path.
 
 ## What is in this branch
 
@@ -19,10 +19,12 @@ Phase 1/2 wiring adds an optional Blood sidecar behind Cargo feature `blood-core
 | `fixtures/` | 92 golden input/expected pairs, including malformed-input exit case |
 | `PARITY-STATUS.md` | Claim boundary: verified, unverified, caveats, known limits |
 | `RESEARCH.md` | Repo/architecture research, rewrite blockers, BloodQL assessment, phased plan |
-| `../src/blood_core.rs` | Rust host boundary: strict sidecar client, typed BloodQL plan, store-backed gate bridge |
+| `../src/blood_core.rs` | Rust host boundary: strict sidecar client, typed BloodQL plan, host plan encoder, store-backed gate bridge |
 | `../src/blood_core_tests.rs` | Rust differential oracle over 68 non-BloodQL fixtures plus 23 typed BloodQL checks |
 | `../tests/blood_sidecar.rs` | Feature-gated integration tests: typed plan, real SQLite store gate parity, missing binary, default-off flag |
 | `../tests/blood_hook.rs` | Runtime flag test: gate dispatches to fake sidecar, then falls back to Rust when flag is off or binary is missing |
+| `../tests/blood_reads_mcp.rs` | MCP read-path tests: feature off/on dispatch, exact plan validation, trust/project/source/cite/who_knows parity, auth gate, and fail-closed fallbacks |
+| `../tests/blood_reads_cli.rs` | CLI read-path test: feature off/on dispatch for `search` and `who-knows`, sidecar request log, and fixture output parity |
 
 ## Ported behavior
 
@@ -39,7 +41,7 @@ Phase 1/2 wiring adds an optional Blood sidecar behind Cargo feature `blood-core
 - Ingestion adapters: Markdown/json/NDJSON/inbox/Dayflow/Pond/GitHub connectors, pipeline orchestration, near-dupe passes, inbox finalize. JSON/NDJSON record atomization is not ported.
 - Network and services: HTTP routes/auth, MCP server, embeddings, LLM synthesis/rerank calls, daemon polling/watching, export/import, admin keys.
 - Rust-embedded Brain UI and packaging/install scripts.
-- Host execution of BloodQL plans (typed plan boundary only in this phase).
+- SQL execution of BloodQL plans (Blood validates typed read plans; the Rust host compiles and executes the existing store calls). HTTP read paths are not wired to Blood in this phase.
 - Postgres/pgvector and local embeddings (explicitly out of this phase).
 
 See `PARITY-STATUS.md` for the exact verification boundary and `RESEARCH.md` for why these stay host-owned for now.
@@ -66,8 +68,9 @@ python3 tools/parity.py
 - Runtime flag: `KURULTAI_FEATURE_BLOOD_CORE=1` (catalog id `blood_core`, default off).
 - Binary path: `KURULTAI_BLOOD_CORE_BIN`, else `<repo>/blood/kurultai-core`.
 - Host boundary: `src/blood_core.rs`. Calls spawn the Blood binary over stdin/stdout JSON. Storage remains Rust-owned: `quality::gate::evaluate` keeps the Rust path by default; when both compile feature and runtime flag are on, it asks the Rust store for the trusted content-hash match, loads that atom, and sends the gate decision to Blood. If the binary is missing or fails, the host logs a warning and falls back to the Rust gate.
-- BloodQL: `BloodCore::plan` accepts only strict typed `BloodQlPlan` or typed `BloodQlError`; unknown fields, including `sql`, are rejected. No host query execution or raw SQL path is wired.
-- Gate dispatch is the only production hook in this phase. Blood receives JSON and writes no storage or network calls; SHA-256 is used only for exact content-address lookup, never security.
+- BloodQL: `BloodCore::plan` accepts only strict typed `BloodQlPlan` or typed `BloodQlError`; unknown fields, including `sql`, are rejected. `encode_read_plan` quotes caller text and emits only fixed clauses, and `plan_read_exact` requires the sidecar's typed plan to equal the host request exactly.
+- Read wiring (feature + flag on): MCP `search`, `recall`, `cite`, and `who_knows`, plus CLI `search` and `who-knows`, validate a host-built plan through Blood, then execute the existing Rust SQL/store call. The sidecar cannot widen trust, project, limit, op, query, or visibility. Flag off, missing binary, rejection, mismatch, or transport failure uses the unchanged Rust path. HTTP read paths stay on the original Rust methods.
+- Gate dispatch and MCP/CLI read-plan validation are the production hooks in this phase. Blood receives JSON and writes no storage or network calls; SHA-256 is used only for exact content-address lookup, never security.
 
 Build the binary and run the Rust checks:
 
@@ -78,9 +81,11 @@ cargo test --locked --lib
 cargo test --locked --features blood-core --lib blood_core
 cargo test --locked --features blood-core --test blood_sidecar
 cargo test --locked --features blood-core --test blood_hook
+cargo test --locked --features blood-core --test blood_reads_mcp
+cargo test --locked --features blood-core --test blood_reads_cli
 ```
 
-Current branch results: Rust baseline `242 passed`; feature lib tests `7 passed` (includes 68 Rust-vs-Blood fixtures plus 23 typed BloodQL checks) and full feature lib `249 passed`; sidecar integration `4 passed` including a real temporary SQLite store gate parity check; runtime hook `1 passed`.
+Current branch results: Rust baseline `242 passed`; feature lib tests `10 passed` for Blood core unit checks (including 68 Rust-vs-Blood fixtures plus 23 typed BloodQL checks) and full feature lib `252 passed`; sidecar integration `4 passed` including a real temporary SQLite store gate parity check; runtime hook `1 passed`; MCP read integration `1 passed`; CLI read integration `1 passed`; full `cargo test --locked --features blood-core --tests` passed.
 
 ## JSON CLI operations
 
@@ -101,10 +106,10 @@ Grammar:
 - Defaults: `limit=10` (`cite` forces `limit=1` and rejects `limit`/`tags`), `trusted=true`, `project=null`, `tags=[]`.
 - Result: `{"ok":true,"plan":{...}}` or `{"ok":false,"error":{"code","message"}}`.
 
-BloodQL is a typed front-end plan layer. It does not execute SQL and does not replace SQLite FTS5 or `sqlite-vec`; a host would compile the plan into existing `SearchFilter`/store calls. This phase exposes the validated plan type only: no host execution is wired, and raw SQL is rejected at the boundary.
+BloodQL is a typed front-end plan layer. It does not execute SQL and does not replace SQLite FTS5 or `sqlite-vec`; the Rust host compiles validated plans into existing `SearchFilter`/store calls. MCP and CLI read paths use this validation hook behind `KURULTAI_FEATURE_BLOOD_CORE=1`; raw SQL is rejected at the boundary.
 
 ## Boundaries and safety caveats
 
 - Blood `std.crypto` is early pre-alpha and unaudited. This branch uses `sha256` only for content-addressed atom IDs and parity fixtures, never for authentication, password storage, or signatures.
-- The Blood core is deterministic and side-effect-free apart from stdout/stderr. Storage, network, filesystem watching, embedding/LLM calls, and MCP/HTTP transport remain host-owned. The runtime gate hook is off unless the `blood-core` feature is compiled and `KURULTAI_FEATURE_BLOOD_CORE=1` is set.
+- The Blood core is deterministic and side-effect-free apart from stdout/stderr. Storage, network, filesystem watching, embedding/LLM calls, and MCP/HTTP transport remain host-owned. The gate hook and MCP/CLI read-plan adapters are off unless the `blood-core` feature is compiled and `KURULTAI_FEATURE_BLOOD_CORE=1` is set.
 - Do not treat this branch as a deployable service or a finished rewrite. See `RESEARCH.md` and `PARITY-STATUS.md`.

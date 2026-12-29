@@ -7,7 +7,7 @@ version: 1
 
 # `blood/`
 
-**Does:** Isolated Blood rewrite of Kurultai's deterministic core, parity harness, and research notes on `feat/blood-core-rewrite`. Not merged, not released, not wired to the Rust host.
+**Does:** Isolated Blood rewrite of Kurultai's deterministic core, parity harness, and research notes on `feat/blood-core-rewrite`. Not merged or released. Rust host wiring is opt-in behind `blood-core` + `KURULTAI_FEATURE_BLOOD_CORE=1` for the quality gate and MCP/CLI read-plan validation; storage, SQL execution, auth, and network stay in Rust.
 
 **Up:** [`../INDEX.md`](../INDEX.md)
 
@@ -21,8 +21,8 @@ version: 1
 | File | Does | Needs | Touches | Stamp | Ver | Changelog |
 |------|------|-------|---------|-------|-----|-----------|
 | [`.gitignore`](.gitignore) | Ignores built `kurultai-core` and Python cache | — | — | 2026-12-28 | 1 | added with Blood branch |
-| [`README.md`](README.md) | Branch scope, ported/not-ported list, build/verify commands, BloodQL grammar | `package.blood` | — | 2026-12-28 | 1 | initial rewrite notes |
-| [`PARITY-STATUS.md`](PARITY-STATUS.md) | Verified vs unverified claim boundary and known limits | — | — | 2026-12-28 | 1 | initial parity boundary |
+| [`README.md`](README.md) | Branch scope, ported/not-ported list, build/verify commands, BloodQL grammar | `package.blood` | — | 2026-12-28 | 2 | document opt-in gate and MCP/CLI read-plan wiring |
+| [`PARITY-STATUS.md`](PARITY-STATUS.md) | Verified vs unverified claim boundary and known limits | — | — | 2026-12-28 | 2 | add MCP/CLI read integration evidence |
 | [`RESEARCH.md`](RESEARCH.md) | Repo/architecture research, rewrite blockers, BloodQL assessment, phased plan, evidence files | — | — | 2026-12-28 | 1 | initial research notes |
 | [`main.blood`](main.blood) | Deterministic core, JSON CLI, BloodQL parser/planner, inline tests | `package.blood` | — | 2026-12-28 | 1 | initial Blood core |
 | [`package.blood`](package.blood) | Blood package manifest, toolchain 0.0.23 | — | — | 2026-12-28 | 1 | initial package |
@@ -30,3 +30,4 @@ version: 1
 ## Recent
 
 - 2026-12-28 — initial isolated Blood core rewrite branch with core, CLI, BloodQL, parity harness, research, claim boundary.
+- 2026-12-28 — document opt-in gate and MCP/CLI BloodQL read-plan validation with test evidence.

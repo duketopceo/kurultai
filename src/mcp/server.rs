@@ -521,7 +521,7 @@ async fn call_tool(
             let args: SearchArgs = serde_json::from_value(call.arguments)
                 .map_err(|e| KurultaiError::Other(anyhow::anyhow!("bad search args: {e}")))?;
             let views = brain
-                .search_views_scoped(
+                .search_views_scoped_via_blood(
                     &args.query,
                     args.limit,
                     args.include_quarantine,
@@ -536,7 +536,12 @@ async fn call_tool(
                 .map_err(|e| KurultaiError::Other(anyhow::anyhow!("bad recall args: {e}")))?;
             let project = resolve_project(args.project.as_deref());
             let views = brain
-                .recall_for_agent(&project, &args.query, args.limit, args.include_quarantine)
+                .recall_for_agent_via_blood(
+                    &project,
+                    &args.query,
+                    args.limit,
+                    args.include_quarantine,
+                )
                 .await?;
             serde_json::to_string(&views)
                 .map_err(|e| KurultaiError::Other(anyhow::anyhow!("{e}")))?
@@ -544,7 +549,7 @@ async fn call_tool(
         TOOL_CITE => {
             let args: CiteArgs = serde_json::from_value(call.arguments)
                 .map_err(|e| KurultaiError::Other(anyhow::anyhow!("bad cite args: {e}")))?;
-            match brain.cite(&args.source, &args.source_id).await? {
+            match brain.cite_via_blood(&args.source, &args.source_id).await? {
                 Some(c) => serde_json::to_string(&c)
                     .map_err(|e| KurultaiError::Other(anyhow::anyhow!("{e}")))?,
                 None => format!("No atom for {}/{}", args.source, args.source_id),
@@ -592,7 +597,7 @@ async fn call_tool(
         TOOL_WHO_KNOWS => {
             let args: WhoKnowsArgs = serde_json::from_value(call.arguments)
                 .map_err(|e| KurultaiError::Other(anyhow::anyhow!("bad who_knows args: {e}")))?;
-            let entries = brain.who_knows(&args.topic, args.limit).await?;
+            let entries = brain.who_knows_via_blood(&args.topic, args.limit).await?;
             serde_json::to_string(&entries)
                 .map_err(|e| KurultaiError::Other(anyhow::anyhow!("{e}")))?
         }

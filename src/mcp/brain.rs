@@ -1,6 +1,8 @@
 //! Brain facade — AgentRead / AgentWrite over the SQLite store.
 
 use crate::activity::ActivityLog;
+#[cfg(feature = "blood-core")]
+use crate::blood_core::{BloodCore, BloodQlOp, BloodQlPlan};
 use crate::brain::{AgentAtomView, DEFAULT_EXCERPT_CAP};
 use crate::embed::Embedder;
 use crate::error::{KurultaiError, Result};
@@ -199,10 +201,7 @@ impl BrainService {
         let results = self
             .search_scoped(query, limit, include_quarantine, source)
             .await?;
-        Ok(results
-            .into_iter()
-            .map(|r| AgentAtomView::from_atom(&r.atom, r.score, DEFAULT_EXCERPT_CAP))
-            .collect())
+        Ok(agent_atom_views(results))
     }
 
     /// Total atoms in the store (dashboard / status).
@@ -280,7 +279,18 @@ impl BrainService {
         include_quarantine: bool,
         source: Option<&str>,
     ) -> Result<Vec<SearchResult>> {
-        let filter = SearchFilter::trusted(!include_quarantine);
+        self.search_scoped_exec(query, limit, !include_quarantine, source)
+            .await
+    }
+
+    async fn search_scoped_exec(
+        &self,
+        query: &str,
+        limit: usize,
+        trusted_only: bool,
+        source: Option<&str>,
+    ) -> Result<Vec<SearchResult>> {
+        let filter = SearchFilter::trusted(trusted_only);
         let src = source.map(str::trim).filter(|s| !s.is_empty());
         let fetch = if src.is_some() {
             (limit.max(1) * 8).min(80)
@@ -316,8 +326,19 @@ impl BrainService {
         limit: usize,
         include_quarantine: bool,
     ) -> Result<Vec<AgentAtomView>> {
+        self.recall_for_agent_exec(project, query, limit, !include_quarantine)
+            .await
+    }
+
+    async fn recall_for_agent_exec(
+        &self,
+        project: &str,
+        query: &str,
+        limit: usize,
+        trusted_only: bool,
+    ) -> Result<Vec<AgentAtomView>> {
         let project = normalize_project(project);
-        let filter = SearchFilter::trusted(!include_quarantine).with_project(Some(&project));
+        let filter = SearchFilter::trusted(trusted_only).with_project(Some(&project));
         let limit = limit.max(1);
         let mut results = self
             .hybrid_hits_filtered(query, (limit * 4).min(40), filter)
@@ -329,10 +350,7 @@ impl BrainService {
         self.touch_access_many(&ids).await;
         self.activity
             .record("recall", query, ids, Some(format!("project={project}")));
-        Ok(results
-            .into_iter()
-            .map(|r| AgentAtomView::from_atom(&r.atom, r.score, DEFAULT_EXCERPT_CAP))
-            .collect())
+        Ok(agent_atom_views(results))
     }
 
     /// Hot / warm / cold counts under default [`TierPolicy`].
@@ -368,6 +386,38 @@ impl BrainService {
             let _ = self.store.touch_access(id).await;
         }
     }
+
+    async fn cite_exec(&self, source: &str, source_id: &str) -> Result<Option<Citation>> {
+        let Some(atom) = self.store.get_by_source_id(source, source_id).await? else {
+            self.activity.record(
+                "cite",
+                &format!("{source}/{source_id}"),
+                vec![],
+                Some("miss".into()),
+            );
+            return Ok(None);
+        };
+        let id = atom.id.clone();
+        let _ = self.store.touch_access(&id).await;
+        self.activity
+            .record("cite", &format!("{source}/{source_id}"), vec![id], None);
+        Ok(Some(citation_from_atom(&atom, 1.0, true)))
+    }
+
+    async fn who_knows_exec(&self, topic: &str, limit: usize) -> Result<Vec<WhoKnowsEntry>> {
+        let hits = self.hybrid_hits(topic, limit.max(1)).await?;
+        let ids: Vec<String> = hits.iter().map(|r| r.atom.id.clone()).collect();
+        self.activity.record("who_knows", topic, ids, None);
+        Ok(who_knows_from_hits(&hits))
+    }
+}
+
+/// Map raw hits to the token-capped view payload shared by Rust and Blood read paths.
+fn agent_atom_views(results: Vec<SearchResult>) -> Vec<AgentAtomView> {
+    results
+        .into_iter()
+        .map(|r| AgentAtomView::from_atom(&r.atom, r.score, DEFAULT_EXCERPT_CAP))
+        .collect()
 }
 
 /// Cap how many hits any one connector can take in an unscoped search.
@@ -407,6 +457,202 @@ fn citation_from_atom(atom: &KnowledgeAtom, score: f64, include_url: bool) -> Ci
     c
 }
 
+#[cfg(feature = "blood-core")]
+impl BrainService {
+    /// Validate one host-built read plan through Blood, exact-match only.
+    ///
+    /// Any transport error, rejection, or plan mismatch logs and returns `None`
+    /// so the caller executes the existing Rust path with original arguments.
+    async fn plan_blood_read(&self, expected: BloodQlPlan) -> Option<BloodQlPlan> {
+        if !crate::blood_core::runtime_enabled() {
+            return None;
+        }
+        let core = match BloodCore::from_env() {
+            Ok(core) => core,
+            Err(error) => {
+                tracing::warn!(%error, "Blood read plan unavailable; using Rust read path");
+                return None;
+            }
+        };
+        match crate::blood_core::plan_read_exact(&core, &expected).await {
+            Ok(plan) => Some(plan),
+            Err(error) => {
+                tracing::warn!(
+                    %error,
+                    op = ?expected.op,
+                    "Blood read plan not applied; using Rust read path"
+                );
+                None
+            }
+        }
+    }
+
+    /// CLI search read path with optional BloodQL plan validation.
+    pub async fn search_views_via_blood(
+        &self,
+        query: &str,
+        limit: usize,
+    ) -> Result<Vec<AgentAtomView>> {
+        self.search_views_scoped_via_blood(query, limit, false, None)
+            .await
+    }
+
+    /// MCP/CLI scoped search read path with optional BloodQL plan validation.
+    pub async fn search_views_scoped_via_blood(
+        &self,
+        query: &str,
+        limit: usize,
+        include_quarantine: bool,
+        source: Option<&str>,
+    ) -> Result<Vec<AgentAtomView>> {
+        if let Ok(limit) = u64::try_from(limit) {
+            let expected = BloodQlPlan {
+                op: BloodQlOp::Search,
+                query: query.to_string(),
+                project: None,
+                limit,
+                trusted_only: !include_quarantine,
+                tags: Vec::new(),
+            };
+            if let Some(plan) = self.plan_blood_read(expected).await {
+                let results = self
+                    .search_scoped_exec(&plan.query, plan.limit as usize, plan.trusted_only, source)
+                    .await?;
+                return Ok(agent_atom_views(results));
+            }
+        }
+        self.search_views_scoped(query, limit, include_quarantine, source)
+            .await
+    }
+
+    /// MCP recall read path with optional BloodQL plan validation.
+    pub async fn recall_for_agent_via_blood(
+        &self,
+        project: &str,
+        query: &str,
+        limit: usize,
+        include_quarantine: bool,
+    ) -> Result<Vec<AgentAtomView>> {
+        let normalized_project = normalize_project(project);
+        let effective_limit = limit.max(1);
+        if let Ok(plan_limit) = u64::try_from(effective_limit) {
+            let expected = BloodQlPlan {
+                op: BloodQlOp::Recall,
+                query: query.to_string(),
+                project: Some(normalized_project),
+                limit: plan_limit,
+                trusted_only: !include_quarantine,
+                tags: Vec::new(),
+            };
+            if let Some(plan) = self.plan_blood_read(expected).await {
+                let planned_project = plan.project.as_deref().unwrap_or_default();
+                return self
+                    .recall_for_agent_exec(
+                        planned_project,
+                        &plan.query,
+                        plan.limit as usize,
+                        plan.trusted_only,
+                    )
+                    .await;
+            }
+        }
+        self.recall_for_agent(project, query, limit, include_quarantine)
+            .await
+    }
+
+    /// MCP cite read path with optional BloodQL plan validation.
+    pub async fn cite_via_blood(&self, source: &str, source_id: &str) -> Result<Option<Citation>> {
+        let expected = BloodQlPlan {
+            op: BloodQlOp::Cite,
+            query: format!("{source}/{source_id}"),
+            project: None,
+            limit: 1,
+            trusted_only: true,
+            tags: Vec::new(),
+        };
+        if let Some(plan) = self.plan_blood_read(expected).await {
+            if let Some((planned_source, planned_source_id)) = plan.query.split_once('/') {
+                if planned_source == source && planned_source_id == source_id {
+                    return self.cite_exec(planned_source, planned_source_id).await;
+                }
+            }
+            tracing::warn!(
+                "Blood cite plan did not map back to source/source_id; using Rust cite path"
+            );
+        }
+        self.cite_exec(source, source_id).await
+    }
+
+    /// MCP/CLI who_knows read path with optional BloodQL plan validation.
+    pub async fn who_knows_via_blood(
+        &self,
+        topic: &str,
+        limit: usize,
+    ) -> Result<Vec<WhoKnowsEntry>> {
+        let effective_limit = limit.max(1);
+        if let Ok(plan_limit) = u64::try_from(effective_limit) {
+            let expected = BloodQlPlan {
+                op: BloodQlOp::WhoKnows,
+                query: topic.to_string(),
+                project: None,
+                limit: plan_limit,
+                trusted_only: true,
+                tags: Vec::new(),
+            };
+            if let Some(plan) = self.plan_blood_read(expected).await {
+                return self.who_knows_exec(&plan.query, plan.limit as usize).await;
+            }
+        }
+        self.who_knows_exec(topic, limit).await
+    }
+}
+
+#[cfg(not(feature = "blood-core"))]
+impl BrainService {
+    /// Feature-off builds stay on the original Rust read paths verbatim.
+    pub async fn search_views_via_blood(
+        &self,
+        query: &str,
+        limit: usize,
+    ) -> Result<Vec<AgentAtomView>> {
+        self.search_views(query, limit).await
+    }
+
+    pub async fn search_views_scoped_via_blood(
+        &self,
+        query: &str,
+        limit: usize,
+        include_quarantine: bool,
+        source: Option<&str>,
+    ) -> Result<Vec<AgentAtomView>> {
+        self.search_views_scoped(query, limit, include_quarantine, source)
+            .await
+    }
+
+    pub async fn recall_for_agent_via_blood(
+        &self,
+        project: &str,
+        query: &str,
+        limit: usize,
+        include_quarantine: bool,
+    ) -> Result<Vec<AgentAtomView>> {
+        self.recall_for_agent(project, query, limit, include_quarantine)
+            .await
+    }
+
+    pub async fn cite_via_blood(&self, source: &str, source_id: &str) -> Result<Option<Citation>> {
+        self.cite_exec(source, source_id).await
+    }
+
+    pub async fn who_knows_via_blood(
+        &self,
+        topic: &str,
+        limit: usize,
+    ) -> Result<Vec<WhoKnowsEntry>> {
+        self.who_knows_exec(topic, limit).await
+    }
+}
+
 #[async_trait::async_trait]
 impl AgentRead for BrainService {
     async fn search(&self, query: &str, limit: usize) -> Result<Vec<SearchResult>> {
@@ -414,20 +660,7 @@ impl AgentRead for BrainService {
     }
 
     async fn cite(&self, source: &str, source_id: &str) -> Result<Option<Citation>> {
-        let Some(atom) = self.store.get_by_source_id(source, source_id).await? else {
-            self.activity.record(
-                "cite",
-                &format!("{source}/{source_id}"),
-                vec![],
-                Some("miss".into()),
-            );
-            return Ok(None);
-        };
-        let id = atom.id.clone();
-        let _ = self.store.touch_access(&id).await;
-        self.activity
-            .record("cite", &format!("{source}/{source_id}"), vec![id], None);
-        Ok(Some(citation_from_atom(&atom, 1.0, true)))
+        self.cite_exec(source, source_id).await
     }
 
     async fn ask(&self, question: &str) -> Result<Answer> {
@@ -451,10 +684,7 @@ impl AgentRead for BrainService {
     }
 
     async fn who_knows(&self, topic: &str, limit: usize) -> Result<Vec<WhoKnowsEntry>> {
-        let hits = self.hybrid_hits(topic, limit.max(1)).await?;
-        let ids: Vec<String> = hits.iter().map(|r| r.atom.id.clone()).collect();
-        self.activity.record("who_knows", topic, ids, None);
-        Ok(who_knows_from_hits(&hits))
+        self.who_knows_exec(topic, limit).await
     }
 }
 
