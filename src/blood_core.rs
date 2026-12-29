@@ -11,7 +11,7 @@
 use crate::quality::gate::GateOutcome;
 use crate::query::{FusedId, RRF_K};
 use crate::store::Store;
-use crate::types::KnowledgeAtom;
+use crate::types::{KnowledgeAtom, SearchResult};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet, HashSet};
@@ -441,6 +441,228 @@ impl BloodCore {
             .await?;
         parse_rrf_response(&response, arms)
     }
+
+    /// Apply the soft-label boost through the sidecar.
+    pub async fn soft_label_boost(
+        &self,
+        query: &str,
+        results: &[SearchResult],
+    ) -> Result<Vec<SearchResult>, BloodCoreError> {
+        let ranked = ranked_payload(results);
+        let response = self
+            .run_op(&json!({
+                "op": "soft_label_boost",
+                "query": query,
+                "results": ranked,
+            }))
+            .await?;
+        parse_rank_response(&response, results, RankValidation::SoftLabel)
+    }
+
+    /// Apply the quality-score boost through the sidecar.
+    pub async fn quality_boost(
+        &self,
+        results: &[SearchResult],
+    ) -> Result<Vec<SearchResult>, BloodCoreError> {
+        let ranked = ranked_payload(results);
+        let response = self
+            .run_op(&json!({"op": "quality_boost", "results": ranked}))
+            .await?;
+        parse_rank_response(&response, results, RankValidation::Quality)
+    }
+
+    /// Apply a reranker's ID order through the sidecar.
+    pub async fn rerank_order(
+        &self,
+        results: &[SearchResult],
+        order: &[String],
+    ) -> Result<Vec<SearchResult>, BloodCoreError> {
+        let ranked = ranked_payload(results);
+        let response = self
+            .run_op(&json!({
+                "op": "rerank_order",
+                "results": ranked,
+                "order": order,
+            }))
+            .await?;
+        parse_rank_response(&response, results, RankValidation::Rerank)
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+enum RankValidation {
+    SoftLabel,
+    Quality,
+    Rerank,
+}
+
+fn ranked_payload(results: &[SearchResult]) -> Vec<Value> {
+    results
+        .iter()
+        .map(|result| {
+            let metadata: BTreeMap<&str, &str> = result
+                .atom
+                .metadata
+                .iter()
+                .map(|(key, value)| (key.as_str(), value.as_str()))
+                .collect();
+            let soft_labels: Vec<Value> = result
+                .atom
+                .soft_labels
+                .iter()
+                .map(|label| {
+                    json!({
+                        "label_id": label.label_id,
+                        "name": label.name,
+                        "score": label.score,
+                        "aliases": label.aliases,
+                    })
+                })
+                .collect();
+            json!({
+                "id": result.atom.id,
+                "score": result.score,
+                "rank": result.rank,
+                "matched_by": result.matched_by,
+                "metadata": metadata,
+                "soft_labels": soft_labels,
+                "trust_lane": result.atom.trust_lane.as_str(),
+            })
+        })
+        .collect()
+}
+
+/// Validate ranking output structurally and map it back onto the input atoms.
+fn parse_rank_response(
+    response: &Value,
+    inputs: &[SearchResult],
+    mode: RankValidation,
+) -> Result<Vec<SearchResult>, BloodCoreError> {
+    let invalid = |message: String| BloodCoreError::InvalidOutput(message);
+
+    let items = response
+        .get("results")
+        .and_then(Value::as_array)
+        .ok_or_else(|| invalid("ranking response missing array results".into()))?;
+    if items.len() != inputs.len() {
+        return Err(invalid(format!(
+            "ranking result count {} does not match input count {}",
+            items.len(),
+            inputs.len()
+        )));
+    }
+
+    let mut by_id: BTreeMap<&str, &SearchResult> = BTreeMap::new();
+    for input in inputs {
+        if by_id.insert(input.atom.id.as_str(), input).is_some() {
+            return Err(invalid(format!(
+                "ranking input has duplicate id {:?}",
+                input.atom.id
+            )));
+        }
+    }
+
+    let mut seen = HashSet::with_capacity(inputs.len());
+    let mut out = Vec::with_capacity(items.len());
+    for (index, item) in items.iter().enumerate() {
+        let object = item
+            .as_object()
+            .ok_or_else(|| invalid(format!("ranking results[{index}] is not an object")))?;
+        let id = object
+            .get("id")
+            .and_then(Value::as_str)
+            .ok_or_else(|| invalid(format!("ranking results[{index}] missing string id")))?;
+        if !seen.insert(id) {
+            return Err(invalid(format!(
+                "ranking results[{index}] duplicate id {id:?}"
+            )));
+        }
+        let input = by_id
+            .get(id)
+            .copied()
+            .ok_or_else(|| invalid(format!("ranking results[{index}] unknown id {id:?}")))?;
+        let score = object
+            .get("score")
+            .and_then(Value::as_f64)
+            .filter(|score| score.is_finite() && *score >= 0.0)
+            .ok_or_else(|| {
+                invalid(format!(
+                    "ranking results[{index}] for {id:?} must have a finite nonnegative score"
+                ))
+            })?;
+        let rank = object
+            .get("rank")
+            .and_then(Value::as_u64)
+            .ok_or_else(|| invalid(format!("ranking results[{index}] for {id:?} missing rank")))?;
+        if rank != index as u64 {
+            return Err(invalid(format!(
+                "ranking results[{index}] for {id:?} has rank {rank}"
+            )));
+        }
+        let methods_json = object
+            .get("matched_by")
+            .and_then(Value::as_array)
+            .ok_or_else(|| {
+                invalid(format!(
+                    "ranking results[{index}] for {id:?} missing array matched_by"
+                ))
+            })?;
+        let mut methods = Vec::with_capacity(methods_json.len());
+        for method in methods_json {
+            let method = method.as_str().ok_or_else(|| {
+                invalid(format!(
+                    "ranking results[{index}] for {id:?} has non-string matched_by"
+                ))
+            })?;
+            methods.push(method.to_owned());
+        }
+        validate_rank_update(mode, input, &methods, score)
+            .map_err(|reason| invalid(format!("ranking results[{index}] for {id:?} {reason}")))?;
+
+        let mut updated = input.clone();
+        updated.score = score;
+        updated.rank = index;
+        updated.matched_by = methods;
+        out.push(updated);
+    }
+    Ok(out)
+}
+
+fn validate_rank_update(
+    mode: RankValidation,
+    input: &SearchResult,
+    methods: &[String],
+    score: f64,
+) -> Result<(), &'static str> {
+    let tag = match mode {
+        RankValidation::SoftLabel => Some("soft_label"),
+        RankValidation::Quality => Some("quality"),
+        RankValidation::Rerank => None,
+    };
+    let Some(tag) = tag else {
+        return if methods == input.matched_by && score == input.score {
+            Ok(())
+        } else {
+            Err("must preserve score and matched_by during rerank")
+        };
+    };
+
+    let had_tag = input.matched_by.iter().any(|m| m == tag);
+    if methods == input.matched_by {
+        if score < input.score || (!had_tag && score != input.score) {
+            return Err("changed score without adding its boost tag");
+        }
+        return Ok(());
+    }
+    if had_tag
+        || methods.len() != input.matched_by.len() + 1
+        || methods[..input.matched_by.len()] != input.matched_by
+        || methods.last().map(String::as_str) != Some(tag)
+        || score < input.score
+    {
+        return Err("must preserve matched_by and only append its own boost tag");
+    }
+    Ok(())
 }
 
 /// Validate RRF output structurally against the exact arms sent to Blood.
@@ -1216,5 +1438,182 @@ mod tests {
                 "expected InvalidOutput for {response}, got {err:?}"
             );
         }
+    }
+
+    fn rank_inputs() -> Vec<SearchResult> {
+        vec![
+            SearchResult {
+                atom: KnowledgeAtom {
+                    id: "a".into(),
+                    ..Default::default()
+                },
+                score: 0.8,
+                rank: 0,
+                matched_by: vec!["fts".into()],
+            },
+            SearchResult {
+                atom: KnowledgeAtom {
+                    id: "b".into(),
+                    ..Default::default()
+                },
+                score: 0.4,
+                rank: 1,
+                matched_by: vec!["vector".into()],
+            },
+        ]
+    }
+
+    fn valid_rank_response() -> Value {
+        json!({
+            "results": [
+                {
+                    "id": "a",
+                    "score": 0.8,
+                    "rank": 0,
+                    "matched_by": ["fts"]
+                },
+                {
+                    "id": "b",
+                    "score": 0.4,
+                    "rank": 1,
+                    "matched_by": ["vector"]
+                }
+            ]
+        })
+    }
+
+    #[test]
+    fn accepts_valid_ranking_output() {
+        let inputs = rank_inputs();
+
+        let mut soft = valid_rank_response();
+        soft["results"][1]["score"] = json!(0.6);
+        soft["results"][1]["matched_by"] = json!(["vector", "soft_label"]);
+        let parsed = parse_rank_response(&soft, &inputs, RankValidation::SoftLabel).unwrap();
+        assert_eq!(parsed[1].atom.id, "b");
+        assert_eq!(parsed[1].score, 0.6);
+        assert_eq!(parsed[1].rank, 1);
+        assert_eq!(parsed[1].matched_by, vec!["vector", "soft_label"]);
+
+        let mut quality = valid_rank_response();
+        quality["results"][0]["score"] = json!(0.92);
+        quality["results"][0]["matched_by"] = json!(["fts", "quality"]);
+        let parsed = parse_rank_response(&quality, &inputs, RankValidation::Quality).unwrap();
+        assert_eq!(parsed[0].score, 0.92);
+        assert_eq!(parsed[0].matched_by, vec!["fts", "quality"]);
+
+        let mut rerank = valid_rank_response();
+        rerank["results"].as_array_mut().unwrap().reverse();
+        rerank["results"][0]["rank"] = json!(0);
+        rerank["results"][1]["rank"] = json!(1);
+        let parsed = parse_rank_response(&rerank, &inputs, RankValidation::Rerank).unwrap();
+        assert_eq!(parsed[0].atom.id, "b");
+        assert_eq!(parsed[0].rank, 0);
+        assert_eq!(parsed[1].atom.id, "a");
+        assert_eq!(parsed[1].rank, 1);
+
+        let parsed =
+            parse_rank_response(&json!({"results": []}), &[], RankValidation::SoftLabel).unwrap();
+        assert!(parsed.is_empty());
+    }
+
+    #[test]
+    fn rejects_structurally_invalid_ranking_output() {
+        let inputs = rank_inputs();
+        let modes = [
+            RankValidation::SoftLabel,
+            RankValidation::Quality,
+            RankValidation::Rerank,
+        ];
+        let mut cases = vec![
+            json!({}),
+            json!({"results": {}}),
+            json!({"results": [null]}),
+            json!({"results": [{"id": "a"}]}),
+        ];
+
+        let mut response = valid_rank_response();
+        response["results"].as_array_mut().unwrap().pop();
+        cases.push(response);
+
+        let mut response = valid_rank_response();
+        response["results"][0]["id"] = json!(7);
+        cases.push(response);
+
+        let mut response = valid_rank_response();
+        response["results"][1]["id"] = json!("ghost");
+        cases.push(response);
+
+        let mut response = valid_rank_response();
+        response["results"][1]["id"] = json!("a");
+        cases.push(response);
+
+        for bad_score in [json!("1.0"), json!(-0.1), json!(null)] {
+            let mut response = valid_rank_response();
+            response["results"][0]["score"] = bad_score;
+            cases.push(response);
+        }
+
+        for bad_rank in [json!(1), json!("0"), json!(-1)] {
+            let mut response = valid_rank_response();
+            response["results"][0]["rank"] = bad_rank;
+            cases.push(response);
+        }
+
+        let mut response = valid_rank_response();
+        response["results"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("rank");
+        cases.push(response);
+
+        for bad_methods in [
+            json!(["fts", 1]),
+            json!(["fts", "silent"]),
+            json!("fts"),
+            json!([]),
+        ] {
+            let mut response = valid_rank_response();
+            response["results"][0]["matched_by"] = bad_methods;
+            cases.push(response);
+        }
+
+        let mut response = valid_rank_response();
+        response["results"][0]["score"] = json!(0.7);
+        cases.push(response);
+
+        for mode in modes {
+            for response in &cases {
+                let err = parse_rank_response(response, &inputs, mode).unwrap_err();
+                assert!(
+                    matches!(err, BloodCoreError::InvalidOutput(_)),
+                    "expected InvalidOutput for {mode:?} {response}, got {err:?}"
+                );
+            }
+        }
+
+        let mut wrong_tag = valid_rank_response();
+        wrong_tag["results"][0]["matched_by"] = json!(["fts", "quality"]);
+        assert!(parse_rank_response(&wrong_tag, &inputs, RankValidation::SoftLabel).is_err());
+
+        let mut decreased = valid_rank_response();
+        decreased["results"][0]["score"] = json!(0.7);
+        assert!(parse_rank_response(&decreased, &inputs, RankValidation::Quality).is_err());
+    }
+
+    #[test]
+    fn rerank_rejects_score_and_provenance_changes() {
+        let inputs = rank_inputs();
+        let mut changed_score = valid_rank_response();
+        changed_score["results"][0]["score"] = json!(0.81);
+        assert!(parse_rank_response(&changed_score, &inputs, RankValidation::Rerank).is_err());
+
+        let mut increased_score = valid_rank_response();
+        increased_score["results"][1]["score"] = json!(0.5);
+        assert!(parse_rank_response(&increased_score, &inputs, RankValidation::Rerank).is_err());
+
+        let mut added_tag = valid_rank_response();
+        added_tag["results"][0]["matched_by"] = json!(["fts", "quality"]);
+        assert!(parse_rank_response(&added_tag, &inputs, RankValidation::Rerank).is_err());
     }
 }

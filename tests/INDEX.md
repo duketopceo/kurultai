@@ -31,9 +31,10 @@ version: 1
 | [`blood_hook.rs`](blood_hook.rs) | Runtime flag test: gate dispatches to Blood, flag-off and missing-binary fall back to Rust | `src/blood_core` · `src/quality` · `src/store` | — | 2026-12-28 | 1 | 2026-12-28 added runtime hook test |
 | [`blood_fts_sidecar.rs`](blood_fts_sidecar.rs) | Runtime FTS sanitizer test: Blood dispatch, validated output, Unicode whitespace, fallbacks | `src/blood_core` · `src/store` | — | 2026-12-28 | 1 | 2026-12-28 added FTS sanitizer runtime test |
 | [`blood_rrf_sidecar.rs`](blood_rrf_sidecar.rs) | Runtime RRF fusion test: Blood dispatch, request arm parity, real-binary parity, fallbacks | `src/blood_core` · `src/query` · `src/store` | — | 2026-12-28 | 1 | 2026-12-28 added RRF runtime sidecar test |
-| [`blood_reads_cli.rs`](blood_reads_cli.rs) | CLI BloodQL read tests: plans, FTS sanitizer and RRF log assertions, feature gate and fallback | `src/blood_core` · `src/query` | — | 2026-12-28 | 2 | 2026-12-28 updated CLI read tests for RRF dispatch logging |
-| [`blood_reads_http.rs`](blood_reads_http.rs) | HTTP BloodQL read tests: plans, FTS sanitizer and RRF log assertions, auth gate and fail-closed fallback | `src/blood_core` · `src/http` · `src/query` | — | 2026-12-28 | 2 | 2026-12-28 updated HTTP read tests for RRF dispatch logging |
-| [`blood_reads_mcp.rs`](blood_reads_mcp.rs) | MCP BloodQL read tests: plans, FTS sanitizer and RRF log assertions, auth gate and fail-closed fallback | `src/blood_core` · `src/mcp` · `src/query` | — | 2026-12-28 | 2 | 2026-12-28 updated MCP read tests for RRF dispatch logging |
+| [`blood_ranking_sidecar.rs`](blood_ranking_sidecar.rs) | Runtime ranking tests: soft-label boost, quality boost, and rerank-order dispatch, request shape, real-binary parity, and fallbacks | `src/blood_core` · `src/query` · `src/store` | — | 2026-12-28 | 1 | 2026-12-28 added ranking runtime sidecar test |
+| [`blood_reads_cli.rs`](blood_reads_cli.rs) | CLI BloodQL read tests: plans, FTS sanitizer, RRF and ranking log assertions, feature gate and fallback | `src/blood_core` · `src/query` | — | 2026-12-28 | 3 | 2026-12-28 updated CLI read tests for ranking dispatch logging |
+| [`blood_reads_http.rs`](blood_reads_http.rs) | HTTP BloodQL read tests: plans, FTS sanitizer, RRF and ranking log assertions, auth gate and fail-closed fallback | `src/blood_core` · `src/http` · `src/query` | — | 2026-12-28 | 3 | 2026-12-28 updated HTTP read tests for ranking dispatch logging |
+| [`blood_reads_mcp.rs`](blood_reads_mcp.rs) | MCP BloodQL read tests: plans, FTS sanitizer, RRF and ranking log assertions, auth gate and fail-closed fallback | `src/blood_core` · `src/mcp` · `src/query` | — | 2026-12-28 | 3 | 2026-12-28 updated MCP read tests for ranking dispatch logging |
 | [`cli_smoke.rs`](cli_smoke.rs) | Phase 1 CLI smoke (#5 / #23) — binary against fixture vault. | — | — | 2026-08-14 | 1 | 2026-08-16 indexed (v1 seed) |
 | [`inbox_adapter_test.rs`](inbox_adapter_test.rs) | Inbox tray + dump format parity + gate heuristics (AE1–AE7). | — | — | 2026-08-14 | 1 | 2026-08-16 indexed (v1 seed) |
 | [`install_script_test.rs`](install_script_test.rs) | Personal installer script smoke (#72) — bash syntax + dry-run / help. | — | — | 2026-07-25 | 1 | 2026-08-16 indexed (v1 seed) |
@@ -45,6 +46,7 @@ version: 1
 
 ## Recent
 
+- 2026-12-28 — add ranking runtime sidecar test and assert ranking dispatch in read suites.
 - 2026-12-28 — add FTS sanitizer sidecar and BloodQL read integration test rows; assert sanitizer dispatch in read suites.
 - 2026-12-28 — added Blood sidecar integration tests
 - 2026-08-16 — indexed this folder (v1 seed)

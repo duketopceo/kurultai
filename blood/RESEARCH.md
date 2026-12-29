@@ -40,7 +40,7 @@ Kurultai is a local knowledge brain for agents and humans: it indexes notes, cha
 
 ## 4. Blood rewrite scope
 
-Clean port candidates implemented in this branch: quality gate reasons/order, merge/conflict/survivor/additive behavior, candidate limit/RRF/boost/rerank ordering, FTS query sanitizer, project normalization, write-policy decision logic, memory tier classification, dump frontmatter/tags/hashtags/chunking/quality-score/atomization, and a typed BloodQL parser/planner. MCP dispatch/schema and HTTP handlers are candidates to port later on `pkg/mcp` + `pkg/http` once storage and transport security are settled.
+Clean port candidates implemented in this branch: quality gate reasons/order, merge/conflict/survivor/additive behavior, candidate limit/RRF/boost/rerank ordering, FTS query sanitizer, project normalization, write-policy decision logic, memory tier classification, dump frontmatter/tags/hashtags/chunking/quality-score/atomization, and a typed BloodQL parser/planner. Runtime wiring covers the gate, FTS sanitizer, RRF, and post-RRF ranking ops behind the default-off feature and flag; candidate selection, reranker invocation, and storage/network remain Rust-owned. MCP dispatch/schema and HTTP handlers are candidates to port later on `pkg/mcp` + `pkg/http` once storage and transport security are settled.
 
 Hard blockers found in upstream Blood docs/source (`anomalyco/blood/pkg`):
 

@@ -213,10 +213,20 @@ fn logged_requests(log: &Path) -> Vec<(String, Value)> {
             });
             let op = req["op"].as_str();
             assert!(
-                matches!(op, Some("bloodql" | "fts_sanitize" | "rrf")),
+                matches!(
+                    op,
+                    Some(
+                        "bloodql"
+                            | "fts_sanitize"
+                            | "rrf"
+                            | "soft_label_boost"
+                            | "quality_boost"
+                            | "rerank_order"
+                    )
+                ),
                 "unexpected sidecar request: {req}"
             );
-            if op != Some("rrf") {
+            if matches!(op, Some("bloodql" | "fts_sanitize" | "soft_label_boost")) {
                 req["query"]
                     .as_str()
                     .unwrap_or_else(|| panic!("missing query in logged request: {req}"));
@@ -257,6 +267,19 @@ fn logged_rrf_requests(log: &Path) -> Vec<Value> {
         .into_iter()
         .filter(|(op, _)| op == "rrf")
         .map(|(_, req)| req)
+        .collect()
+}
+
+fn logged_ranking_ops(log: &Path) -> Vec<String> {
+    logged_requests(log)
+        .into_iter()
+        .filter(|(op, _)| {
+            matches!(
+                op.as_str(),
+                "soft_label_boost" | "quality_boost" | "rerank_order"
+            )
+        })
+        .map(|(op, _)| op)
         .collect()
 }
 
@@ -579,6 +602,14 @@ async fn http_read_paths_use_bloodql_plan_and_fall_back_safely() {
         !logged_rrf_requests(&log).is_empty(),
         "feature-on HTTP reads must dispatch rrf"
     );
+
+    let ranking_ops = logged_ranking_ops(&log);
+    for expected in ["soft_label_boost", "quality_boost"] {
+        assert!(
+            ranking_ops.iter().any(|op| op == expected),
+            "feature-on reads must dispatch {expected}: {ranking_ops:?}"
+        );
+    }
 
     // Missing sidecar with the flag on: all four HTTP reads fall back to Rust.
     std::env::set_var(

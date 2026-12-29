@@ -114,6 +114,74 @@ async fn fuse_rrf_runtime(arms: &[(Vec<(String, f64)>, &'static str)]) -> Vec<Fu
     fuse_rrf_ids(arms, RRF_K)
 }
 
+/// Apply soft-label boost through the gated Blood sidecar, falling back to Rust.
+async fn soft_label_boost_runtime(
+    query: &str,
+    mut results: Vec<SearchResult>,
+) -> Vec<SearchResult> {
+    #[cfg(feature = "blood-core")]
+    if crate::blood_core::runtime_enabled() {
+        match crate::blood_core::BloodCore::from_env() {
+            Ok(core) => match core.soft_label_boost(query, &results).await {
+                Ok(updated) => return updated,
+                Err(err) => tracing::warn!(
+                    error = %err,
+                    "Blood soft-label boost sidecar failed; using Rust boost"
+                ),
+            },
+            Err(err) => tracing::warn!(
+                error = %err,
+                "Blood soft-label boost sidecar unavailable; using Rust boost"
+            ),
+        }
+    }
+    apply_soft_label_boost(query, &mut results);
+    results
+}
+
+/// Apply quality-score boost through the gated Blood sidecar, falling back to Rust.
+async fn quality_boost_runtime(mut results: Vec<SearchResult>) -> Vec<SearchResult> {
+    #[cfg(feature = "blood-core")]
+    if crate::blood_core::runtime_enabled() {
+        match crate::blood_core::BloodCore::from_env() {
+            Ok(core) => match core.quality_boost(&results).await {
+                Ok(updated) => return updated,
+                Err(err) => tracing::warn!(
+                    error = %err,
+                    "Blood quality boost sidecar failed; using Rust boost"
+                ),
+            },
+            Err(err) => tracing::warn!(
+                error = %err,
+                "Blood quality boost sidecar unavailable; using Rust boost"
+            ),
+        }
+    }
+    apply_quality_score_boost(&mut results);
+    results
+}
+
+/// Apply rerank order through the gated Blood sidecar, falling back to Rust.
+async fn rerank_order_runtime(results: Vec<SearchResult>, order: &[String]) -> Vec<SearchResult> {
+    #[cfg(feature = "blood-core")]
+    if crate::blood_core::runtime_enabled() {
+        match crate::blood_core::BloodCore::from_env() {
+            Ok(core) => match core.rerank_order(&results, order).await {
+                Ok(updated) => return updated,
+                Err(err) => tracing::warn!(
+                    error = %err,
+                    "Blood rerank order sidecar failed; using Rust rerank order"
+                ),
+            },
+            Err(err) => tracing::warn!(
+                error = %err,
+                "Blood rerank order sidecar unavailable; using Rust rerank order"
+            ),
+        }
+    }
+    apply_rerank_order(results, order)
+}
+
 /// Parallel FTS + optional vector, fused with RRF (`k=60`), optional LLM rerank.
 pub async fn hybrid_search(
     store: &Arc<dyn Store>,
@@ -205,8 +273,8 @@ pub async fn hybrid_search_filtered(
         r.rank = i;
     }
 
-    apply_soft_label_boost(query, &mut results);
-    apply_quality_score_boost(&mut results);
+    results = soft_label_boost_runtime(query, results).await;
+    results = quality_boost_runtime(results).await;
 
     if reranker.is_live() && !results.is_empty() {
         let candidates: Vec<(String, String)> = results
@@ -218,7 +286,7 @@ pub async fn hybrid_search_filtered(
             .collect();
         match reranker.rerank(query, &candidates).await {
             Ok(order) if !order.is_empty() => {
-                results = apply_rerank_order(results, &order);
+                results = rerank_order_runtime(results, &order).await;
             }
             Ok(_) => {}
             Err(err) => {
