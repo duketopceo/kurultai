@@ -5,7 +5,7 @@ Transcribed from Rust source at kurultai@82d77bc (read-only checkout):
   src/quality/gate.rs, src/quality/merge.rs, src/query/rrf.rs,
   src/query/hybrid.rs, src/rerank/mod.rs, src/store/mod.rs (FTS query),
   src/ingest/dump.rs, src/project.rs, src/write_policy.rs,
-  src/memory/tier.rs.
+  src/memory/tier.rs, src/synthesize/mod.rs, src/types.rs (Citation).
 It is NOT upstream code and upstream was not executed for parity. This module
 generates golden fixtures and independently checks the Blood port.
 """
@@ -24,6 +24,8 @@ RRF_K = 60.0
 SOFT_LABEL_BOOST_ALPHA = 0.5
 QUALITY_BOOST_ALPHA = 0.15
 MAX_CHUNK_WORDS = 400
+SYNTH_MAX_HITS = 8
+SYNTH_EXCERPT_CAP = 400
 QUALITY_SCORE_KEY = "quality_score"
 DEFAULT_PROJECT = "default"
 BOILERPLATE = [
@@ -758,6 +760,152 @@ def atomize_ndjson(source: str, rel_path: str, text: str) -> list[dict[str, Any]
     return json_records_to_atoms(source, rel_path, records)
 
 
+# ── Extractive synthesis + who_knows pure layer ─────────────────────────────
+
+def parse_search_result(v: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "atom": parse_atom(v.get("atom") or {}),
+        "score": float(v.get("score", 0.0)),
+        "rank": int(v.get("rank", 0)),
+        "matched_by": [str(x) for x in (v.get("matched_by") or [])],
+    }
+
+
+def parse_search_results(values: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    return [parse_search_result(v) for v in values]
+
+
+def short_title_hash(title: str) -> str:
+    return sha256_hex(title)[:16]
+
+
+def section_from_title(title: str) -> str | None:
+    for sep in (" — ", " - ", " > ", " / "):
+        if sep in title:
+            rest = title.split(sep, 1)[1].strip()
+            if rest:
+                return rest
+    return None
+
+
+def excerpt_range_in_content(content: str, excerpt: str) -> tuple[int | None, int | None]:
+    if excerpt == "":
+        return (None, None)
+    idx = content.find(excerpt)
+    if idx < 0:
+        return (None, None)
+    return (idx, idx + len(excerpt))
+
+
+def citation_from_atom(atom: dict[str, Any], excerpt: str) -> dict[str, Any]:
+    meta = atom["metadata"]
+    file_path = meta.get("file_path")
+    if file_path is None and atom["source"] in ("markdown", "github"):
+        file_path = atom["source_id"]
+    section = meta.get("section")
+    if section is None:
+        section = section_from_title(atom["title"])
+    start, end = excerpt_range_in_content(atom["content"], excerpt)
+    out: dict[str, Any] = {
+        "source": atom["source"],
+        "source_id": atom["source_id"],
+        "title": atom["title"],
+        "url": meta.get("source_uri"),
+        "excerpt": excerpt,
+        "title_hash": short_title_hash(atom["title"]),
+    }
+    if file_path is not None:
+        out["file_path"] = file_path
+    if section is not None:
+        out["section"] = section
+    if start is not None:
+        out["excerpt_start"] = start
+    if end is not None:
+        out["excerpt_end"] = end
+    return out
+
+
+def citations_from_hits(hits: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    out = []
+    for hit in hits[:SYNTH_MAX_HITS]:
+        atom = hit["atom"]
+        if atom["summary"] != "":
+            excerpt = atom["summary"][:SYNTH_EXCERPT_CAP]
+        else:
+            excerpt = atom["content"][:SYNTH_EXCERPT_CAP]
+        out.append(citation_from_atom(atom, excerpt))
+    return out
+
+
+def graph_chain_from_hits(hits: list[dict[str, Any]]) -> list[str]:
+    out: list[str] = []
+    top = hits[:SYNTH_MAX_HITS]
+    for hit in top:
+        if "multi_hop" in hit["matched_by"]:
+            continue
+        sid = hit["atom"]["source_id"]
+        if sid not in out:
+            out.append(sid)
+    for hit in top:
+        if "multi_hop" not in hit["matched_by"]:
+            continue
+        sid = hit["atom"]["source_id"]
+        if sid not in out:
+            out.append(sid)
+    return out
+
+
+def confidence_from_hits(hits: list[dict[str, Any]]) -> float:
+    if not hits:
+        return 0.0
+    mean = sum(h["score"] for h in hits[:5]) / min(len(hits), 5)
+    value = max(0.0, min(1.0, mean)) * 0.85 + 0.1
+    return max(0.0, min(1.0, value))
+
+
+def extractive_answer(question: str, hits: list[dict[str, Any]]) -> dict[str, Any]:
+    if not hits:
+        return {
+            "question": question,
+            "answer": "No indexed atoms matched. Run `kurultai index` first.",
+            "citations": [],
+            "sources_used": [],
+            "confidence": 0.0,
+        }
+    citations = citations_from_hits(hits)
+    body = "\n".join(
+        f"- {c['title']} ({c['source']}/{c['source_id']}): {c['excerpt']}"
+        for c in citations[:5]
+    )
+    out: dict[str, Any] = {
+        "question": question,
+        "answer": "Based on indexed atoms:\n" + body,
+        "citations": citations,
+        "sources_used": [c["source"] for c in citations],
+        "confidence": confidence_from_hits(hits),
+    }
+    chain = graph_chain_from_hits(hits)
+    if chain:
+        out["graph_chain"] = chain
+    return out
+
+
+def who_knows_from_hits(hits: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    out: list[dict[str, Any]] = []
+    for hit in hits:
+        source = hit["atom"]["source"]
+        title = hit["atom"]["title"]
+        found = next((i for i, e in enumerate(out) if e["source"] == source), None)
+        if found is not None:
+            entry = out[found]
+            if len(entry["sample_titles"]) < 3 and title not in entry["sample_titles"]:
+                entry["sample_titles"].append(title)
+            entry["hit_count"] += 1
+            continue
+        out.append({"source": source, "hit_count": 1, "sample_titles": [title]})
+    return out
+
+
 # ── BloodQL reference parser/planner ─────────────────────────────────────────
 
 def tokenize_bloodql(text: str) -> list[str] | None:
@@ -969,6 +1117,15 @@ def run(inp: dict[str, Any]) -> dict[str, Any]:
     if op == "atomize_ndjson":
         atoms = atomize_ndjson(str(inp.get("source", "")), str(inp["rel_path"]), str(inp["text"]))
         return {"atoms": [atom_out(a) for a in atoms]}
+    if op == "synthesize_extractive":
+        hits = parse_search_results(inp["hits"])
+        return extractive_answer(str(inp["question"]), hits)
+    if op == "graph_chain":
+        hits = parse_search_results(inp["hits"])
+        return {"graph_chain": graph_chain_from_hits(hits)}
+    if op == "who_knows":
+        hits = parse_search_results(inp["hits"])
+        return {"who_knows": who_knows_from_hits(hits)}
     if op == "project_normalize":
         return {"project": normalize_project(str(inp["project"]))}
     if op == "resolve_project":

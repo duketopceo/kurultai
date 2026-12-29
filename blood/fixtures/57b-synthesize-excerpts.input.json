@@ -1,0 +1,102 @@
+{
+  "hits": [
+    {
+      "atom": {
+        "content": "Intro café 🚀 then rollback steps and more.",
+        "id": "id-1",
+        "indexed_at": "2026-01-01T00:00:00Z",
+        "metadata": {
+          "file_path": "/vault/runbook.md",
+          "section": "Migrations",
+          "source_uri": "https://example.test/runbook"
+        },
+        "resolution": null,
+        "source": "markdown",
+        "source_id": "docs/runbook.md",
+        "summary": "",
+        "tags": [
+          "note"
+        ],
+        "title": "Deploy Guide — Database migration",
+        "trust_lane": "trusted"
+      },
+      "matched_by": [
+        "fts",
+        "vector"
+      ],
+      "rank": 1,
+      "score": 0.8
+    },
+    {
+      "atom": {
+        "content": "Different body without the summary text.",
+        "id": "id-1",
+        "indexed_at": "2026-01-01T00:00:00Z",
+        "metadata": {},
+        "resolution": null,
+        "source": "github",
+        "source_id": "duketopceo/kurultai#12",
+        "summary": "Summary: café rollback steps.",
+        "tags": [
+          "note"
+        ],
+        "title": "Issue - Rollback plan",
+        "trust_lane": "trusted"
+      },
+      "matched_by": [
+        "fts"
+      ],
+      "rank": 1,
+      "score": 0.2
+    },
+    {
+      "atom": {
+        "content": "prefix text without the spaced summary",
+        "id": "id-1",
+        "indexed_at": "2026-01-01T00:00:00Z",
+        "metadata": {
+          "file_path": "",
+          "source_uri": ""
+        },
+        "resolution": null,
+        "source": "notes",
+        "source_id": "note-7",
+        "summary": "  spaced summary kept as-is  ",
+        "tags": [
+          "note"
+        ],
+        "title": "Design / Caching > Edge",
+        "trust_lane": "trusted"
+      },
+      "matched_by": [
+        "fts"
+      ],
+      "rank": 1,
+      "score": 1.2
+    },
+    {
+      "atom": {
+        "content": "Prefix with accents éé and target text.",
+        "id": "id-1",
+        "indexed_at": "2026-01-01T00:00:00Z",
+        "metadata": {},
+        "resolution": null,
+        "source": "web",
+        "source_id": "w-1",
+        "summary": "",
+        "tags": [
+          "note"
+        ],
+        "title": "Alpha - Beta — Gamma",
+        "trust_lane": "trusted"
+      },
+      "matched_by": [
+        "fts"
+      ],
+      "rank": 1,
+      "score": 0.5
+    }
+  ],
+  "op": "synthesize_extractive",
+  "question": "How do rollbacks work?"
+}

@@ -2,12 +2,12 @@
 index: kurultai/v1
 folder: blood/fixtures
 updated: 2026-12-28
-version: 2
+version: 3
 ---
 
 # `blood/fixtures/`
 
-**Does:** Golden JSON fixtures for Blood-vs-Python-reference parity. Each `*.input.json` has a matching `*.expected.json`; `99-malformed.input.txt` expects a nonzero exit with empty stdout. The `56*` fixtures cover JSON/NDJSON record atomization.
+**Does:** Golden JSON fixtures for Blood-vs-Python-reference parity. Each `*.input.json` has a matching `*.expected.json`; `99-malformed.input.txt` expects a nonzero exit with empty stdout. The `56*` fixtures cover JSON/NDJSON record atomization; the `57*` fixtures cover extractive synthesis, citation metadata, graph chain, and `who_knows` helpers.
 
 **Up:** [`../INDEX.md`](../INDEX.md)
 
@@ -211,6 +211,20 @@ version: 2
 | `56f-ndjson-empty.input.json` | parity fixture | — | — | 2026-12-28 | 2 | JSON/NDJSON atomization |
 | `56g-json-duplicate-keys.expected.json` | parity fixture | — | — | 2026-12-28 | 2 | JSON/NDJSON atomization |
 | `56g-json-duplicate-keys.input.json` | parity fixture | — | — | 2026-12-28 | 2 | JSON/NDJSON atomization |
+| `57-synthesize-empty.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | extractive synthesis and who_knows |
+| `57-synthesize-empty.input.json` | parity fixture | — | — | 2026-12-28 | 1 | extractive synthesis and who_knows |
+| `57b-synthesize-excerpts.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | extractive synthesis and who_knows |
+| `57b-synthesize-excerpts.input.json` | parity fixture | — | — | 2026-12-28 | 1 | extractive synthesis and who_knows |
+| `57c-synthesize-caps.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | extractive synthesis and who_knows |
+| `57c-synthesize-caps.input.json` | parity fixture | — | — | 2026-12-28 | 1 | extractive synthesis and who_knows |
+| `57d-who-knows.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | extractive synthesis and who_knows |
+| `57d-who-knows.input.json` | parity fixture | — | — | 2026-12-28 | 1 | extractive synthesis and who_knows |
+| `57e-who-knows-empty.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | extractive synthesis and who_knows |
+| `57e-who-knows-empty.input.json` | parity fixture | — | — | 2026-12-28 | 1 | extractive synthesis and who_knows |
+| `57f-graph-chain.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | extractive synthesis and who_knows |
+| `57f-graph-chain.input.json` | parity fixture | — | — | 2026-12-28 | 1 | extractive synthesis and who_knows |
+| `57g-synthesize-empty-fields.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | extractive synthesis and who_knows |
+| `57g-synthesize-empty-fields.input.json` | parity fixture | — | — | 2026-12-28 | 1 | extractive synthesis and who_knows |
 | `99-malformed.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | initial fixture set |
 | `99-malformed.input.txt` | parity fixture | — | — | 2026-12-28 | 1 | initial fixture set |
 
@@ -218,3 +232,4 @@ version: 2
 
 - 2026-12-28 — initial 92-case parity fixture set.
 - 2026-12-28 — add 7 JSON/NDJSON atomization cases (99 parity fixtures total).
+- 2026-12-28 — add 7 synthesis/citation/graph-chain/`who_knows` cases (106 parity fixtures total).

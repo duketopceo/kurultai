@@ -1,0 +1,226 @@
+{
+  "hits": [
+    {
+      "atom": {
+        "content": "c0",
+        "id": "id-1",
+        "indexed_at": "2026-01-01T00:00:00Z",
+        "metadata": {},
+        "resolution": null,
+        "source": "notes",
+        "source_id": "s1",
+        "summary": "",
+        "tags": [
+          "note"
+        ],
+        "title": "G0",
+        "trust_lane": "trusted"
+      },
+      "matched_by": [
+        "fts"
+      ],
+      "rank": 1,
+      "score": 0.5
+    },
+    {
+      "atom": {
+        "content": "c1",
+        "id": "id-1",
+        "indexed_at": "2026-01-01T00:00:00Z",
+        "metadata": {},
+        "resolution": null,
+        "source": "notes",
+        "source_id": "s2",
+        "summary": "",
+        "tags": [
+          "note"
+        ],
+        "title": "G1",
+        "trust_lane": "trusted"
+      },
+      "matched_by": [
+        "multi_hop"
+      ],
+      "rank": 1,
+      "score": 0.5
+    },
+    {
+      "atom": {
+        "content": "c2",
+        "id": "id-1",
+        "indexed_at": "2026-01-01T00:00:00Z",
+        "metadata": {},
+        "resolution": null,
+        "source": "notes",
+        "source_id": "s1",
+        "summary": "",
+        "tags": [
+          "note"
+        ],
+        "title": "G2",
+        "trust_lane": "trusted"
+      },
+      "matched_by": [
+        "fts"
+      ],
+      "rank": 1,
+      "score": 0.5
+    },
+    {
+      "atom": {
+        "content": "c3",
+        "id": "id-1",
+        "indexed_at": "2026-01-01T00:00:00Z",
+        "metadata": {},
+        "resolution": null,
+        "source": "notes",
+        "source_id": "s3",
+        "summary": "",
+        "tags": [
+          "note"
+        ],
+        "title": "G3",
+        "trust_lane": "trusted"
+      },
+      "matched_by": [
+        "fts",
+        "multi_hop"
+      ],
+      "rank": 1,
+      "score": 0.5
+    },
+    {
+      "atom": {
+        "content": "c4",
+        "id": "id-1",
+        "indexed_at": "2026-01-01T00:00:00Z",
+        "metadata": {},
+        "resolution": null,
+        "source": "notes",
+        "source_id": "s4",
+        "summary": "",
+        "tags": [
+          "note"
+        ],
+        "title": "G4",
+        "trust_lane": "trusted"
+      },
+      "matched_by": [
+        "fts"
+      ],
+      "rank": 1,
+      "score": 0.5
+    },
+    {
+      "atom": {
+        "content": "c5",
+        "id": "id-1",
+        "indexed_at": "2026-01-01T00:00:00Z",
+        "metadata": {},
+        "resolution": null,
+        "source": "notes",
+        "source_id": "s2",
+        "summary": "",
+        "tags": [
+          "note"
+        ],
+        "title": "G5",
+        "trust_lane": "trusted"
+      },
+      "matched_by": [
+        "multi_hop"
+      ],
+      "rank": 1,
+      "score": 0.5
+    },
+    {
+      "atom": {
+        "content": "c6",
+        "id": "id-1",
+        "indexed_at": "2026-01-01T00:00:00Z",
+        "metadata": {},
+        "resolution": null,
+        "source": "notes",
+        "source_id": "s5",
+        "summary": "",
+        "tags": [
+          "note"
+        ],
+        "title": "G6",
+        "trust_lane": "trusted"
+      },
+      "matched_by": [
+        "fts"
+      ],
+      "rank": 1,
+      "score": 0.5
+    },
+    {
+      "atom": {
+        "content": "c7",
+        "id": "id-1",
+        "indexed_at": "2026-01-01T00:00:00Z",
+        "metadata": {},
+        "resolution": null,
+        "source": "notes",
+        "source_id": "s6",
+        "summary": "",
+        "tags": [
+          "note"
+        ],
+        "title": "G7",
+        "trust_lane": "trusted"
+      },
+      "matched_by": [
+        "multi_hop"
+      ],
+      "rank": 1,
+      "score": 0.5
+    },
+    {
+      "atom": {
+        "content": "c8",
+        "id": "id-1",
+        "indexed_at": "2026-01-01T00:00:00Z",
+        "metadata": {},
+        "resolution": null,
+        "source": "notes",
+        "source_id": "s7",
+        "summary": "",
+        "tags": [
+          "note"
+        ],
+        "title": "G8",
+        "trust_lane": "trusted"
+      },
+      "matched_by": [
+        "fts"
+      ],
+      "rank": 1,
+      "score": 0.5
+    },
+    {
+      "atom": {
+        "content": "c9",
+        "id": "id-1",
+        "indexed_at": "2026-01-01T00:00:00Z",
+        "metadata": {},
+        "resolution": null,
+        "source": "notes",
+        "source_id": "s8",
+        "summary": "",
+        "tags": [
+          "note"
+        ],
+        "title": "G9",
+        "trust_lane": "trusted"
+      },
+      "matched_by": [
+        "multi_hop"
+      ],
+      "rank": 1,
+      "score": 0.5
+    }
+  ],
+  "op": "graph_chain"
+}

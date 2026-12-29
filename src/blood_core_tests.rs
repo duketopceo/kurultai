@@ -17,6 +17,7 @@ use crate::query::{
 };
 use crate::rerank::apply_rerank_order;
 use crate::store::{sanitize_fts_query, SqliteVecStore, Store};
+use crate::synthesize::{extractive_answer, graph_chain_from_hits, who_knows_from_hits};
 use crate::types::{KnowledgeAtom, SearchResult, SoftLabel, TrustLane};
 use crate::write_policy::{
     actor_transport, promote_allowed, WriteContext, WriteMode, WriteTransport,
@@ -178,6 +179,26 @@ fn parse_results(v: &Value) -> Vec<SearchResult> {
         .unwrap_or_else(|| panic!("expected results array, got {v}"))
         .iter()
         .map(parse_result)
+        .collect()
+}
+
+fn parse_search_result(v: &Value) -> SearchResult {
+    let atom = v
+        .get("atom")
+        .unwrap_or_else(|| panic!("missing atom in search hit: {v}"));
+    SearchResult {
+        atom: parse_atom(atom),
+        score: v.get("score").and_then(Value::as_f64).unwrap_or(0.0),
+        rank: v.get("rank").and_then(Value::as_u64).unwrap_or(0) as usize,
+        matched_by: parse_str_list(v.get("matched_by")),
+    }
+}
+
+fn parse_search_results(v: &Value) -> Vec<SearchResult> {
+    v.as_array()
+        .unwrap_or_else(|| panic!("expected hits array, got {v}"))
+        .iter()
+        .map(parse_search_result)
         .collect()
 }
 
@@ -413,6 +434,23 @@ async fn rust_oracle(input: &Value) -> Value {
             let atoms: Vec<Value> = atoms.iter().map(|atom| wire_atom(atom, Some(""))).collect();
             json!({"atoms": atoms})
         }
+        "synthesize_extractive" => {
+            let hits = parse_search_results(
+                input
+                    .get("hits")
+                    .expect("synthesize_extractive missing hits"),
+            );
+            let answer = extractive_answer(str_field(input, "question"), &hits);
+            serde_json::to_value(&answer).expect("serialize extractive answer")
+        }
+        "graph_chain" => {
+            let hits = parse_search_results(input.get("hits").expect("graph_chain missing hits"));
+            json!({"graph_chain": graph_chain_from_hits(&hits)})
+        }
+        "who_knows" => {
+            let hits = parse_search_results(input.get("hits").expect("who_knows missing hits"));
+            json!({"who_knows": who_knows_from_hits(&hits)})
+        }
         "project_normalize" => json!({"project": normalize_project(str_field(input, "project"))}),
         "resolve_project" => {
             let explicit = opt_str_field(input, "explicit");
@@ -539,7 +577,7 @@ async fn blood_core_matches_rust_oracle_on_all_fixtures() {
         })
         .collect();
     paths.sort();
-    assert_eq!(paths.len(), 98, "unexpected Blood fixture count");
+    assert_eq!(paths.len(), 105, "unexpected Blood fixture count");
 
     let mut bloodql_count = 0usize;
     let mut oracle_count = 0usize;
@@ -607,7 +645,7 @@ async fn blood_core_matches_rust_oracle_on_all_fixtures() {
         }
     }
     assert_eq!(bloodql_count, 23, "BloodQL fixture count");
-    assert_eq!(oracle_count, 75, "Rust differential fixture count");
+    assert_eq!(oracle_count, 82, "Rust differential fixture count");
 }
 
 #[tokio::test]

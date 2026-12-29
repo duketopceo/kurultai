@@ -1,0 +1,225 @@
+{
+  "hits": [
+    {
+      "atom": {
+        "content": "a",
+        "id": "id-1",
+        "indexed_at": "2026-01-01T00:00:00Z",
+        "metadata": {},
+        "resolution": null,
+        "source": "github",
+        "source_id": "gh-1",
+        "summary": "",
+        "tags": [
+          "note"
+        ],
+        "title": "Alpha",
+        "trust_lane": "trusted"
+      },
+      "matched_by": [
+        "fts"
+      ],
+      "rank": 1,
+      "score": 0.5
+    },
+    {
+      "atom": {
+        "content": "b",
+        "id": "id-1",
+        "indexed_at": "2026-01-01T00:00:00Z",
+        "metadata": {},
+        "resolution": null,
+        "source": "markdown",
+        "source_id": "md-1",
+        "summary": "",
+        "tags": [
+          "note"
+        ],
+        "title": "Doc One",
+        "trust_lane": "trusted"
+      },
+      "matched_by": [
+        "fts"
+      ],
+      "rank": 1,
+      "score": 0.5
+    },
+    {
+      "atom": {
+        "content": "c",
+        "id": "id-1",
+        "indexed_at": "2026-01-01T00:00:00Z",
+        "metadata": {},
+        "resolution": null,
+        "source": "github",
+        "source_id": "gh-2",
+        "summary": "",
+        "tags": [
+          "note"
+        ],
+        "title": "Alpha",
+        "trust_lane": "trusted"
+      },
+      "matched_by": [
+        "fts"
+      ],
+      "rank": 1,
+      "score": 0.5
+    },
+    {
+      "atom": {
+        "content": "d",
+        "id": "id-1",
+        "indexed_at": "2026-01-01T00:00:00Z",
+        "metadata": {},
+        "resolution": null,
+        "source": "github",
+        "source_id": "gh-3",
+        "summary": "",
+        "tags": [
+          "note"
+        ],
+        "title": "Beta",
+        "trust_lane": "trusted"
+      },
+      "matched_by": [
+        "fts"
+      ],
+      "rank": 1,
+      "score": 0.5
+    },
+    {
+      "atom": {
+        "content": "e",
+        "id": "id-1",
+        "indexed_at": "2026-01-01T00:00:00Z",
+        "metadata": {},
+        "resolution": null,
+        "source": "markdown",
+        "source_id": "md-2",
+        "summary": "",
+        "tags": [
+          "note"
+        ],
+        "title": "Doc Two",
+        "trust_lane": "trusted"
+      },
+      "matched_by": [
+        "fts"
+      ],
+      "rank": 1,
+      "score": 0.5
+    },
+    {
+      "atom": {
+        "content": "f",
+        "id": "id-1",
+        "indexed_at": "2026-01-01T00:00:00Z",
+        "metadata": {},
+        "resolution": null,
+        "source": "github",
+        "source_id": "gh-4",
+        "summary": "",
+        "tags": [
+          "note"
+        ],
+        "title": "Gamma",
+        "trust_lane": "trusted"
+      },
+      "matched_by": [
+        "fts"
+      ],
+      "rank": 1,
+      "score": 0.5
+    },
+    {
+      "atom": {
+        "content": "g",
+        "id": "id-1",
+        "indexed_at": "2026-01-01T00:00:00Z",
+        "metadata": {},
+        "resolution": null,
+        "source": "github",
+        "source_id": "gh-5",
+        "summary": "",
+        "tags": [
+          "note"
+        ],
+        "title": "Delta",
+        "trust_lane": "trusted"
+      },
+      "matched_by": [
+        "fts"
+      ],
+      "rank": 1,
+      "score": 0.5
+    },
+    {
+      "atom": {
+        "content": "h",
+        "id": "id-1",
+        "indexed_at": "2026-01-01T00:00:00Z",
+        "metadata": {},
+        "resolution": null,
+        "source": "github",
+        "source_id": "gh-6",
+        "summary": "",
+        "tags": [
+          "note"
+        ],
+        "title": "Epsilon",
+        "trust_lane": "trusted"
+      },
+      "matched_by": [
+        "fts"
+      ],
+      "rank": 1,
+      "score": 0.5
+    },
+    {
+      "atom": {
+        "content": "i",
+        "id": "id-1",
+        "indexed_at": "2026-01-01T00:00:00Z",
+        "metadata": {},
+        "resolution": null,
+        "source": "notes",
+        "source_id": "n-1",
+        "summary": "",
+        "tags": [
+          "note"
+        ],
+        "title": "Solo",
+        "trust_lane": "trusted"
+      },
+      "matched_by": [
+        "fts"
+      ],
+      "rank": 1,
+      "score": 0.5
+    },
+    {
+      "atom": {
+        "content": "j",
+        "id": "id-1",
+        "indexed_at": "2026-01-01T00:00:00Z",
+        "metadata": {},
+        "resolution": null,
+        "source": "github",
+        "source_id": "gh-7",
+        "summary": "",
+        "tags": [
+          "note"
+        ],
+        "title": "Beta",
+        "trust_lane": "trusted"
+      },
+      "matched_by": [
+        "fts"
+      ],
+      "rank": 1,
+      "score": 0.5
+    }
+  ],
+  "op": "who_knows"
+}

@@ -1,0 +1,62 @@
+{
+  "answer": "Based on indexed atoms:\n- Deploy Guide — Database migration (markdown/docs/runbook.md): Intro café 🚀 then rollback steps and more.\n- Issue - Rollback plan (github/duketopceo/kurultai#12): Summary: café rollback steps.\n- Design / Caching > Edge (notes/note-7):   spaced summary kept as-is  \n- Alpha - Beta — Gamma (web/w-1): Prefix with accents éé and target text.",
+  "citations": [
+    {
+      "excerpt": "Intro café 🚀 then rollback steps and more.",
+      "excerpt_end": 42,
+      "excerpt_start": 0,
+      "file_path": "/vault/runbook.md",
+      "section": "Migrations",
+      "source": "markdown",
+      "source_id": "docs/runbook.md",
+      "title": "Deploy Guide — Database migration",
+      "title_hash": "e999f9cd1933a95c",
+      "url": "https://example.test/runbook"
+    },
+    {
+      "excerpt": "Summary: café rollback steps.",
+      "file_path": "duketopceo/kurultai#12",
+      "section": "Rollback plan",
+      "source": "github",
+      "source_id": "duketopceo/kurultai#12",
+      "title": "Issue - Rollback plan",
+      "title_hash": "2696a0efb1e6b84e",
+      "url": null
+    },
+    {
+      "excerpt": "  spaced summary kept as-is  ",
+      "file_path": "",
+      "section": "Edge",
+      "source": "notes",
+      "source_id": "note-7",
+      "title": "Design / Caching > Edge",
+      "title_hash": "cac41b919e72f192",
+      "url": ""
+    },
+    {
+      "excerpt": "Prefix with accents éé and target text.",
+      "excerpt_end": 39,
+      "excerpt_start": 0,
+      "section": "Gamma",
+      "source": "web",
+      "source_id": "w-1",
+      "title": "Alpha - Beta — Gamma",
+      "title_hash": "655bfa786a710ec8",
+      "url": null
+    }
+  ],
+  "confidence": 0.67375,
+  "graph_chain": [
+    "docs/runbook.md",
+    "duketopceo/kurultai#12",
+    "note-7",
+    "w-1"
+  ],
+  "question": "How do rollbacks work?",
+  "sources_used": [
+    "markdown",
+    "github",
+    "notes",
+    "web"
+  ]
+}

@@ -33,6 +33,16 @@ def ranked(rid, score, rank, matched=None, lane="trusted", metadata=None, labels
     }
 
 
+def search_hit(source, source_id, title, content, score=0.5, summary="", metadata=None, matched=None, rank=1):
+    return {
+        "atom": atom(
+            source=source, source_id=source_id, title=title,
+            summary=summary, content=content, metadata=metadata or {},
+        ),
+        "score": score, "rank": rank, "matched_by": matched or ["fts"],
+    }
+
+
 def write_case(name, inp):
     (FIXTURES / f"{name}.input.json").write_text(
         json.dumps(inp, ensure_ascii=False, indent=2, sort_keys=True) + "\n", encoding="utf-8")
@@ -232,6 +242,108 @@ def main():
         "op": "atomize_json", "source": "notes", "rel_path": "dumps/dupe.json",
         "text": '{"note":"body","dup":"first","z":1,"dup":"second","nested":{"b":1,"a":2,"b":3},"tags":"t1,t2"}',
     })
+    write_case("57-synthesize-empty", {
+        "op": "synthesize_extractive", "question": "What does the brain know?", "hits": [],
+    })
+    write_case("57b-synthesize-excerpts", {
+        "op": "synthesize_extractive",
+        "question": "How do rollbacks work?",
+        "hits": [
+            search_hit(
+                "markdown", "docs/runbook.md", "Deploy Guide — Database migration",
+                "Intro café 🚀 then rollback steps and more.", score=0.8,
+                metadata={"source_uri": "https://example.test/runbook", "file_path": "/vault/runbook.md", "section": "Migrations"},
+                matched=["fts", "vector"],
+            ),
+            search_hit(
+                "github", "duketopceo/kurultai#12", "Issue - Rollback plan",
+                "Different body without the summary text.", score=0.2,
+                summary="Summary: café rollback steps.", matched=["fts"],
+            ),
+            search_hit(
+                "notes", "note-7", "Design / Caching > Edge",
+                "prefix text without the spaced summary", score=1.2,
+                summary="  spaced summary kept as-is  ",
+                metadata={"file_path": "", "source_uri": ""}, matched=["fts"],
+            ),
+            search_hit(
+                "web", "w-1", "Alpha - Beta — Gamma",
+                "Prefix with accents éé and target text.", score=0.5,
+                matched=["fts"],
+            ),
+        ],
+    })
+    long_hits = [
+        search_hit(
+            "notes", "note-shared", "Long summary",
+            "body zero without summary phrase", score=0.1,
+            summary="é" * 405, matched=["fts", "vector"],
+        ),
+        search_hit(
+            "notes", "note-one", "Long content",
+            "🚀" * 450, score=0.2, matched=["fts"],
+        ),
+        search_hit(
+            "github", "note-two", "Substring summary",
+            "prefix café short summary 2 suffix", score=0.3,
+            summary="short summary 2",
+            metadata={"source_uri": "https://example.test/2"}, matched=["fts", "multi_hop"],
+        ),
+        search_hit(
+            "notes", "note-shared", "Duplicate shared",
+            "third content and it is not a substring issue", score=0.4,
+            matched=["fts"],
+        ),
+        search_hit(
+            "web", "note-four", "Multi hop four",
+            "fourth content body", score=0.5,
+            matched=["multi_hop"],
+        ),
+    ]
+    for i in range(5, 10):
+        long_hits.append(search_hit(
+            "notes" if i % 3 == 0 else ("github" if i % 3 == 1 else "web"),
+            f"note-{i}", f"Note {i}", f"body content for hit {i}", score=0.99,
+            matched=["fts"],
+        ))
+    write_case("57c-synthesize-caps", {
+        "op": "synthesize_extractive", "question": "Show all capped citations", "hits": long_hits,
+    })
+    write_case("57d-who-knows", {
+        "op": "who_knows",
+        "hits": [
+            search_hit("github", "gh-1", "Alpha", "a"),
+            search_hit("markdown", "md-1", "Doc One", "b"),
+            search_hit("github", "gh-2", "Alpha", "c"),
+            search_hit("github", "gh-3", "Beta", "d"),
+            search_hit("markdown", "md-2", "Doc Two", "e"),
+            search_hit("github", "gh-4", "Gamma", "f"),
+            search_hit("github", "gh-5", "Delta", "g"),
+            search_hit("github", "gh-6", "Epsilon", "h"),
+            search_hit("notes", "n-1", "Solo", "i"),
+            search_hit("github", "gh-7", "Beta", "j"),
+        ],
+    })
+    write_case("57e-who-knows-empty", {"op": "who_knows", "hits": []})
+    graph_hits = [
+        search_hit("notes", "s1", "G0", "c0", matched=["fts"]),
+        search_hit("notes", "s2", "G1", "c1", matched=["multi_hop"]),
+        search_hit("notes", "s1", "G2", "c2", matched=["fts"]),
+        search_hit("notes", "s3", "G3", "c3", matched=["fts", "multi_hop"]),
+        search_hit("notes", "s4", "G4", "c4", matched=["fts"]),
+        search_hit("notes", "s2", "G5", "c5", matched=["multi_hop"]),
+        search_hit("notes", "s5", "G6", "c6", matched=["fts"]),
+        search_hit("notes", "s6", "G7", "c7", matched=["multi_hop"]),
+        search_hit("notes", "s7", "G8", "c8", matched=["fts"]),
+        search_hit("notes", "s8", "G9", "c9", matched=["multi_hop"]),
+    ]
+    write_case("57f-graph-chain", {"op": "graph_chain", "hits": graph_hits})
+    write_case("57g-synthesize-empty-fields", {
+        "op": "synthesize_extractive",
+        "question": "Anything?",
+        "hits": [search_hit("markdown", "docs/empty.md", "", "", score=5.0, summary="", metadata={})],
+    })
+
     write_case("30-project-normalize", {"op": "project_normalize", "project": "  Team-Alpha  "})
     write_case("30b-project-normalize-long", {
         "op": "project_normalize", "project": "A" * 70 + "tail",

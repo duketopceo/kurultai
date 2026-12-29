@@ -15,11 +15,12 @@ version: 1
 
 | File | Does | Needs | Touches | Stamp | Ver | Changelog |
 |------|------|-------|---------|-------|-----|-----------|
-| [`gen_fixtures.py`](gen_fixtures.py) | Generates golden fixtures from `reference.py` | `reference.py` | `../fixtures/` | 2026-12-28 | 1 | initial fixture set |
+| [`gen_fixtures.py`](gen_fixtures.py) | Generates golden fixtures from `reference.py` | `reference.py` | `../fixtures/` | 2026-12-28 | 2 | add extractive synthesis and who_knows fixtures |
 | [`parity.py`](parity.py) | Runs `kurultai-core` against fixtures and compares JSON | built binary | — | 2026-12-28 | 1 | initial parity runner |
-| [`reference.py`](reference.py) | Independent Python transcription of pure Rust behavior | Python stdlib | — | 2026-12-28 | 1 | initial reference |
+| [`reference.py`](reference.py) | Independent Python transcription of pure Rust behavior | Python stdlib | — | 2026-12-28 | 2 | add extractive synthesis and who_knows helpers |
 | [`selftest_reference.py`](selftest_reference.py) | Hard-coded sanity assertions for the reference | `reference.py` | — | 2026-12-28 | 1 | initial selftest |
 
 ## Recent
 
 - 2026-12-28 — initial reference, parity runner, fixture generator, selftest.
+- 2026-12-28 — extend reference and fixture generator for extractive synthesis, citations, graph chain, and `who_knows`.

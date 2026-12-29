@@ -1,0 +1,28 @@
+{
+  "who_knows": [
+    {
+      "hit_count": 7,
+      "sample_titles": [
+        "Alpha",
+        "Beta",
+        "Gamma"
+      ],
+      "source": "github"
+    },
+    {
+      "hit_count": 2,
+      "sample_titles": [
+        "Doc One",
+        "Doc Two"
+      ],
+      "source": "markdown"
+    },
+    {
+      "hit_count": 1,
+      "sample_titles": [
+        "Solo"
+      ],
+      "source": "notes"
+    }
+  ]
+}

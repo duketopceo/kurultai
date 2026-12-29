@@ -1651,6 +1651,346 @@ fn parse_ranked_list(v: std.json.Value) -> Vec<Ranked> fails { BadInput } {
     out
 }
 
+// ── Extractive synthesis + who_knows pure layer ─────────────────────────────
+//
+// Ported from src/synthesize/mod.rs and Citation::from_atom in src/types.rs at
+// kurultai@82d77bc. Live LLM/network synthesis stays in the Rust host; this
+// owns only the deterministic extractive answer/citation helpers and source
+// aggregation.
+
+const SYNTH_MAX_HITS: u64 = 8
+const SYNTH_EXCERPT_CAP: u64 = 400
+
+pub struct SearchHit {
+    atom: Atom,
+    score: f64,
+    rank: u64,
+    matched_by: Vec<str>,
+}
+
+struct CitationView {
+    source: str,
+    source_id: str,
+    title: str,
+    url: Option<str>,
+    excerpt: str,
+    file_path: Option<str>,
+    section: Option<str>,
+    title_hash: Option<str>,
+    excerpt_start: Option<u64>,
+    excerpt_end: Option<u64>,
+}
+
+pub struct WhoKnowsEntry {
+    source: str,
+    hit_count: u64,
+    sample_titles: Vec<str>,
+}
+
+struct ExcerptRange {
+    start: Option<u64>,
+    end: Option<u64>,
+}
+
+fn parse_search_hit(v: std.json.Value) -> SearchHit fails { BadInput } {
+    let atom = parse_atom(field(v.clone(), "atom")?)?
+    let matched = match opt_field(v.clone(), "matched_by") {
+        .Some(x) => parse_str_list(x)?,
+        .None => [],
+    }
+    SearchHit {
+        atom: atom,
+        score: f64_field_or(v.clone(), "score", 0.0)?,
+        rank: u64_field_or(v, "rank", 0)?,
+        matched_by: matched,
+    }
+}
+
+fn parse_search_hits(v: std.json.Value) -> Vec<SearchHit> fails { BadInput } {
+    let out: Vec<SearchHit> = []
+    match v {
+        .List { items } => {
+            for i in 0..items.len() {
+                out.push(parse_search_hit(items[i].clone())?)
+            }
+        },
+        _ => fail .Bad,
+    }
+    out
+}
+
+fn take_chars(s: str, cap: u64) -> str {
+    let out = ""
+    let n: u64 = 0
+    for c in s.chars() {
+        if n >= cap {
+            break
+        }
+        std.text.push_scalar(mut out, c)
+        n = n + 1
+    }
+    out
+}
+
+fn clamp01_f64(x: f64) -> f64 {
+    if x < 0.0 {
+        0.0
+    } else if x > 1.0 {
+        1.0
+    } else {
+        x
+    }
+}
+
+fn short_title_hash(title: str) -> str {
+    let h = sha256_hex(title)
+    if h.len() < 16 {
+        h
+    } else {
+        h[0..16].clone()
+    }
+}
+
+fn section_from_title(title: str) -> Option<str> {
+    let seps: Vec<str> = [" — ", " - ", " > ", " / "]
+    for sep in seps {
+        let r = try title.find(sep.clone())
+        if r.is_ok() {
+            let pos = r.ok() ?? 0
+            let rest = title[pos + sep.len()..title.len()].trim().clone()
+            if !rest.is_empty() {
+                return Option.Some(rest)
+            }
+        }
+    }
+    Option.None
+}
+
+fn excerpt_range(content: str, excerpt: str) -> ExcerptRange {
+    if excerpt.is_empty() {
+        return ExcerptRange { start: Option.None, end: Option.None }
+    }
+    let r = try content.find(excerpt.clone())
+    if r.is_ok() {
+        let pos = r.ok() ?? 0
+        let prefix = content[0..pos].clone()
+        let start = count_chars(prefix)
+        let len = count_chars(excerpt)
+        return ExcerptRange { start: Option.Some(start), end: Option.Some(start + len) }
+    }
+    ExcerptRange { start: Option.None, end: Option.None }
+}
+
+fn citation_from_atom(atom: Atom, excerpt: str) -> CitationView {
+    let file_path: Option<str> = match atom.metadata.lookup("file_path") {
+        .Some(v) => Option.Some(v.clone()),
+        .None => {
+            if atom.source == "markdown" || atom.source == "github" {
+                Option.Some(atom.source_id.clone())
+            } else {
+                Option.None
+            }
+        },
+    }
+    let section: Option<str> = match atom.metadata.lookup("section") {
+        .Some(v) => Option.Some(v.clone()),
+        .None => section_from_title(atom.title.clone()),
+    }
+    let range = excerpt_range(atom.content.clone(), excerpt.clone())
+    CitationView {
+        source: atom.source.clone(),
+        source_id: atom.source_id.clone(),
+        title: atom.title.clone(),
+        url: atom.metadata.lookup("source_uri"),
+        excerpt: excerpt.clone(),
+        file_path: file_path,
+        section: section,
+        title_hash: Option.Some(short_title_hash(atom.title.clone())),
+        excerpt_start: range.start,
+        excerpt_end: range.end,
+    }
+}
+
+fn citations_from_hits(hits: Vec<SearchHit>) -> Vec<CitationView> {
+    let out: Vec<CitationView> = []
+    let limit = if hits.len() < SYNTH_MAX_HITS { hits.len() } else { SYNTH_MAX_HITS }
+    for i in 0..limit {
+        let summary = hits[i].atom.summary.clone()
+        let excerpt = if !summary.is_empty() {
+            take_chars(summary, SYNTH_EXCERPT_CAP)
+        } else {
+            take_chars(hits[i].atom.content.clone(), SYNTH_EXCERPT_CAP)
+        }
+        out.push(citation_from_atom(hits[i].atom.clone(), excerpt))
+    }
+    out
+}
+
+pub fn graph_chain_from_hits(hits: Vec<SearchHit>) -> Vec<str> {
+    let out: Vec<str> = []
+    let limit = if hits.len() < SYNTH_MAX_HITS { hits.len() } else { SYNTH_MAX_HITS }
+    for i in 0..limit {
+        if hits[i].matched_by.contains("multi_hop".clone()) {
+            continue
+        }
+        let sid = hits[i].atom.source_id.clone()
+        if !out.contains(sid.clone()) {
+            out.push(sid)
+        }
+    }
+    for i in 0..limit {
+        if !hits[i].matched_by.contains("multi_hop".clone()) {
+            continue
+        }
+        let sid = hits[i].atom.source_id.clone()
+        if !out.contains(sid.clone()) {
+            out.push(sid)
+        }
+    }
+    out
+}
+
+fn confidence_from_hits(hits: Vec<SearchHit>) -> f64 {
+    if hits.len() == 0 {
+        return 0.0
+    }
+    let sum: f64 = 0.0
+    let used: u64 = 0
+    let limit = if hits.len() < 5 { hits.len() } else { 5 }
+    for i in 0..limit {
+        sum = sum + hits[i].score
+        used = used + 1
+    }
+    let mean = sum / used.to_f64()
+    clamp01_f64(clamp01_f64(mean) * 0.85 + 0.1)
+}
+
+pub fn who_knows_from_hits(hits: Vec<SearchHit>) -> Vec<WhoKnowsEntry> {
+    let out: Vec<WhoKnowsEntry> = []
+    for i in 0..hits.len() {
+        let source = hits[i].atom.source.clone()
+        let title = hits[i].atom.title.clone()
+        let found: u64 = out.len()
+        for j in 0..out.len() {
+            if out[j].source == source {
+                found = j
+            }
+        }
+        if found < out.len() {
+            if out[found].sample_titles.len() < 3 && !out[found].sample_titles.contains(title.clone()) {
+                out[found].sample_titles.push(title)
+            }
+            out[found].hit_count = out[found].hit_count + 1
+        } else {
+            let titles: Vec<str> = [title]
+            out.push(WhoKnowsEntry {
+                source: source,
+                hit_count: 1,
+                sample_titles: titles,
+            })
+        }
+    }
+    out
+}
+
+fn citation_json(c: CitationView) -> std.json.Value {
+    let o = std.json.object()
+    o.push("source", std.json.Value.Str { value: c.source.clone() })
+    o.push("source_id", std.json.Value.Str { value: c.source_id.clone() })
+    o.push("title", std.json.Value.Str { value: c.title.clone() })
+    match c.url.clone() {
+        .Some(u) => o.push("url", std.json.Value.Str { value: u }),
+        .None => o.push("url", std.json.Value.Null),
+    }
+    o.push("excerpt", std.json.Value.Str { value: c.excerpt.clone() })
+    match c.file_path.clone() {
+        .Some(v) => o.push("file_path", std.json.Value.Str { value: v }),
+        .None => {},
+    }
+    match c.section.clone() {
+        .Some(v) => o.push("section", std.json.Value.Str { value: v }),
+        .None => {},
+    }
+    match c.title_hash.clone() {
+        .Some(v) => o.push("title_hash", std.json.Value.Str { value: v }),
+        .None => {},
+    }
+    match c.excerpt_start.clone() {
+        .Some(v) => o.push("excerpt_start", std.json.Value.from_u64(v)),
+        .None => {},
+    }
+    match c.excerpt_end.clone() {
+        .Some(v) => o.push("excerpt_end", std.json.Value.from_u64(v)),
+        .None => {},
+    }
+    o.finish()
+}
+
+fn empty_answer_json(question: str) -> std.json.Value {
+    let no_items: Vec<str> = []
+    let o = std.json.object()
+    o.push("question", std.json.Value.Str { value: question.clone() })
+    o.push("answer", std.json.Value.Str { value: "No indexed atoms matched. Run `kurultai index` first." })
+    o.push("citations", json_str_list(no_items.clone()))
+    o.push("sources_used", json_str_list(no_items))
+    o.push("confidence", std.json.Value.from_f64(0.0))
+    o.finish()
+}
+
+fn extractive_answer_json(question: str, hits: Vec<SearchHit>) -> std.json.Value {
+    if hits.len() == 0 {
+        return empty_answer_json(question)
+    }
+    let citations = citations_from_hits(hits.clone())
+    let lines: Vec<str> = []
+    let line_limit = if citations.len() < 5 { citations.len() } else { 5 }
+    for i in 0..line_limit {
+        let c = citations[i].clone()
+        lines.push("- ${c.title} (${c.source}/${c.source_id}): ${c.excerpt}")
+    }
+    let body = std.text.join(lines, "\n")
+    let answer_text = "Based on indexed atoms:\n${body}"
+    let cit_vals: Vec<std.json.Value> = []
+    let sources: Vec<str> = []
+    for i in 0..citations.len() {
+        sources.push(citations[i].source.clone())
+        cit_vals.push(citation_json(citations[i].clone()))
+    }
+    let confidence = confidence_from_hits(hits.clone())
+    let chain = graph_chain_from_hits(hits)
+    let o = std.json.object()
+    o.push("question", std.json.Value.Str { value: question.clone() })
+    o.push("answer", std.json.Value.Str { value: answer_text })
+    o.push("citations", std.json.Value.List { items: cit_vals.items })
+    o.push("sources_used", json_str_list(sources))
+    o.push("confidence", std.json.Value.from_f64(confidence))
+    if chain.len() > 0 {
+        o.push("graph_chain", json_str_list(chain))
+    }
+    o.finish()
+}
+
+fn graph_chain_json(hits: Vec<SearchHit>) -> std.json.Value {
+    let o = std.json.object()
+    o.push("graph_chain", json_str_list(graph_chain_from_hits(hits)))
+    o.finish()
+}
+
+fn who_knows_json(hits: Vec<SearchHit>) -> std.json.Value {
+    let entries = who_knows_from_hits(hits)
+    let vals: Vec<std.json.Value> = []
+    for e in entries {
+        let o = std.json.object()
+        o.push("source", std.json.Value.Str { value: e.source.clone() })
+        o.push("hit_count", std.json.Value.from_u64(e.hit_count))
+        o.push("sample_titles", json_str_list(e.sample_titles.clone()))
+        vals.push(o.finish())
+    }
+    let o = std.json.object()
+    o.push("who_knows", std.json.Value.List { items: vals.items })
+    o.finish()
+}
+
 pub fn run_op(root: std.json.Value) -> std.json.Value fails { BadInput } {
     let op = as_str(field(root.clone(), "op")?)? 
     if op == "fts_sanitize" {
@@ -1925,6 +2265,19 @@ pub fn run_op(root: std.json.Value) -> std.json.Value fails { BadInput } {
         let o = std.json.object()
         o.push("tier", std.json.Value.Str { value: tier_str(tier) })
         return o.finish()
+    }
+    if op == "synthesize_extractive" {
+        let question = as_str(field(root.clone(), "question")?)?
+        let hits = parse_search_hits(field(root, "hits")?)?
+        return extractive_answer_json(question, hits)
+    }
+    if op == "graph_chain" {
+        let hits = parse_search_hits(field(root, "hits")?)?
+        return graph_chain_json(hits)
+    }
+    if op == "who_knows" {
+        let hits = parse_search_hits(field(root, "hits")?)?
+        return who_knows_json(hits)
     }
     if op == "bloodql" {
         let query = as_str(field(root, "query")?)? 
@@ -2719,6 +3072,73 @@ test "atomize json and ndjson reject malformed records" {
     assert malformed_line.is_none()
     let non_object_line: Option<Vec<Atom>> = try atomize_ndjson("notes".clone(), "x.ndjson".clone(), "{\"a\":1}\n42\n".clone())
     assert non_object_line.is_none()
+}
+
+fn synth_test_hit(source: str, source_id: str, title: str, summary: str, content: str, score: f64, matched: Vec<str>) -> SearchHit {
+    SearchHit {
+        atom: Atom {
+            id: source_id.clone(),
+            source: source.clone(),
+            source_id: source_id.clone(),
+            title: title.clone(),
+            summary: summary.clone(),
+            content: content.clone(),
+            resolution: Option.None,
+            tags: [],
+            metadata: Map.new<str, str>(),
+            trust_lane: TrustLane.Trusted,
+            indexed_at: "".clone(),
+            soft_labels: [],
+        },
+        score: score,
+        rank: 1,
+        matched_by: matched.clone(),
+    }
+}
+
+test "synthesis pure helpers" {
+    let fts: Vec<str> = ["fts"]
+    let multi: Vec<str> = ["multi_hop"]
+    let hits: Vec<SearchHit> = [
+        synth_test_hit("markdown".clone(), "a.md".clone(), "Deploy Guide — DB".clone(), "".clone(), "prefix café excerpt".clone(), 0.8, fts.clone()),
+        synth_test_hit("github".clone(), "b.md".clone(), "Issue - Rollback".clone(), "summary".clone(), "body".clone(), 0.2, multi.clone()),
+        synth_test_hit("markdown".clone(), "a.md".clone(), "Dup".clone(), "".clone(), "other".clone(), 0.4, fts.clone()),
+        synth_test_hit("notes".clone(), "c".clone(), "Last".clone(), "".clone(), "last body".clone(), 0.6, fts.clone()),
+    ]
+    match section_from_title("Alpha - Beta — Gamma".clone()) {
+        Option.Some(section) => assert section == "Gamma",
+        Option.None => assert false,
+    }
+    let range = excerpt_range("prefix café excerpt".clone(), "café".clone())
+    match range.start {
+        Option.Some(start) => assert start == 7,
+        Option.None => assert false,
+    }
+    match range.end {
+        Option.Some(end) => assert end == 11,
+        Option.None => assert false,
+    }
+    let chain = graph_chain_from_hits(hits.clone())
+    assert chain.len() == 3
+    assert chain[0] == "a.md"
+    assert chain[1] == "c"
+    assert chain[2] == "b.md"
+    let citations = citations_from_hits(hits.clone())
+    assert citations.len() == 4
+    assert citations[0].file_path.is_some()
+    assert citations[1].section.is_some()
+    let empty_hits: Vec<SearchHit> = []
+    let empty_json = extractive_answer_json("q".clone(), empty_hits.clone())
+    assert !std.json.Value.encode(empty_json).contains("\"graph_chain\"".clone())
+    let answer = extractive_answer_json("q".clone(), hits.clone())
+    assert std.json.Value.encode(answer).contains("Based on indexed atoms:".clone())
+    let wk = who_knows_from_hits(hits)
+    assert wk.len() == 3
+    assert wk[0].source == "markdown"
+    assert wk[0].hit_count == 2
+    assert wk[0].sample_titles.len() == 2
+    let bad_hits: Option<Vec<SearchHit>> = try parse_search_hits(std.json.Value.Str { value: "x".clone() })
+    assert bad_hits.is_none()
 }
 
 test "json cli smoke and malformed input" {
