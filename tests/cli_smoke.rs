@@ -3,7 +3,7 @@
 use assert_cmd::Command;
 use predicates::prelude::*;
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 fn bin() -> Command {
     let mut cmd = Command::cargo_bin("kurultai").expect("kurultai binary");
@@ -14,6 +14,9 @@ fn bin() -> Command {
     // The binary inherits that and would then demand DATABASE_URL (which that job
     // does not set — it uses KURULTAI_TEST_DATABASE_URL).
     cmd.env_remove("KURULTAI_FEATURE_HUB");
+    // Terminal width and banner overrides must not leak from the developer shell.
+    cmd.env_remove("COLUMNS");
+    cmd.env_remove("KURULTAI_BANNER");
     cmd
 }
 
@@ -176,78 +179,303 @@ fn cli_ask_extractive_fixture() {
         .stdout(predicate::str::contains("KNOWN_PHRASE_KURULTAI_42"));
 }
 
+fn output_of(cmd: &mut Command) -> String {
+    let output = cmd.output().unwrap();
+    assert!(output.status.success());
+    String::from_utf8(output.stdout).unwrap()
+}
+
+fn banner_bin(columns: &str) -> Command {
+    let mut cmd = bin();
+    cmd.env("COLUMNS", columns)
+        .env_remove("NO_COLOR")
+        .env_remove("KURULTAI_PLAIN");
+    cmd
+}
+
+fn init_banner_cmd(cfg: &Path, home: &Path, columns: &str, plain: bool) -> Command {
+    let mut cmd = banner_bin(columns);
+    cmd.args(["--config", cfg.to_str().unwrap()]);
+    if plain {
+        cmd.arg("--plain");
+    }
+    cmd.args(["init", "--agent", "none", "--no-key"])
+        .env("HOME", home);
+    cmd
+}
+
+fn assert_no_art(stdout: &str) {
+    for variant in [
+        kurultai::art::ArtVariant::Compact,
+        kurultai::art::ArtVariant::Wide,
+        kurultai::art::ArtVariant::Plain,
+        kurultai::art::ArtVariant::PlainWide,
+    ] {
+        let art = variant.as_str();
+        assert!(!stdout.contains(art), "unexpected banner art: {art}");
+    }
+    assert!(!stdout.contains(kurultai::art::ART_MARKER_BOX));
+    assert!(!stdout.contains(kurultai::art::ART_MARKER_RING));
+}
+
 #[test]
 fn status_banner_true_shows_compact_art() {
     let tmp = tempfile::tempdir().unwrap();
     let cfg = fixture_config_with_cli(&tmp, Some("true"));
-    bin()
-        .args(["--config", cfg.to_str().unwrap(), "status"])
-        .env_remove("NO_COLOR")
-        .env_remove("KURULTAI_PLAIN")
-        .assert()
-        .success()
-        .stdout(predicate::str::contains("Kurultai status"))
-        .stdout(predicate::str::contains(kurultai::art::ART_MARKER_BOX))
-        .stdout(predicate::str::contains(kurultai::art::ART_MARKER_YURT));
+    let mut cmd = banner_bin("80");
+    cmd.args(["--config", cfg.to_str().unwrap(), "status"]);
+    let out = output_of(&mut cmd);
+    assert!(out.contains("Kurultai status"));
+    assert!(out.contains(kurultai::art::YURT_COMPACT));
+    assert!(!out.contains(kurultai::art::YURT_WIDE));
+    assert!(!out.contains(kurultai::art::YURT_PLAIN));
 }
 
 #[test]
-fn status_plain_flag_suppresses_art() {
+fn status_default_non_tty_hides_art() {
     let tmp = tempfile::tempdir().unwrap();
-    let cfg = fixture_config_with_cli(&tmp, Some("true"));
-    bin()
-        .args(["--config", cfg.to_str().unwrap(), "--plain", "status"])
-        .env_remove("NO_COLOR")
-        .env_remove("KURULTAI_PLAIN")
-        .assert()
-        .success()
-        .stdout(predicate::str::contains("Kurultai status"))
-        .stdout(predicate::str::contains(kurultai::art::ART_MARKER_BOX).not())
-        .stdout(predicate::str::contains(kurultai::art::ART_MARKER_YURT).not());
+    let cfg = fixture_config(&tmp);
+    let mut cmd = banner_bin("80");
+    cmd.args(["--config", cfg.to_str().unwrap(), "status"]);
+    let out = output_of(&mut cmd);
+    assert!(out.contains("Kurultai status"));
+    assert_no_art(&out);
 }
 
 #[test]
-fn status_no_color_suppresses_art() {
+fn status_plain_flag_shows_ascii_art() {
     let tmp = tempfile::tempdir().unwrap();
     let cfg = fixture_config_with_cli(&tmp, Some("true"));
-    bin()
-        .args(["--config", cfg.to_str().unwrap(), "status"])
-        .env("NO_COLOR", "1")
-        .env_remove("KURULTAI_PLAIN")
-        .assert()
-        .success()
-        .stdout(predicate::str::contains("Kurultai status"))
-        .stdout(predicate::str::contains(kurultai::art::ART_MARKER_BOX).not())
-        .stdout(predicate::str::contains(kurultai::art::ART_MARKER_YURT).not());
+    let mut cmd = banner_bin("80");
+    cmd.args(["--config", cfg.to_str().unwrap(), "--plain", "status"]);
+    let out = output_of(&mut cmd);
+    assert!(out.contains("Kurultai status"));
+    assert!(out.contains(kurultai::art::YURT_PLAIN));
+    assert!(!out.contains(kurultai::art::YURT_COMPACT));
+    assert!(!out.contains(kurultai::art::YURT_WIDE));
+    assert!(!out.contains(kurultai::art::YURT_PLAIN_WIDE));
 }
 
 #[test]
-fn status_kurultai_plain_env_suppresses_art() {
+fn kurultai_banner_off_overrides_banner_true() {
     let tmp = tempfile::tempdir().unwrap();
     let cfg = fixture_config_with_cli(&tmp, Some("true"));
-    bin()
-        .args(["--config", cfg.to_str().unwrap(), "status"])
-        .env("KURULTAI_PLAIN", "1")
-        .env_remove("NO_COLOR")
-        .assert()
-        .success()
-        .stdout(predicate::str::contains("Kurultai status"))
-        .stdout(predicate::str::contains(kurultai::art::ART_MARKER_BOX).not())
-        .stdout(predicate::str::contains(kurultai::art::ART_MARKER_YURT).not());
+    let mut cmd = banner_bin("80");
+    cmd.env("KURULTAI_BANNER", "off")
+        .args(["--config", cfg.to_str().unwrap(), "status"]);
+    let out = output_of(&mut cmd);
+    assert!(out.contains("Kurultai status"));
+    assert_no_art(&out);
+
+    let mut cmd = banner_bin("80");
+    cmd.env("KURULTAI_BANNER", "off")
+        .args(["--config", cfg.to_str().unwrap(), "--help"]);
+    let out = output_of(&mut cmd);
+    assert!(out.contains("init --docs"));
+    assert_no_art(&out);
 }
 
 #[test]
-fn mcp_help_never_prints_yurt_art() {
+fn plugin_plain_consumer_stays_art_free_under_banner_true() {
     let tmp = tempfile::tempdir().unwrap();
     let cfg = fixture_config_with_cli(&tmp, Some("true"));
-    bin()
-        .args(["--config", cfg.to_str().unwrap(), "mcp", "--help"])
-        .env_remove("NO_COLOR")
-        .env_remove("KURULTAI_PLAIN")
-        .assert()
-        .success()
-        .stdout(predicate::str::contains(kurultai::art::ART_MARKER_BOX).not())
-        .stdout(predicate::str::contains(kurultai::art::ART_MARKER_YURT).not());
+    let mut cmd = banner_bin("80");
+    cmd.env("KURULTAI_BANNER", "off").args([
+        "--config",
+        cfg.to_str().unwrap(),
+        "--plain",
+        "status",
+    ]);
+    let out = output_of(&mut cmd);
+    assert!(out.contains("Kurultai status"));
+    assert_no_art(&out);
+}
+
+#[test]
+fn status_no_color_keeps_unicode_art() {
+    let tmp = tempfile::tempdir().unwrap();
+    let cfg = fixture_config_with_cli(&tmp, Some("true"));
+    let mut cmd = banner_bin("80");
+    cmd.env("NO_COLOR", "1")
+        .args(["--config", cfg.to_str().unwrap(), "status"]);
+    let out = output_of(&mut cmd);
+    assert!(out.contains("Kurultai status"));
+    assert!(out.contains(kurultai::art::YURT_COMPACT));
+    assert!(!out.contains(kurultai::art::YURT_PLAIN));
+}
+
+#[test]
+fn status_kurultai_plain_env_shows_ascii_art() {
+    let tmp = tempfile::tempdir().unwrap();
+    let cfg = fixture_config_with_cli(&tmp, Some("true"));
+    let mut cmd = banner_bin("80");
+    cmd.env("KURULTAI_PLAIN", "1")
+        .args(["--config", cfg.to_str().unwrap(), "status"]);
+    let out = output_of(&mut cmd);
+    assert!(out.contains("Kurultai status"));
+    assert!(out.contains(kurultai::art::YURT_PLAIN));
+    assert!(!out.contains(kurultai::art::YURT_COMPACT));
+    assert!(!out.contains(kurultai::art::YURT_WIDE));
+    assert!(!out.contains(kurultai::art::YURT_PLAIN_WIDE));
+}
+
+#[test]
+fn status_narrow_terminal_hides_compact_art() {
+    let tmp = tempfile::tempdir().unwrap();
+    let cfg = fixture_config_with_cli(&tmp, Some("true"));
+    let mut cmd = banner_bin("39");
+    cmd.args(["--config", cfg.to_str().unwrap(), "status"]);
+    let out = output_of(&mut cmd);
+    assert!(out.contains("Kurultai status"));
+    assert_no_art(&out);
+}
+
+#[test]
+fn help_default_non_tty_hides_art() {
+    let tmp = tempfile::tempdir().unwrap();
+    let cfg = fixture_config(&tmp);
+    let mut cmd = banner_bin("120");
+    cmd.args(["--config", cfg.to_str().unwrap(), "--help"]);
+    let out = output_of(&mut cmd);
+    assert!(out.contains("init --docs"));
+    assert_no_art(&out);
+}
+
+#[test]
+fn help_banner_true_uses_wide_art_at_80_columns() {
+    let tmp = tempfile::tempdir().unwrap();
+    let cfg = fixture_config_with_cli(&tmp, Some("true"));
+    let mut cmd = banner_bin("80");
+    cmd.args(["--config", cfg.to_str().unwrap(), "--help"]);
+    let out = output_of(&mut cmd);
+    assert!(out.contains(kurultai::art::YURT_WIDE));
+    assert!(!out.contains(kurultai::art::YURT_COMPACT));
+}
+
+#[test]
+fn help_banner_true_uses_compact_art_between_40_and_79_columns() {
+    let tmp = tempfile::tempdir().unwrap();
+    let cfg = fixture_config_with_cli(&tmp, Some("true"));
+    let mut cmd = banner_bin("79");
+    cmd.args(["--config", cfg.to_str().unwrap(), "--help"]);
+    let out = output_of(&mut cmd);
+    assert!(out.contains(kurultai::art::YURT_COMPACT));
+    assert!(!out.contains(kurultai::art::YURT_WIDE));
+}
+
+#[test]
+fn help_banner_true_hides_art_below_40_columns() {
+    let tmp = tempfile::tempdir().unwrap();
+    let cfg = fixture_config_with_cli(&tmp, Some("true"));
+    let mut cmd = banner_bin("39");
+    cmd.args(["--config", cfg.to_str().unwrap(), "--help"]);
+    let out = output_of(&mut cmd);
+    assert_no_art(&out);
+}
+
+#[test]
+fn help_plain_flag_uses_ascii_wide_art() {
+    let tmp = tempfile::tempdir().unwrap();
+    let cfg = fixture_config_with_cli(&tmp, Some("true"));
+    let mut cmd = banner_bin("80");
+    cmd.args(["--config", cfg.to_str().unwrap(), "--plain", "--help"]);
+    let out = output_of(&mut cmd);
+    assert!(out.contains(kurultai::art::YURT_PLAIN_WIDE));
+    assert!(!out.contains(kurultai::art::YURT_WIDE));
+    assert!(!out.contains(kurultai::art::YURT_COMPACT));
+    assert!(!out.contains(kurultai::art::YURT_PLAIN));
+}
+
+#[test]
+fn help_kurultai_plain_env_uses_ascii_wide_art() {
+    let tmp = tempfile::tempdir().unwrap();
+    let cfg = fixture_config_with_cli(&tmp, Some("true"));
+    let mut cmd = banner_bin("80");
+    cmd.env("KURULTAI_PLAIN", "1")
+        .args(["--config", cfg.to_str().unwrap(), "--help"]);
+    let out = output_of(&mut cmd);
+    assert!(out.contains(kurultai::art::YURT_PLAIN_WIDE));
+    assert!(!out.contains(kurultai::art::YURT_WIDE));
+}
+
+#[test]
+fn mcp_help_never_prints_art() {
+    let tmp = tempfile::tempdir().unwrap();
+    let cfg = fixture_config_with_cli(&tmp, Some("true"));
+    let mut cmd = banner_bin("80");
+    cmd.args(["--config", cfg.to_str().unwrap(), "mcp", "--help"]);
+    let out = output_of(&mut cmd);
+    assert_no_art(&out);
+}
+
+#[test]
+fn mcp_help_never_prints_art_with_global_value_flags() {
+    let tmp = tempfile::tempdir().unwrap();
+    let cfg = fixture_config_with_cli(&tmp, Some("true"));
+    for args in [
+        vec![
+            "--config",
+            cfg.to_str().unwrap(),
+            "--env",
+            "dev",
+            "--log",
+            "info",
+            "mcp",
+            "--help",
+        ],
+        vec![
+            "--env",
+            "dev",
+            "--config",
+            cfg.to_str().unwrap(),
+            "mcp",
+            "--help",
+        ],
+    ] {
+        let mut cmd = banner_bin("80");
+        cmd.args(args);
+        let out = output_of(&mut cmd);
+        assert_no_art(&out);
+    }
+}
+
+#[test]
+fn init_default_non_tty_hides_art() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().join("home");
+    fs::create_dir_all(&home).unwrap();
+    let cfg = tmp.path().join("config.toml");
+    let mut cmd = init_banner_cmd(&cfg, &home, "80", false);
+    let out = output_of(&mut cmd);
+    assert!(out.contains("MCP: skipped"));
+    assert_no_art(&out);
+}
+
+#[test]
+fn init_banner_true_shows_compact_art() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().join("home");
+    fs::create_dir_all(&home).unwrap();
+    let cfg = fixture_config_with_cli(&tmp, Some("true"));
+    let mut cmd = init_banner_cmd(&cfg, &home, "80", false);
+    let out = output_of(&mut cmd);
+    assert!(out.contains("MCP: skipped"));
+    assert!(out.contains(kurultai::art::YURT_COMPACT));
+    assert!(!out.contains(kurultai::art::YURT_WIDE));
+}
+
+#[test]
+fn init_plain_flag_shows_ascii_art() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().join("home");
+    fs::create_dir_all(&home).unwrap();
+    let cfg = fixture_config_with_cli(&tmp, Some("true"));
+    let mut cmd = init_banner_cmd(&cfg, &home, "80", true);
+    let out = output_of(&mut cmd);
+    assert!(out.contains(kurultai::art::YURT_PLAIN));
+    assert!(!out.contains(kurultai::art::YURT_COMPACT));
+    assert!(!out.contains(kurultai::art::YURT_WIDE));
+    assert!(!out.contains(kurultai::art::YURT_PLAIN_WIDE));
 }
 
 #[test]
@@ -683,12 +911,14 @@ fn mcp_accepts_no_flags_and_exits_cleanly_on_closed_stdin() {
     // The subcommand changed from a unit variant to a struct variant; bare
     // `kurultai mcp` must still parse and run.
     let tmp = tempfile::TempDir::new().unwrap();
-    let cfg = fixture_config(&tmp);
-    bin()
-        .args(["--config", cfg.to_str().unwrap(), "mcp"])
-        .write_stdin("")
-        .assert()
-        .success();
+    let cfg = fixture_config_with_cli(&tmp, Some("true"));
+    let mut cmd = banner_bin("80");
+    cmd.args(["--config", cfg.to_str().unwrap(), "mcp"])
+        .write_stdin("");
+    let output = cmd.output().unwrap();
+    assert!(output.status.success());
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    assert_no_art(&stdout);
 }
 
 #[test]

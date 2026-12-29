@@ -86,7 +86,7 @@ See: [docs/solutions/architecture-patterns/one-brain-ui-daemon-ui-only.md](docs/
 
 ### Yurt
 
-CLI / brand mascot (⌂) for Kurultai. Terminal art variants live in `src/art.rs` and appear only on human TTY surfaces when banner policy allows — never on MCP stdio or plain/NO_COLOR paths.
+Tono Ring mark for Kurultai. Terminal art variants live in `src/art.rs` and appear only on human TTY surfaces when banner policy allows — never on MCP stdio; plain mode selects ASCII, NO_COLOR keeps monochrome Unicode.
 
 ### Golden set
 

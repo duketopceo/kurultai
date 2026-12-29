@@ -3,7 +3,7 @@ index: kurultai/v1
 folder: src
 parent: INDEX.md
 updated: 2026-12-29
-version: 43
+version: 45
 ---
 
 # `src`
@@ -43,7 +43,7 @@ version: 43
 | File | Does | Needs | Touches | Stamp | Ver | Changelog |
 |------|------|-------|---------|-------|-----|-----------|
 | [`activity.rs`](activity.rs) | In-memory activity events for Brain UI / status | — | `src/mcp/brain.rs` | 2026-12-25 | 2 | 2026-12-25 recorded query is clipped (#614) · 2026-08-16 indexed (v1 seed) |
-| [`art.rs`](art.rs) | Yurt terminal banner art | — | `src/config/file.rs` · `src/config/loader.rs` | 2026-07-26 | 1 | 2026-08-16 indexed (v1 seed) |
+| [`art.rs`](art.rs) | Tono Ring terminal banner art: compact/wide Unicode + ASCII, TTY and width policy | — | `src/main.rs` · `tests/cli_smoke.rs` | 2026-12-29 | 3 | 2026-12-29 KURULTAI_BANNER override; unknown TTY width falls back to compact · 2026-08-16 indexed (v1 seed) |
 | [`collections.rs`](collections.rs) | Typed collections: schema validation, property coercion, collection/row CRUD on atoms, relation links, visibility, query | `src/embed` · `src/error` · `src/hashutil` · `src/provenance` · `src/store` · `src/types` · `src/write_policy` | `src/export/mod.rs` · `src/http/collections.rs` · `src/mcp/server.rs` | 2026-12-25 | 2 | 2026-12-25 row vectors record their model (#622) · 2026-12-22 added — typed collections U1 |
 | [`receipts.rs`](receipts.rs) | Keep Receipts receiving side: `context_tombstone` preset schema, bulk receipt import, privacy guard (no secret/verbatim sync) | `src/collections` · `src/embed` · `src/store` · `src/write_policy` | `src/http/collections.rs` | 2026-12-27 | 1 | 2026-12-27 added — Keep Receipts tombstone receipt sync |
 | [`doctor.rs`](doctor.rs) | kurultai doctor PASS/FAIL/WARN diagnostics | `src/config` · `src/embed` · `src/environment` · `src/error` · `src/mcp` | — | 2026-08-13 | 1 | 2026-08-16 indexed (v1 seed) |
@@ -55,7 +55,7 @@ version: 43
 | [`logging.rs`](logging.rs) | tracing-subscriber setup | `src/environment` · `src/error` | — | 2026-07-21 | 1 | 2026-08-16 indexed (v1 seed) |
 | [`connect.rs`](connect.rs) | `kurultai connect` device-authorization CLI — code → poll → omaseal/key-file → `wire_agent`; persistent seat-id + seat-scoped credential names | `src/error` · `src/mcp` · `src/security` · `src/webui` · `reqwest` | — | 2026-12-25 | 3 | 2026-12-25 clear error on a Cloudflare Access login redirect (#362) · 2026-09-19 seat file `<config>/seat-id` (`{hostname}-{rand}`) + `{lane}-{codename}-{seat}-agent-token` cred names · 2026-09-16 added |
 | [`login.rs`](login.rs) | `kurultai login` device-code flow for hosted agent tokens | `src/error` · `reqwest` · `dirs` | — | 2026-09-06 | 1 | 2026-09-06 added |
-| [`main.rs`](main.rs) |  CLI entry: init, index, search, ask [--web], eval, daemon [--demo], mcp [--broker], connect, login, export, broker, sweep  | — | — | 2026-12-28 | 26 | 2026-12-28 command-scoped lazy index runtime; status/search skip connectors · 2026-12-28 serve opts into lazy reader pool; other commands stay writer-only · 2026-12-28 reconcile commands reject unknown sources; dry run wording (#607) |
+| [`main.rs`](main.rs) |  CLI entry: init, index, search, ask [--web], eval, daemon [--demo], mcp [--broker], connect, login, export, broker, sweep  | — | — | 2026-12-29 | 28 | 2026-12-29 MCP help guard skips --env/--log values · 2026-12-28 command-scoped lazy index runtime; status/search skip connectors · 2026-12-28 serve opts into lazy reader pool; other commands stay writer-only |
 | [`metrics.rs`](metrics.rs) | Prometheus text for GET /api/metrics + client-perf sample store | — | `src/http/mod.rs` | 2026-09-20 | 2 | 2026-09-20 client family: per-metric bounds (fps vs ms), `observe_client` + `ClientReport` for POST /api/metrics/client (#102) · 2026-08-16 indexed (v1 seed) |
 | [`project.rs`](project.rs) | project_id namespacing for shared-store sessions (#184) | — | `src/mcp/server.rs` | 2026-08-14 | 1 | 2026-08-16 indexed (v1 seed) |
 | [`sweep.rs`](sweep.rs) | Consolidation sweep (U5): content-hash dedupe→supersede, stale ontology prune, tier/quarantine census, Hey report post | `src/memory` · `src/store` · `src/types` | `src/main.rs` · `src/daemon/mod.rs` | 2026-10-04 | 1 | 2026-10-04 added (U5) |
@@ -70,6 +70,8 @@ version: 43
 
 ## Recent
 
+- 2026-12-29 — perf recovery U7 review fixes: banner env override, unknown-TTY compact fallback, MCP global-flag guard
+- 2026-12-29 — perf recovery U7: Tono Ring compact/wide Unicode + ASCII CLI art with TTY, width, NO_COLOR and plain policy
 - 2026-12-29 — perf recovery U6: batched markdown neighbor expansion in store/query/brain; required batch method with Postgres team-scope and SQLite multi-chunk tests
 - 2026-12-28 — perf recovery U5: persisted scan cursors, processor-scope invalidation, changed-only pipeline/store writes, scoped near-dupe
 - 2026-12-28 — CLI commands scope index runtime: reads/status avoid connectors; daemon starts serving before lazy ingest init

@@ -60,13 +60,15 @@ def build_env(cfg: dict[str, Any]) -> dict[str, str]:
     Inherits the parent environment verbatim (so OPENROUTER_API_KEY flows
     through untouched when the operator provides it) and applies the
     plugin's config path / env overrides. The plugin itself never reads,
-    stores, or logs any API key.
+    stores, or logs any API key. Banner art is disabled because the plugin
+    consumes CLI output as machine-readable text.
     """
     env = dict(os.environ)
     if cfg.get("config_path"):
         env["KURULTAI_CONFIG"] = cfg["config_path"]
     if cfg.get("kurultai_env"):
         env["KURULTAI_ENV"] = cfg["kurultai_env"]
+    env["KURULTAI_BANNER"] = "off"
     return env
 
 

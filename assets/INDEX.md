@@ -2,8 +2,8 @@
 index: kurultai/v1
 folder: assets
 parent: INDEX.md
-updated: 2026-10-10
-version: 1
+updated: 2026-12-29
+version: 2
 ---
 
 # `assets`
@@ -13,8 +13,9 @@ version: 1
 
 ## Children
 
-- [`brand/`](brand/INDEX.md) — logo, wordmark, social card (proposal)
+- [`brand/`](brand/INDEX.md) — Tono Ring logo, wordmark, social card, CLI banner
 
 ## Recent
 
+- 2026-12-29 — `brand/`: owner selected Tono Ring; CLI banner policy documented
 - 2026-10-10 — folder created

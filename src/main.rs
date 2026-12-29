@@ -1,8 +1,6 @@
 use clap::{Parser, Subcommand};
 use kurultai::app::App;
-use kurultai::art::{
-    effective_plain, env_no_color_set, print_banner_stdout, ArtVariant, BannerMode,
-};
+use kurultai::art::{effective_plain, print_banner_stdout, BannerLayout, BannerMode};
 use kurultai::config::{config_path, load_config_from, load_config_with_env};
 use kurultai::environment::Environment;
 use kurultai::error::Result;
@@ -38,7 +36,7 @@ struct Cli {
     #[arg(long, global = true)]
     config: Option<PathBuf>,
 
-    /// Suppress yurt banner art (also: KURULTAI_PLAIN=1, NO_COLOR)
+    /// Use ASCII fallback for banner art (also: KURULTAI_PLAIN=1)
     #[arg(long, global = true, default_value_t = false)]
     plain: bool,
 
@@ -519,7 +517,6 @@ async fn main() -> Result<()> {
     logging::init_logging(cli.log.as_deref().or(Some(default_filter)), env)?;
 
     let plain = effective_plain(cli.plain);
-    let no_color = env_no_color_set();
 
     match cli.command {
         Commands::Init {
@@ -538,7 +535,7 @@ async fn main() -> Result<()> {
             let banner_mode = load_config_from(&config_path)
                 .map(|c| c.banner)
                 .unwrap_or(BannerMode::Auto);
-            let _ = print_banner_stdout(ArtVariant::Compact, banner_mode, plain, no_color);
+            let _ = print_banner_stdout(BannerLayout::Compact, banner_mode, plain);
             let provisioned = if docs.is_some() {
                 Some(provision_docs(docs.as_deref(), &config_path)?)
             } else {
@@ -872,7 +869,7 @@ async fn main() -> Result<()> {
         }
         Commands::Status { metrics, port } => {
             let app = bootstrap_app(&cli).await?;
-            let _ = print_banner_stdout(ArtVariant::Compact, app.config.banner, plain, no_color);
+            let _ = print_banner_stdout(BannerLayout::Compact, app.config.banner, plain);
             let atom_count = app.atom_count().await?;
             let brain = brain_from_app(&app);
             let (trusted, quarantine, merge_pending) = brain.lane_counts().await?;
@@ -1892,20 +1889,14 @@ fn maybe_print_help_banner() {
     if !args.iter().any(|a| a == "-h" || a == "--help") {
         return;
     }
-    // MCP stdout must stay art-free (R5/AE5), including `mcp --help`.
+    // MCP stdout must stay art-free (R17/AE4), including `mcp --help`.
     if argv_has_mcp_subcommand(&args) {
         return;
     }
 
     let plain = effective_plain(args.iter().any(|a| a == "--plain"));
-    let no_color = env_no_color_set();
-    // plain / NO_COLOR win over Always — skip config read when art cannot show.
-    if plain || no_color {
-        return;
-    }
-
     let mode = cheap_banner_mode(&args);
-    let _ = print_banner_stdout(ArtVariant::Wide, mode, false, false);
+    let _ = print_banner_stdout(BannerLayout::Wide, mode, plain);
 }
 
 /// True when the first positional CLI subcommand is `mcp`.
@@ -1916,11 +1907,14 @@ fn argv_has_mcp_subcommand(args: &[String]) -> bool {
             skip_next = false;
             continue;
         }
-        if a == "--config" {
-            skip_next = true;
-            continue;
+        match a.as_str() {
+            "--config" | "--env" | "--log" => {
+                skip_next = true;
+                continue;
+            }
+            _ => {}
         }
-        if a.starts_with("--config=") || a.starts_with('-') {
+        if a.starts_with('-') {
             continue;
         }
         return a == "mcp";

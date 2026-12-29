@@ -2,8 +2,8 @@
 index: kurultai/v1
 folder: tests
 parent: INDEX.md
-updated: 2026-12-28
-version: 26
+updated: 2026-12-29
+version: 28
 ---
 
 # `tests`
@@ -38,7 +38,7 @@ version: 26
 | [`collections.rs`](collections.rs) | Typed collections integration: schema validation, coercion, idempotent/partial upsert, concurrency, containment, visibility delete scope, entity-backed relations, sweep, export, HTTP + MCP tools | `kurultai::collections` · `kurultai::store` · `kurultai::http` · `kurultai::mcp` | — | 2026-12-22 | 1 | 2026-12-22 added — typed collections U1 |
 | [`keep_receipts.rs`](keep_receipts.rs) | Keep Receipts receiving side: import idempotence, privacy guard rejections, ensure-collection | `kurultai::receipts` · `kurultai::collections` · `kurultai::store` | — | 2026-12-27 | 1 | 2026-12-27 added |
 | [`chaos.rs`](chaos.rs) | Chaos tests — SIGKILL mid-write WAL recovery, cold-start bound, disk pressure (ignored) — hermetic scratch DBs | spawned daemon subprocess | tmp dirs | 2026-09-30 | 1 | plan 2026-09-30-001 U4 |
-| [`cli_smoke.rs`](cli_smoke.rs) | Phase 1 CLI smoke (#5 / #23) — binary against fixture vault. | — | — | 2026-12-28 | 4 | 2026-12-28 unknown reconcile source names (#607) · 2026-12-27 dry run and reconcile commands (#607) · 2026-08-29 unset ambient hub flag in bin() |
+| [`cli_smoke.rs`](cli_smoke.rs) | Phase 1 CLI smoke (#5 / #23) — binary against fixture vault; Tono Ring banner modes, widths, env override, plain and NO_COLOR. | — | — | 2026-12-29 | 6 | 2026-12-29 review-fix art regressions: env off, plugin plain consumer, MCP global-flag help and protocol stream · 2026-12-28 unknown reconcile source names (#607) · 2026-12-27 dry run and reconcile commands (#607) |
 | [`inbox_adapter_test.rs`](inbox_adapter_test.rs) | Inbox tray + dump format parity + gate heuristics (AE1–AE7), incremental cursor and finalize retry. | — | — | 2026-12-28 | 2 | 2026-12-28 incremental drop and finalize-failure retry coverage · 2026-08-16 indexed (v1 seed) |
 | [`install_script_test.rs`](install_script_test.rs) | Personal installer script smoke (#72) — bash syntax + dry-run / help. | — | — | 2026-07-25 | 1 | 2026-08-16 indexed (v1 seed) |
 | [`json_ingestion_test.rs`](json_ingestion_test.rs) | Integration tests for U1.1–U1.3: schema migration v006, ingestion_jobs store | — | — | 2026-12-25 | 2 | 2026-12-25 `ontology` field · 2026-08-16 indexed (v1 seed) |
@@ -53,6 +53,8 @@ version: 26
 
 ## Recent
 
+- 2026-12-29 — `cli_smoke.rs`: KURULTAI_BANNER off, plugin plain consumer, MCP global-flag help and protocol stream regressions
+- 2026-12-29 — `cli_smoke.rs`: Tono Ring banner modes, 40/80 width gates, ASCII fallback, NO_COLOR and MCP leak checks
 - 2026-12-28 — `ontology_auto_classify.rs`: incremental multi-chunk candidate/anchor tests; `inbox_adapter_test.rs`: incremental cursor and finalize retry
 - 2026-12-28 — `reconcile.rs`: `upsert_changed` written-ID coverage; `ontology_auto_classify.rs`: borrowed atoms
 - 2026-12-28 — review fixes for batched reconcile steps: lock strength, no idle write lock, stale input hash (#607 U4)
