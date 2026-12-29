@@ -6,7 +6,7 @@ use crate::error::{KurultaiError, Result};
 use crate::pipeline::IndexPipeline;
 use crate::rerank::Reranker;
 use crate::security::api_key_from_env_optional;
-use crate::store::{migrations, SqliteVecStore, Store};
+use crate::store::{migrations, ReaderPoolMode, SqliteVecStore, Store};
 use crate::synthesize::{synthesizer_with_holder, Synthesizer};
 use crate::types::Config;
 use std::path::Path;
@@ -37,8 +37,28 @@ impl App {
         Self::from_config(config).await
     }
 
+    /// Bootstrap the long-lived HTTP daemon from default config.
+    pub async fn bootstrap_serve(env_override: Option<&str>) -> Result<Self> {
+        let config = load_config_with_env(None, env_override)?;
+        Self::from_config_with_reader_pool(config, ReaderPoolMode::Lazy).await
+    }
+
+    /// Bootstrap the long-lived HTTP daemon from an explicit config file.
+    pub async fn bootstrap_from_serve(path: &Path, env_override: Option<&str>) -> Result<Self> {
+        let config = load_config_with_env(Some(path), env_override)?;
+        Self::from_config_with_reader_pool(config, ReaderPoolMode::Lazy).await
+    }
+
     async fn from_config(config: Config) -> Result<Self> {
+        Self::from_config_with_reader_pool(config, ReaderPoolMode::WriterOnly).await
+    }
+
+    async fn from_config_with_reader_pool(
+        config: Config,
+        reader_pool_mode: ReaderPoolMode,
+    ) -> Result<Self> {
         let environment = config.environment;
+        let mut lazy_reader_store: Option<Arc<SqliteVecStore>> = None;
 
         let store: Arc<dyn Store> = if crate::features::enabled("hub") {
             let url = crate::store::database_url_from_env().ok_or_else(|| {
@@ -59,7 +79,11 @@ impl App {
                 embed_dim = config.embed_dim,
                 "initializing store"
             );
-            Arc::new(SqliteVecStore::open(storage_path, config.embed_dim)?)
+            let sqlite = Arc::new(SqliteVecStore::open(storage_path, config.embed_dim)?);
+            if reader_pool_mode == ReaderPoolMode::Lazy {
+                lazy_reader_store = Some(Arc::clone(&sqlite));
+            }
+            sqlite
         };
 
         let overrides = crate::settings::Overrides::global();
@@ -115,7 +139,7 @@ impl App {
             "app initialized"
         );
 
-        Ok(Self {
+        let app = Self {
             config,
             environment,
             store,
@@ -124,7 +148,11 @@ impl App {
             synthesizer,
             connectors,
             pipeline,
-        })
+        };
+        if let Some(sqlite) = lazy_reader_store {
+            sqlite.enable_lazy_reader_pool();
+        }
+        Ok(app)
     }
 
     pub async fn atom_count(&self) -> Result<u64> {

@@ -1119,8 +1119,8 @@ async fn main() -> Result<()> {
                 issued,
             )?;
             let app = match demo_config {
-                Some(ref cfg) => App::bootstrap_from(cfg, Some("dev")).await?,
-                None => bootstrap_app(&cli).await?,
+                Some(ref cfg) => App::bootstrap_from_serve(cfg, Some("dev")).await?,
+                None => bootstrap_app_serve(&cli).await?,
             };
             let brain = brain_from_app(&app);
             let interval = kurultai::daemon::normalize_poll_interval_secs(
@@ -1851,6 +1851,16 @@ async fn bootstrap_app(cli: &Cli) -> Result<App> {
         App::bootstrap_from(path, cli.env.as_deref()).await
     } else {
         App::bootstrap(cli.env.as_deref()).await
+    }
+}
+
+/// HTTP serve opts into the lazy reader pool; every other command stays
+/// writer-only.
+async fn bootstrap_app_serve(cli: &Cli) -> Result<App> {
+    if let Some(ref path) = cli.config {
+        App::bootstrap_from_serve(path, cli.env.as_deref()).await
+    } else {
+        App::bootstrap_serve(cli.env.as_deref()).await
     }
 }
 

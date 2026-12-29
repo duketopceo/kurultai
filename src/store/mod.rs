@@ -17,8 +17,9 @@ pub use oauth::{
 };
 use rusqlite::{params, Connection, OptionalExtension};
 use std::collections::{HashMap, HashSet};
+use std::ops::Deref;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, PoisonError, TryLockError};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError, TryLockError};
 use zerocopy::AsBytes;
 
 /// Norm below this is treated as a zero / stub vector — never written to `atoms_vec`.
@@ -1756,10 +1757,20 @@ pub fn remove_wal_sidecars(db: &std::path::Path) -> Result<()> {
 /// Upper bound on read-only connections per store.
 const MAX_READ_CONNS: usize = 8;
 
-/// Open the read-only connections that serve queries beside the writer. Only
-/// WAL lets readers run while the writer holds the database, so any other
-/// journal mode gets none and every call shares the writer.
-fn open_readers(writer: &Connection, path: &std::path::Path) -> Result<Vec<Mutex<Connection>>> {
+/// How a SQLite store supplies read connections. Short-lived CLI and MCP
+/// commands share the writer; the long-lived HTTP server opts into a lazy pool.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ReaderPoolMode {
+    /// No reader connections. Reads share the writer connection.
+    #[default]
+    WriterOnly,
+    /// Fixed slots that open a query-only connection only when a read needs one.
+    Lazy,
+}
+
+/// Allocate empty lazy-pool slots. Only WAL lets readers run while the writer
+/// holds the database, so any other journal mode gets no slots.
+fn lazy_reader_slots(writer: &Connection) -> Result<Vec<Mutex<Option<Connection>>>> {
     let mode: String = writer
         .query_row("PRAGMA journal_mode", [], |r| r.get(0))
         .map_err(|e| KurultaiError::Store(format!("read pragma journal_mode: {e}")))?;
@@ -1769,27 +1780,45 @@ fn open_readers(writer: &Connection, path: &std::path::Path) -> Result<Vec<Mutex
     let n = std::thread::available_parallelism()
         .map_or(2, std::num::NonZeroUsize::get)
         .clamp(2, MAX_READ_CONNS);
-    (0..n)
-        .map(|_| {
-            let conn = Connection::open(path).map_err(|e| {
-                KurultaiError::Store(format!("failed to open reader {}: {e}", path.display()))
-            })?;
-            conn.pragma_update(None, "busy_timeout", busy_timeout_ms())
-                .map_err(|e| KurultaiError::Store(format!("set reader busy_timeout: {e}")))?;
-            conn.pragma_update(None, "query_only", "ON")
-                .map_err(|e| KurultaiError::Store(format!("set reader query_only: {e}")))?;
-            Ok(Mutex::new(conn))
-        })
-        .collect()
+    Ok((0..n).map(|_| Mutex::new(None)).collect())
 }
 
-/// The reader pool, or none (every call shares the writer) if it cannot be
-/// opened, e.g. when the process is out of file descriptors.
-fn reader_pool(writer: &Connection, path: &std::path::Path) -> Vec<Mutex<Connection>> {
-    open_readers(writer, path).unwrap_or_else(|err| {
-        tracing::warn!(error = %err, "no read connections; reads will wait on the writer");
-        Vec::new()
-    })
+fn reader_pool(writer: &Connection, mode: ReaderPoolMode) -> Vec<Mutex<Option<Connection>>> {
+    match mode {
+        ReaderPoolMode::WriterOnly => Vec::new(),
+        ReaderPoolMode::Lazy => lazy_reader_slots(writer).unwrap_or_else(|err| {
+            tracing::warn!(error = %err, "no read connections; reads will wait on the writer");
+            Vec::new()
+        }),
+    }
+}
+
+fn open_lazy_reader(path: &std::path::Path) -> Result<Connection> {
+    let conn = Connection::open(path).map_err(|e| {
+        KurultaiError::Store(format!("failed to open reader {}: {e}", path.display()))
+    })?;
+    conn.pragma_update(None, "busy_timeout", busy_timeout_ms())
+        .map_err(|e| KurultaiError::Store(format!("set reader busy_timeout: {e}")))?;
+    conn.pragma_update(None, "query_only", "ON")
+        .map_err(|e| KurultaiError::Store(format!("set reader query_only: {e}")))?;
+    Ok(conn)
+}
+
+/// A read connection guard: either a writer fallback or a lazily opened reader.
+enum ReadGuard<'a> {
+    Writer(std::sync::MutexGuard<'a, Connection>),
+    Reader(std::sync::MutexGuard<'a, Option<Connection>>),
+}
+
+impl Deref for ReadGuard<'_> {
+    type Target = Connection;
+
+    fn deref(&self) -> &Connection {
+        match self {
+            ReadGuard::Writer(conn) => conn,
+            ReadGuard::Reader(slot) => slot.as_ref().expect("lazy reader slot populated"),
+        }
+    }
 }
 
 /// Rowids that have a vector. Reads no vector data, which vec0 makes costly.
@@ -2081,9 +2110,10 @@ fn chunk_meta_sql() -> String {
 pub struct SqliteVecStore {
     /// The only connection that writes.
     conn: Mutex<Connection>,
-    /// Read-only connections; empty outside WAL.
-    readers: Vec<Mutex<Connection>>,
+    /// Lazy read slots; absent until an explicit pool is enabled.
+    readers: OnceLock<Vec<Mutex<Option<Connection>>>>,
     next_reader: std::sync::atomic::AtomicUsize,
+    reader_open_warned: std::sync::atomic::AtomicBool,
     path: PathBuf,
     embed_dim: usize,
     atom_epoch: std::sync::atomic::AtomicU64,
@@ -2097,6 +2127,16 @@ const MAX_PENDING_TOUCHES: usize = 10_000;
 impl SqliteVecStore {
     /// Open (or create) the database, run migrations, register sqlite-vec, create `atoms_vec`.
     pub fn open(path: PathBuf, embed_dim: usize) -> Result<Self> {
+        Self::open_with_reader_pool(path, embed_dim, ReaderPoolMode::WriterOnly)
+    }
+
+    /// Open with an explicit reader-pool mode. Default is writer-only; serve
+    /// opts into a lazy pool that opens readers on demand.
+    pub fn open_with_reader_pool(
+        path: PathBuf,
+        embed_dim: usize,
+        reader_pool_mode: ReaderPoolMode,
+    ) -> Result<Self> {
         register_sqlite_vec();
 
         let conn = Connection::open(&path)
@@ -2115,22 +2155,26 @@ impl SqliteVecStore {
         if let Err(err) = migrations::ensure_chunk_index(&conn) {
             tracing::warn!(error = %err, "chunk index not created; search will be slow");
         }
-        let readers = reader_pool(&conn, &path);
-
-        tracing::debug!(
-            path = %path.display(),
-            embed_dim,
-            "sqlite store opened"
-        );
-        Ok(Self {
+        let store = Self {
             conn: Mutex::new(conn),
-            readers,
+            readers: OnceLock::new(),
             next_reader: std::sync::atomic::AtomicUsize::new(0),
+            reader_open_warned: std::sync::atomic::AtomicBool::new(false),
             path,
             embed_dim,
             atom_epoch: std::sync::atomic::AtomicU64::new(0),
             pending_touches: Mutex::default(),
-        })
+        };
+        if reader_pool_mode == ReaderPoolMode::Lazy {
+            store.enable_lazy_reader_pool();
+        }
+        tracing::debug!(
+            path = %store.path.display(),
+            embed_dim = store.embed_dim,
+            lazy_readers = store.reader_slots().len(),
+            "sqlite store opened"
+        );
+        Ok(store)
     }
 
     /// Read-only open for audits: rejects missing files, skips migrations and vec setup.
@@ -2165,8 +2209,9 @@ impl SqliteVecStore {
         );
         Ok(Self {
             conn: Mutex::new(conn),
-            readers: Vec::new(),
+            readers: OnceLock::new(),
             next_reader: std::sync::atomic::AtomicUsize::new(0),
+            reader_open_warned: std::sync::atomic::AtomicBool::new(false),
             path,
             embed_dim,
             atom_epoch: std::sync::atomic::AtomicU64::new(0),
@@ -2492,27 +2537,115 @@ impl SqliteVecStore {
             .map_err(|e| KurultaiError::Store(format!("lock poisoned: {e}")))
     }
 
-    /// A connection for a read that writes nothing: the first idle reader, or
-    /// a wait on the next one in turn. Falls back to the writer without readers.
-    fn read(&self) -> Result<std::sync::MutexGuard<'_, Connection>> {
-        let n = self.readers.len();
+    /// Enable the lazy reader pool after bootstrap reads are done. Allocates
+    /// empty slots only; no connection opens until a read needs one.
+    pub fn enable_lazy_reader_pool(&self) {
+        if self.readers.get().is_some() {
+            return;
+        }
+        let slots = match self.lock() {
+            Ok(writer) => reader_pool(&writer, ReaderPoolMode::Lazy),
+            Err(err) => {
+                tracing::warn!(error = %err, "no read connections; reads will wait on the writer");
+                Vec::new()
+            }
+        };
+        let _ = self.readers.set(slots);
+    }
+
+    fn reader_slots(&self) -> &[Mutex<Option<Connection>>] {
+        self.readers.get().map(Vec::as_slice).unwrap_or(&[])
+    }
+
+    fn populate_reader(&self, slot: &mut Option<Connection>) -> Result<()> {
+        if slot.is_none() {
+            match open_lazy_reader(&self.path) {
+                Ok(conn) => *slot = Some(conn),
+                Err(err) => {
+                    if !self
+                        .reader_open_warned
+                        .swap(true, std::sync::atomic::Ordering::Relaxed)
+                    {
+                        tracing::warn!(
+                            error = %err,
+                            path = %self.path.display(),
+                            "lazy sqlite reader open failed; falling back to the writer"
+                        );
+                    }
+                    return Err(err);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// A connection for a read that writes nothing: the first idle or empty
+    /// lazy reader slot, or a wait on the next one in turn. Falls back to the
+    /// writer when no pool is configured or a reader cannot be opened.
+    fn read(&self) -> Result<ReadGuard<'_>> {
+        let readers = self.reader_slots();
+        let n = readers.len();
         if n == 0 {
-            return self.lock();
+            return Ok(ReadGuard::Writer(self.lock()?));
         }
         let start = self
             .next_reader
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        // Sequential reads reuse an already-open idle slot. New slots open
+        // only when concurrent reads cannot find an idle one.
         for i in 0..n {
-            match self.readers[start.wrapping_add(i) % n].try_lock() {
-                Ok(conn) => return Ok(conn),
+            let idx = start.wrapping_add(i) % n;
+            if let Ok(slot) = readers[idx].try_lock() {
+                if slot.is_some() {
+                    return Ok(ReadGuard::Reader(slot));
+                }
+            }
+        }
+        for i in 0..n {
+            let idx = start.wrapping_add(i) % n;
+            match readers[idx].try_lock() {
+                Ok(mut slot) if slot.is_none() => {
+                    if self.populate_reader(&mut slot).is_err() {
+                        drop(slot);
+                        return Ok(ReadGuard::Writer(self.lock()?));
+                    }
+                    return Ok(ReadGuard::Reader(slot));
+                }
+                Ok(slot) if slot.is_some() => return Ok(ReadGuard::Reader(slot)),
+                Ok(_) => {}
                 // A panic cannot leave a read-only connection half-written.
-                Err(TryLockError::Poisoned(p)) => return Ok(p.into_inner()),
+                Err(TryLockError::Poisoned(p)) => {
+                    let mut slot = p.into_inner();
+                    if slot.is_none() && self.populate_reader(&mut slot).is_err() {
+                        drop(slot);
+                        return Ok(ReadGuard::Writer(self.lock()?));
+                    }
+                    return Ok(ReadGuard::Reader(slot));
+                }
                 Err(TryLockError::WouldBlock) => {}
             }
         }
-        Ok(self.readers[start % n]
+        let mut slot = readers[start % n]
             .lock()
-            .unwrap_or_else(PoisonError::into_inner))
+            .unwrap_or_else(PoisonError::into_inner);
+        if slot.is_none() && self.populate_reader(&mut slot).is_err() {
+            drop(slot);
+            return Ok(ReadGuard::Writer(self.lock()?));
+        }
+        Ok(ReadGuard::Reader(slot))
+    }
+
+    /// Number of reader connections currently open. Test hook only.
+    #[cfg(test)]
+    pub(crate) fn open_reader_count(&self) -> usize {
+        self.reader_slots()
+            .iter()
+            .filter(|slot| match slot.try_lock() {
+                Ok(guard) => guard.is_some(),
+                Err(TryLockError::WouldBlock) => true,
+                Err(TryLockError::Poisoned(p)) => p.get_ref().is_some(),
+            })
+            .count()
     }
 
     /// `?` placeholders for an `IN` list of `n` values.
@@ -7724,9 +7857,84 @@ mod tests {
     }
 
     #[test]
-    fn search_reads_do_not_wait_on_the_writer_connection() {
+    fn default_open_leaves_the_reader_pool_empty() {
         let dir = tempfile::tempdir().unwrap();
-        let store = Arc::new(SqliteVecStore::open(dir.path().join("store.db"), 4).unwrap());
+        let store = SqliteVecStore::open(dir.path().join("store.db"), 4).unwrap();
+        assert!(store.readers.get().is_none());
+        assert_eq!(store.open_reader_count(), 0);
+        assert_eq!(store.count_sync().unwrap(), 0);
+    }
+
+    #[test]
+    fn deferred_lazy_pool_stays_empty_through_bootstrap_reads() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = SqliteVecStore::open(dir.path().join("store.db"), 4).unwrap();
+        for _ in 0..3 {
+            assert_eq!(store.count_sync().unwrap(), 0);
+        }
+        assert_eq!(store.open_reader_count(), 0);
+        store.enable_lazy_reader_pool();
+        assert_eq!(store.open_reader_count(), 0);
+        assert_eq!(store.count_sync().unwrap(), 0);
+        assert_eq!(store.open_reader_count(), 1);
+    }
+
+    #[test]
+    fn lazy_pool_opens_one_sequential_reader_and_caps_concurrency() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Arc::new(
+            SqliteVecStore::open_with_reader_pool(
+                dir.path().join("store.db"),
+                4,
+                ReaderPoolMode::Lazy,
+            )
+            .unwrap(),
+        );
+        assert_eq!(store.open_reader_count(), 0);
+        let cap = store.readers.get().unwrap().len();
+        assert!((2..=MAX_READ_CONNS).contains(&cap));
+
+        for _ in 0..4 {
+            let guard = store.read().unwrap();
+            assert_eq!(store.open_reader_count(), 1);
+            drop(guard);
+        }
+
+        let (tx, rx) = std::sync::mpsc::channel();
+        let barrier = Arc::new(std::sync::Barrier::new(cap + 1));
+        std::thread::scope(|scope| {
+            for _ in 0..cap {
+                let store = Arc::clone(&store);
+                let tx = tx.clone();
+                let barrier = Arc::clone(&barrier);
+                scope.spawn(move || {
+                    let guard = store.read().unwrap();
+                    tx.send(()).unwrap();
+                    barrier.wait();
+                    drop(guard);
+                });
+            }
+            for _ in 0..cap {
+                rx.recv_timeout(std::time::Duration::from_secs(10))
+                    .expect("all lazy readers opened concurrently");
+            }
+            assert_eq!(store.open_reader_count(), cap);
+            assert!(store.open_reader_count() <= MAX_READ_CONNS);
+            barrier.wait();
+        });
+    }
+
+    #[test]
+    fn lazy_pool_search_reads_do_not_wait_on_the_writer_connection() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Arc::new(
+            SqliteVecStore::open_with_reader_pool(
+                dir.path().join("store.db"),
+                4,
+                ReaderPoolMode::Lazy,
+            )
+            .unwrap(),
+        );
         let writer = store.lock().unwrap();
         let (tx, rx) = std::sync::mpsc::channel();
         let reader = Arc::clone(&store);
@@ -7752,6 +7960,40 @@ mod tests {
         drop(writer);
         thread.join().unwrap();
         assert!(finished.is_ok(), "a search read blocked on the writer lock");
+        assert_eq!(store.open_reader_count(), 1);
+    }
+
+    #[test]
+    fn default_store_reads_while_another_connection_holds_a_write_lock() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("store.db");
+        let store = Arc::new(SqliteVecStore::open(path.clone(), 4).unwrap());
+        assert!(store.readers.get().is_none());
+
+        let other = Connection::open(&path).unwrap();
+        other.execute_batch("BEGIN IMMEDIATE;").unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let reader = Arc::clone(&store);
+        let thread = std::thread::spawn(move || {
+            let rt = tokio::runtime::Builder::new_current_thread()
+                .build()
+                .unwrap();
+            rt.block_on(async {
+                reader
+                    .fts_search_ids("deploy", 10, SearchFilter::default())
+                    .await
+                    .unwrap();
+            });
+            tx.send(()).unwrap();
+        });
+        let finished = rx.recv_timeout(std::time::Duration::from_secs(10));
+        let _ = other.execute_batch("ROLLBACK;");
+        thread.join().unwrap();
+        assert!(
+            finished.is_ok(),
+            "default writer-backed read blocked on another connection's write lock"
+        );
+        assert_eq!(store.open_reader_count(), 0);
     }
 
     #[test]
@@ -7786,40 +8028,40 @@ mod tests {
     #[test]
     fn reads_recover_a_poisoned_reader() {
         let dir = tempfile::tempdir().unwrap();
-        let store = SqliteVecStore::open(dir.path().join("store.db"), 4).unwrap();
-        for reader in &store.readers {
-            let panicked = std::thread::scope(|s| {
-                s.spawn(|| {
-                    let _held = reader.lock().unwrap();
-                    panic!("poison this reader");
-                })
-                .join()
-            });
-            assert!(panicked.is_err() && reader.is_poisoned());
-        }
+        let store = SqliteVecStore::open_with_reader_pool(
+            dir.path().join("store.db"),
+            4,
+            ReaderPoolMode::Lazy,
+        )
+        .unwrap();
+        // Prime the first lazy slot, then poison it.
         assert_eq!(store.count_sync().unwrap(), 0);
-
-        // Same with every reader busy, so the blocking wait is the path taken.
-        let held: Vec<_> = store
-            .readers
-            .iter()
-            .map(|r| r.lock().unwrap_or_else(std::sync::PoisonError::into_inner))
-            .collect();
-        std::thread::scope(|s| {
-            let count = s.spawn(|| store.count_sync());
-            std::thread::sleep(std::time::Duration::from_millis(100));
-            drop(held);
-            assert_eq!(count.join().unwrap().unwrap(), 0);
+        assert_eq!(store.open_reader_count(), 1);
+        let panicked = std::thread::scope(|s| {
+            s.spawn(|| {
+                let _held = store.readers.get().unwrap()[0].lock().unwrap();
+                panic!("poison this reader");
+            })
+            .join()
         });
+        assert!(panicked.is_err() && store.readers.get().unwrap()[0].is_poisoned());
+        assert_eq!(store.count_sync().unwrap(), 0);
     }
 
     #[test]
-    fn reader_open_failure_leaves_an_empty_pool() {
+    fn reader_open_failure_falls_back_to_the_writer() {
         let dir = tempfile::tempdir().unwrap();
-        let store = SqliteVecStore::open(dir.path().join("store.db"), 4).unwrap();
+        let mut store = SqliteVecStore::open_with_reader_pool(
+            dir.path().join("store.db"),
+            4,
+            ReaderPoolMode::Lazy,
+        )
+        .unwrap();
         let unopenable = dir.path().join("missing").join("store.db");
-        let writer = store.lock().unwrap();
-        assert!(reader_pool(&writer, &unopenable).is_empty());
+        assert!(open_lazy_reader(&unopenable).is_err());
+        store.path = unopenable;
+        assert_eq!(store.count_sync().unwrap(), 0);
+        assert_eq!(store.open_reader_count(), 0);
     }
 
     #[test]

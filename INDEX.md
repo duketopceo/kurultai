@@ -2,7 +2,7 @@
 index: kurultai/v1
 folder: .
 updated: 2026-12-28
-version: 53
+version: 54
 ---
 
 # `.`
@@ -75,6 +75,7 @@ Live product queue: [`docs/plans/phase-6-next-work-orders.md`](docs/plans/phase-
 
 ## Recent
 
+- 2026-12-28 — perf recovery U3: default SQLite store opens zero readers; HTTP serve uses a lazy capped reader pool
 - 2026-12-28 — `scripts/bench/`: reproducible local perf harness with temp fixture, limit checks, RSS, and JSON summary
 - 2026-12-28 — Kurultai search: noisy sources excluded before limits; SQLite KNN widens to exhaustion
 - 2026-12-28 — stale code removed from `website/`, `ui/` rebuilt, stale doc references fixed

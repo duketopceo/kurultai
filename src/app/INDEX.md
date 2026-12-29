@@ -2,8 +2,8 @@
 index: kurultai/v1
 folder: src/app
 parent: src/INDEX.md
-updated: 2026-12-27
-version: 4
+updated: 2026-12-28
+version: 5
 ---
 
 # `src/app`
@@ -19,11 +19,12 @@ _None._
 
 | File | Does | Needs | Touches | Stamp | Ver | Changelog |
 |------|------|-------|---------|-------|-----|-----------|
-| [`context.rs`](context.rs) | AppContext: config + store + embedder wiring | `src/config` · `src/connectors` · `src/embed` · `src/environment` · `src/error` · `src/store` | — | 2026-12-27 | 8 | 2026-12-27 per-source reconcile mode applied to every pipeline (#607) · 2026-12-25 wires classification · 2026-12-25 load stored settings; live reranker |
+| [`context.rs`](context.rs) | AppContext: config + store + embedder wiring | `src/config` · `src/connectors` · `src/embed` · `src/environment` · `src/error` · `src/store` | — | 2026-12-28 | 9 | 2026-12-28 serve bootstrap opts into lazy reader pool · 2026-12-27 per-source reconcile mode applied to every pipeline (#607) · 2026-12-25 wires classification · 2026-12-25 load stored settings; live reranker |
 | [`mod.rs`](mod.rs) | CLI App orchestration (index/search/ask/status) | — | — | 2026-08-13 | 1 | 2026-08-16 indexed (v1 seed) |
 
 ## Recent
 
+- 2026-12-28 — `context.rs`: `bootstrap_serve`/`bootstrap_from_serve` open SQLite with lazy readers; other commands stay writer-only
 - 2026-12-27 — reconcile surface: per-source mode, dry run, archive commands, status (#607 U5)
 - 2026-12-25 — `context.rs`: load stored settings; live reranker
 - 2026-11-09 — `context.rs`: all three OpenRouter clients share one `KeyHolder` (live OpenRouter key reload)
