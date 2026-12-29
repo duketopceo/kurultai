@@ -22,6 +22,7 @@ Live product queue: [`docs/plans/phase-6-next-work-orders.md`](docs/plans/phase-
 ## Children
 
 - [`.github/`](.github/INDEX.md) — CI, templates, CODEOWNERS
+- [`blood/`](blood/INDEX.md) — Blood rewrite core, parity fixtures, research notes
 - [`docs/`](docs/INDEX.md) — Product + agent docs
 - [`plans/`](plans/INDEX.md) — Legacy root-level plans (prefer docs/plans/)
 - [`scripts/`](scripts/INDEX.md) — Install, UI build, closeout, index audit

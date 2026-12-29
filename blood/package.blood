@@ -1,0 +1,6 @@
+Package {
+    name: "kurultai_blood"
+    version: "0.1.0"
+    entry: "kurultai_core.main"
+    toolchain: "0.0.23"
+}

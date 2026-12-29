@@ -1,0 +1,2532 @@
+// kurultai_core: Blood port of Kurultai's deterministic retrieval + ingest core.
+// Semantics mirror Rust sources at kurultai@82d77bc (2026-12-28):
+//   src/quality/gate.rs, src/quality/merge.rs, src/query/rrf.rs,
+//   src/query/hybrid.rs, src/rerank/mod.rs, src/store/mod.rs (FTS query),
+//   src/ingest/dump.rs, src/project.rs, src/write_policy.rs, src/memory/tier.rs.
+// Storage (SQLite/sqlite-vec), embeddings, LLMs, HTTP/TLS, OS watch and MCP
+// transport stay in the Rust host. This package owns pure decisions only.
+
+namespace kurultai_core
+
+const MIN_TRUSTED_CHARS: u64 = 80
+const MAX_PROJECT_LEN: u64 = 64
+const RRF_K: f64 = 60.0
+const SOFT_LABEL_BOOST_ALPHA: f64 = 0.5
+const QUALITY_BOOST_ALPHA: f64 = 0.15
+const MAX_CHUNK_WORDS: u64 = 400
+const QUALITY_SCORE_KEY: str = "quality_score"
+const DEFAULT_PROJECT: str = "default"
+const PROJECT_ENV: str = "KURULTAI_PROJECT"
+
+@derive(Eq)
+pub enum TrustLane {
+    Trusted,
+    Quarantine,
+}
+
+pub struct SoftLabel {
+    label_id: i64,
+    name: str,
+    score: f32,
+    aliases: Vec<str>,
+}
+
+pub struct Atom {
+    id: str,
+    source: str,
+    source_id: str,
+    title: str,
+    summary: str,
+    content: str,
+    resolution: Option<str>,
+    tags: Vec<str>,
+    metadata: Map<str, str>,
+    trust_lane: TrustLane,
+    indexed_at: str,
+    soft_labels: Vec<SoftLabel>,
+}
+
+pub fn atom_blank(id: str, content: str) -> Atom {
+    Atom {
+        id: id.clone(),
+        source: "test".clone(),
+        source_id: id.clone(),
+        title: content.clone(),
+        summary: content.clone(),
+        content: content.clone(),
+        resolution: Option.None,
+        tags: [],
+        metadata: Map.new<str, str>(),
+        trust_lane: TrustLane.Trusted,
+        indexed_at: "".clone(),
+        soft_labels: [],
+    }
+}
+
+pub fn sha256_hex(s: str) -> str {
+    std.enc.hex_str(std.crypto.sha256(std.bytes.of_str(s)))
+}
+
+pub fn atom_id_from_hash(source: str, source_id: str, content_hash: str) -> str {
+    sha256_hex("${source}\0${source_id}\0${content_hash}")
+}
+
+pub fn lower_unicode(s: str) -> str {
+    let out = ""
+    for c in s.chars() {
+        let lc = std.text.lower_char(c)
+        std.text.push_scalar(mut out, lc)
+    }
+    out
+}
+
+pub fn count_chars(s: str) -> u64 {
+    let n: u64 = 0
+    for c in s.chars() {
+        n = n + 1
+    }
+    n
+}
+
+pub fn trim_nonempty(s: str) -> bool {
+    !s.trim().is_empty()
+}
+
+// ── Quality gate (src/quality/gate.rs) ──────────────────────────────────────
+
+pub enum GateOutcome {
+    Trusted,
+    Quarantine { reason: str },
+}
+
+pub fn has_non_empty_tags(tags: Vec<str>) -> bool {
+    for t in tags {
+        if trim_nonempty(t) {
+            return true
+        }
+    }
+    false
+}
+
+pub fn is_thin_or_boilerplate(content: str) -> bool {
+    let trimmed = content.trim()
+    let lower = std.text.ascii_lower_str(trimmed)
+    let patterns: Vec<str> = ["lorem ipsum", "todo: replace", "placeholder", "test test test", "asdfasdf", "xxx xxx xxx"]
+    for p in patterns {
+        if lower.contains(p) {
+            return true
+        }
+    }
+    let words = trimmed.split_whitespace()
+    let unique: Vec<str> = []
+    for w in words {
+        if !unique.contains(w.clone()) {
+            unique.push(w.clone())
+        }
+    }
+    words.len() >= 12 && unique.len() * 4 <= words.len()
+}
+
+/// Sync quality gate. `trusted_existing` is the store's trusted lane; the
+/// existing-id lookup is by content hash, then compared against `atom.id`.
+pub fn gate_evaluate(atom: Atom, trusted_existing: Vec<Atom>) -> GateOutcome {
+    if !has_non_empty_tags(atom.tags.clone()) {
+        return GateOutcome.Quarantine { reason: "untagged".clone() }
+    }
+    let hash = sha256_hex(atom.content.clone())
+    for existing in trusted_existing {
+        if existing.trust_lane == TrustLane.Trusted && sha256_hex(existing.content.clone()) == hash {
+            if existing.id != atom.id {
+                return GateOutcome.Quarantine { reason: "exact_duplicate:${existing.id}" }
+            }
+        }
+    }
+    if count_chars(atom.content.trim()) < MIN_TRUSTED_CHARS {
+        return GateOutcome.Quarantine { reason: "low_quality:too_short".clone() }
+    }
+    if is_thin_or_boilerplate(atom.content.clone()) {
+        return GateOutcome.Quarantine { reason: "low_quality:thin".clone() }
+    }
+    GateOutcome.Trusted
+}
+
+// ── Merge rules (src/quality/merge.rs) ──────────────────────────────────────
+
+pub fn normalize_body(content: str) -> str {
+    let out = ""
+    let saw_space: bool = false
+    for ch in content.chars() {
+        let is_alpha = std.text.is_alphanumeric(ch)
+        if is_alpha {
+            let lc = std.text.lower_char(ch)
+            std.text.push_scalar(mut out, lc)
+            saw_space = false
+        } else if !saw_space {
+            std.text.push_scalar(mut out, 32u32)
+            saw_space = true
+        }
+    }
+    let parts = out.trim().split(" ")
+    let kept: Vec<str> = []
+    for p in parts {
+        if !p.is_empty() {
+            kept.push(p.clone())
+        }
+    }
+    std.text.join(kept, " ")
+}
+
+pub fn unique_tokens(s: str) -> Vec<str> {
+    let toks: Vec<str> = []
+    for w in s.split_whitespace() {
+        if !toks.contains(w.clone()) {
+            toks.push(w.clone())
+        }
+    }
+    toks
+}
+
+pub fn jaccard(a: str, b: str) -> f64 {
+    let ta = unique_tokens(a.clone())
+    let tb = unique_tokens(b.clone())
+    if ta.is_empty() && tb.is_empty() {
+        return 1.0
+    }
+    if ta.is_empty() || tb.is_empty() {
+        return 0.0
+    }
+    let inter: u64 = 0
+    for t in ta {
+        if tb.contains(t.clone()) {
+            inter = inter + 1
+        }
+    }
+    let union: u64 = ta.len() + tb.len() - inter
+    if union == 0 {
+        0.0
+    } else {
+        inter.to_f64() / union.to_f64()
+    }
+}
+
+fn field_conflict(a: str, b: str) -> bool {
+    let at = a.trim()
+    let bt = b.trim()
+    if at.is_empty() || bt.is_empty() {
+        return false
+    }
+    !std.text.eq_ignore_ascii_case(at, bt)
+}
+
+fn resolution_conflict(a: Option<str>, b: Option<str>) -> bool {
+    match (a, b) {
+        (Option.Some(ra), Option.Some(rb)) => {
+            if !ra.trim().is_empty() && !rb.trim().is_empty() {
+                !std.text.eq_ignore_ascii_case(ra.trim(), rb.trim())
+            } else {
+                false
+            }
+        },
+        _ => false,
+    }
+}
+
+pub fn has_merge_conflict(a: Atom, b: Atom) -> bool {
+    if field_conflict(a.title.clone(), b.title.clone()) {
+        return true
+    }
+    if field_conflict(a.summary.clone(), b.summary.clone()) {
+        return true
+    }
+    resolution_conflict(a.resolution.clone(), b.resolution.clone())
+}
+
+pub fn bodies_similar(a: Atom, b: Atom, threshold: f64) -> bool {
+    if sha256_hex(a.content.clone()) == sha256_hex(b.content.clone()) {
+        return true
+    }
+    let na = normalize_body(a.content.clone())
+    let nb = normalize_body(b.content.clone())
+    jaccard(na, nb) >= threshold
+}
+
+/// Returns 0 when `a` wins, 1 when `b` wins.
+pub fn survivor_side(a: Atom, b: Atom) -> u64 {
+    match (a.trust_lane, b.trust_lane) {
+        (TrustLane.Trusted, TrustLane.Quarantine) => return 0,
+        (TrustLane.Quarantine, TrustLane.Trusted) => return 1,
+        _ => {}
+    }
+    if a.indexed_at < b.indexed_at {
+        return 0
+    }
+    if b.indexed_at < a.indexed_at {
+        return 1
+    }
+    if a.id <= b.id { 0 } else { 1 }
+}
+
+pub fn merge_additive(survivor: Atom, loser: Atom) -> Atom {
+    let out = survivor.clone()
+    for t in loser.tags.clone() {
+        if !out.tags.contains(t.clone()) {
+            out.tags.push(t.clone())
+        }
+    }
+    for k in loser.metadata.keys_view() {
+        if !out.metadata.contains(k.clone()) {
+            let v = loser.metadata.get(k.clone()) ?? ""
+            out.metadata.insert(k.clone(), v.clone())
+        }
+    }
+    let survivor_resolution_empty = match out.resolution.clone() {
+        Option.Some(s) => s.trim().is_empty(),
+        Option.None => true,
+    }
+    if survivor_resolution_empty {
+        match loser.resolution.clone() {
+            Option.Some(r) => {
+                if !r.trim().is_empty() {
+                    out.resolution = Option.Some(r.clone())
+                }
+            },
+            Option.None => {},
+        }
+    }
+    out
+}
+
+// ── RRF + ranking (src/query/rrf.rs, hybrid.rs, rerank/mod.rs) ──────────────
+
+pub fn candidate_limit(final_limit: u64) -> u64 {
+    let product = if final_limit > 250000000000000000 {
+        u64.MAX
+    } else {
+        final_limit * 4
+    }
+    if product < 20 {
+        20
+    } else if product > 100 {
+        100
+    } else {
+        product
+    }
+}
+
+pub struct FusedId {
+    id: str,
+    score: f64,
+    matched_by: Vec<str>,
+}
+
+pub struct RankArm {
+    method: str,
+    ids: Vec<str>,
+}
+
+struct FuseAcc {
+    id: str,
+    score: f64,
+    matched_by: Vec<str>,
+}
+
+pub fn sort_fused(items: Vec<FusedId>) -> Vec<FusedId> {
+    let out = items.clone()
+    out.sort_by { a, b =>
+        if a.score > b.score {
+            std.Ordering.Less
+        } else if a.score < b.score {
+            std.Ordering.Greater
+        } else if a.id < b.id {
+            std.Ordering.Less
+        } else if a.id > b.id {
+            std.Ordering.Greater
+        } else {
+            std.Ordering.Equal
+        }
+    }
+    out
+}
+
+pub fn fuse_rrf_ids(arms: Vec<RankArm>, k: f64) -> Vec<FusedId> {
+    let accs: Vec<FuseAcc> = []
+    for arm in arms {
+        let rank: u64 = 0
+        for id in arm.ids {
+            rank = rank + 1
+            let contrib = 1.0 / (k + rank.to_f64())
+            let found: u64 = accs.len()
+            let idx: u64 = 0
+            for acc in accs {
+                if acc.id == id {
+                    found = idx
+                    break
+                }
+                idx = idx + 1
+            }
+            if found == accs.len() {
+                let methods: Vec<str> = []
+                if !methods.contains(arm.method.clone()) {
+                    methods.push(arm.method.clone())
+                }
+                accs.push(FuseAcc { id: id.clone(), score: contrib, matched_by: methods })
+            } else {
+                accs[found].score = accs[found].score + contrib
+                if !accs[found].matched_by.contains(arm.method.clone()) {
+                    accs[found].matched_by.push(arm.method.clone())
+                }
+            }
+        }
+    }
+    let out: Vec<FusedId> = []
+    for acc in accs {
+        let methods = acc.matched_by.clone()
+        methods.sort()
+        let sorted_methods = if methods.contains("fts") && methods.contains("vector") {
+            let both: Vec<str> = ["fts", "vector"]
+            both
+        } else {
+            methods
+        }
+        out.push(FusedId { id: acc.id.clone(), score: acc.score, matched_by: sorted_methods })
+    }
+    sort_fused(out)
+}
+
+pub struct Ranked {
+    id: str,
+    score: f64,
+    rank: u64,
+    matched_by: Vec<str>,
+    soft_labels: Vec<SoftLabel>,
+    is_trusted: bool,
+    quality_raw: Option<str>,
+}
+
+fn resort_ranked(results: Vec<Ranked>) -> Vec<Ranked> {
+    let out = results.clone()
+    out.sort_by { a, b =>
+        if a.score > b.score {
+            std.Ordering.Less
+        } else if a.score < b.score {
+            std.Ordering.Greater
+        } else if a.id < b.id {
+            std.Ordering.Less
+        } else if a.id > b.id {
+            std.Ordering.Greater
+        } else {
+            std.Ordering.Equal
+        }
+    }
+    let i: u64 = 0
+    for r in mut out {
+        r.rank = i
+        i = i + 1
+    }
+    out
+}
+
+fn query_matches_soft_label(query_lc: str, labels: Vec<SoftLabel>) -> Option<f32> {
+    let best: Option<f32> = Option.None
+    for sl in labels {
+        let name = lower_unicode(sl.name.clone())
+        if !name.is_empty() && query_lc.contains(name) {
+            best = Option.Some(match best {
+                Option.Some(b) => std.num.max<f32>(b, sl.score),
+                Option.None => sl.score,
+            })
+        }
+        for alias in sl.aliases {
+            let a = lower_unicode(alias.clone())
+            if !a.is_empty() && query_lc.contains(a) {
+                best = Option.Some(match best {
+                    Option.Some(b) => std.num.max<f32>(b, sl.score),
+                    Option.None => sl.score,
+                })
+            }
+        }
+    }
+    best
+}
+
+pub fn apply_soft_label_boost(query: str, results: Vec<Ranked>) -> Vec<Ranked> {
+    let q = lower_unicode(query)
+    let out = results.clone()
+    let boosted = false
+    for r in mut out {
+        match query_matches_soft_label(q.clone(), r.soft_labels.clone()) {
+            Option.Some(best) => {
+                r.score = r.score * (1.0 + SOFT_LABEL_BOOST_ALPHA * best.to_f64())
+                if !r.matched_by.contains("soft_label".clone()) {
+                    r.matched_by.push("soft_label".clone())
+                }
+                boosted = true
+            },
+            Option.None => {},
+        }
+    }
+    if boosted {
+        resort_ranked(out)
+    } else {
+        out
+    }
+}
+
+fn parse_f64_opt(s: str) -> Option<f64> {
+    let r = try std.num.parse_f64(s)
+    r.ok()
+}
+
+pub fn apply_quality_score_boost(results: Vec<Ranked>) -> Vec<Ranked> {
+    let out = results.clone()
+    let boosted = false
+    for r in mut out {
+        if !r.is_trusted {
+            continue
+        }
+        match r.quality_raw.clone() {
+            Option.None => continue,
+            Option.Some(raw) => {
+                match parse_f64_opt(raw.clone()) {
+                    Option.None => continue,
+                    Option.Some(raw_qs) => {
+                        let qs = std.num.clamp<f64>(raw_qs, 0.0, 1.0)
+                        if qs <= 0.0 {
+                            continue
+                        }
+                        r.score = r.score * (1.0 + QUALITY_BOOST_ALPHA * qs)
+                        if !r.matched_by.contains("quality".clone()) {
+                            r.matched_by.push("quality".clone())
+                        }
+                        boosted = true
+                    },
+                }
+            },
+        }
+    }
+    if boosted {
+        resort_ranked(out)
+    } else {
+        out
+    }
+}
+
+pub fn apply_rerank_order(results: Vec<Ranked>, order: Vec<str>) -> Vec<Ranked> {
+    let out: Vec<Ranked> = []
+    let used: Set<str> = Set.new<str>()
+    for id in order {
+        if used.contains(id.clone()) {
+            continue
+        }
+        let idx: u64 = 0
+        let found: u64 = results.len()
+        for r in results {
+            if r.id == id && !used.contains(r.id.clone()) {
+                found = idx
+            }
+            idx = idx + 1
+        }
+        if found < results.len() {
+            used.insert(id.clone())
+            out.push(results[found].clone())
+        }
+    }
+    let rest: Vec<Ranked> = []
+    for i in 0..results.len() {
+        let r = results[i].clone()
+        if used.contains(r.id.clone()) {
+            continue
+        }
+        let is_last = true
+        for j in (i + 1)..results.len() {
+            if results[j].id == r.id {
+                is_last = false
+            }
+        }
+        if is_last {
+            used.insert(r.id.clone())
+            rest.push(r.clone())
+        }
+    }
+    let sorted_rest = resort_ranked(rest)
+    for r in sorted_rest {
+        out.push(r.clone())
+    }
+    let i: u64 = 0
+    for r in mut out {
+        r.rank = i
+        i = i + 1
+    }
+    out
+}
+
+// ── FTS query sanitizer (src/store/mod.rs) ──────────────────────────────────
+
+pub fn is_stopword(word: str) -> bool {
+    let words: Vec<str> = [
+        "a", "an", "and", "are", "as", "at", "be", "been", "by", "for", "from", "has", "have", "he",
+        "in", "is", "it", "its", "of", "on", "or", "that", "the", "to", "was", "what", "with", "who",
+        "how", "why", "where", "when", "does", "do", "did", "can", "could", "would", "should", "will",
+        "shall", "this", "these", "those", "i", "you", "we", "they",
+    ]
+    for w in words {
+        if w == word {
+            return true
+        }
+    }
+    false
+}
+
+pub fn sanitize_fts_query(query: str) -> str {
+    let out: Vec<str> = []
+    for token in query.split_whitespace() {
+        let has_alnum = false
+        for c in token.chars() {
+            if std.text.is_alphanumeric(c) {
+                has_alnum = true
+            }
+        }
+        if !has_alnum {
+            continue
+        }
+        let cleaned = ""
+        for c in token.chars() {
+            let keep = std.text.is_alphanumeric(c) || c == 95u32 || c == 45u32
+            if keep {
+                std.text.push_scalar(mut cleaned, c)
+            }
+        }
+        if is_stopword(std.text.ascii_lower_str(cleaned.clone())) {
+            continue
+        }
+        out.push("\"${cleaned}\"")
+    }
+    std.text.join(out, " ")
+}
+
+// ── Project namespace (src/project.rs) ──────────────────────────────────────
+
+pub fn normalize_project(project: str) -> str {
+    let trimmed = project.trim()
+    if trimmed.is_empty() {
+        return DEFAULT_PROJECT.clone()
+    }
+    let out = ""
+    let n: u64 = 0
+    for c in trimmed.chars() {
+        if n >= MAX_PROJECT_LEN {
+            break
+        }
+        let lc = std.text.lower_char(c)
+        std.text.push_scalar(mut out, lc)
+        n = n + 1
+    }
+    out
+}
+
+pub fn resolve_project(explicit: Option<str>, env_value: Option<str>) -> str {
+    match explicit {
+        Option.Some(p) => {
+            if !p.trim().is_empty() {
+                return normalize_project(p)
+            }
+        },
+        Option.None => {},
+    }
+    match env_value {
+        Option.Some(v) => {
+            if !v.trim().is_empty() {
+                normalize_project(v)
+            } else {
+                DEFAULT_PROJECT.clone()
+            }
+        },
+        Option.None => DEFAULT_PROJECT.clone(),
+    }
+}
+
+// ── Write policy (src/write_policy.rs) ──────────────────────────────────────
+
+@derive(Eq)
+pub enum WriteMode { Solo, SharedClosed }
+
+@derive(Eq)
+pub enum WriteTransport { Mcp, Http, Ingest, Cli }
+
+pub fn transport_str(t: WriteTransport) -> str {
+    match t {
+        WriteTransport.Mcp => "mcp".clone(),
+        WriteTransport.Http => "http".clone(),
+        WriteTransport.Ingest => "ingest".clone(),
+        WriteTransport.Cli => "cli".clone(),
+    }
+}
+
+pub fn transport_is_agent_reachable(t: WriteTransport) -> bool {
+    t != WriteTransport.Cli
+}
+
+pub fn contains_writes(mode: WriteMode, transport: WriteTransport) -> bool {
+    mode == WriteMode.SharedClosed && transport_is_agent_reachable(transport)
+}
+
+pub fn actor_string(transport: WriteTransport, agent_id: Option<str>) -> str {
+    match agent_id {
+        Option.Some(id) => "${transport_str(transport)}:${id}",
+        Option.None => transport_str(transport),
+    }
+}
+
+pub fn actor_transport(actor: str) -> WriteTransport {
+    let head = ""
+    for part in actor.split(":") {
+        head = part.trim().clone()
+        break
+    }
+    if head == "cli" {
+        WriteTransport.Cli
+    } else if head == "http" {
+        WriteTransport.Http
+    } else if head == "ingest" {
+        WriteTransport.Ingest
+    } else {
+        WriteTransport.Mcp
+    }
+}
+
+pub fn promote_allowed(actor: str, mode: WriteMode) -> bool {
+    mode != WriteMode.SharedClosed || !transport_is_agent_reachable(actor_transport(actor))
+}
+
+pub fn stamp_metadata(meta: Map<str, str>, transport: WriteTransport, agent_id: Option<str>, ns: Option<str>) -> Map<str, str> {
+    let out = meta.clone()
+    out.insert("write_transport".clone(), transport_str(transport))
+    match agent_id {
+        Option.Some(id) => out.insert("agent_id".clone(), id.clone()),
+        Option.None => {},
+    }
+    match ns {
+        Option.Some(ns) => out.insert("project_id".clone(), ns.clone()),
+        Option.None => {},
+    }
+    out
+}
+
+// ── Memory tier (src/memory/tier.rs) ────────────────────────────────────────
+
+@derive(Eq)
+pub enum MemoryTier { Hot, Warm, Cold }
+
+pub fn tier_str(t: MemoryTier) -> str {
+    match t {
+        MemoryTier.Hot => "hot".clone(),
+        MemoryTier.Warm => "warm".clone(),
+        MemoryTier.Cold => "cold".clone(),
+    }
+}
+
+/// Epoch-second equivalent of tier::classify (chrono timestamps map to epoch).
+pub fn tier_classify(indexed_at: i64, last_accessed_at: i64, now: i64, hot_access_days: i64, hot_index_hours: i64, cold_days: i64) -> MemoryTier {
+    let hot_access_cut = now - hot_access_days * 86400
+    let hot_index_cut = now - hot_index_hours * 3600
+    if last_accessed_at >= hot_access_cut || indexed_at >= hot_index_cut {
+        return MemoryTier.Hot
+    }
+    let cold_cut = now - cold_days * 86400
+    if last_accessed_at < cold_cut && indexed_at < cold_cut {
+        return MemoryTier.Cold
+    }
+    MemoryTier.Warm
+}
+
+// ── Dump atomizer pure parts (src/ingest/dump.rs) ────────────────────────────
+
+pub fn clamp01_f32(x: f32) -> f32 {
+    if x < 0.0 {
+        0.0
+    } else if x > 1.0 {
+        1.0
+    } else {
+        x
+    }
+}
+
+pub fn compute_quality_score(content: str) -> f32 {
+    let trimmed = content.trim()
+    let len = count_chars(trimmed)
+    if len == 0 {
+        return 0.0
+    }
+    let length_score = clamp01_f32((len.to_f64() / 800.0).to_f32())
+    let words_list = trimmed.split_whitespace()
+    let words = words_list.len()
+    let word_score = clamp01_f32((words.to_f64() / 80.0).to_f32())
+    let uniq = unique_tokens(trimmed)
+    let diversity = if words == 0 {
+        0.0
+    } else {
+        (uniq.len().to_f64() / words.to_f64()).to_f32()
+    }
+    clamp01_f32(0.5 * length_score + 0.3 * word_score + 0.2 * diversity)
+}
+
+pub fn quality_score_text(content: str) -> str {
+    std.text.fmt_f32_fixed(compute_quality_score(content), 4)
+}
+
+fn strip_bom(text: str) -> str {
+    let out = text.clone()
+    while out.len() >= 3 && out.byte(0) == 239u8 && out.byte(1) == 187u8 && out.byte(2) == 191u8 {
+        out = out[3..out.len()].clone()
+    }
+    out
+}
+
+pub struct Frontmatter {
+    fields: Map<str, str>,
+    body: str,
+}
+
+pub fn parse_simple_yaml(yaml: str) -> Map<str, str> {
+    let map: Map<str, str> = Map.new<str, str>()
+    for line in yaml.lines() {
+        let lt = line.trim()
+        if lt.is_empty() || lt.starts_with("#") {
+            continue
+        }
+        let r = try lt.find(":")
+        if r.is_ok() {
+            let pos = r.ok() ?? 0
+            let key = lt[0..pos].trim().clone()
+            let val = lt[pos + 1..lt.len()].trim().clone()
+            let vlen = val.len()
+            if vlen >= 2 {
+                let dq = val.starts_with("\"") && val.ends_with("\"")
+                let sq = val.starts_with("'") && val.ends_with("'")
+                if dq || sq {
+                    val = val[1..vlen - 1].clone()
+                }
+            }
+            map.insert(key.clone(), val.clone())
+        }
+    }
+    map
+}
+
+pub fn split_frontmatter(text: str) -> Frontmatter {
+    let text = strip_bom(text)
+    if text.starts_with("---\n") {
+        let rest = text[4..text.len()].clone()
+        let r1 = try rest.find("\n---\n")
+        if r1.is_ok() {
+            let end = r1.ok() ?? 0
+            let yaml = rest[0..end].clone()
+            let body = rest[end + 5..rest.len()].clone()
+            return Frontmatter { fields: parse_simple_yaml(yaml), body: body.clone() }
+        }
+        let r2 = try rest.find("\n---")
+        if r2.is_ok() {
+            let end = r2.ok() ?? 0
+            if rest[end + 4..rest.len()].trim().is_empty() {
+                let yaml = rest[0..end].clone()
+                return Frontmatter { fields: parse_simple_yaml(yaml), body: "".clone() }
+            }
+        }
+    }
+    Frontmatter { fields: Map.new<str, str>(), body: text.clone() }
+}
+
+fn trim_leading_chars(s: str, ch: str) -> str {
+    let out = s.clone()
+    while out.starts_with(ch) {
+        out = out[ch.len()..out.len()].clone()
+    }
+    out
+}
+
+fn trim_trailing_chars(s: str, ch: str) -> str {
+    let out = s.clone()
+    while out.ends_with(ch) && out.len() >= ch.len() {
+        out = out[0..out.len() - ch.len()].clone()
+    }
+    out
+}
+
+pub fn parse_tags(raw: Option<str>) -> Vec<str> {
+    let tags: Vec<str> = []
+    match raw {
+        Option.None => return tags,
+        Option.Some(r) => {
+            let body = r.trim().clone()
+            body = trim_leading_chars(body, "[")
+            body = trim_trailing_chars(body, "]")
+            for part in body.split(",") {
+                let t = part.trim().clone()
+                t = trim_leading_chars(t, "\"")
+                t = trim_trailing_chars(t, "\"")
+                t = trim_leading_chars(t, "'")
+                t = trim_trailing_chars(t, "'")
+                if !t.is_empty() {
+                    tags.push(t.clone())
+                }
+            }
+        },
+    }
+    tags
+}
+
+pub fn parse_hashtag_line(line: str) -> Option<Vec<str>> {
+    let trimmed = line.trim()
+    if trimmed.is_empty() {
+        return Option.None
+    }
+    let tags: Vec<str> = []
+    for token in trimmed.split_whitespace() {
+        if !token.starts_with("#") {
+            return Option.None
+        }
+        let word = token[1..token.len()].clone()
+        if word.is_empty() {
+            return Option.None
+        }
+        for c in word.chars() {
+            if !(std.text.is_alphanumeric(c) || c == 95u32) {
+                return Option.None
+            }
+        }
+        tags.push(word.clone())
+    }
+    if tags.is_empty() {
+        Option.None
+    } else {
+        Option.Some(tags)
+    }
+}
+
+pub fn parse_hashtag_line_tags(body: str) -> Vec<str> {
+    let tags: Vec<str> = []
+    for line in body.lines() {
+        match parse_hashtag_line(line) {
+            Option.Some(line_tags) => {
+                for t in line_tags {
+                    if !tags.contains(t.clone()) {
+                        tags.push(t.clone())
+                    }
+                }
+            },
+            Option.None => {},
+        }
+    }
+    tags
+}
+
+pub struct Chunk {
+    heading: str,
+    body: str,
+}
+
+fn flush_chunk(chunks: Vec<Chunk>, heading: str, body: str) -> Vec<Chunk> {
+    let out = chunks.clone()
+    let trimmed = body.trim().clone()
+    if !trimmed.is_empty() || !heading.is_empty() {
+        out.push(Chunk { heading: heading.clone(), body: trimmed.clone() })
+    }
+    out
+}
+
+pub fn split_by_words(text: str, max_words: u64) -> Vec<str> {
+    let words: Vec<str> = []
+    for w in text.split_whitespace() {
+        words.push(w.clone())
+    }
+    if words.len() <= max_words {
+        let one: Vec<str> = [text.trim().clone()]
+        return one
+    }
+    let out: Vec<str> = []
+    let i: u64 = 0
+    while i < words.len() {
+        let end = if i + max_words > words.len() { words.len() } else { i + max_words }
+        let piece: Vec<str> = []
+        for j in i..end {
+            piece.push(words[j].clone())
+        }
+        out.push(std.text.join(piece, " "))
+        i = end
+    }
+    out
+}
+
+pub fn chunk_markdown(body: str) -> Vec<Chunk> {
+    let chunks: Vec<Chunk> = []
+    let current_heading = ""
+    let current_body = ""
+    for line in body.lines() {
+        let is_heading = line.starts_with("## ") || line.starts_with("### ")
+        if is_heading {
+            chunks = flush_chunk(chunks, current_heading.clone(), current_body.clone())
+            current_heading = trim_leading_chars(line.clone(), "#").trim().clone()
+            current_body = ""
+        } else {
+            current_body = "${current_body}${line}\n"
+        }
+    }
+    chunks = flush_chunk(chunks, current_heading.clone(), current_body.clone())
+    let out: Vec<Chunk> = []
+    for chunk in chunks {
+        for piece in split_by_words(chunk.body.clone(), MAX_CHUNK_WORDS) {
+            if piece.trim().is_empty() {
+                continue
+            }
+            out.push(Chunk { heading: chunk.heading.clone(), body: piece.clone() })
+        }
+    }
+    out
+}
+
+pub fn title_from_path(rel: str) -> str {
+    let base_start: u64 = 0
+    let i: u64 = 0
+    for c in rel.chars() {
+        if c == 47u32 {
+            base_start = i + 1
+        }
+        i = i + 1
+    }
+    let base = rel[base_start..rel.len()].clone()
+    let last_dot: u64 = 0
+    let j: u64 = 0
+    let has_dot = false
+    for c in base.chars() {
+        if c == 46u32 {
+            last_dot = j
+            has_dot = true
+        }
+        j = j + 1
+    }
+    let stem = if has_dot && last_dot > 0 {
+        base[0..last_dot].clone()
+    } else {
+        base.clone()
+    }
+    let out = ""
+    for c in stem.chars() {
+        if c == 45u32 || c == 95u32 {
+            std.text.push_scalar(mut out, 32u32)
+        } else {
+            std.text.push_scalar(mut out, c)
+        }
+    }
+    out
+}
+
+pub fn finish_atom(source: str, source_id: str, title: str, content: str, tags: Vec<str>, metadata: Map<str, str>) -> Atom {
+    let hash = sha256_hex(content.clone())
+    let meta = metadata.clone()
+    meta.insert("content_hash".clone(), hash.clone())
+    meta.insert(QUALITY_SCORE_KEY.clone(), quality_score_text(content.clone()))
+    let id = atom_id_from_hash(source.clone(), source_id.clone(), hash.clone())
+    let summary = ""
+    let n: u64 = 0
+    for c in content.chars() {
+        if n >= 280 {
+            break
+        }
+        std.text.push_scalar(mut summary, c)
+        n = n + 1
+    }
+    Atom {
+        id: id.clone(),
+        source: source.clone(),
+        source_id: source_id.clone(),
+        title: title.clone(),
+        summary: summary.clone(),
+        content: content.clone(),
+        resolution: Option.None,
+        tags: tags.clone(),
+        metadata: meta.clone(),
+        trust_lane: TrustLane.Trusted,
+        indexed_at: "".clone(),
+        soft_labels: [],
+    }
+}
+
+pub fn make_atom(source: str, rel_path: str, heading: Option<str>, title: str, content: str, tags: Vec<str>, chunk_index: u64, chunk_count: u64) -> Atom {
+    let source_id = rel_path.clone()
+    match heading {
+        Option.Some(h) => {
+            if !h.is_empty() {
+                source_id = "${rel_path}#${h}#c${chunk_index}"
+            } else if chunk_count > 1 {
+                source_id = "${rel_path}#c${chunk_index}"
+            }
+        },
+        Option.None => {
+            if chunk_count > 1 {
+                source_id = "${rel_path}#c${chunk_index}"
+            }
+        },
+    }
+    let meta: Map<str, str> = Map.new<str, str>()
+    meta.insert("rel_path".clone(), rel_path.clone())
+    meta.insert("chunk_index".clone(), "${chunk_index}")
+    meta.insert("chunk_count".clone(), "${chunk_count}")
+    match heading {
+        Option.Some(h) => {
+            if !h.is_empty() {
+                meta.insert("heading".clone(), h.clone())
+            }
+        },
+        Option.None => {},
+    }
+    finish_atom(source, source_id, title, content, tags, meta)
+}
+
+pub fn atomize_markdown(source: str, rel_path: str, text: str) -> Vec<Atom> {
+    let fm = split_frontmatter(text)
+    let file_title = match fm.fields.lookup("title") {
+        Option.Some(t) => t.clone(),
+        Option.None => title_from_path(rel_path.clone()),
+    }
+    let tags = parse_tags(fm.fields.lookup("tags"))
+    let final_tags = if tags.is_empty() {
+        parse_hashtag_line_tags(fm.body.clone())
+    } else {
+        tags
+    }
+    let chunks = chunk_markdown(fm.body.clone())
+    let atoms: Vec<Atom> = []
+    if chunks.is_empty() {
+        let content = fm.body.trim().clone()
+        if content.is_empty() {
+            return atoms
+        }
+        atoms.push(make_atom(source.clone(), rel_path.clone(), Option.None, file_title.clone(), content.clone(), final_tags.clone(), 0, 1))
+        return atoms
+    }
+    let chunk_count = chunks.len()
+    let chunk_index: u64 = 0
+    for chunk in chunks {
+        let title = if chunk.heading.is_empty() {
+            file_title.clone()
+        } else {
+            "${file_title} — ${chunk.heading}"
+        }
+        let prefix = "[${rel_path} > ${file_title} > ${chunk.heading}]"
+        let content = if chunk.heading.is_empty() {
+            chunk.body.clone()
+        } else {
+            "${prefix}\n${chunk.body}"
+        }
+        let heading_opt: Option<str> = if chunk.heading.is_empty() {
+            Option.None
+        } else {
+            Option.Some(chunk.heading.clone())
+        }
+        atoms.push(make_atom(source.clone(), rel_path.clone(), heading_opt, title.clone(), content.clone(), final_tags.clone(), chunk_index, chunk_count))
+        chunk_index = chunk_index + 1
+    }
+    atoms
+}
+
+pub fn atomize_plain(source: str, rel_path: str, text: str) -> Vec<Atom> {
+    let out: Vec<Atom> = []
+    let content = text.trim().clone()
+    if content.is_empty() {
+        return out
+    }
+    let meta: Map<str, str> = Map.new<str, str>()
+    meta.insert("rel_path".clone(), rel_path.clone())
+    out.push(finish_atom(source.clone(), rel_path.clone(), title_from_path(rel_path.clone()), content.clone(), [], meta))
+    out
+}
+
+// ── JSON CLI (parity harness surface) ───────────────────────────────────────
+
+pub enum BadInput { Bad }
+
+fn as_str(v: std.json.Value) -> str fails { BadInput } {
+    match v {
+        .Str { value } => value.clone(),
+        _ => fail .Bad,
+    }
+}
+
+fn as_u64(v: std.json.Value) -> u64 fails { BadInput } {
+    match v {
+        .Number { value } => {
+            let r: Option<u64> = try std.num.parse_u64(value.text)
+            r ?? fail .Bad
+        },
+        _ => fail .Bad,
+    }
+}
+
+fn as_i64(v: std.json.Value) -> i64 fails { BadInput } {
+    match v {
+        .Number { value } => {
+            let r: Option<i64> = try std.num.parse_i64(value.text)
+            r ?? fail .Bad
+        },
+        _ => fail .Bad,
+    }
+}
+
+fn as_f64(v: std.json.Value) -> f64 fails { BadInput } {
+    match v {
+        .Number { value } => std.num.parse_f64(value.text) ?? fail .Bad,
+        _ => fail .Bad,
+    }
+}
+
+fn as_bool(v: std.json.Value) -> bool fails { BadInput } {
+    match v {
+        .Bool { value } => value,
+        _ => fail .Bad,
+    }
+}
+
+fn field(v: std.json.Value, key: str) -> std.json.Value fails { BadInput } {
+    let r = try v.get(key)
+    if r.is_ok() { r.ok() ?? fail .Bad } else { fail .Bad }
+}
+
+fn opt_field(v: std.json.Value, key: str) -> Option<std.json.Value> {
+    let r = try v.get(key)
+    r.ok()
+}
+
+fn opt_str_field(v: std.json.Value, key: str) -> Option<str> fails { BadInput } {
+    match opt_field(v, key) {
+        .Some(x) => match x {
+            .Null => Option.None,
+            .Str { value } => Option.Some(value.clone()),
+            _ => fail .Bad,
+        },
+        .None => Option.None,
+    }
+}
+
+fn str_field_or(v: std.json.Value, key: str, def: str) -> str fails { BadInput } {
+    match opt_str_field(v, key)? {
+        .Some(s) => s.clone(),
+        .None => def.clone(),
+    }
+}
+
+fn u64_field_or(v: std.json.Value, key: str, def: u64) -> u64 fails { BadInput } {
+    match opt_field(v, key) {
+        .Some(x) => as_u64(x)?,
+        .None => def,
+    }
+}
+
+fn i64_field_or(v: std.json.Value, key: str, def: i64) -> i64 fails { BadInput } {
+    match opt_field(v, key) {
+        .Some(x) => as_i64(x)?,
+        .None => def,
+    }
+}
+
+fn f64_field_or(v: std.json.Value, key: str, def: f64) -> f64 fails { BadInput } {
+    match opt_field(v, key) {
+        .Some(x) => as_f64(x)?,
+        .None => def,
+    }
+}
+
+fn parse_str_list(v: std.json.Value) -> Vec<str> fails { BadInput } {
+    let out: Vec<str> = []
+    match v {
+        .List { items } => {
+            for i in 0..items.len() {
+                out.push(as_str(items[i].clone())?)
+            }
+        },
+        .Null => {},
+        _ => fail .Bad,
+    }
+    out
+}
+
+fn parse_meta(v: std.json.Value) -> Map<str, str> fails { BadInput } {
+    let out: Map<str, str> = Map.new<str, str>()
+    match v {
+        .Object { keys, values } => {
+            for i in 0..keys.len() {
+                let val = match values[i].clone() {
+                    .Str { value } => value.clone(),
+                    _ => fail .Bad,
+                }
+                out.insert(keys[i].clone(), val.clone())
+            }
+        },
+        .Null => {},
+        _ => fail .Bad,
+    }
+    out
+}
+
+fn parse_soft_label(v: std.json.Value) -> SoftLabel fails { BadInput } {
+    SoftLabel {
+        label_id: i64_field_or(v.clone(), "label_id", 0)?,
+        name: str_field_or(v.clone(), "name", "")?,
+        score: f64_field_or(v.clone(), "score", 0.0)?.to_f32(),
+        aliases: match opt_field(v, "aliases") {
+            .Some(x) => parse_str_list(x)?,
+            .None => [],
+        },
+    }
+}
+
+fn parse_soft_labels(v: std.json.Value) -> Vec<SoftLabel> fails { BadInput } {
+    let out: Vec<SoftLabel> = []
+    match v {
+        .List { items } => {
+            for i in 0..items.len() {
+                out.push(parse_soft_label(items[i].clone())?)
+            }
+        },
+        .Null => {},
+        _ => fail .Bad,
+    }
+    out
+}
+
+fn parse_atom(v: std.json.Value) -> Atom fails { BadInput } {
+    let tags = match opt_field(v.clone(), "tags") {
+        .Some(x) => parse_str_list(x)?,
+        .None => [],
+    }
+    let meta = match opt_field(v.clone(), "metadata") {
+        .Some(x) => parse_meta(x)?,
+        .None => Map.new<str, str>(),
+    }
+    let labels = match opt_field(v.clone(), "soft_labels") {
+        .Some(x) => parse_soft_labels(x)?,
+        .None => [],
+    }
+    let lane_name = str_field_or(v.clone(), "trust_lane", "trusted")?
+    let lane = if lane_name == "quarantine" { TrustLane.Quarantine } else { TrustLane.Trusted }
+    Atom {
+        id: str_field_or(v.clone(), "id", "")?,
+        source: str_field_or(v.clone(), "source", "")?,
+        source_id: str_field_or(v.clone(), "source_id", "")?,
+        title: str_field_or(v.clone(), "title", "")?,
+        summary: str_field_or(v.clone(), "summary", "")?,
+        content: str_field_or(v.clone(), "content", "")?,
+        resolution: opt_str_field(v.clone(), "resolution")?,
+        tags: tags,
+        metadata: meta,
+        trust_lane: lane,
+        indexed_at: str_field_or(v, "indexed_at", "")?,
+        soft_labels: labels,
+    }
+}
+
+fn parse_ranked(v: std.json.Value) -> Ranked fails { BadInput } {
+    let labels = match opt_field(v.clone(), "soft_labels") {
+        .Some(x) => parse_soft_labels(x)?,
+        .None => [],
+    }
+    let meta = match opt_field(v.clone(), "metadata") {
+        .Some(x) => parse_meta(x)?,
+        .None => Map.new<str, str>(),
+    }
+    let lane = str_field_or(v.clone(), "trust_lane", "trusted")?
+    let matched = match opt_field(v.clone(), "matched_by") {
+        .Some(x) => parse_str_list(x)?,
+        .None => [],
+    }
+    Ranked {
+        id: str_field_or(v.clone(), "id", "")?,
+        score: f64_field_or(v.clone(), "score", 0.0)?,
+        rank: u64_field_or(v.clone(), "rank", 0)?,
+        matched_by: matched,
+        soft_labels: labels,
+        is_trusted: lane != "quarantine",
+        quality_raw: meta.lookup("quality_score"),
+    }
+}
+
+fn json_str_list(items: Vec<str>) -> std.json.Value {
+    let vals: Vec<std.json.Value> = []
+    for s in items {
+        vals.push(std.json.Value.Str { value: s.clone() })
+    }
+    std.json.Value.List { items: vals.items }
+}
+
+fn map_json(m: Map<str, str>) -> std.json.Value {
+    let o = std.json.object()
+    for k in m.keys_view() {
+        let v = m.get(k.clone()) ?? ""
+        o.push(k.clone(), std.json.Value.Str { value: v.clone() })
+    }
+    o.finish()
+}
+
+fn atom_json(a: Atom) -> std.json.Value {
+    let o = std.json.object()
+    o.push("id", std.json.Value.Str { value: a.id.clone() })
+    o.push("source", std.json.Value.Str { value: a.source.clone() })
+    o.push("source_id", std.json.Value.Str { value: a.source_id.clone() })
+    o.push("title", std.json.Value.Str { value: a.title.clone() })
+    o.push("summary", std.json.Value.Str { value: a.summary.clone() })
+    o.push("content", std.json.Value.Str { value: a.content.clone() })
+    match a.resolution {
+        .Some(r) => o.push("resolution", std.json.Value.Str { value: r.clone() }),
+        .None => o.push("resolution", std.json.Value.Null),
+    }
+    o.push("tags", json_str_list(a.tags.clone()))
+    o.push("metadata", map_json(a.metadata.clone()))
+    o.push("trust_lane", std.json.Value.Str { value: if a.trust_lane == TrustLane.Trusted { "trusted" } else { "quarantine" }.clone() })
+    o.push("indexed_at", std.json.Value.Str { value: a.indexed_at.clone() })
+    o.finish()
+}
+
+fn ranked_json(r: Ranked) -> std.json.Value {
+    let o = std.json.object()
+    o.push("id", std.json.Value.Str { value: r.id.clone() })
+    o.push("score", std.json.Value.from_f64(r.score))
+    o.push("rank", std.json.Value.from_u64(r.rank))
+    o.push("matched_by", json_str_list(r.matched_by.clone()))
+    o.finish()
+}
+
+fn ranked_list_json(rs: Vec<Ranked>) -> std.json.Value {
+    let vals: Vec<std.json.Value> = []
+    for r in rs {
+        vals.push(ranked_json(r))
+    }
+    std.json.Value.List { items: vals.items }
+}
+
+fn fused_json(f: FusedId) -> std.json.Value {
+    let o = std.json.object()
+    o.push("id", std.json.Value.Str { value: f.id.clone() })
+    o.push("score", std.json.Value.from_f64(f.score))
+    o.push("matched_by", json_str_list(f.matched_by.clone()))
+    o.finish()
+}
+
+fn parse_ranked_list(v: std.json.Value) -> Vec<Ranked> fails { BadInput } {
+    let out: Vec<Ranked> = []
+    match v {
+        .List { items } => {
+            for i in 0..items.len() {
+                out.push(parse_ranked(items[i].clone())?)
+            }
+        },
+        _ => fail .Bad,
+    }
+    out
+}
+
+pub fn run_op(root: std.json.Value) -> std.json.Value fails { BadInput } {
+    let op = as_str(field(root.clone(), "op")?)? 
+    if op == "fts_sanitize" {
+        let query = as_str(field(root, "query")?)? 
+        let o = std.json.object()
+        o.push("query", std.json.Value.Str { value: sanitize_fts_query(query) })
+        return o.finish()
+    }
+    if op == "gate" {
+        let atom = parse_atom(field(root.clone(), "atom")?)? 
+        let trusted_atoms: Vec<Atom> = []
+        match opt_field(root, "trusted") {
+            .Some(x) => {
+                match x {
+                    .List { items } => {
+                        for i in 0..items.len() {
+                            trusted_atoms.push(parse_atom(items[i].clone())?)
+                        }
+                    },
+                    _ => fail .Bad,
+                }
+            },
+            .None => {},
+        }
+        let outcome = gate_evaluate(atom, trusted_atoms)
+        let o = std.json.object()
+        match outcome {
+            GateOutcome.Trusted => o.push("outcome", std.json.Value.Str { value: "trusted".clone() }),
+            GateOutcome.Quarantine { reason } => {
+                o.push("outcome", std.json.Value.Str { value: "quarantine".clone() })
+                o.push("reason", std.json.Value.Str { value: reason.clone() })
+            },
+        }
+        return o.finish()
+    }
+    if op == "normalize_body" {
+        let content = as_str(field(root, "content")?)? 
+        let o = std.json.object()
+        o.push("normalized", std.json.Value.Str { value: normalize_body(content) })
+        return o.finish()
+    }
+    if op == "jaccard" {
+        let a = as_str(field(root.clone(), "a")?)? 
+        let b = as_str(field(root, "b")?)? 
+        let o = std.json.object()
+        o.push("score", std.json.Value.from_f64(jaccard(a, b)))
+        return o.finish()
+    }
+    if op == "merge_conflict" {
+        let a = parse_atom(field(root.clone(), "a")?)? 
+        let b = parse_atom(field(root, "b")?)? 
+        let o = std.json.object()
+        o.push("conflict", std.json.Value.Bool { value: has_merge_conflict(a, b) })
+        return o.finish()
+    }
+    if op == "bodies_similar" {
+        let a = parse_atom(field(root.clone(), "a")?)? 
+        let b = parse_atom(field(root.clone(), "b")?)? 
+        let threshold = f64_field_or(root, "threshold", 0.8)? 
+        let o = std.json.object()
+        o.push("similar", std.json.Value.Bool { value: bodies_similar(a, b, threshold) })
+        return o.finish()
+    }
+    if op == "survivor" {
+        let a = parse_atom(field(root.clone(), "a")?)? 
+        let b = parse_atom(field(root.clone(), "b")?)? 
+        let side = survivor_side(a.clone(), b.clone())
+        let o = std.json.object()
+        o.push("side", std.json.Value.from_u64(side))
+        o.push("id", std.json.Value.Str { value: if side == 0 { a.id.clone() } else { b.id.clone() } })
+        return o.finish()
+    }
+    if op == "merge_additive" {
+        let survivor = parse_atom(field(root.clone(), "survivor")?)? 
+        let loser = parse_atom(field(root, "loser")?)? 
+        return atom_json(merge_additive(survivor, loser))
+    }
+    if op == "candidate_limit" {
+        let limit = as_u64(field(root, "limit")?)? 
+        let o = std.json.object()
+        o.push("limit", std.json.Value.from_u64(candidate_limit(limit)))
+        return o.finish()
+    }
+    if op == "rrf" {
+        let arms_v = field(root.clone(), "arms")? 
+        let mut_k = f64_field_or(root, "k", RRF_K)? 
+        let arms: Vec<RankArm> = []
+        match arms_v {
+            .List { items } => {
+                for i in 0..items.len() {
+                    let item = items[i].clone()
+                    arms.push(RankArm {
+                        method: as_str(field(item.clone(), "method")?)?,
+                        ids: parse_str_list(field(item, "ids")?)?,
+                    })
+                }
+            },
+            _ => fail .Bad,
+        }
+        let fused = fuse_rrf_ids(arms, mut_k)
+        let vals: Vec<std.json.Value> = []
+        for f in fused {
+            vals.push(fused_json(f))
+        }
+        let o = std.json.object()
+        o.push("fused", std.json.Value.List { items: vals.items })
+        return o.finish()
+    }
+    if op == "soft_label_boost" {
+        let query = as_str(field(root.clone(), "query")?)? 
+        let results = parse_ranked_list(field(root, "results")?)? 
+        let o = std.json.object()
+        o.push("results", ranked_list_json(apply_soft_label_boost(query, results)))
+        return o.finish()
+    }
+    if op == "quality_boost" {
+        let results = parse_ranked_list(field(root, "results")?)? 
+        let o = std.json.object()
+        o.push("results", ranked_list_json(apply_quality_score_boost(results)))
+        return o.finish()
+    }
+    if op == "rerank_order" {
+        let results = parse_ranked_list(field(root.clone(), "results")?)? 
+        let order = parse_str_list(field(root, "order")?)? 
+        let o = std.json.object()
+        o.push("results", ranked_list_json(apply_rerank_order(results, order)))
+        return o.finish()
+    }
+    if op == "quality_score" {
+        let content = as_str(field(root, "content")?)? 
+        let o = std.json.object()
+        o.push("score", std.json.Value.from_f64(compute_quality_score(content.clone()).to_f64()))
+        o.push("text", std.json.Value.Str { value: quality_score_text(content) })
+        return o.finish()
+    }
+    if op == "frontmatter" {
+        let text = as_str(field(root, "text")?)? 
+        let fm = split_frontmatter(text)
+        let o = std.json.object()
+        o.push("fields", map_json(fm.fields.clone()))
+        o.push("body", std.json.Value.Str { value: fm.body.clone() })
+        return o.finish()
+    }
+    if op == "parse_tags" {
+        let raw = opt_str_field(root, "raw")? 
+        let o = std.json.object()
+        o.push("tags", json_str_list(parse_tags(raw)))
+        return o.finish()
+    }
+    if op == "hashtag_tags" {
+        let body = as_str(field(root, "body")?)? 
+        let o = std.json.object()
+        o.push("tags", json_str_list(parse_hashtag_line_tags(body)))
+        return o.finish()
+    }
+    if op == "chunk_markdown" {
+        let body = as_str(field(root, "body")?)? 
+        let chunks = chunk_markdown(body)
+        let vals: Vec<std.json.Value> = []
+        for c in chunks {
+            let co = std.json.object()
+            co.push("heading", std.json.Value.Str { value: c.heading.clone() })
+            co.push("body", std.json.Value.Str { value: c.body.clone() })
+            vals.push(co.finish())
+        }
+        let o = std.json.object()
+        o.push("chunks", std.json.Value.List { items: vals.items })
+        return o.finish()
+    }
+    if op == "atomize_markdown" {
+        let source = str_field_or(root.clone(), "source", "")? 
+        let rel = as_str(field(root.clone(), "rel_path")?)? 
+        let text = as_str(field(root, "text")?)? 
+        let atoms = atomize_markdown(source, rel, text)
+        let vals: Vec<std.json.Value> = []
+        for a in atoms {
+            vals.push(atom_json(a))
+        }
+        let o = std.json.object()
+        o.push("atoms", std.json.Value.List { items: vals.items })
+        return o.finish()
+    }
+    if op == "atomize_plain" {
+        let source = str_field_or(root.clone(), "source", "")? 
+        let rel = as_str(field(root.clone(), "rel_path")?)? 
+        let text = as_str(field(root, "text")?)? 
+        let atoms = atomize_plain(source, rel, text)
+        let vals: Vec<std.json.Value> = []
+        for a in atoms {
+            vals.push(atom_json(a))
+        }
+        let o = std.json.object()
+        o.push("atoms", std.json.Value.List { items: vals.items })
+        return o.finish()
+    }
+    if op == "project_normalize" {
+        let project = as_str(field(root, "project")?)? 
+        let o = std.json.object()
+        o.push("project", std.json.Value.Str { value: normalize_project(project) })
+        return o.finish()
+    }
+    if op == "resolve_project" {
+        let explicit = opt_str_field(root.clone(), "explicit")? 
+        let envv = opt_str_field(root, "env")? 
+        let o = std.json.object()
+        o.push("project", std.json.Value.Str { value: resolve_project(explicit, envv) })
+        return o.finish()
+    }
+    if op == "write_policy" {
+        let mode_s = str_field_or(root.clone(), "mode", "solo")? 
+        let mode = if mode_s == "shared_closed" { WriteMode.SharedClosed } else { WriteMode.Solo }
+        let transport = match str_field_or(root.clone(), "transport", "cli")? {
+            "mcp" => WriteTransport.Mcp,
+            "http" => WriteTransport.Http,
+            "ingest" => WriteTransport.Ingest,
+            _ => WriteTransport.Cli,
+        }
+        let agent_id = opt_str_field(root.clone(), "agent_id")? 
+        let ns = opt_str_field(root.clone(), "namespace")? 
+        let meta = match opt_field(root.clone(), "metadata") {
+            .Some(x) => parse_meta(x)?,
+            .None => Map.new<str, str>(),
+        }
+        let actor = actor_string(transport, agent_id.clone())
+        let o = std.json.object()
+        o.push("contains_writes", std.json.Value.Bool { value: contains_writes(mode, transport) })
+        o.push("actor", std.json.Value.Str { value: actor.clone() })
+        o.push("promote_allowed", std.json.Value.Bool { value: promote_allowed(actor, mode) })
+        o.push("stamped", map_json(stamp_metadata(meta, transport, agent_id, ns)))
+        return o.finish()
+    }
+    if op == "actor_transport" {
+        let actor = as_str(field(root, "actor")?)? 
+        let o = std.json.object()
+        o.push("transport", std.json.Value.Str { value: transport_str(actor_transport(actor)) })
+        return o.finish()
+    }
+    if op == "tier_classify" {
+        let indexed = i64_field_or(root.clone(), "indexed_at", 0)? 
+        let accessed = i64_field_or(root.clone(), "last_accessed_at", 0)? 
+        let now = i64_field_or(root.clone(), "now", 0)? 
+        let hot_days = i64_field_or(root.clone(), "hot_access_days", 7)? 
+        let hot_hours = i64_field_or(root.clone(), "hot_index_hours", 48)? 
+        let cold_days = i64_field_or(root, "cold_days", 180)? 
+        let tier = tier_classify(indexed, accessed, now, hot_days, hot_hours, cold_days)
+        let o = std.json.object()
+        o.push("tier", std.json.Value.Str { value: tier_str(tier) })
+        return o.finish()
+    }
+    if op == "bloodql" {
+        let query = as_str(field(root, "query")?)? 
+        return bloodql_json(query)
+    }
+    if op == "ping" {
+        let o = std.json.object()
+        o.push("sha256", std.json.Value.Str { value: sha256_hex("abc") })
+        o.push("chars", std.json.Value.from_u64(count_chars("héllo")))
+        o.push("lower", std.json.Value.Str { value: lower_unicode("CAFÉ") })
+        return o.finish()
+    }
+    fail .Bad
+}
+
+pub fn run_raw(input: str) -> str fails { BadInput, std.json.Bad } {
+    let root = std.json.decode<std.json.Value>(input)?
+    let out = run_op(root)?
+    std.json.Value.encode(out)
+}
+
+pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env } {
+    provide { std.sys.Host } {
+        try {
+            let a = std.os.args()
+            let input = if a.len() > 0 {
+                std.sys.Fs.read_text(a[0])?
+            } else {
+                let buf = std.bytes.Bytes.new()
+                while std.sys.Stdio.read_in(mut buf)? > 0 {}
+                buf.to_str()?
+            }
+            let out = run_raw(input)?
+            std.sys.Stdio.write_out(out)?
+            std.sys.Stdio.write_out("\n")?
+            0
+        } catch {
+            BadInput.Bad => {
+                std.sys.Stdio.eprintln("{\"error\": \"bad input\"}")
+                1
+            },
+            std.json.Bad { .. } => {
+                std.sys.Stdio.eprintln("{\"error\": \"bad json\"}")
+                1
+            },
+            std.sys.IoError { .. } => {
+                std.sys.Stdio.eprintln("{\"error\": \"io\"}")
+                1
+            },
+            std.Malformed { .. } => {
+                std.sys.Stdio.eprintln("{\"error\": \"malformed utf8\"}")
+                1
+            },
+        }
+    }
+}
+
+// ── BloodQL prototype: typed read-query language -> validated plan ──────────
+//
+// Grammar (keywords lowercase, query quoted or single bare token):
+//   <op> <query> [project <name>] [limit <1..50>] [tags <a,b,c>] [trusted|all]
+// Ops: search | recall | cite | who_knows
+// BloodQL sits IN FRONT of SQL. It never replaces SQLite FTS5 / sqlite-vec;
+// it validates intent and produces a SearchFilter-style plan for the host.
+
+pub struct QueryPlan {
+    op: str,
+    query: str,
+    project: Option<str>,
+    limit: u64,
+    trusted_only: bool,
+    tags: Vec<str>,
+}
+
+pub enum BloodQlOutcome {
+    Plan { plan: QueryPlan },
+    QlError { code: str, message: str },
+}
+
+fn ql_error(code: str, message: str) -> BloodQlOutcome {
+    BloodQlOutcome.QlError { code: code.clone(), message: message.clone() }
+}
+
+pub fn tokenize_bloodql(input: str) -> Option<Vec<str>> {
+    let tokens: Vec<str> = []
+    let tok = ""
+    let started = false
+    let in_quote = false
+    let quote: u32 = 0
+    let escaped = false
+    let just_closed = false
+    for c in input.chars() {
+        if escaped {
+            if c == 110u32 {
+                std.text.push_scalar(mut tok, 10u32)
+            } else if c == 116u32 {
+                std.text.push_scalar(mut tok, 9u32)
+            } else if c == 114u32 {
+                std.text.push_scalar(mut tok, 13u32)
+            } else {
+                std.text.push_scalar(mut tok, c)
+            }
+            escaped = false
+            started = true
+            continue
+        }
+        if in_quote {
+            if c == 92u32 {
+                escaped = true
+                continue
+            }
+            if c == quote {
+                in_quote = false
+                just_closed = true
+                started = true
+                continue
+            }
+            std.text.push_scalar(mut tok, c)
+            started = true
+            continue
+        }
+        if just_closed {
+            if c == 32u32 || c == 9u32 || c == 10u32 || c == 13u32 {
+                tokens.push(tok.clone())
+                tok = ""
+                started = false
+                just_closed = false
+                continue
+            }
+            return Option.None
+        }
+        if !started && (c == 34u32 || c == 39u32) {
+            in_quote = true
+            quote = if c == 34u32 { 34u32 } else { 39u32 }
+            started = true
+            continue
+        }
+        if c == 32u32 || c == 9u32 || c == 10u32 || c == 13u32 {
+            if started {
+                tokens.push(tok.clone())
+                tok = ""
+                started = false
+            }
+            continue
+        }
+        std.text.push_scalar(mut tok, c)
+        started = true
+    }
+    if in_quote || escaped {
+        return Option.None
+    }
+    if started {
+        tokens.push(tok.clone())
+    }
+    Option.Some(tokens)
+}
+
+fn parse_positive_u64(s: str) -> Option<u64> {
+    if s.is_empty() {
+        return Option.None
+    }
+    let n: u64 = 0
+    for c in s.chars() {
+        if c < 48u32 || c > 57u32 {
+            return Option.None
+        }
+        let d = c - 48u32
+        if n > (u64.MAX - d.to_u64()) / 10 {
+            return Option.None
+        }
+        n = n * 10 + d.to_u64()
+    }
+    Option.Some(n)
+}
+
+fn ql_ok(op: str, query: str, project: Option<str>, limit: u64, trusted_only: bool, tags: Vec<str>) -> BloodQlOutcome {
+    BloodQlOutcome.Plan {
+        plan: QueryPlan {
+            op: op.clone(),
+            query: query.clone(),
+            project: project.clone(),
+            limit: limit,
+            trusted_only: trusted_only,
+            tags: tags.clone(),
+        },
+    }
+}
+
+pub fn parse_bloodql(input: str) -> BloodQlOutcome {
+    let toks_opt = tokenize_bloodql(input)
+    let tokens = match toks_opt {
+        Option.Some(t) => t.clone(),
+        Option.None => return ql_error("syntax_error".clone(), "unterminated quote, dangling escape, or missing whitespace after quote".clone()),
+    }
+    if tokens.len() == 0 {
+        return ql_error("empty_query".clone(), "expected an operation".clone())
+    }
+    let op = tokens[0].clone()
+    if op != "search" && op != "recall" && op != "cite" && op != "who_knows" {
+        return ql_error("unknown_op".clone(), "op must be search, recall, cite, or who_knows".clone())
+    }
+    if tokens.len() < 2 {
+        return ql_error("missing_query".clone(), "operation requires a query".clone())
+    }
+    let query = tokens[1].clone()
+    if query.trim().is_empty() {
+        return ql_error("empty_query".clone(), "query must not be empty".clone())
+    }
+    let project: Option<str> = Option.None
+    let limit: u64 = if op == "cite" { 1 } else { 10 }
+    let trusted_only = true
+    let tags: Vec<str> = []
+    let seen_project = false
+    let seen_limit = false
+    let seen_tags = false
+    let seen_mode = false
+    let i: u64 = 2
+    while i < tokens.len() {
+        let key = tokens[i].clone()
+        if key == "project" {
+            if seen_project {
+                return ql_error("duplicate_clause".clone(), "project specified more than once".clone())
+            }
+            seen_project = true
+            i = i + 1
+            if i >= tokens.len() {
+                return ql_error("missing_clause_value".clone(), "project requires a value".clone())
+            }
+            let val = tokens[i].clone()
+            if val.trim().is_empty() {
+                return ql_error("invalid_project".clone(), "project must not be empty".clone())
+            }
+            project = Option.Some(normalize_project(val))
+            i = i + 1
+        } else if key == "limit" {
+            if op == "cite" {
+                return ql_error("unsupported_clause".clone(), "limit is not supported for cite".clone())
+            }
+            if seen_limit {
+                return ql_error("duplicate_clause".clone(), "limit specified more than once".clone())
+            }
+            seen_limit = true
+            i = i + 1
+            if i >= tokens.len() {
+                return ql_error("missing_clause_value".clone(), "limit requires a value".clone())
+            }
+            match parse_positive_u64(tokens[i].clone()) {
+                Option.None => return ql_error("invalid_limit".clone(), "limit must be an integer".clone()),
+                Option.Some(n) => {
+                    if n < 1 || n > 50 {
+                        return ql_error("limit_out_of_range".clone(), "limit must be between 1 and 50".clone())
+                    }
+                    limit = n
+                },
+            }
+            i = i + 1
+        } else if key == "tags" {
+            if op == "cite" {
+                return ql_error("unsupported_clause".clone(), "tags is not supported for cite".clone())
+            }
+            if seen_tags {
+                return ql_error("duplicate_clause".clone(), "tags specified more than once".clone())
+            }
+            seen_tags = true
+            i = i + 1
+            if i >= tokens.len() {
+                return ql_error("missing_clause_value".clone(), "tags requires a comma-separated value".clone())
+            }
+            let raw = tokens[i].clone()
+            for part in raw.split(",") {
+                let t = part.trim().clone()
+                if t.is_empty() {
+                    return ql_error("invalid_tags".clone(), "tags must not contain empty entries".clone())
+                }
+                if !tags.contains(t.clone()) {
+                    tags.push(t.clone())
+                }
+            }
+            if tags.len() == 0 {
+                return ql_error("invalid_tags".clone(), "at least one tag is required".clone())
+            }
+            i = i + 1
+        } else if key == "trusted" || key == "all" {
+            if seen_mode {
+                return ql_error("conflicting_mode".clone(), "trusted/all may be specified once".clone())
+            }
+            seen_mode = true
+            trusted_only = key == "trusted"
+            i = i + 1
+        } else {
+            return ql_error("unknown_clause".clone(), "expected project, limit, tags, trusted, or all".clone())
+        }
+    }
+    BloodQlOutcome.Plan {
+        plan: QueryPlan {
+            op: op.clone(),
+            query: query.clone(),
+            project: project.clone(),
+            limit: limit,
+            trusted_only: trusted_only,
+            tags: tags.clone(),
+        },
+    }
+}
+
+pub fn plan_json(plan: QueryPlan) -> std.json.Value {
+    let o = std.json.object()
+    o.push("op", std.json.Value.Str { value: plan.op.clone() })
+    o.push("query", std.json.Value.Str { value: plan.query.clone() })
+    match plan.project {
+        Option.Some(p) => o.push("project", std.json.Value.Str { value: p.clone() }),
+        Option.None => o.push("project", std.json.Value.Null),
+    }
+    o.push("limit", std.json.Value.from_u64(plan.limit))
+    o.push("trusted_only", std.json.Value.Bool { value: plan.trusted_only })
+    o.push("tags", json_str_list(plan.tags.clone()))
+    o.finish()
+}
+
+pub fn bloodql_json(input: str) -> std.json.Value {
+    match parse_bloodql(input) {
+        BloodQlOutcome.Plan { plan } => {
+            let o = std.json.object()
+            o.push("ok", std.json.Value.Bool { value: true })
+            o.push("plan", plan_json(plan))
+            o.finish()
+        },
+        BloodQlOutcome.QlError { code, message } => {
+            let eo = std.json.object()
+            eo.push("code", std.json.Value.Str { value: code.clone() })
+            eo.push("message", std.json.Value.Str { value: message.clone() })
+            let o = std.json.object()
+            o.push("ok", std.json.Value.Bool { value: false })
+            o.push("error", eo.finish())
+            o.finish()
+        },
+    }
+}
+
+// ── Tests ───────────────────────────────────────────────────────────────────
+
+test "gate order and reasons" {
+    let body = "Detailed operational notes about deployments, migrations, rollbacks, checksums, and verification steps for the production cluster."
+    let untagged = atom_blank("a", body)
+    match gate_evaluate(untagged, []) {
+        GateOutcome.Quarantine { reason } => assert reason == "untagged",
+        GateOutcome.Trusted => assert false,
+    }
+    let tagged = atom_blank("a", body)
+    tagged.tags = [" ops ".clone()]
+    match gate_evaluate(tagged.clone(), []) {
+        GateOutcome.Trusted => {},
+        GateOutcome.Quarantine { reason } => assert false,
+    }
+    let other = atom_blank("b", body)
+    other.tags = ["ops".clone()]
+    tagged.trust_lane = TrustLane.Trusted
+    match gate_evaluate(other, [tagged.clone()]) {
+        GateOutcome.Quarantine { reason } => assert reason == "exact_duplicate:a",
+        GateOutcome.Trusted => assert false,
+    }
+    let same_id = atom_blank("a", body)
+    same_id.tags = ["ops".clone()]
+    match gate_evaluate(same_id, [tagged.clone()]) {
+        GateOutcome.Trusted => {},
+        GateOutcome.Quarantine { reason } => assert false,
+    }
+    let short = atom_blank("s", "too short to trust")
+    short.tags = ["ops".clone()]
+    match gate_evaluate(short, []) {
+        GateOutcome.Quarantine { reason } => assert reason == "low_quality:too_short",
+        GateOutcome.Trusted => assert false,
+    }
+    let boiler = atom_blank("t", "This text is long enough to clear the minimum character threshold and says lorem ipsum dolor sit amet plus extra unique words to avoid length issues.")
+    boiler.tags = ["ops".clone()]
+    match gate_evaluate(boiler, []) {
+        GateOutcome.Quarantine { reason } => assert reason == "low_quality:thin",
+        GateOutcome.Trusted => assert false,
+    }
+    let repetitive = atom_blank("r", "alpha alpha alpha alpha alpha alpha alpha alpha alpha alpha alpha alpha alpha alpha alpha alpha")
+    repetitive.tags = ["ops".clone()]
+    match gate_evaluate(repetitive, []) {
+        GateOutcome.Quarantine { reason } => assert reason == "low_quality:thin",
+        GateOutcome.Trusted => assert false,
+    }
+}
+
+test "normalize, jaccard and merge rules" {
+    assert normalize_body("Hello, World!") == "hello world"
+    assert normalize_body("  ---  ") == ""
+    assert jaccard("", "") == 1.0
+    assert jaccard("a", "") == 0.0
+    assert jaccard("a b a", "a b c") > 0.6666
+    assert jaccard("a b a", "a b c") < 0.6667
+    let a = atom_blank("a", "Alpha")
+    let b = atom_blank("b", "Beta")
+    a.title = "Same".clone()
+    b.title = "same".clone()
+    a.summary = "same".clone()
+    b.summary = "same".clone()
+    a.resolution = Option.None
+    b.resolution = Option.None
+    assert !has_merge_conflict(a.clone(), b.clone())
+    b.title = "Other".clone()
+    assert has_merge_conflict(a.clone(), b.clone())
+    b.title = "same".clone()
+    b.resolution = Option.Some("fixed".clone())
+    a.resolution = Option.Some("different".clone())
+    assert has_merge_conflict(a.clone(), b.clone())
+    a.resolution = Option.Some("  ".clone())
+    assert !has_merge_conflict(a.clone(), b.clone())
+}
+
+test "merge survivor and additive fields" {
+    let trusted = atom_blank("z", "body")
+    let old_q = atom_blank("a", "body")
+    trusted.indexed_at = "2026-01-02".clone()
+    old_q.trust_lane = TrustLane.Quarantine
+    old_q.indexed_at = "2020-01-01".clone()
+    assert survivor_side(trusted.clone(), old_q.clone()) == 0
+    assert survivor_side(old_q.clone(), trusted.clone()) == 1
+    let early = atom_blank("b", "body")
+    early.indexed_at = "2025-01-01".clone()
+    assert survivor_side(trusted.clone(), early.clone()) == 1
+    let id_a = atom_blank("aa", "body")
+    let id_b = atom_blank("ab", "body")
+    id_a.indexed_at = "2026-01-01".clone()
+    id_b.indexed_at = "2026-01-01".clone()
+    assert survivor_side(id_a.clone(), id_b.clone()) == 0
+    let survivor = atom_blank("s", "body")
+    survivor.tags = ["one".clone()]
+    survivor.metadata.insert("keep".clone(), "s".clone())
+    survivor.resolution = Option.Some("  ".clone())
+    let loser = atom_blank("l", "body")
+    loser.tags = ["one".clone(), "two".clone(), "two".clone()]
+    loser.metadata.insert("keep".clone(), "l".clone())
+    loser.metadata.insert("fill".clone(), "l".clone())
+    loser.resolution = Option.Some("use this".clone())
+    let merged = merge_additive(survivor, loser)
+    assert merged.tags.len() == 2
+    assert merged.tags[0] == "one"
+    assert merged.tags[1] == "two"
+    assert (merged.metadata.get("keep".clone()) ?? "") == "s"
+    assert (merged.metadata.get("fill".clone()) ?? "") == "l"
+    match merged.resolution {
+        Option.Some(r) => assert r == "use this",
+        Option.None => assert false,
+    }
+}
+
+test "rrf candidate limits and fusion ordering" {
+    assert candidate_limit(0) == 20
+    assert candidate_limit(1) == 20
+    assert candidate_limit(10) == 40
+    assert candidate_limit(30) == 100
+    let arms: Vec<RankArm> = [
+        RankArm { method: "fts".clone(), ids: ["shared".clone(), "b".clone(), "shared".clone()] },
+        RankArm { method: "vector".clone(), ids: ["shared".clone(), "c".clone()] },
+    ]
+    let fused = fuse_rrf_ids(arms, 60.0)
+    assert fused.len() == 3
+    assert fused[0].id == "shared"
+    assert fused[0].matched_by.len() == 2
+    assert fused[0].matched_by[0] == "fts"
+    assert fused[0].matched_by[1] == "vector"
+    let expected = (1.0 / 61.0) * 2.0 + (1.0 / 63.0)
+    assert fused[0].score > expected - 0.0000001
+    assert fused[0].score < expected + 0.0000001
+    assert fused[1].id == "b"
+    assert fused[2].id == "c"
+    let tie_arms: Vec<RankArm> = [
+        RankArm { method: "fts".clone(), ids: ["bbb".clone()] },
+        RankArm { method: "vector".clone(), ids: ["aaa".clone()] },
+    ]
+    let tied = fuse_rrf_ids(tie_arms, 60.0)
+    assert tied[0].id == "aaa"
+    assert tied[1].id == "bbb"
+}
+
+test "soft label and quality boosts" {
+    let low = Ranked {
+        id: "low".clone(), score: 0.010, rank: 0, matched_by: ["fts".clone()],
+        soft_labels: [SoftLabel { label_id: 1, name: "infra".clone(), score: 0.5, aliases: ["ops".clone()] }],
+        is_trusted: true, quality_raw: Option.None,
+    }
+    let high = Ranked {
+        id: "high".clone(), score: 0.009, rank: 1, matched_by: ["fts".clone()],
+        soft_labels: [], is_trusted: true, quality_raw: Option.None,
+    }
+    let boosted = apply_soft_label_boost("OPS runbook", [high.clone(), low.clone()])
+    assert boosted[0].id == "low"
+    assert boosted[0].score > 0.0124
+    assert boosted[0].score < 0.0126
+    assert boosted[0].matched_by[1] == "soft_label"
+    assert boosted[1].id == "high"
+    let unboosted = apply_soft_label_boost("unrelated", [high.clone(), low.clone()])
+    assert unboosted[0].id == "high"
+    assert unboosted[0].score == 0.009
+    assert unboosted[1].id == "low"
+
+    let q_high = Ranked {
+        id: "high".clone(), score: 0.009, rank: 0, matched_by: ["fts".clone()],
+        soft_labels: [], is_trusted: true, quality_raw: Option.Some("0.5".clone()),
+    }
+    let q_mid = Ranked {
+        id: "mid".clone(), score: 0.010, rank: 1, matched_by: ["fts".clone()],
+        soft_labels: [], is_trusted: true, quality_raw: Option.Some("2.0".clone()),
+    }
+    let q_quarantine = Ranked {
+        id: "quarantine".clone(), score: 0.00965, rank: 2, matched_by: ["fts".clone()],
+        soft_labels: [], is_trusted: false, quality_raw: Option.Some("1.0".clone()),
+    }
+    let q_bad = Ranked {
+        id: "bad".clone(), score: 0.00955, rank: 3, matched_by: ["fts".clone()],
+        soft_labels: [], is_trusted: true, quality_raw: Option.Some("notnum".clone()),
+    }
+    let q_out = apply_quality_score_boost([q_high, q_mid, q_quarantine.clone(), q_bad])
+    assert q_out[0].id == "mid"
+    assert q_out[0].score > 0.0114
+    assert q_out[0].score < 0.0116
+    assert q_out[0].rank == 0
+    assert q_out[1].id == "high"
+    assert q_out[1].score > 0.00967
+    assert q_out[1].score < 0.00968
+    assert q_out[2].id == "quarantine"
+    assert q_out[2].score == 0.00965
+    assert q_out[3].id == "bad"
+    assert q_out[3].score == 0.00955
+}
+
+fn mk_ranked(id: str, score: f64, rank: u64) -> Ranked {
+    Ranked { id: id.clone(), score: score, rank: rank, matched_by: ["fts".clone()], soft_labels: [], is_trusted: true, quality_raw: Option.None }
+}
+
+test "rerank order known ids then sorted leftovers" {
+    let results: Vec<Ranked> = [mk_ranked("a", 0.9, 0), mk_ranked("b", 0.8, 1), mk_ranked("c", 0.7, 2), mk_ranked("d", 0.95, 3)]
+    let out = apply_rerank_order(results, ["b".clone(), "unknown".clone(), "b".clone()])
+    assert out.len() == 4
+    assert out[0].id == "b"
+    assert out[1].id == "d"
+    assert out[2].id == "a"
+    assert out[3].id == "c"
+    assert out[0].rank == 0
+    assert out[3].rank == 3
+
+    let dup_results: Vec<Ranked> = [mk_ranked("x", 0.9, 0), mk_ranked("y", 0.5, 1), mk_ranked("x", 0.1, 2)]
+    let dup_out = apply_rerank_order(dup_results, ["x".clone()])
+    assert dup_out.len() == 2
+    assert dup_out[0].id == "x"
+    assert dup_out[0].score == 0.1
+    assert dup_out[1].id == "y"
+
+    let dup_rest_results: Vec<Ranked> = [mk_ranked("x", 0.9, 0), mk_ranked("y", 0.5, 1), mk_ranked("x", 0.1, 2)]
+    let dup_rest_out = apply_rerank_order(dup_rest_results, [])
+    assert dup_rest_out.len() == 2
+    assert dup_rest_out[0].id == "y"
+    assert dup_rest_out[1].id == "x"
+    assert dup_rest_out[1].score == 0.1
+}
+
+test "fts sanitization" {
+    assert sanitize_fts_query("How do we run Kubernetes rollout?") == "\"run\" \"Kubernetes\" \"rollout\""
+    assert sanitize_fts_query("!!! ---") == ""
+    assert sanitize_fts_query("the of and") == ""
+    assert sanitize_fts_query("kube-prometheus v1.2.3 foo_bar") == "\"kube-prometheus\" \"v123\" \"foo_bar\""
+}
+
+test "project normalization and precedence" {
+    assert normalize_project("  Crew-YAM  ") == "crew-yam"
+    assert normalize_project("   ") == DEFAULT_PROJECT
+    let long = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZ"
+    assert count_chars(normalize_project(long)) == 64
+    assert resolve_project(Option.Some("  Alpha ".clone()), Option.Some("beta".clone())) == "alpha"
+    assert resolve_project(Option.Some(" ".clone()), Option.Some("Beta".clone())) == "beta"
+    assert resolve_project(Option.None, Option.None) == "default"
+}
+
+test "write policy containment and stamping" {
+    assert contains_writes(WriteMode.SharedClosed, WriteTransport.Mcp)
+    assert contains_writes(WriteMode.SharedClosed, WriteTransport.Http)
+    assert contains_writes(WriteMode.SharedClosed, WriteTransport.Ingest)
+    assert !contains_writes(WriteMode.SharedClosed, WriteTransport.Cli)
+    assert !contains_writes(WriteMode.Solo, WriteTransport.Mcp)
+    assert actor_string(WriteTransport.Cli, Option.None) == "cli"
+    assert actor_string(WriteTransport.Http, Option.Some("codex".clone())) == "http:codex"
+    assert transport_str(actor_transport(" cli : codex".clone())) == "cli"
+    assert transport_str(actor_transport(" CLI : codex".clone())) == "mcp"
+    assert transport_str(actor_transport("http:codex".clone())) == "http"
+    assert transport_str(actor_transport("ingest:x".clone())) == "ingest"
+    assert transport_str(actor_transport("weird:x".clone())) == "mcp"
+    assert !promote_allowed("mcp:codex".clone(), WriteMode.SharedClosed)
+    assert promote_allowed("cli".clone(), WriteMode.SharedClosed)
+    assert promote_allowed("mcp:codex".clone(), WriteMode.Solo)
+    let meta: Map<str, str> = Map.new<str, str>()
+    meta.insert("keep".clone(), "v".clone())
+    meta.insert("write_transport".clone(), "old".clone())
+    meta.insert("agent_id".clone(), "old".clone())
+    let stamped = stamp_metadata(meta, WriteTransport.Http, Option.Some("codex".clone()), Option.Some("alpha".clone()))
+    assert (stamped.get("keep".clone()) ?? "") == "v"
+    assert (stamped.get("write_transport".clone()) ?? "") == "http"
+    assert (stamped.get("agent_id".clone()) ?? "") == "codex"
+    assert (stamped.get("project_id".clone()) ?? "") == "alpha"
+    let untouched_meta: Map<str, str> = Map.new<str, str>()
+    let stamped2 = stamp_metadata(untouched_meta, WriteTransport.Cli, Option.None, Option.None)
+    assert !stamped2.contains("agent_id".clone())
+    assert !stamped2.contains("project_id".clone())
+}
+
+test "memory tier classification" {
+    let now: i64 = 1000000
+    assert tier_str(tier_classify(now - 1000, now - 400000, now, 7, 48, 180)) == "hot"
+    assert tier_str(tier_classify(now - 100000, now - 30, now, 7, 48, 180)) == "hot"
+    assert tier_str(tier_classify(now - 86400 * 30, now - 86400 * 30, now, 7, 48, 180)) == "warm"
+    assert tier_str(tier_classify(now - 86400 * 200, now - 86400 * 200, now, 7, 48, 180)) == "cold"
+    assert tier_str(tier_classify(now - 86400 * 200, now - 86400 * 30, now, 7, 48, 180)) == "warm"
+}
+
+test "quality score and hash" {
+    assert compute_quality_score("") == 0.0
+    assert compute_quality_score("   ") == 0.0
+    assert quality_score_text("short".clone()) == "0.2069"
+    assert sha256_hex("abc".clone()) == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+    assert count_chars("héllo") == 5
+    assert lower_unicode("CAFÉ") == "café"
+}
+
+test "frontmatter yaml and tags parsing" {
+    let text = "\u{FEFF}---\ntitle: \"My Doc\"\ntags: [\"ops\", 'deploy']\n# comment\n---\nBody here\n"
+    let fm = split_frontmatter(text)
+    assert (fm.fields.get("title".clone()) ?? "") == "My Doc"
+    assert (fm.fields.get("tags".clone()) ?? "") == "[\"ops\", 'deploy']"
+    assert fm.body.trim() == "Body here"
+    let no_body = "---\ntitle: X\n---\n"
+    let fm2 = split_frontmatter(no_body)
+    assert (fm2.fields.get("title".clone()) ?? "") == "X"
+    assert fm2.body == ""
+    let no_fm = split_frontmatter("plain body")
+    assert no_fm.fields.len() == 0
+    assert no_fm.body == "plain body"
+    let raw: Option<str> = Option.Some(" [\"alpha\", 'beta', , gamma] ".clone())
+    let tags = parse_tags(raw)
+    assert tags.len() == 3
+    assert tags[0] == "alpha"
+    assert tags[1] == "beta"
+    assert tags[2] == "gamma"
+    assert parse_tags(Option.None).len() == 0
+}
+
+test "hashtag lines and chunking" {
+    match parse_hashtag_line("#ops #deploy_1") {
+        Option.Some(tags) => {
+            assert tags.len() == 2
+            assert tags[0] == "ops"
+            assert tags[1] == "deploy_1"
+        },
+        Option.None => assert false,
+    }
+    match parse_hashtag_line("# Heading") {
+        Option.None => {},
+        Option.Some(_) => assert false,
+    }
+    match parse_hashtag_line("#") {
+        Option.None => {},
+        Option.Some(_) => assert false,
+    }
+    match parse_hashtag_line("#ok notag") {
+        Option.None => {},
+        Option.Some(_) => assert false,
+    }
+    let body = "intro text\n## Alpha\nalpha body\n### Beta\nbeta body\n#ops #one\n#one #two\n"
+    let tags = parse_hashtag_line_tags(body)
+    assert tags.len() == 3
+    assert tags[0] == "ops"
+    assert tags[1] == "one"
+    assert tags[2] == "two"
+    let chunks = chunk_markdown(body)
+    assert chunks.len() == 3
+    assert chunks[0].heading == ""
+    assert chunks[0].body.trim() == "intro text"
+    assert chunks[1].heading == "Alpha"
+    assert chunks[1].body.trim() == "alpha body"
+    assert chunks[2].heading == "Beta"
+    assert chunks[2].body.trim() == "beta body\n#ops #one\n#one #two"
+    let pieces = split_by_words("one two three four five", 2)
+    assert pieces.len() == 3
+    assert pieces[0] == "one two"
+    assert pieces[2] == "five"
+}
+
+test "title from path" {
+    assert title_from_path("notes/my-doc_name.md".clone()) == "my doc name"
+    assert title_from_path("notes/plain".clone()) == "plain"
+    assert title_from_path("archive.tar.md".clone()) == "archive.tar"
+    assert title_from_path(".hidden".clone()) == ".hidden"
+}
+
+test "atomize markdown and plain" {
+    let md = "---\ntitle: Runbook\n---\n## Ops\nDo the ops thing.\n## Deploy\nShip it.\n"
+    let atoms = atomize_markdown("dump".clone(), "docs/runbook.md".clone(), md.clone())
+    assert atoms.len() == 2
+    assert atoms[0].source_id == "docs/runbook.md#Ops#c0"
+    assert atoms[0].title == "Runbook — Ops"
+    assert (atoms[0].metadata.get("heading".clone()) ?? "") == "Ops"
+    assert atoms[0].content.starts_with("[docs/runbook.md > Runbook > Ops]\n")
+    assert atoms[0].metadata.contains("content_hash".clone())
+    assert atoms[0].metadata.contains("quality_score".clone())
+    assert atoms[1].source_id == "docs/runbook.md#Deploy#c1"
+    assert (atoms[1].metadata.get("chunk_index".clone()) ?? "") == "1"
+    assert (atoms[1].metadata.get("chunk_count".clone()) ?? "") == "2"
+    assert atoms[0].summary.len() <= 280
+    let plain_body = "A plain dump body with enough text to exceed eighty characters and contain unique operational words for testing purposes."
+    let plain = atomize_plain("dump".clone(), "notes/Plain_File.txt".clone(), plain_body.clone())
+    assert plain.len() == 1
+    assert plain[0].source_id == "notes/Plain_File.txt"
+    assert plain[0].title == "Plain File"
+    assert plain[0].tags.len() == 0
+    assert plain[0].summary == plain_body
+    let empty = atomize_plain("dump".clone(), "x.txt".clone(), "   ".clone())
+    assert empty.len() == 0
+    let fm_tags = "---\ntags: [alpha, beta]\n---\n#ops\nBody\n"
+    let tagged_atoms = atomize_markdown("dump".clone(), "tags.md".clone(), fm_tags.clone())
+    assert tagged_atoms.len() == 1
+    assert tagged_atoms[0].tags.len() == 2
+    assert tagged_atoms[0].tags[0] == "alpha"
+    assert tagged_atoms[0].source_id == "tags.md"
+    assert tagged_atoms[0].title == "tags"
+}
+
+test "json cli smoke and malformed input" {
+    let ok: Option<str> = try run_raw("{\"op\":\"candidate_limit\",\"limit\":10}")
+    assert ok.is_some()
+    assert (ok ?? "").contains("\"limit\":40")
+    let bad: Option<str> = try run_raw("{\"op\":\"nope\"}")
+    assert bad.is_none()
+    let badjson: Option<str> = try run_raw("not json")
+    assert badjson.is_none()
+}
+
+test "bloodql defaults and clauses" {
+    match parse_bloodql("search \"kube rollout\"".clone()) {
+        BloodQlOutcome.Plan { plan } => {
+            assert plan.op == "search"
+            assert plan.query == "kube rollout"
+            assert plan.limit == 10
+            assert plan.trusted_only
+            assert plan.tags.len() == 0
+            match plan.project {
+                Option.None => {},
+                Option.Some(_) => assert false,
+            }
+        },
+        BloodQlOutcome.QlError { code, message } => assert false,
+    }
+    match parse_bloodql("who_knows 'postgres tuning' project Alpha limit 25 tags ops,deploy,ops all".clone()) {
+        BloodQlOutcome.Plan { plan } => {
+            assert plan.op == "who_knows"
+            assert plan.query == "postgres tuning"
+            assert plan.limit == 25
+            assert !plan.trusted_only
+            assert plan.tags.len() == 2
+            assert plan.tags[0] == "ops"
+            assert plan.tags[1] == "deploy"
+            match plan.project {
+                Option.Some(p) => assert p == "alpha",
+                Option.None => assert false,
+            }
+        },
+        BloodQlOutcome.QlError { code, message } => assert false,
+    }
+    match parse_bloodql("cite runbook project ops trusted".clone()) {
+        BloodQlOutcome.Plan { plan } => {
+            assert plan.limit == 1
+            assert plan.trusted_only
+        },
+        BloodQlOutcome.QlError { code, message } => assert false,
+    }
+}
+
+test "bloodql tokenization and escapes" {
+    let toks = tokenize_bloodql("search \"say \\\"hi\\\"\\nnext\" 'two words' bare".clone())
+    match toks {
+        Option.Some(t) => {
+            assert t.len() == 4
+            assert t[0] == "search"
+            assert t[1] == "say \"hi\"\nnext"
+            assert t[2] == "two words"
+            assert t[3] == "bare"
+        },
+        Option.None => assert false,
+    }
+    match tokenize_bloodql("search don't".clone()) {
+        Option.Some(t) => {
+            assert t.len() == 2
+            assert t[1] == "don't"
+        },
+        Option.None => assert false,
+    }
+    match tokenize_bloodql("search \"unterminated".clone()) {
+        Option.None => {},
+        Option.Some(_) => assert false,
+    }
+    match tokenize_bloodql("search \"--".clone()) {
+        Option.None => {},
+        Option.Some(_) => assert false,
+    }
+    match tokenize_bloodql("search \"a\"b".clone()) {
+        Option.None => {},
+        Option.Some(_) => assert false,
+    }
+    match tokenize_bloodql("search \"\"".clone()) {
+        Option.Some(t) => {
+            assert t.len() == 2
+            assert t[1] == ""
+        },
+        Option.None => assert false,
+    }
+}
+
+fn assert_ql_error(input: str, expected_code: str) {
+    match parse_bloodql(input.clone()) {
+        BloodQlOutcome.QlError { code, message } => assert code == expected_code,
+        BloodQlOutcome.Plan { plan } => assert false,
+    }
+}
+
+test "bloodql validation errors" {
+    assert_ql_error("   ".clone(), "empty_query")
+    assert_ql_error("bogus hi".clone(), "unknown_op")
+    assert_ql_error("search".clone(), "missing_query")
+    assert_ql_error("search \"\"".clone(), "empty_query")
+    assert_ql_error("search \"   \"".clone(), "empty_query")
+    assert_ql_error("cite \"x\" limit 2".clone(), "unsupported_clause")
+    assert_ql_error("cite \"x\" tags a".clone(), "unsupported_clause")
+    assert_ql_error("search x tags".clone(), "missing_clause_value")
+    assert_ql_error("search x tags a,,b".clone(), "invalid_tags")
+    assert_ql_error("search x tags , ".clone(), "invalid_tags")
+    assert_ql_error("search x limit 0".clone(), "limit_out_of_range")
+    assert_ql_error("search x limit 51".clone(), "limit_out_of_range")
+    assert_ql_error("search x limit abc".clone(), "invalid_limit")
+    assert_ql_error("search x limit 999999999999999999999999".clone(), "invalid_limit")
+    assert_ql_error("search x project a project b".clone(), "duplicate_clause")
+    assert_ql_error("search x limit 5 limit 6".clone(), "duplicate_clause")
+    assert_ql_error("search x trusted all".clone(), "conflicting_mode")
+    assert_ql_error("search x nope".clone(), "unknown_clause")
+}
+
+test "bloodql json cli surface" {
+    let ok: Option<str> = try run_raw("{\"op\":\"bloodql\",\"query\":\"search \\\"rollback\\\" limit 5 tags ops\"}")
+    assert ok.is_some()
+    let oks = ok ?? ""
+    assert oks.contains("\"ok\":true")
+    assert oks.contains("\"op\":\"search\"")
+    assert oks.contains("\"limit\":5")
+    let err: Option<str> = try run_raw("{\"op\":\"bloodql\",\"query\":\"search \\\"x\\\" limit 99\"}")
+    assert err.is_some()
+    let errs = err ?? ""
+    assert errs.contains("\"ok\":false")
+    assert errs.contains("\"code\":\"limit_out_of_range\"")
+}
