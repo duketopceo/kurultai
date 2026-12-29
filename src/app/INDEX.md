@@ -3,7 +3,7 @@ index: kurultai/v1
 folder: src/app
 parent: src/INDEX.md
 updated: 2026-12-28
-version: 5
+version: 6
 ---
 
 # `src/app`
@@ -19,11 +19,12 @@ _None._
 
 | File | Does | Needs | Touches | Stamp | Ver | Changelog |
 |------|------|-------|---------|-------|-----|-----------|
-| [`context.rs`](context.rs) | AppContext: config + store + embedder wiring | `src/config` · `src/connectors` · `src/embed` · `src/environment` · `src/error` · `src/store` | — | 2026-12-28 | 9 | 2026-12-28 serve bootstrap opts into lazy reader pool · 2026-12-27 per-source reconcile mode applied to every pipeline (#607) · 2026-12-25 wires classification · 2026-12-25 load stored settings; live reranker |
-| [`mod.rs`](mod.rs) | CLI App orchestration (index/search/ask/status) | — | — | 2026-08-13 | 1 | 2026-08-16 indexed (v1 seed) |
+| [`context.rs`](context.rs) | App core + lazy IndexRuntime wiring | `src/config` · `src/connectors` · `src/embed` · `src/environment` · `src/error` · `src/store` | — | 2026-12-28 | 10 | 2026-12-28 split core App from lazy IndexRuntime; reads build zero connectors · 2026-12-28 serve bootstrap opts into lazy reader pool · 2026-12-27 per-source reconcile mode applied to every pipeline (#607) |
+| [`mod.rs`](mod.rs) | App module exports (App, IndexRuntime, LazyIndexRuntime) | — | — | 2026-12-28 | 2 | 2026-12-28 re-export IndexRuntime and LazyIndexRuntime · 2026-08-16 indexed (v1 seed) |
 
 ## Recent
 
+- 2026-12-28 — `context.rs`: split read-side App from lazy IndexRuntime; status/search build zero connectors
 - 2026-12-28 — `context.rs`: `bootstrap_serve`/`bootstrap_from_serve` open SQLite with lazy readers; other commands stay writer-only
 - 2026-12-27 — reconcile surface: per-source mode, dry run, archive commands, status (#607 U5)
 - 2026-12-25 — `context.rs`: load stored settings; live reranker

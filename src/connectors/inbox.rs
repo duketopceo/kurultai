@@ -34,6 +34,14 @@ impl InboxConnector {
         }
     }
 
+    pub(crate) fn validate_config(config: &SourceConfig) -> Result<()> {
+        let root = config.extra.get("root_path").ok_or_else(|| {
+            KurultaiError::connector(&config.name, "root_path required for inbox source")
+        })?;
+        validate_readable_path(root, "inbox root")?;
+        Ok(())
+    }
+
     fn collect_atoms(&self, since: Option<SystemTime>) -> Result<Vec<KnowledgeAtom>> {
         let root = self
             .root_path

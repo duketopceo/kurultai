@@ -23,6 +23,24 @@ impl ConnectorRegistry {
         }
     }
 
+    /// Validate enabled source configuration without constructing connectors.
+    pub fn validate_config(config: &Config) -> Result<()> {
+        for source in config.sources.iter().filter(|s| s.enabled) {
+            match source.kind {
+                SourceKind::Markdown => MarkdownConnector::validate_config(source)?,
+                SourceKind::Dayflow => DayflowConnector::validate_config(source)?,
+                SourceKind::Pond => {}
+                SourceKind::GitHub => GitHubConnector::validate_config(source)?,
+                SourceKind::Json => JsonConnector::validate_config(source)?,
+                SourceKind::Inbox => InboxConnector::validate_config(source)?,
+                SourceKind::Custom(ref name) => {
+                    return Err(KurultaiError::connector(name, "unknown custom connector"));
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// Build connectors from config, initializing each enabled source.
     pub async fn from_config(config: &Config) -> Result<Self> {
         let mut registry = Self::new();
@@ -140,6 +158,40 @@ mod tests {
         assert_eq!(registry.len(), 1);
         assert!(registry.get("notes").is_some());
         assert!(registry.get("disabled").is_none());
+    }
+
+    #[test]
+    fn validate_config_rejects_missing_root_only_when_enabled() {
+        let source = |enabled| SourceConfig {
+            name: "notes".into(),
+            kind: SourceKind::Markdown,
+            enabled,
+            poll_interval_secs: 60,
+            extra: HashMap::new(),
+        };
+        let mut config = Config {
+            environment: Environment::Dev,
+            sources: vec![source(false)],
+            storage_path: "/tmp/kurultai-test.db".into(),
+            embed_model: "m".into(),
+            embed_dim: 4,
+            embed_backend: None,
+            reranker_model: None,
+            poll_interval_secs: 300,
+            nightly_full_sync_hour: None,
+            inactivity_threshold_hours: None,
+            mcp_http_secret: None,
+            banner: crate::art::BannerMode::Auto,
+            tier_policy: crate::memory::TierPolicy::default(),
+            judge_enabled: true,
+            judge_model: None,
+            broker: Default::default(),
+            embed_late: Default::default(),
+            ontology: Default::default(),
+        };
+        ConnectorRegistry::validate_config(&config).unwrap();
+        config.sources[0].enabled = true;
+        assert!(ConnectorRegistry::validate_config(&config).is_err());
     }
 
     #[tokio::test]

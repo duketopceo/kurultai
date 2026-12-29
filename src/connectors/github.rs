@@ -176,6 +176,13 @@ impl GitHubConnector {
         Ok((!repos.is_empty()).then_some(repos))
     }
 
+    pub(crate) fn validate_config(config: &SourceConfig) -> Result<()> {
+        let root = Self::resolve_root(config)?;
+        validate_readable_path(&root, "github root")?;
+        Self::parse_repos(&config.name, config.extra.get("repos"))?;
+        Ok(())
+    }
+
     /// The stored override for this source wins over the file's `repos`.
     fn effective_repos(&self) -> Result<Option<HashSet<String>>> {
         let key = format!("{}{}", crate::settings::REPOS_PREFIX, self.source_name);

@@ -89,6 +89,9 @@ pub fn validate(config: &Config) -> Result<()> {
         }
     }
 
+    crate::connectors::registry::ConnectorRegistry::validate_config(config)
+        .map_err(|e| KurultaiError::config(e.to_string()))?;
+
     Ok(())
 }
 
@@ -144,5 +147,65 @@ mod tests {
             ontology: Default::default(),
         };
         assert!(validate(&config).is_err());
+    }
+
+    #[test]
+    fn validate_reports_malformed_connector_config_as_config_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("repo");
+        std::fs::create_dir_all(&root).unwrap();
+        let cfg = dir.path().join("config.toml");
+        std::fs::write(
+            &cfg,
+            format!(
+                r#"
+environment = "dev"
+[storage]
+path = "{}"
+[embed]
+model = "m"
+dimension = 4
+[sources.code]
+kind = "github"
+enabled = true
+root_path = "{}"
+repos = "not-owner-repo"
+"#,
+                dir.path().join("store.db").display(),
+                root.display()
+            ),
+        )
+        .unwrap();
+        let err = crate::config::load_config_from(&cfg).unwrap_err();
+        let message = err.to_string();
+        assert!(message.starts_with("configuration error:"), "{message}");
+        assert!(message.contains("owner/repo"), "{message}");
+
+        let missing = dir.path().join("missing");
+        let cfg = dir.path().join("missing-root.toml");
+        std::fs::write(
+            &cfg,
+            format!(
+                r#"
+environment = "dev"
+[storage]
+path = "{}"
+[embed]
+model = "m"
+dimension = 4
+[sources.notes]
+kind = "markdown"
+enabled = true
+root_path = "{}"
+"#,
+                dir.path().join("store.db").display(),
+                missing.display()
+            ),
+        )
+        .unwrap();
+        let err = crate::config::load_config_from(&cfg).unwrap_err();
+        let message = err.to_string();
+        assert!(message.starts_with("configuration error:"), "{message}");
+        assert!(message.contains("markdown root"), "{message}");
     }
 }

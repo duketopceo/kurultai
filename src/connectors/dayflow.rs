@@ -64,6 +64,12 @@ impl DayflowConnector {
         Ok(home.join(DEFAULT_REL).to_string_lossy().into_owned())
     }
 
+    pub(crate) fn validate_config(config: &SourceConfig) -> Result<()> {
+        let raw = Self::resolve_db_path(config)?;
+        validate_readable_path(&raw, "dayflow db")?;
+        Ok(())
+    }
+
     fn open_ro(path: &Path) -> Result<Connection> {
         let uri = format!("file:{}?mode=ro", path.display());
         Connection::open_with_flags(

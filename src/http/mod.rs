@@ -180,6 +180,16 @@ pub async fn serve_with(
     status: Arc<DaemonStatus>,
     opts: ServeOptions,
 ) -> crate::Result<()> {
+    serve_with_ready(brain, status, opts, None).await
+}
+
+/// Like [`serve_with`], optionally signaling after the listener binds.
+pub(crate) async fn serve_with_ready(
+    brain: BrainService,
+    status: Arc<DaemonStatus>,
+    opts: ServeOptions,
+    ready: Option<tokio::sync::oneshot::Sender<()>>,
+) -> crate::Result<()> {
     let brain = Arc::new(brain);
     let mut hub = opts.hub;
     if hub.auth == HubAuth::None && hub.api_keys.is_empty() {
@@ -287,6 +297,9 @@ pub async fn serve_with(
         auth = ?hub.auth,
         "http daemon listening"
     );
+    if let Some(ready) = ready {
+        let _ = ready.send(());
+    }
     axum::serve(
         listener,
         app.into_make_service_with_connect_info::<SocketAddr>(),

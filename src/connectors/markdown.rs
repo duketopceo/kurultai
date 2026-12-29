@@ -48,6 +48,12 @@ impl MarkdownConnector {
         ))
     }
 
+    pub(crate) fn validate_config(config: &SourceConfig) -> Result<()> {
+        let root = Self::resolve_root(config)?;
+        validate_readable_path(&root, "markdown root")?;
+        Ok(())
+    }
+
     fn scan_root(&self, since: Option<SystemTime>) -> Result<Scan> {
         let root = self
             .root_path

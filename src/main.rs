@@ -554,8 +554,12 @@ async fn main() -> Result<()> {
             }
             if index {
                 let app = bootstrap_app(&cli).await?;
+                let runtime = app.index_runtime().await?;
                 tracing::info!(full = true, "starting index");
-                let report = app.pipeline.index_each(&app.connectors, true).await;
+                let report = runtime
+                    .pipeline
+                    .index_each(runtime.connectors.as_ref(), true)
+                    .await;
                 for s in &report.stats {
                     println!(
                         "  {} — fetched {}, indexed {} ({}ms)",
@@ -603,22 +607,25 @@ async fn main() -> Result<()> {
             dry_run,
             ref allow_mass_delete,
         } => {
-            let mut app = bootstrap_app(&cli).await?;
+            let app = bootstrap_app(&cli).await?;
+            let mut runtime = app.index_runtime().await?;
             for source in allow_mass_delete {
-                if app.connectors.get(source).is_none() {
+                if runtime.connectors.get(source).is_none() {
                     return Err(kurultai::KurultaiError::config(format!(
                         "--allow-mass-delete: no enabled source named {source}"
                     )));
                 }
-                if app.pipeline.reconcile_mode(source) != ReconcileMode::Apply {
+                if runtime.pipeline.reconcile_mode(source) != ReconcileMode::Apply {
                     eprintln!(
                         "note: {source} is not in apply mode; --allow-mass-delete changes only its report"
                     );
                 }
-                app.pipeline.allow_mass_delete(source);
+                std::sync::Arc::get_mut(&mut runtime.pipeline)
+                    .expect("index runtime pipeline is uniquely owned before daemon start")
+                    .allow_mass_delete(source);
             }
             if dry_run {
-                return print_preview(&app).await;
+                return print_preview(&runtime).await;
             }
             println!(
                 "Kurultai {}  (embedded UI {})",
@@ -626,7 +633,10 @@ async fn main() -> Result<()> {
                 env!("CARGO_PKG_VERSION")
             );
             tracing::info!(full, "starting index");
-            let report = app.pipeline.index_each(&app.connectors, full).await;
+            let report = runtime
+                .pipeline
+                .index_each(runtime.connectors.as_ref(), full)
+                .await;
             for s in &report.stats {
                 println!(
                     "  {} — fetched {}, indexed {} ({}ms)",
@@ -857,7 +867,8 @@ async fn main() -> Result<()> {
         }
         Commands::Reconcile { ref command } => {
             let app = bootstrap_app(&cli).await?;
-            run_reconcile(&app, command).await?;
+            let runtime = app.index_runtime().await?;
+            run_reconcile(&app, &runtime, command).await?;
         }
         Commands::Status { metrics, port } => {
             let app = bootstrap_app(&cli).await?;
@@ -950,7 +961,7 @@ async fn main() -> Result<()> {
                 println!("  Inbox failed: {}", failed);
             }
 
-            let modes = app.pipeline.reconcile_modes(&app.connectors);
+            let modes = app.configured_reconcile_modes()?;
             let sources = reconcile_overview(app.store.as_ref(), &modes).await?;
             if !sources.is_empty() {
                 println!("  Reconcile:");
@@ -1015,23 +1026,13 @@ async fn main() -> Result<()> {
                 }
             }
 
-            if app.connectors.is_empty() {
+            let configured_sources = app.configured_source_names();
+            if configured_sources.is_empty() {
                 println!("  Sources: (none enabled)");
             } else {
                 println!("  Sources:");
-                for name in app.connectors.names() {
-                    let enabled = app
-                        .config
-                        .sources
-                        .iter()
-                        .find(|s| s.name == name)
-                        .map(|s| s.enabled)
-                        .unwrap_or(false);
-                    println!(
-                        "    - {} [{}]",
-                        name,
-                        if enabled { "enabled" } else { "disabled" }
-                    );
+                for name in configured_sources {
+                    println!("    - {} [enabled]", name);
                 }
             }
         }
@@ -1190,10 +1191,12 @@ async fn main() -> Result<()> {
                     watch_roots.len()
                 );
             }
-            kurultai::daemon::run(
+            let modes = app.configured_reconcile_modes()?;
+            let lazy_runtime = app.lazy_index_runtime();
+            kurultai::daemon::run_lazy(
                 brain,
-                app.pipeline,
-                app.connectors,
+                std::sync::Arc::new(lazy_runtime),
+                modes,
                 kurultai::daemon::DaemonOptions {
                     port,
                     poll: !no_poll,
@@ -1735,9 +1738,9 @@ fn describe_report(r: &ReconcileReport) -> String {
     )
 }
 
-async fn print_preview(app: &App) -> Result<()> {
+async fn print_preview(runtime: &kurultai::app::IndexRuntime) -> Result<()> {
     println!("Dry run: nothing is indexed, marked, purged or recorded.");
-    let previews = app.pipeline.preview(&app.connectors).await;
+    let previews = runtime.pipeline.preview(runtime.connectors.as_ref()).await;
     if previews.is_empty() {
         println!("No folder sources configured.");
     }
@@ -1786,7 +1789,11 @@ async fn require_source(app: &App, source: &str) -> Result<()> {
     )))
 }
 
-async fn run_reconcile(app: &App, command: &ReconcileCommands) -> Result<()> {
+async fn run_reconcile(
+    app: &App,
+    runtime: &kurultai::app::IndexRuntime,
+    command: &ReconcileCommands,
+) -> Result<()> {
     let store = app.store.as_ref();
     match command {
         ReconcileCommands::ResetRoot { source } => {
@@ -1835,7 +1842,7 @@ async fn run_reconcile(app: &App, command: &ReconcileCommands) -> Result<()> {
             println!("Restored {id}.");
         }
         ReconcileCommands::DropRestored { id } => {
-            if !app.pipeline.drop_restored(id).await? {
+            if !runtime.pipeline.drop_restored(id).await? {
                 return Err(kurultai::KurultaiError::config(format!(
                     "no restored atom {id} (its file may have been read again)"
                 )));

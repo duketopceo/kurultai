@@ -3,7 +3,7 @@ index: kurultai/v1
 folder: src
 parent: INDEX.md
 updated: 2026-12-28
-version: 39
+version: 40
 ---
 
 # `src`
@@ -55,7 +55,7 @@ version: 39
 | [`logging.rs`](logging.rs) | tracing-subscriber setup | `src/environment` · `src/error` | — | 2026-07-21 | 1 | 2026-08-16 indexed (v1 seed) |
 | [`connect.rs`](connect.rs) | `kurultai connect` device-authorization CLI — code → poll → omaseal/key-file → `wire_agent`; persistent seat-id + seat-scoped credential names | `src/error` · `src/mcp` · `src/security` · `src/webui` · `reqwest` | — | 2026-12-25 | 3 | 2026-12-25 clear error on a Cloudflare Access login redirect (#362) · 2026-09-19 seat file `<config>/seat-id` (`{hostname}-{rand}`) + `{lane}-{codename}-{seat}-agent-token` cred names · 2026-09-16 added |
 | [`login.rs`](login.rs) | `kurultai login` device-code flow for hosted agent tokens | `src/error` · `reqwest` · `dirs` | — | 2026-09-06 | 1 | 2026-09-06 added |
-| [`main.rs`](main.rs) |  CLI entry: init, index, search, ask [--web], eval, daemon [--demo], mcp [--broker], connect, login, export, broker, sweep  | — | — | 2026-12-28 | 25 | 2026-12-28 serve opts into lazy reader pool; other commands stay writer-only · 2026-12-28 reconcile commands reject unknown sources; dry run wording (#607) · 2026-12-27 `index --dry-run`, `--allow-mass-delete`, `reconcile` commands, status lines (#607) · 2026-12-25 index prints good sources before failing |
+| [`main.rs`](main.rs) |  CLI entry: init, index, search, ask [--web], eval, daemon [--demo], mcp [--broker], connect, login, export, broker, sweep  | — | — | 2026-12-28 | 26 | 2026-12-28 command-scoped lazy index runtime; status/search skip connectors · 2026-12-28 serve opts into lazy reader pool; other commands stay writer-only · 2026-12-28 reconcile commands reject unknown sources; dry run wording (#607) |
 | [`metrics.rs`](metrics.rs) | Prometheus text for GET /api/metrics + client-perf sample store | — | `src/http/mod.rs` | 2026-09-20 | 2 | 2026-09-20 client family: per-metric bounds (fps vs ms), `observe_client` + `ClientReport` for POST /api/metrics/client (#102) · 2026-08-16 indexed (v1 seed) |
 | [`project.rs`](project.rs) | project_id namespacing for shared-store sessions (#184) | — | `src/mcp/server.rs` | 2026-08-14 | 1 | 2026-08-16 indexed (v1 seed) |
 | [`sweep.rs`](sweep.rs) | Consolidation sweep (U5): content-hash dedupe→supersede, stale ontology prune, tier/quarantine census, Hey report post | `src/memory` · `src/store` · `src/types` | `src/main.rs` · `src/daemon/mod.rs` | 2026-10-04 | 1 | 2026-10-04 added (U5) |
@@ -70,6 +70,7 @@ version: 39
 
 ## Recent
 
+- 2026-12-28 — CLI commands scope index runtime: reads/status avoid connectors; daemon starts serving before lazy ingest init
 - 2026-12-28 — `main.rs`: daemon serve uses lazy reader bootstrap; CLI commands remain writer-only
 - 2026-12-28 — `mcp/brain.rs`, `store/`: exact search limits with noisy sources excluded before truncation
 - 2026-12-28 — review fixes for batched reconcile steps: lock strength, no idle write lock, stale input hash (#607 U4)

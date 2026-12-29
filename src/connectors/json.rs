@@ -45,6 +45,16 @@ impl JsonConnector {
     }
 }
 
+impl JsonConnector {
+    pub(crate) fn validate_config(config: &SourceConfig) -> Result<()> {
+        let root = config.extra.get("root_path").ok_or_else(|| {
+            KurultaiError::connector(&config.name, "root_path required for json source")
+        })?;
+        validate_readable_path(root, "json root")?;
+        Ok(())
+    }
+}
+
 impl Default for JsonConnector {
     fn default() -> Self {
         Self::new()
