@@ -9,6 +9,8 @@ execution: code
 authority: "GitHub #72 #73 #74 #75 #76 · docs/agent-zero · master #27"
 depth: deep
 origin: "User /lfg for all those issues at once; op CLI SSH for push/PR"
+status: completed
+merged_prs: [77]
 ---
 
 # feat: v1 Agent Zero batch (#72–#76)
@@ -16,7 +18,7 @@ origin: "User /lfg for all those issues at once; op CLI SSH for push/PR"
 **Target repo:** `duketopceo/kurultai`  
 **Audience:** developer → solo → team  
 **Base:** branch including personal installer (#72 work)  
-**Process:** PR-only · push via `github.com-personal` (1Password agent → duketopceo)
+**Process:** PR-only · push via `github.com-personal` (SSH agent → duketopceo)
 
 ## Goal Capsule
 
@@ -104,5 +106,5 @@ cargo test --locked
 
 - [ ] All R* covered or explicitly deferred in PR body  
 - [ ] Tests green  
-- [ ] PR opened with duketopceo identity (1Password SSH / token)  
+- [ ] PR opened with duketopceo identity (SSH key / token)  
 - [ ] Issues #72–#76 linked  

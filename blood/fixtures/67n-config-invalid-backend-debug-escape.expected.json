@@ -1,4 +1,4 @@
 {
-  "error": "configuration error: embed.backend must be \"local\" or omitted, got \"not \\\"local\\\"\\nwith\\\\slash\\tok\"",
+  "error": "configuration error: embed.backend must be \"local\", \"perplexity\", or omitted, got \"not \\\"local\\\"\\nwith\\\\slash\\tok\"",
   "ok": false
 }

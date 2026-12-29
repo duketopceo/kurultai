@@ -1,0 +1,6 @@
+{
+  "op": "atomize_markdown",
+  "rel_path": "dir/index.md",
+  "source": "notes",
+  "text": "---\n# yaml comment\ncategory: Guide\n---\n# Real H1\nBody text.\n"
+}

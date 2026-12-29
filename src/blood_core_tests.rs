@@ -180,6 +180,7 @@ fn parse_result(v: &Value) -> SearchResult {
         score: v.get("score").and_then(Value::as_f64).unwrap_or(0.0),
         rank: v.get("rank").and_then(Value::as_u64).unwrap_or(0) as usize,
         matched_by: parse_str_list(v.get("matched_by")),
+        degraded: Vec::new(),
     }
 }
 
@@ -200,6 +201,7 @@ fn parse_search_result(v: &Value) -> SearchResult {
         score: v.get("score").and_then(Value::as_f64).unwrap_or(0.0),
         rank: v.get("rank").and_then(Value::as_u64).unwrap_or(0) as usize,
         matched_by: parse_str_list(v.get("matched_by")),
+        degraded: Vec::new(),
     }
 }
 
@@ -351,7 +353,6 @@ async fn rust_oracle(input: &Value) -> Value {
                     "storage_relative": env.storage_relative(),
                     "default_log_filter": env.default_log_filter(),
                     "cli_log_filter": env.cli_log_filter(),
-                    "requires_embed_api_key": env.requires_embed_api_key(),
                 }),
                 Err(err) => json!({"ok": false, "error": err.to_string()}),
             }
@@ -679,6 +680,10 @@ async fn rust_oracle(input: &Value) -> Value {
                 namespace: opt_str_field(input, "namespace").map(str::to_string),
                 transport,
                 mode,
+                device_id: None,
+                conversation_id: None,
+                message_id: None,
+                proposer: None,
             };
             let contains_writes = ctx.contains_writes();
             let actor = ctx.actor();
@@ -707,8 +712,9 @@ async fn rust_oracle(input: &Value) -> Value {
                 hot_access_days: i64_field_or(input, "hot_access_days", 7),
                 hot_index_hours: i64_field_or(input, "hot_index_hours", 48),
                 cold_days: i64_field_or(input, "cold_days", 180),
+                rules: Vec::new(),
             };
-            json!({"tier": classify(indexed_at, last_accessed_at, now, policy).as_str()})
+            json!({"tier": classify(indexed_at, last_accessed_at, now, &policy).as_str()})
         }
         "ping" => json!({
             "sha256": crate::hashutil::sha256_hex("abc"),
@@ -783,7 +789,7 @@ async fn blood_core_matches_rust_oracle_on_all_fixtures() {
         })
         .collect();
     paths.sort();
-    assert_eq!(paths.len(), 205, "unexpected Blood fixture count");
+    assert_eq!(paths.len(), 207, "unexpected Blood fixture count");
 
     let mut bloodql_count = 0usize;
     let mut oracle_count = 0usize;
@@ -851,7 +857,7 @@ async fn blood_core_matches_rust_oracle_on_all_fixtures() {
         }
     }
     assert_eq!(bloodql_count, 23, "BloodQL fixture count");
-    assert_eq!(oracle_count, 182, "Rust differential fixture count");
+    assert_eq!(oracle_count, 184, "Rust differential fixture count");
 }
 
 #[tokio::test]

@@ -1,0 +1,91 @@
+namespace rrf
+
+/// Cerebras / Supabase-style RRF constant.
+pub const RRF_K: f64 = 60.0
+
+/// Prefetch pool per retrieval arm before fusion.
+pub fn candidate_limit(final_limit: u64) -> u64 {
+    std.num.clamp(std.u64.saturating_mul(final_limit, 4), 20, 100)
+}
+
+/// Fused id with RRF score and provenance methods.
+@derive(Eq, Show)
+pub struct FusedId {
+    pub id: str,
+    pub score: f64,
+    pub matched_by: Vec<str>,
+}
+
+/// One ranked retrieval arm: ids in rank order plus the method label.
+pub struct RankedList {
+    pub items: Vec<(str, f64)>,
+    pub method: str,
+}
+
+struct Acc {
+    score: f64,
+    matched_by: Vec<str>,
+}
+
+fn canonicalize_matched_by(move methods: Vec<str>) -> Vec<str> {
+    methods.sort()
+    let has_fts: bool = false
+    let has_vector: bool = false
+    for m in methods {
+        if m == "fts" {
+            has_fts = true
+        }
+        if m == "vector" {
+            has_vector = true
+        }
+    }
+    if has_fts && has_vector {
+        return ["fts", "vector"]
+    }
+    methods
+}
+
+fn fused_cmp(a: FusedId, b: FusedId) -> Ordering {
+    if a.score > b.score {
+        return .Less
+    }
+    if a.score < b.score {
+        return .Greater
+    }
+    std.text.cmp(a.id, b.id)
+}
+
+/// Fuse ranked id lists with RRF (`k=60`, 1-based ranks).
+pub fn fuse_rrf_ids(lists: [RankedList], k: f64) -> Vec<FusedId> {
+    let by_id: Map<str, Acc> = Map.new()
+    for list in lists {
+        for i in 0..list.items.len() {
+            let id: str = list.items[i].0.clone()
+            let rank: f64 = (i + 1).to_f64()
+            let contrib: f64 = 1.0 / (k + rank)
+            let method_s: str = list.method.clone()
+            let existing = by_id.get_cloned(id)
+            if existing is .Some(entry) {
+                entry.score += contrib
+                if !entry.matched_by.contains(method_s) {
+                    entry.matched_by.push(method_s)
+                }
+                by_id.insert(id, move entry)
+            } else {
+                by_id.insert(id, Acc { score: contrib, matched_by: [method_s] })
+            }
+        }
+    }
+
+    let results: Vec<FusedId> = []
+    for id in by_id.keys_view() {
+        let acc = by_id.get_cloned(id) ?? Acc { score: 0.0, matched_by: [] }
+        results.push(FusedId {
+            id: id.clone(),
+            score: acc.score,
+            matched_by: canonicalize_matched_by(move acc.matched_by),
+        })
+    }
+    results.sort_by { (a: FusedId, b: FusedId) -> Ordering => fused_cmp(a, b) }
+    results
+}

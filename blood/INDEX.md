@@ -1,8 +1,8 @@
 ---
 index: kurultai/v1
 folder: blood
-updated: 2026-12-28
-version: 1
+updated: 2026-12-29
+version: 2
 ---
 
 # `blood/`
@@ -13,7 +13,7 @@ version: 1
 
 ## Children
 
-- [`fixtures/`](fixtures/INDEX.md) — 205 golden JSON input/expected pairs plus malformed-input case (206 parity fixtures)
+- [`fixtures/`](fixtures/INDEX.md) — 207 golden JSON input/expected pairs plus malformed-input case (208 parity fixtures)
 - [`tools/`](tools/INDEX.md) — independent Python reference, parity runner, fixture generator, reference selftest
 
 ## Files
@@ -21,16 +21,17 @@ version: 1
 | File | Does | Needs | Touches | Stamp | Ver | Changelog |
 |------|------|-------|---------|-------|-----|-----------|
 | [`.gitignore`](.gitignore) | Ignores built `kurultai-core` and Python cache | — | — | 2026-12-28 | 1 | added with Blood branch |
-| [`README.md`](README.md) | Branch scope, ported/not-ported list, build/verify commands, BloodQL grammar | `package.blood` | — | 2026-12-28 | 18 | document RRF and ranking runtime wiring |
-| [`PARITY-STATUS.md`](PARITY-STATUS.md) | Verified vs unverified claim boundary and known limits | — | — | 2026-12-28 | 18 | add RRF and ranking runtime status |
+| [`README.md`](README.md) | Branch scope, ported/not-ported list, build/verify commands, BloodQL grammar | `package.blood` | — | 2026-12-29 | 19 | sync counts and document main alignment |
+| [`PARITY-STATUS.md`](PARITY-STATUS.md) | Verified vs unverified claim boundary and known limits | — | — | 2026-12-29 | 19 | sync main contract and verified counts |
 | [`RESEARCH.md`](RESEARCH.md) | Repo/architecture research, rewrite blockers, BloodQL assessment, phased plan, evidence files | — | — | 2026-12-28 | 2 | note RRF and ranking runtime wiring |
 | [`ECOSYSTEM.md`](ECOSYSTEM.md) | License, toolchain, activity, dependency-risk, and architecture-fit evaluation of four Blood projects | — | — | 2026-12-28 | 2 | note post-RRF ranking runtime wiring |
 | [`THIRD-PARTY-NOTICES.md`](THIRD-PARTY-NOTICES.md) | Full MIT notice and adaptation attribution for BloodDB vector cosine kernel | — | — | 2026-12-28 | 1 | initial third-party notice |
-| [`main.blood`](main.blood) | Deterministic core, JSON CLI, BloodQL parser/planner, inline tests | `package.blood` | — | 2026-12-28 | 13 | split FTS tokens on Rust Unicode whitespace |
+| [`main.blood`](main.blood) | Deterministic core, JSON CLI, BloodQL parser/planner, inline tests | `package.blood` | — | 2026-12-29 | 14 | align atomization, synthesis, citation, environment, and config semantics with main |
 | [`package.blood`](package.blood) | Blood package manifest, toolchain 0.0.23 | — | — | 2026-12-28 | 1 | initial package |
 
 ## Recent
 
+- 2026-12-29 — sync `origin/main` (`ba8f795`) into the Blood branch; align document metadata/title atomization, `Answer.synthesizer`, `Citation.atom_id`, environment profile fields, and config backend error text with 208/208 parity.
 - 2026-12-28 — wire post-RRF ranking operations (soft-label boost, quality boost, rerank order) through Blood with strict validation and Rust fallback.
 - 2026-12-28 — wire RRF fusion through Blood with strict validation and Rust fallback.
 - 2026-12-28 — wire FTS sanitizer through Blood with validated output and Rust fallback; split on Rust Unicode whitespace.

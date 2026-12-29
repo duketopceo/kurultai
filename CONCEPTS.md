@@ -46,17 +46,13 @@ A directed typed edge between entities: `is_a`, `instance_of`, `associates_with`
 
 ### Visibility scope
 
-Tiered access field on every atom (HUB-1 / [#178](https://github.com/duketopceo/kurultai/issues/178)). Solo / no-hub installs leave atoms at `personal` and search/ask behave as before. Shared hub slices (HUB-2+) will honor `team` / `company`; local search does **not** filter by scope until a hub is configured.
+Tiered access field on every atom (HUB-1 / [#178](https://github.com/duketopceo/kurultai/issues/178)). Solo / no-hub installs leave atoms at `personal` and search/ask behave as before. Shared hub slices (HUB-2+) will honor `team` / `company`; local search does **not** filter by scope until a hub is configured. Values: `personal` (never leaves the originating device), `team`, `company`; team and company live on an optional shared hub, and a deployment may enable zero, one, or two shared tiers.
 
 See: [docs/plans/phase-6-next-work-orders.md](docs/plans/phase-6-next-work-orders.md) · [docs/multi-user-kurultai.md](docs/multi-user-kurultai.md)
 
-### Visibility scope
-
-Atom visibility: `personal`, `team`, or `company`. Personal never leaves the originating device. Team and company live on an optional shared hub. A deployment may enable zero, one, or two shared tiers.
-
 ### Hub
 
-Optional shared store for **one organization** (not a multi-company SaaS). Personal kernel stays local SQLite forever. HUB-2 adds `PostgresStore` behind `--features postgres` and `KURULTAI_FEATURE_HUB=1`; CLI/`open_store` still opens SQLite. Transport (Tailscale or public API keys) is HUB-3.
+Optional shared store for **one organization** (not a multi-company SaaS). Personal kernel stays local SQLite forever. HUB-2 adds `PostgresStore` behind `--features postgres` and `KURULTAI_FEATURE_HUB=1`; CLI/`open_store` still opens SQLite. HUB-3 is the transport: Tailscale bind (`auth=none` allowed) or public bind with bearer keys; Railway recipe in [`docs/deploy/railway-hub.md`](docs/deploy/railway-hub.md).
 
 ### Trust lane
 
@@ -91,3 +87,15 @@ See: [docs/solutions/architecture-patterns/one-brain-ui-daemon-ui-only.md](docs/
 ### Yurt
 
 CLI / brand mascot (⌂) for Kurultai. Terminal art variants live in `src/art.rs` and appear only on human TTY surfaces when banner policy allows — never on MCP stdio or plain/NO_COLOR paths.
+
+### Golden set
+
+Frozen, hand-labeled query set (`evals/golden.json`) used by `kurultai eval` to score retrieval quality — Recall@k, Precision@k, MRR, nDCG@k, groundedness, and noise-source violations. Labels match on title / source_id / title_hash, never atom `id`.
+
+### Judge
+
+Optional eval-time grader (`src/eval/judge.rs`) — TypeSafe Jev via the OpenRouter decisions API, pinned `typesafe/jev-1.13`, env-gated on the same key chain as embedder/synthesizer. Scoring-side only: never in the ingest quality gate.
+
+### Web augmentation
+
+`ask --web` ephemeral Perplexity `/search` results (`src/web/`) that join the answer context as `source=web` citations — never stored, embedded, or counted in access stats. Gated by `KURULTAI_FEATURE_WEB_SEARCH` + `PERPLEXITY_API_KEY` plus a local-sufficiency check.

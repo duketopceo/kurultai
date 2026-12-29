@@ -1,0 +1,115 @@
+name: kurultai
+
+services:
+  kurultai-personal:
+    image: kurultai:solo
+    container_name: kurultai-personal
+    restart: unless-stopped
+    environment:
+      KURULTAI_ENV: prod
+      KURULTAI_INSTANCE_NAME: Ulaanbaatar
+      KURULTAI_FEATURE_HUB: "0"
+      KURULTAI_FEATURE_REMOTE_INGEST: "1"
+      KURULTAI_HUB_BIND: all
+      KURULTAI_HUB_AUTH: api_key
+      # Contain agent-reachable writes in quarantine (agent_write_containment);
+      # promote/touch/ontology writes gated behind the admin token.
+      KURULTAI_FEATURE_SHARED_WRITE: "1"
+      KURULTAI_ADMIN_TOKEN: ${PERSONAL_ADMIN_TOKEN:?missing PERSONAL_ADMIN_TOKEN — mint one, store omaseal kurultai/personal-admin-token, add to <repo>/.env}
+      KURULTAI_HUB_API_KEYS: ${PERSONAL_API_KEYS:?missing PERSONAL_API_KEYS — run deploy/server-001/redeploy.sh (it passes --env-file <repo>/.env)}
+      KURULTAI_MCP_HTTP_SECRET: ${PERSONAL_MCP_SECRET:?missing PERSONAL_MCP_SECRET — run deploy/server-001/redeploy.sh (it passes --env-file <repo>/.env)}
+      KURULTAI_INGEST_SECRET: ${PERSONAL_INGEST_SECRET:?missing PERSONAL_INGEST_SECRET — run deploy/server-001/redeploy.sh (it passes --env-file <repo>/.env)}
+      # Human login via Cloudflare Access (Google/OTP) — JWT verified against
+      # the team domain certs; AUD = "Kurultai Personal" Access app tag.
+      KURULTAI_CF_ACCESS_TEAM: ${CF_ACCESS_TEAM:?missing CF_ACCESS_TEAM — set it in the host .env}
+      KURULTAI_CF_ACCESS_AUDS: ${PERSONAL_CF_ACCESS_AUDS:?missing PERSONAL_CF_ACCESS_AUDS — set it in the host .env}
+      # Hey admin lane — verified CF Access emails get edit/delete + post as the owner seat
+      KURULTAI_ADMIN_EMAILS: ${PERSONAL_ADMIN_EMAILS:?missing PERSONAL_ADMIN_EMAILS — set it in the host .env}
+      # MCP OAuth for agents: issuer = public API host, public URL = human UI host.
+      # Both set turns OAuth on; leave both empty to keep it off.
+      KURULTAI_OAUTH_ISSUER: ${PERSONAL_OAUTH_ISSUER:-}
+      KURULTAI_PUBLIC_URL: ${PERSONAL_PUBLIC_URL:-}
+      # pplx-embed backend ([embed] backend="perplexity" in /data config)
+      PERPLEXITY_API_KEY: ${PERPLEXITY_API_KEY:-}
+      PORT: "8421"
+      HOME: /data
+      RUST_LOG: "kurultai=info,error"
+    volumes:
+      - kurultai-personal-data:/data
+      # Org checkouts for Brain Repos UI (lattice duketopceo/<repo>)
+      - ${KURULTAI_REPOS_DIR:?missing KURULTAI_REPOS_DIR — set it in the host .env}:/data/repos:ro
+    networks:
+      - kurultai
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8421/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 10s
+
+  kurultai-work:
+    image: kurultai:solo
+    container_name: kurultai-work
+    restart: unless-stopped
+    environment:
+      KURULTAI_ENV: prod
+      KURULTAI_INSTANCE_NAME: Work
+      KURULTAI_FEATURE_HUB: "0"
+      KURULTAI_FEATURE_REMOTE_INGEST: "1"
+      KURULTAI_HUB_BIND: all
+      KURULTAI_HUB_AUTH: api_key
+      # Contain agent-reachable writes in quarantine (agent_write_containment);
+      # promote/touch/ontology writes gated behind the admin token.
+      KURULTAI_FEATURE_SHARED_WRITE: "1"
+      KURULTAI_ADMIN_TOKEN: ${WORK_ADMIN_TOKEN:?missing WORK_ADMIN_TOKEN — mint one, store omaseal kurultai/work-admin-token, add to <repo>/.env}
+      KURULTAI_HUB_API_KEYS: ${WORK_API_KEYS:?missing WORK_API_KEYS — run deploy/server-001/redeploy.sh (it passes --env-file <repo>/.env)}
+      KURULTAI_MCP_HTTP_SECRET: ${WORK_MCP_SECRET:?missing WORK_MCP_SECRET — run deploy/server-001/redeploy.sh (it passes --env-file <repo>/.env)}
+      KURULTAI_INGEST_SECRET: ${WORK_INGEST_SECRET:?missing WORK_INGEST_SECRET — run deploy/server-001/redeploy.sh (it passes --env-file <repo>/.env)}
+      KURULTAI_CF_ACCESS_TEAM: ${CF_ACCESS_TEAM:?missing CF_ACCESS_TEAM — set it in the host .env}
+      KURULTAI_CF_ACCESS_AUDS: ${WORK_CF_ACCESS_AUDS:?missing WORK_CF_ACCESS_AUDS — set it in the host .env}
+      # Hey admin lane — verified CF Access emails get edit/delete + post as the owner seat
+      KURULTAI_ADMIN_EMAILS: ${WORK_ADMIN_EMAILS:?missing WORK_ADMIN_EMAILS — set it in the host .env}
+      # MCP OAuth for agents: issuer = public API host, public URL = human UI host.
+      # Both set turns OAuth on; leave both empty to keep it off.
+      KURULTAI_OAUTH_ISSUER: ${WORK_OAUTH_ISSUER:-}
+      KURULTAI_PUBLIC_URL: ${WORK_PUBLIC_URL:-}
+      # pplx-embed backend ([embed] backend="perplexity" in /data config)
+      PERPLEXITY_API_KEY: ${PERPLEXITY_API_KEY:-}
+      PORT: "8422"
+      HOME: /data
+      RUST_LOG: "kurultai=info,error"
+    volumes:
+      - kurultai-work-data:/data
+    networks:
+      - kurultai
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8422/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 10s
+
+  landing:
+    image: nginx:1.28-alpine@sha256:a8b39bd9cf0f83869a2162827a0caf6137ddf759d50a171451b335cecc87d236
+    container_name: landing
+    restart: unless-stopped
+    volumes:
+      - ./landing/index.html:/usr/share/nginx/html/index.html:ro
+    networks:
+      - kurultai
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:80/"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 5s
+
+
+networks:
+  kurultai:
+    name: kurultai
+    driver: bridge
+
+volumes:
+  kurultai-personal-data:
+  kurultai-work-data:

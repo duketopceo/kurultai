@@ -5,12 +5,13 @@
 
 use crate::error::{KurultaiError, Result};
 use crate::hashutil::{atom_id_from_hash, sha256_hex};
+use crate::ontology::document::{document_title, record_document};
 use crate::types::KnowledgeAtom;
 use chrono::{DateTime, Utc};
 use serde_json::Value;
 use std::collections::HashMap;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// Metadata key for retrieval quality boost (`0.0`–`1.0` as decimal string).
 pub const QUALITY_SCORE_KEY: &str = "quality_score";
@@ -95,12 +96,16 @@ pub fn atomize_path(
     })?;
     let text = fs::read_to_string(path)
         .map_err(|e| KurultaiError::connector(source, format!("read {}: {e}", path.display())))?;
-    let rel = path
-        .strip_prefix(root)
+    let rel = relative_path(root, path);
+    atomize_bytes(source, &rel, text.as_bytes(), format, source_updated_at)
+}
+
+/// `path` as atoms name it: relative to `root`, with `/` separators.
+pub fn relative_path(root: &Path, path: &Path) -> String {
+    path.strip_prefix(root)
         .unwrap_or(path)
         .to_string_lossy()
-        .replace('\\', "/");
-    atomize_bytes(source, &rel, text.as_bytes(), format, source_updated_at)
+        .replace('\\', "/")
 }
 
 /// Atomize raw bytes with an explicit format (webhook / tests).
@@ -125,6 +130,17 @@ pub fn atomize_bytes(
 // ── Markdown ─────────────────────────────────────────────────────────────────
 
 pub(crate) fn atomize_markdown(
+    source: &str,
+    rel_path: &str,
+    text: &str,
+    source_updated_at: DateTime<Utc>,
+) -> Vec<KnowledgeAtom> {
+    let mut atoms = atomize_markdown_chunks(source, rel_path, text, source_updated_at);
+    record_document(&mut atoms, rel_path, text);
+    atoms
+}
+
+fn atomize_markdown_chunks(
     source: &str,
     rel_path: &str,
     text: &str,
@@ -160,6 +176,7 @@ pub(crate) fn atomize_markdown(
             source_updated_at,
             0,
             1,
+            &fm,
         ));
         return atoms;
     }
@@ -187,6 +204,7 @@ pub(crate) fn atomize_markdown(
             source_updated_at,
             chunk_index as u32,
             chunk_count as u32,
+            &fm,
         ));
     }
     atoms
@@ -219,8 +237,9 @@ fn parse_simple_yaml(yaml: &str) -> HashMap<String, String> {
         if let Some((k, v)) = line.split_once(':') {
             let key = k.trim().to_string();
             let mut val = v.trim().to_string();
-            if (val.starts_with('"') && val.ends_with('"'))
-                || (val.starts_with('\'') && val.ends_with('\''))
+            if val.len() >= 2
+                && ((val.starts_with('"') && val.ends_with('"'))
+                    || (val.starts_with('\'') && val.ends_with('\'')))
             {
                 val = val[1..val.len() - 1].to_string();
             }
@@ -526,7 +545,10 @@ pub(crate) fn atomize_plain(
         return vec![];
     }
     let title = title_from_path(rel_path);
-    let metadata = HashMap::from([("rel_path".into(), rel_path.to_string())]);
+    let metadata = HashMap::from([
+        ("rel_path".into(), rel_path.to_string()),
+        ("doc_title".into(), document_title(rel_path, content)),
+    ]);
     // Plain dumps have no tags — gate will quarantine as untagged unless caller adds tags.
     vec![finish_atom(
         source,
@@ -552,6 +574,7 @@ fn make_atom(
     source_updated_at: DateTime<Utc>,
     chunk_index: u32,
     chunk_count: u32,
+    fm: &HashMap<String, String>,
 ) -> KnowledgeAtom {
     let source_id = match heading {
         Some(h) if !h.is_empty() => format!("{rel_path}#{h}#c{chunk_index}"),
@@ -565,6 +588,14 @@ fn make_atom(
     ]);
     if let Some(h) = heading.filter(|h| !h.is_empty()) {
         metadata.insert("heading".into(), h.to_string());
+    }
+    // Structural frontmatter decls survive as `fm_<key>` metadata — the
+    // `---` block is stripped from `content`, so zero-LLM extraction
+    // (U3 refs / U4 supersedes) reads them here.
+    for key in ["supersedes", "related", "depends_on", "references", "links"] {
+        if let Some(v) = fm.get(key) {
+            metadata.insert(format!("fm_{key}"), v.clone());
+        }
     }
     finish_atom(
         source,
@@ -620,26 +651,51 @@ fn title_from_path(rel: &str) -> String {
 
 /// Walk a directory for dump files, skipping hidden dirs and optional exclude names
 /// (e.g. `processed`, `failed` for inbox).
+///
+/// Returns the entries that could not be resolved, such as a link whose target
+/// is not mounted. Files behind them were not visited.
 pub fn walk_dump_files(
     root: &Path,
     exclude_dir_names: &[&str],
     visit: &mut dyn FnMut(&Path) -> Result<()>,
+) -> Result<Vec<PathBuf>> {
+    let mut unresolved = Vec::new();
+    walk_dir(root, exclude_dir_names, visit, &mut unresolved)?;
+    Ok(unresolved)
+}
+
+fn walk_dir(
+    dir: &Path,
+    exclude_dir_names: &[&str],
+    visit: &mut dyn FnMut(&Path) -> Result<()>,
+    unresolved: &mut Vec<PathBuf>,
 ) -> Result<()> {
-    let entries = fs::read_dir(root).map_err(|e| {
-        KurultaiError::connector("dump", format!("read_dir {}: {e}", root.display()))
+    let entries = fs::read_dir(dir).map_err(|e| {
+        KurultaiError::connector("dump", format!("read_dir {}: {e}", dir.display()))
     })?;
     for entry in entries {
         let entry = entry.map_err(|e| KurultaiError::connector("dump", e.to_string()))?;
         let path = entry.path();
-        if path.is_dir() {
-            let name = path
-                .file_name()
-                .and_then(|n| n.to_str())
-                .unwrap_or_default();
+        let name = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or_default();
+        let is_dir = match fs::metadata(&path) {
+            Ok(meta) => meta.is_dir(),
+            Err(e) => {
+                // It may be a directory. A hidden one is not walked anyway.
+                if !name.starts_with('.') {
+                    tracing::debug!(path = %path.display(), error = %e, "unresolved entry");
+                    unresolved.push(path.clone());
+                }
+                false
+            }
+        };
+        if is_dir {
             if name.starts_with('.') || exclude_dir_names.contains(&name) {
                 continue;
             }
-            walk_dump_files(&path, exclude_dir_names, visit)?;
+            walk_dir(&path, exclude_dir_names, visit, unresolved)?;
         } else if is_dump_file(&path) {
             visit(&path)?;
         }
@@ -649,8 +705,17 @@ pub fn walk_dump_files(
 
 #[cfg(test)]
 mod tests {
+
     use super::*;
     use std::io::Write;
+
+    #[test]
+    fn parse_simple_yaml_keeps_a_lone_quote_without_panicking() {
+        let map = parse_simple_yaml("title: \"\nauthor: '\nname: \"Ada\"");
+        assert_eq!(map.get("title").map(String::as_str), Some("\""));
+        assert_eq!(map.get("author").map(String::as_str), Some("'"));
+        assert_eq!(map.get("name").map(String::as_str), Some("Ada"));
+    }
 
     fn write_temp(dir: &Path, name: &str, content: &str) -> std::path::PathBuf {
         let path = dir.join(name);

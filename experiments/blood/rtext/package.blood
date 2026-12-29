@@ -1,0 +1,4 @@
+Package {
+    name: "rtext"
+    version: "0.1.0"
+}

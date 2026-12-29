@@ -4,7 +4,7 @@ Status: **not run**. Decision required before Nimrod hub cutover (plan 003, U2 /
 
 ## Purpose
 
-Prove whether “Ask Bartlett feels dumb” dies with query rewriting on the **existing** Cloudflare AI Search pipeline — before betting on a full Kurultai hub migration.
+Prove whether “Ask Acme feels dumb” dies with query rewriting on the **existing** Cloudflare AI Search pipeline — before betting on a full Kurultai hub migration.
 
 ## Procedure
 
@@ -28,4 +28,4 @@ Prove whether “Ask Bartlett feels dumb” dies with query rewriting on the **e
 
 Decision (one line): _pending_
 
-Identity: run brain-worker changes under Bartlett work logins; keep this file in `duketopceo/kurultai`.
+Identity: run brain-worker changes under company work logins; keep this file in `duketopceo/kurultai`.

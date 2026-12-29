@@ -2,8 +2,8 @@
 index: kurultai/v1
 folder: src/pipeline
 parent: src/INDEX.md
-updated: 2026-08-16
-version: 1
+updated: 2026-12-28
+version: 11
 ---
 
 # `src/pipeline`
@@ -19,9 +19,23 @@ _None._
 
 | File | Does | Needs | Touches | Stamp | Ver | Changelog |
 |------|------|-------|---------|-------|-----|-----------|
-| [`mod.rs`](mod.rs) | Index pipeline (hash-skip, embed, upsert) | `src/connectors` · `src/embed` · `src/error` · `src/hashutil` · `src/quality` | `src/daemon/mod.rs` | 2026-08-14 | 1 | 2026-08-16 indexed (v1 seed) |
+| [`reconcile.rs`](reconcile.rs) | Plan what a full scan may remove: caps, settings, report | `src/connectors` · `src/store` | `src/pipeline/mod.rs` | 2026-12-28 | 3 | 2026-12-28 plan keeps absent paths (#607) · 2026-12-27 mode parsing, preview, status and clear (#607) · 2026-12-27 add (#607) |
+| [`mod.rs`](mod.rs) | Index pipeline (hash-skip, embed, upsert, zero-LLM edge extraction) | `src/connectors` · `src/embed` · `src/error` · `src/hashutil` · `src/ontology/extract` · `src/quality` · `src/types` | `src/daemon/mod.rs` | 2026-12-28 | 19 | 2026-12-28 source rows read once per apply index; Partial full index skips unchanged (#607) · 2026-12-28 release kept paths on poll; `drop_restored` releases a held duplicate (#607) · 2026-12-27 reconcile config, preview, rows kept after leaving apply (#607) |
 
 ## Recent
 
-- 2026-08-16 — indexed this folder (v1 seed)
-
+- 2026-12-28 — batched duplicate and pending steps, unchanged atoms unwritten on full index (#607 U4)
+- 2026-12-28 — reconcile follow-ups: kept paths, restored rows, config merge (#607 U5)
+- 2026-12-27 — reconcile surface: per-source mode, dry run, archive commands, status (#607 U5)
+- 2026-12-27 — deleted-file reconcile, off by default (#607)
+- 2026-12-27 — `mod.rs`: batch hash claimed by trusted copies only (#607)
+- 2026-12-27 — `mod.rs`: scan manifest and root identity check (#607)
+- 2026-12-25 — `mod.rs`: full index swaps a source atomically (#622)
+- 2026-12-25 — `mod.rs`: pid in temp store dir names (#615)
+- 2026-12-25 — `mod.rs`: `index_each` reports every failure
+- 2026-12-25 — `mod.rs`: a failing source no longer stops the others
+- 2026-12-25 — ontology auto-classification at index time (agent-lane proposals), no entities from code, one instance per document
+- 2026-10-07 — `mod.rs`: `with_late_embedder` — trusted atoms get `embed_document` → `store.upsert_multivecs` after `upsert_batch` (FK order), best-effort (#424)
+- 2026-10-03 — U4: `resolve_supersede_targets` + `mark_superseded` post-upsert; non-fatal
+- 2026-10-02 — U3: `apply_extracted_edges` after `upsert_batch` — `[[wiki-links]]`/`@mentions`/frontmatter rels → `references` ontology links; extraction failure logged, never fatal
+- 2026-09-01 — `mod.rs`: HUB-5 apply per-source `default_visibility_scope` at ingest

@@ -1,0 +1,6 @@
+{
+  "op": "atomize_markdown",
+  "rel_path": "src/lib.rs",
+  "source": "notes",
+  "text": "---\ntitle: Ignored\ntype: code\n---\n# Ignored H1\npub fn x() {}\n"
+}

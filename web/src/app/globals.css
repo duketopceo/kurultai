@@ -1,10 +1,10 @@
 :root {
-  --bg: #0c1117;
-  --panel: #141b24;
-  --text: #e7eef7;
-  --muted: #8b9bb0;
-  --accent: #3d9cfd;
-  --border: #243041;
+  --bg: #0c0d11;
+  --panel: #15171d;
+  --text: #ece8df;
+  --muted: #9a968c;
+  --accent: #e8a33d;
+  --border: #262932;
   --font: "IBM Plex Sans", "Segoe UI", sans-serif;
 }
 
@@ -16,7 +16,7 @@ html,
 body {
   margin: 0;
   min-height: 100%;
-  background: radial-gradient(1200px 600px at 10% -10%, #1a2a3d, var(--bg));
+  background: var(--bg);
   color: var(--text);
   font-family: var(--font);
 }
@@ -66,7 +66,7 @@ a {
 .btn-primary {
   background: var(--accent);
   border-color: var(--accent);
-  color: #041018;
+  color: #0c0d11;
   font-weight: 600;
 }
 
@@ -125,9 +125,87 @@ a {
 
 .auth-frame {
   display: flex;
-  justify-content: center;
+  flex-direction: column;
+  align-items: center;
+  gap: 1.25rem;
+}
+
+.auth-copy {
+  max-width: 28rem;
+  text-align: center;
+}
+
+.auth-copy h1 {
+  margin: 0.25rem 0 0.5rem;
+}
+
+.auth-split {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 1rem;
+  margin: 2rem 0 1rem;
+}
+
+@media (max-width: 640px) {
+  .auth-split {
+    grid-template-columns: 1fr;
+  }
+}
+
+.auth-split h2 {
+  margin: 0 0 0.35rem;
+  font-size: 1rem;
+}
+
+.auth-split p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.92rem;
+  line-height: 1.5;
+}
+
+.panel-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 1rem;
+  margin-bottom: 0.75rem;
+}
+
+.panel-head h1 {
+  margin: 0.15rem 0 0;
+}
+
+.settings-block {
+  margin: 1.25rem 0;
+  padding-top: 1rem;
+  border-top: 1px solid var(--border);
+}
+
+.settings-block h2 {
+  margin: 0.85rem 0 0.35rem;
+  font-size: 0.95rem;
+}
+
+.settings-block ul {
+  margin: 0;
+  padding-left: 1.1rem;
+  color: var(--muted);
+  line-height: 1.5;
 }
 
 code {
   font-size: 0.9em;
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
 }

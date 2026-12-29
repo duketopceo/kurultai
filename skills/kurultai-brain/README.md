@@ -25,7 +25,7 @@ per its `mcp_<server>_<tool>` convention.
 ```bash
 # 1. Install kurultai
 curl -fsSL https://raw.githubusercontent.com/duketopceo/kurultai/main/scripts/install.sh | bash
-# or: cargo install --git https://github.com/duketopceo/kurultai --tag v0.4.0 --locked
+# or: cargo install --git https://github.com/duketopceo/kurultai --tag v0.7.0 --locked
 
 # 2. Docs on this device + optional MCP
 kurultai init --docs --agent hermes   # or: cursor | claude | codex | all | none
@@ -39,7 +39,7 @@ kurultai daemon --port 8421       # optional: HTTP + poll + watch, Brain UI at /
 ```
 
 For a **copy-paste prompt** any agent can follow (repo location, usage, dumping memory):  
-[`../../docs/AGENT_SETUP_PROMPT.md`](../../docs/AGENT_SETUP_PROMPT.md) · shortcut [`../../AGENT_SETUP_PROMPT.md`](../../AGENT_SETUP_PROMPT.md).
+[`../../docs/AGENT_SETUP_PROMPT.md`](../../docs/AGENT_SETUP_PROMPT.md).
 
 Then point your agent at this `SKILL.md` (e.g. Hermes loads skills from
 `~/.hermes/skills/`; copy or symlink this directory there, or add it via your

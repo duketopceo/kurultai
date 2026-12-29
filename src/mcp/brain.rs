@@ -8,10 +8,10 @@ use crate::embed::Embedder;
 use crate::error::{KurultaiError, Result};
 use crate::hashutil::atom_id;
 use crate::mcp::interface::{AgentRead, AgentWrite};
-use crate::memory::{GraphNode, MemoryTier, TierPolicy};
+use crate::memory::{classify_atom, GraphNode, MemoryTier, TierPolicy};
 use crate::project::{normalize_project, resolve_project, PROJECT_METADATA_KEY};
 use crate::quality::{apply_gate, evaluate, promote_atom, PromoteResult};
-use crate::query::{expand_markdown_context, hybrid_search_filtered};
+use crate::query::{expand_markdown_context_scoped, hybrid_search_outcome, stamp_degraded};
 use crate::rerank::Reranker;
 use crate::store::{SearchFilter, Store};
 use crate::synthesize::{who_knows_from_hits, Synthesizer, WhoKnowsEntry};
@@ -24,6 +24,13 @@ use std::sync::Arc;
 
 static REMEMBER_SEQ: AtomicU64 = AtomicU64::new(1);
 
+fn hybrid_fetch_cap(limit: usize) -> usize {
+    limit.saturating_mul(4).min(40)
+}
+
+/// Default connector names sequestered from unscoped hot retrieval (pond session noise).
+pub const DEFAULT_NOISY_SOURCES: &[&str] = &["pond"];
+
 /// MCP-facing brain bound to the app store + embedder.
 #[derive(Clone)]
 pub struct BrainService {
@@ -32,6 +39,16 @@ pub struct BrainService {
     reranker: Arc<dyn Reranker>,
     synthesizer: Arc<dyn Synthesizer>,
     activity: Arc<ActivityLog>,
+    /// Sources excluded from unscoped search/ask/who_knows/recall (pin `source=` bypasses).
+    noisy_sources: Arc<Vec<String>>,
+    /// Hot/warm/cold classification policy (thresholds + sequester rules, #325).
+    tier_policy: TierPolicy,
+    /// Ephemeral web augmentation for `ask --web` (default null — never persisted).
+    web_searcher: Arc<dyn crate::web::WebSearcher>,
+    /// Optional Jev judge for the `ask --web` local-sufficiency gate.
+    judge: Arc<dyn crate::eval::judge::Judge>,
+    /// Loaded config, for the settings page. `None` for embedded test brains.
+    config: Option<Arc<crate::types::Config>>,
 }
 
 /// Second-hop expansion: search shared tags from primary hits, merge unique atoms (#74).
@@ -39,6 +56,7 @@ async fn multi_hop_expand(
     brain: &BrainService,
     primary: Vec<SearchResult>,
     limit: usize,
+    filter: SearchFilter,
 ) -> Result<Vec<SearchResult>> {
     if primary.is_empty() {
         return Ok(primary);
@@ -76,11 +94,18 @@ async fn multi_hop_expand(
 
     // Bounded second-hop searches — concurrent fan-out (≤4).
     let tags: Vec<String> = tags.into_iter().take(4).collect();
+    // Hop queries carry the caller's hub team (#115) and provenance scope: a
+    // second-hop search with the default filter would pull other callers' atoms
+    // into the synthesized answer.
     let mut set = tokio::task::JoinSet::new();
     for tag in tags {
         let brain = brain.clone();
+        let filter = filter.clone();
         set.spawn(async move {
-            let hits = brain.hybrid_hits(&tag, 4).await.unwrap_or_default();
+            let hits = brain
+                .hybrid_hits_filtered(&tag, 4, filter.clone())
+                .await
+                .unwrap_or_default();
             let ids: Vec<String> = hits.iter().map(|r| r.atom.id.clone()).collect();
             brain.activity.record("search_hop", &tag, ids, None);
             hits
@@ -92,6 +117,9 @@ async fn multi_hop_expand(
             Err(_) => continue,
         };
         for mut r in hop {
+            if !filter.atom_visible(&r.atom) {
+                continue;
+            }
             if primary_ids.contains(&r.atom.id) {
                 continue;
             }
@@ -114,6 +142,39 @@ async fn multi_hop_expand(
     }
     merged.truncate(limit.max(1));
     Ok(merged)
+}
+
+/// Convert a [`crate::web::WebHit`] into an ephemeral pseudo-hit for the
+/// synthesizer context. `source=web`, `metadata.source_uri=url` so citations
+/// carry the URL; never upserted, never touched.
+fn web_hit_to_result(hit: &crate::web::WebHit) -> SearchResult {
+    let atom = KnowledgeAtom {
+        id: format!("web-{}", &crate::hashutil::sha256_hex(&hit.url)[..16]),
+        source: "web".into(),
+        source_id: hit.url.clone(),
+        title: hit.title.clone(),
+        summary: hit.snippet.chars().take(200).collect(),
+        content: hit.snippet.clone(),
+        tags: vec!["web".into()],
+        source_updated_at: Utc::now(),
+        indexed_at: Utc::now(),
+        metadata: {
+            let mut m = std::collections::HashMap::new();
+            m.insert("source_uri".to_string(), hit.url.clone());
+            if let Some(d) = &hit.date {
+                m.insert("published".to_string(), d.clone());
+            }
+            m
+        },
+        ..Default::default()
+    };
+    SearchResult {
+        atom,
+        score: 0.0,
+        rank: 0,
+        matched_by: vec!["web".into()],
+        degraded: Vec::new(),
+    }
 }
 
 impl BrainService {
@@ -145,26 +206,100 @@ impl BrainService {
             reranker,
             synthesizer,
             activity,
+            noisy_sources: Arc::new(
+                DEFAULT_NOISY_SOURCES
+                    .iter()
+                    .map(|s| (*s).to_string())
+                    .collect(),
+            ),
+            tier_policy: TierPolicy::default(),
+            web_searcher: Arc::new(crate::web::NullWebSearcher),
+            judge: Arc::new(crate::eval::judge::NullJudge),
+            config: None,
         }
+    }
+
+    /// Ephemeral web augmentation backend for `ask --web` (never persisted).
+    pub fn with_web_searcher(mut self, searcher: Arc<dyn crate::web::WebSearcher>) -> Self {
+        self.web_searcher = searcher;
+        self
+    }
+
+    pub fn with_config(mut self, config: Arc<crate::types::Config>) -> Self {
+        self.config = Some(config);
+        self
+    }
+
+    pub fn config(&self) -> Option<&crate::types::Config> {
+        self.config.as_deref()
+    }
+
+    /// Optional Jev judge for the ask-web sufficiency gate.
+    pub fn with_judge(mut self, judge: Arc<dyn crate::eval::judge::Judge>) -> Self {
+        self.judge = judge;
+        self
+    }
+
+    /// Configured tier policy (`[tiers]` + `[[tiers.rule]]`, #325).
+    pub fn with_tier_policy(mut self, policy: TierPolicy) -> Self {
+        self.tier_policy = policy;
+        self
     }
 
     pub fn activity(&self) -> Arc<ActivityLog> {
         Arc::clone(&self.activity)
     }
 
-    /// Hybrid search + markdown context expand (no activity record).
-    async fn hybrid_hits(&self, query: &str, limit: usize) -> Result<Vec<SearchResult>> {
-        self.hybrid_hits_filtered(query, limit, SearchFilter::default())
-            .await
+    fn is_noisy_source(&self, source: &str) -> bool {
+        self.noisy_sources.iter().any(|s| s == source)
     }
 
+    /// Unscoped: drop noisy sources then diversify. Pinned `source=` keeps that source only.
+    fn apply_retrieval_policy(
+        &self,
+        mut results: Vec<SearchResult>,
+        limit: usize,
+        source: Option<&str>,
+    ) -> Vec<SearchResult> {
+        if let Some(src) = source {
+            results.retain(|r| r.atom.source == src);
+            results.truncate(limit);
+            return results;
+        }
+        results.retain(|r| !self.is_noisy_source(&r.atom.source));
+        results = diversify_by_source(results, limit);
+        results.truncate(limit);
+        results
+    }
+
+    async fn touch_non_noisy(&self, results: &[SearchResult]) {
+        let ids: Vec<String> = results
+            .iter()
+            .filter(|r| !self.is_noisy_source(&r.atom.source))
+            .map(|r| r.atom.id.clone())
+            .collect();
+        self.touch_access_many(&ids).await;
+    }
+
+    /// Hybrid search + markdown context expand (no activity record).
     async fn hybrid_hits_filtered(
         &self,
         query: &str,
         limit: usize,
         filter: SearchFilter,
     ) -> Result<Vec<SearchResult>> {
-        let results = hybrid_search_filtered(
+        Ok(self.hybrid_hits_outcome(query, limit, filter).await?.0)
+    }
+
+    /// Hybrid search + context expand, also returning degraded arms.
+    async fn hybrid_hits_outcome(
+        &self,
+        query: &str,
+        limit: usize,
+        filter: SearchFilter,
+    ) -> Result<(Vec<SearchResult>, Vec<String>)> {
+        let hub_filter = filter.clone();
+        let outcome = hybrid_search_outcome(
             &self.store,
             &self.embedder,
             &self.reranker,
@@ -173,7 +308,15 @@ impl BrainService {
             filter,
         )
         .await?;
-        expand_markdown_context(&self.store, results).await
+        let degraded = outcome.degraded;
+        let mut results = outcome.results;
+        // Hub RBAC (#115): enforce the caller's lane in Rust as well as in the
+        // store's SQL. No-op without a hub team scope.
+        results.retain(|r| hub_filter.admits(&r.atom));
+        let mut results = expand_markdown_context_scoped(&self.store, results, &hub_filter).await?;
+        results.retain(|r| hub_filter.admits(&r.atom));
+        stamp_degraded(&mut results, &degraded);
+        Ok((results, degraded))
     }
 
     /// Search returning token-capped views (primary MCP payload).
@@ -198,15 +341,38 @@ impl BrainService {
         include_quarantine: bool,
         source: Option<&str>,
     ) -> Result<Vec<AgentAtomView>> {
-        let results = self
-            .search_scoped(query, limit, include_quarantine, source)
+        Ok(self
+            .search_views_outcome(query, limit, include_quarantine, source)
+            .await?
+            .0)
+    }
+
+    /// Like [`Self::search_views_scoped`] plus the degraded arms, which an empty
+    /// result list cannot carry on its own.
+    pub async fn search_views_outcome(
+        &self,
+        query: &str,
+        limit: usize,
+        include_quarantine: bool,
+        source: Option<&str>,
+    ) -> Result<(Vec<AgentAtomView>, Vec<String>)> {
+        let (results, degraded) = self
+            .search_scoped_hub_outcome(query, limit, include_quarantine, source, None)
             .await?;
-        Ok(agent_atom_views(results))
+        Ok((results.iter().map(view_from_result).collect(), degraded))
     }
 
     /// Total atoms in the store (dashboard / status).
     pub async fn atom_count(&self) -> Result<u64> {
         self.store.count().await
+    }
+
+    /// Reconcile state of each source (status).
+    pub async fn reconcile_overview(
+        &self,
+        modes: &[(String, crate::pipeline::ReconcileMode)],
+    ) -> Result<Vec<crate::pipeline::SourceReconcile>> {
+        crate::pipeline::reconcile_overview(self.store.as_ref(), modes).await
     }
 
     pub async fn lane_counts(&self) -> Result<(u64, u64, u64)> {
@@ -224,17 +390,32 @@ impl BrainService {
 
     /// Return up to `limit` atoms ordered newest-first (dashboard default view).
     pub async fn list_atoms(&self, limit: usize) -> Result<Vec<KnowledgeAtom>> {
-        self.list_atoms_filtered(limit, false).await
+        self.list_atoms_filtered(limit, false, None).await
     }
 
     pub async fn list_atoms_filtered(
         &self,
         limit: usize,
         include_quarantine: bool,
+        hub_team_id: Option<&str>,
     ) -> Result<Vec<KnowledgeAtom>> {
-        self.store
-            .list_atoms(limit, SearchFilter::trusted(!include_quarantine))
-            .await
+        let filter = SearchFilter::trusted(!include_quarantine).with_hub_team(hub_team_id);
+        let mut atoms = self.store.list_atoms(limit, filter.clone()).await?;
+        atoms.retain(|a| filter.admits(a));
+        Ok(atoms)
+    }
+
+    pub async fn list_atoms_for_caller(
+        &self,
+        limit: usize,
+        include_quarantine: bool,
+        hub_team_id: Option<&str>,
+        caller_ctx: Option<&WriteContext>,
+    ) -> Result<Vec<KnowledgeAtom>> {
+        let filter = SearchFilter::trusted(!include_quarantine)
+            .with_hub_team(hub_team_id)
+            .with_provenance_caller(None, caller_ctx);
+        self.store.list_atoms_visible(limit, filter).await
     }
 
     /// Explicit promote (never called from remember).
@@ -250,8 +431,22 @@ impl BrainService {
         Ok(res)
     }
 
+    /// Which synthesizer an ask would use now (`openrouter` or `extractive`).
+    pub fn synthesizer_name(&self) -> &str {
+        self.synthesizer.name()
+    }
+
+    /// Hot / warm / cold for one atom under the configured [`TierPolicy`].
+    pub fn memory_tier(&self, atom: &KnowledgeAtom) -> MemoryTier {
+        classify_atom(atom, Utc::now(), &self.tier_policy)
+    }
+
     pub fn store(&self) -> Arc<dyn Store> {
         Arc::clone(&self.store)
+    }
+
+    pub(crate) fn store_ref(&self) -> &dyn Store {
+        self.store.as_ref()
     }
 
     /// Embedder handle for loopback ingest (skip-on-quarantine applied by caller).
@@ -279,35 +474,337 @@ impl BrainService {
         include_quarantine: bool,
         source: Option<&str>,
     ) -> Result<Vec<SearchResult>> {
-        self.search_scoped_exec(query, limit, !include_quarantine, source)
+        self.search_scoped_hub(query, limit, include_quarantine, source, None)
             .await
     }
 
-    async fn search_scoped_exec(
+    pub async fn search_scoped_hub(
         &self,
         query: &str,
         limit: usize,
-        trusted_only: bool,
+        include_quarantine: bool,
         source: Option<&str>,
+        hub_team_id: Option<&str>,
     ) -> Result<Vec<SearchResult>> {
-        let filter = SearchFilter::trusted(trusted_only);
+        Ok(self
+            .search_scoped_hub_outcome(query, limit, include_quarantine, source, hub_team_id)
+            .await?
+            .0)
+    }
+
+    /// Like [`Self::search_scoped_hub`] plus the degraded arms (empty when healthy).
+    pub async fn search_scoped_hub_outcome(
+        &self,
+        query: &str,
+        limit: usize,
+        include_quarantine: bool,
+        source: Option<&str>,
+        hub_team_id: Option<&str>,
+    ) -> Result<(Vec<SearchResult>, Vec<String>)> {
+        self.search_scoped_hub_ctx(query, limit, include_quarantine, source, hub_team_id, None)
+            .await
+    }
+
+    /// Like [`Self::search_scoped_hub_outcome`] with the caller's provenance scope.
+    pub async fn search_scoped_hub_ctx(
+        &self,
+        query: &str,
+        limit: usize,
+        include_quarantine: bool,
+        source: Option<&str>,
+        hub_team_id: Option<&str>,
+        caller_ctx: Option<&WriteContext>,
+    ) -> Result<(Vec<SearchResult>, Vec<String>)> {
+        let filter = SearchFilter::trusted(!include_quarantine)
+            .with_hub_team(hub_team_id)
+            .with_provenance_caller(None, caller_ctx);
         let src = source.map(str::trim).filter(|s| !s.is_empty());
         let fetch = if src.is_some() {
             (limit.max(1) * 8).min(80)
         } else {
             (limit.max(1) * 4).min(40)
         };
-        let mut results = self.hybrid_hits_filtered(query, fetch, filter).await?;
-        if let Some(src) = src {
-            results.retain(|r| r.atom.source == src);
-        } else {
-            results = diversify_by_source(results, limit);
-        }
-        results.truncate(limit);
+        let (mut results, degraded) = self.hybrid_hits_outcome(query, fetch, filter).await?;
+        results = self.apply_retrieval_policy(results, limit, src);
         let ids: Vec<String> = results.iter().map(|r| r.atom.id.clone()).collect();
-        self.touch_access_many(&ids).await;
+        self.touch_non_noisy(&results).await;
+        self.activity.record("search", query, ids, None);
+        Ok((results, degraded))
+    }
+
+    /// Search with an explicit filter (temporal flags from CLI, tests).
+    pub async fn search_with_filter(
+        &self,
+        query: &str,
+        limit: usize,
+        filter: SearchFilter,
+    ) -> Result<Vec<SearchResult>> {
+        let fetch = (limit.max(1) * 4).min(40);
+        let mut results = self.hybrid_hits_filtered(query, fetch, filter).await?;
+        results = self.apply_retrieval_policy(results, limit, None);
+        let ids: Vec<String> = results.iter().map(|r| r.atom.id.clone()).collect();
+        self.touch_non_noisy(&results).await;
         self.activity.record("search", query, ids, None);
         Ok(results)
+    }
+
+    pub async fn ask_with_team(&self, question: &str, hub_team_id: Option<&str>) -> Result<Answer> {
+        let filter = SearchFilter::default().with_hub_team(hub_team_id);
+        self.ask_with_filter(question, filter).await
+    }
+
+    /// Ask with an explicit filter (temporal flags from CLI, tests).
+    pub async fn ask_with_filter(&self, question: &str, filter: SearchFilter) -> Result<Answer> {
+        let primary = self
+            .hybrid_hits_filtered(question, 16, filter.clone())
+            .await?;
+        let primary = self.apply_retrieval_policy(primary, 8, None);
+        let hits = multi_hop_expand(self, primary, 8, filter.clone()).await?;
+        let hits = self.apply_retrieval_policy(hits, 8, None);
+        let mut answer = self.synthesizer.synthesize(question, &hits).await?;
+        if answer.graph_chain.is_empty() {
+            answer.graph_chain = crate::synthesize::graph_chain_from_hits(&hits);
+        }
+        answer.gaps = crate::query::analyze_gaps(question, &hits);
+        let ids: Vec<String> = hits.iter().map(|r| r.atom.id.clone()).collect();
+        let detail: Option<String> = {
+            let t: String = answer.answer.chars().take(160).collect();
+            if t.is_empty() {
+                None
+            } else {
+                Some(t)
+            }
+        };
+        self.touch_non_noisy(&hits).await;
+        self.activity.record("ask", question, ids, detail);
+        Ok(answer)
+    }
+
+    /// `ask` with opt-in ephemeral web augmentation (`ask --web`).
+    ///
+    /// Local retrieval runs first. When the local context is judged thin —
+    /// Jev `noul` when a judge is configured, else a minimum-hit floor — one
+    /// Perplexity `/search` call appends `source=web` pseudo-hits to the
+    /// synthesizer context. Web hits are never written to the store and are
+    /// excluded from `touch_access`, activity ids, `graph_chain`, and quality
+    /// boosts; citations carry `source=web` + `url` via `metadata.source_uri`.
+    pub async fn ask_with_web(
+        &self,
+        question: &str,
+        hub_team_id: Option<&str>,
+        min_local_hits: usize,
+    ) -> Result<Answer> {
+        let filter = SearchFilter::default().with_hub_team(hub_team_id);
+        self.ask_with_web_filtered(question, filter, min_local_hits)
+            .await
+    }
+
+    /// `ask --web` with an explicit filter (temporal flags from CLI).
+    pub async fn ask_with_web_filtered(
+        &self,
+        question: &str,
+        filter: SearchFilter,
+        min_local_hits: usize,
+    ) -> Result<Answer> {
+        let primary = self
+            .hybrid_hits_filtered(question, 16, filter.clone())
+            .await?;
+        let primary = self.apply_retrieval_policy(primary, 8, None);
+        let hits = multi_hop_expand(self, primary, 8, filter.clone()).await?;
+        let hits = self.apply_retrieval_policy(hits, 8, None);
+
+        let sufficient = self
+            .local_context_sufficient(question, &hits, min_local_hits)
+            .await;
+        let mut web_hits: Vec<crate::web::WebHit> = Vec::new();
+        if !sufficient && self.web_searcher.is_live() {
+            match self.web_searcher.search(question, 3).await {
+                Ok(h) => web_hits = h,
+                Err(e) => {
+                    tracing::warn!("web search failed: {e:#} — answering locally");
+                }
+            }
+        } else if !sufficient && !self.web_searcher.is_live() {
+            tracing::info!("local context thin but no PERPLEXITY_API_KEY — answering locally");
+        }
+
+        let mut merged = hits.clone();
+        merged.extend(web_hits.iter().map(web_hit_to_result));
+        let mut answer = self.synthesizer.synthesize(question, &merged).await?;
+        // Provenance and gaps are local-only: web pseudo-hits never enter
+        // graph_chain, and gaps describe what *the brain* lacks — web hits
+        // patched over them but nothing was learned.
+        answer.graph_chain = crate::synthesize::graph_chain_from_hits(&hits);
+        answer.gaps = crate::query::analyze_gaps(question, &hits);
+        let ids: Vec<String> = hits.iter().map(|r| r.atom.id.clone()).collect();
+        let detail: Option<String> = {
+            let t: String = answer.answer.chars().take(160).collect();
+            if t.is_empty() {
+                None
+            } else {
+                Some(format!("web={} {}", web_hits.len(), t))
+            }
+        };
+        self.touch_non_noisy(&hits).await;
+        self.activity.record("ask_web", question, ids, detail);
+        Ok(answer)
+    }
+
+    /// Is the local context enough to answer, or should we spend a web call?
+    /// Judge `noul` when live; otherwise a minimum-hit floor.
+    async fn local_context_sufficient(
+        &self,
+        question: &str,
+        hits: &[SearchResult],
+        min_local_hits: usize,
+    ) -> bool {
+        if hits.len() < min_local_hits {
+            return false;
+        }
+        if !self.judge.is_live() {
+            return true;
+        }
+        let state = serde_json::json!({
+            "question": question,
+            "excerpts": hits.iter().take(4).map(|r| {
+                serde_json::json!({
+                    "title": r.atom.title,
+                    "excerpt": r.atom.content.chars().take(300).collect::<String>(),
+                })
+            }).collect::<Vec<_>>(),
+        });
+        let questions = vec![(
+            "sufficient".to_string(),
+            crate::eval::judge::Question::Noul {
+                instructions:
+                    "Do the excerpts contain enough information to answer the question directly?"
+                        .into(),
+                on_true: "Sufficient — answer locally".into(),
+                on_false: "Insufficient — needs outside context".into(),
+            },
+        )];
+        match self.judge.decide(&state, &questions).await {
+            Ok(answers) => answers
+                .noul
+                .get("sufficient")
+                .and_then(serde_json::Value::as_f64)
+                .map(|p| p >= 0.5)
+                .unwrap_or(true),
+            Err(e) => {
+                tracing::warn!("sufficiency judge failed: {e:#} — answering locally");
+                true
+            }
+        }
+    }
+
+    /// Hub lane plus the caller's provenance scope, for reads outside search.
+    pub(crate) fn caller_read_filter(
+        hub_team_id: Option<&str>,
+        caller_ctx: Option<&WriteContext>,
+    ) -> SearchFilter {
+        SearchFilter::default()
+            .with_hub_team(hub_team_id)
+            .with_provenance_caller(None, caller_ctx)
+    }
+
+    /// Whether a restricted caller may not see atom `id`. A missing atom is
+    /// hidden too, so the two look the same. Unrestricted callers get `false`.
+    pub(crate) async fn hidden_from(&self, id: &str, filter: &SearchFilter) -> Result<bool> {
+        if filter.hub_team_scope().is_none() && filter.provenance_scope.is_none() {
+            return Ok(false);
+        }
+        let atom = self.store.get(id.trim()).await?;
+        Ok(!atom.is_some_and(|a| filter.atom_visible(&a)))
+    }
+
+    pub async fn ask_for_caller(
+        &self,
+        question: &str,
+        hub_team_id: Option<&str>,
+        caller_ctx: Option<&WriteContext>,
+        web: bool,
+    ) -> Result<Answer> {
+        let filter = Self::caller_read_filter(hub_team_id, caller_ctx);
+        if web {
+            self.ask_with_web_filtered(question, filter, 2).await
+        } else {
+            self.ask_with_filter(question, filter).await
+        }
+    }
+
+    pub async fn who_knows_for_caller(
+        &self,
+        topic: &str,
+        limit: usize,
+        hub_team_id: Option<&str>,
+        caller_ctx: Option<&WriteContext>,
+    ) -> Result<Vec<WhoKnowsEntry>> {
+        let filter = Self::caller_read_filter(hub_team_id, caller_ctx);
+        let limit = limit.max(1);
+        let mut hits = self
+            .hybrid_hits_filtered(topic, hybrid_fetch_cap(limit), filter)
+            .await?;
+        hits = self.apply_retrieval_policy(hits, limit, None);
+        let ids: Vec<String> = hits.iter().map(|r| r.atom.id.clone()).collect();
+        self.touch_non_noisy(&hits).await;
+        self.activity.record("who_knows", topic, ids, None);
+        Ok(who_knows_from_hits(&hits))
+    }
+
+    /// Cite by source key; returns `None` when out of scope for the caller.
+    pub async fn cite_for_caller(
+        &self,
+        source: &str,
+        source_id: &str,
+        hub_team_id: Option<&str>,
+        caller_ctx: Option<&WriteContext>,
+    ) -> Result<Option<Citation>> {
+        let filter = Self::caller_read_filter(hub_team_id, caller_ctx);
+        let Some(atom) = self
+            .store
+            .get_by_source_id_scoped(source, source_id, &filter)
+            .await?
+        else {
+            self.activity.record(
+                "cite",
+                &format!("{source}/{source_id}"),
+                vec![],
+                Some("miss".into()),
+            );
+            return Ok(None);
+        };
+        if !filter.atom_visible(&atom) {
+            self.activity.record(
+                "cite",
+                &format!("{source}/{source_id}"),
+                vec![],
+                Some("out_of_scope".into()),
+            );
+            return Ok(None);
+        }
+        let id = atom.id.clone();
+        let _ = self.store.touch_access(&id).await;
+        self.activity
+            .record("cite", &format!("{source}/{source_id}"), vec![id], None);
+        Ok(Some(citation_from_atom(&atom, 1.0, true)))
+    }
+
+    pub async fn who_knows_with_team(
+        &self,
+        topic: &str,
+        limit: usize,
+        hub_team_id: Option<&str>,
+    ) -> Result<Vec<WhoKnowsEntry>> {
+        let filter = SearchFilter::default().with_hub_team(hub_team_id);
+        let limit = limit.max(1);
+        let mut hits = self
+            .hybrid_hits_filtered(topic, hybrid_fetch_cap(limit), filter)
+            .await?;
+        hits = self.apply_retrieval_policy(hits, limit, None);
+        let ids: Vec<String> = hits.iter().map(|r| r.atom.id.clone()).collect();
+        self.touch_non_noisy(&hits).await;
+        self.activity.record("who_knows", topic, ids, None);
+        Ok(who_knows_from_hits(&hits))
     }
 
     /// Agent-optimized recall: project-scoped search returning token-capped views.
@@ -326,36 +823,63 @@ impl BrainService {
         limit: usize,
         include_quarantine: bool,
     ) -> Result<Vec<AgentAtomView>> {
-        self.recall_for_agent_exec(project, query, limit, !include_quarantine)
-            .await
+        Ok(self
+            .recall_for_agent_outcome(project, query, limit, include_quarantine, None)
+            .await?
+            .0)
     }
 
-    async fn recall_for_agent_exec(
+    /// Like [`Self::recall_for_agent`] limited to a hub caller's lane (#115),
+    /// plus the degraded arms (empty when healthy).
+    pub async fn recall_for_agent_outcome(
         &self,
         project: &str,
         query: &str,
         limit: usize,
-        trusted_only: bool,
-    ) -> Result<Vec<AgentAtomView>> {
+        include_quarantine: bool,
+        hub_team_id: Option<&str>,
+    ) -> Result<(Vec<AgentAtomView>, Vec<String>)> {
+        self.recall_for_agent_ctx(project, query, limit, include_quarantine, hub_team_id, None)
+            .await
+    }
+
+    /// Like [`Self::recall_for_agent_outcome`] with the caller's provenance scope.
+    pub async fn recall_for_agent_ctx(
+        &self,
+        project: &str,
+        query: &str,
+        limit: usize,
+        include_quarantine: bool,
+        hub_team_id: Option<&str>,
+        caller_ctx: Option<&WriteContext>,
+    ) -> Result<(Vec<AgentAtomView>, Vec<String>)> {
         let project = normalize_project(project);
-        let filter = SearchFilter::trusted(trusted_only).with_project(Some(&project));
+        let filter = SearchFilter::trusted(!include_quarantine)
+            .with_project(Some(&project))
+            .with_hub_team(hub_team_id)
+            .with_provenance_caller(None, caller_ctx);
         let limit = limit.max(1);
-        let mut results = self
-            .hybrid_hits_filtered(query, (limit * 4).min(40), filter)
+        let (mut results, degraded) = self
+            .hybrid_hits_outcome(query, hybrid_fetch_cap(limit), filter)
             .await?;
         // Belt and braces: SQL already scoped, this catches any store impl that ignores it.
         results.retain(|r| r.atom.project_id() == project);
-        results.truncate(limit);
+        results = self.apply_retrieval_policy(results, limit, None);
         let ids: Vec<String> = results.iter().map(|r| r.atom.id.clone()).collect();
-        self.touch_access_many(&ids).await;
+        self.touch_non_noisy(&results).await;
         self.activity
             .record("recall", query, ids, Some(format!("project={project}")));
-        Ok(agent_atom_views(results))
+        Ok((results.iter().map(view_from_result).collect(), degraded))
     }
 
-    /// Hot / warm / cold counts under default [`TierPolicy`].
+    /// The configured memory-tier policy.
+    pub fn tier_policy(&self) -> TierPolicy {
+        self.tier_policy.clone()
+    }
+
+    /// Hot / warm / cold counts under the configured [`TierPolicy`].
     pub async fn tier_counts(&self) -> Result<(u64, u64, u64)> {
-        self.store.count_by_tier(TierPolicy::default()).await
+        self.store.count_by_tier(self.tier_policy.clone()).await
     }
 
     /// Graph stubs for the Brain UI (foveated whole-brain load).
@@ -364,31 +888,56 @@ impl BrainService {
         tier: Option<MemoryTier>,
         limit: usize,
         include_quarantine: bool,
+        source: Option<&str>,
+        exclude_source: Option<&str>,
+    ) -> Result<Vec<GraphNode>> {
+        self.list_graph_nodes_for_caller(
+            tier,
+            limit,
+            include_quarantine,
+            source,
+            exclude_source,
+            None,
+        )
+        .await
+    }
+
+    pub async fn list_graph_nodes_for_caller(
+        &self,
+        tier: Option<MemoryTier>,
+        limit: usize,
+        include_quarantine: bool,
+        source: Option<&str>,
+        exclude_source: Option<&str>,
+        caller_ctx: Option<&WriteContext>,
     ) -> Result<Vec<GraphNode>> {
         self.store
             .list_graph_nodes(
                 tier,
                 limit,
-                SearchFilter::trusted(!include_quarantine),
-                TierPolicy::default(),
+                SearchFilter::trusted(!include_quarantine)
+                    .with_source(source)
+                    .with_exclude_source(exclude_source)
+                    .with_provenance_caller(None, caller_ctx),
+                self.tier_policy.clone(),
             )
             .await
     }
 
-    /// Bump access timestamp (UI focus / explicit touch).
-    pub async fn touch_access(&self, id: &str) -> Result<Option<KnowledgeAtom>> {
-        self.store.touch_access(id).await?;
-        self.store.get(id).await
-    }
-
-    async fn touch_access_many(&self, ids: &[String]) {
-        for id in ids {
-            let _ = self.store.touch_access(id).await;
-        }
-    }
-
-    async fn cite_exec(&self, source: &str, source_id: &str) -> Result<Option<Citation>> {
-        let Some(atom) = self.store.get_by_source_id(source, source_id).await? else {
+    /// One citation, limited to a hub caller's lane (#115). An atom outside the
+    /// lane is reported as a miss, indistinguishable from a missing atom.
+    pub async fn cite_scoped(
+        &self,
+        source: &str,
+        source_id: &str,
+        hub_team_id: Option<&str>,
+    ) -> Result<Option<Citation>> {
+        let filter = SearchFilter::default().with_hub_team(hub_team_id);
+        let found = self
+            .store
+            .get_by_source_id_scoped(source, source_id, &filter)
+            .await?;
+        let Some(atom) = found else {
             self.activity.record(
                 "cite",
                 &format!("{source}/{source_id}"),
@@ -404,20 +953,38 @@ impl BrainService {
         Ok(Some(citation_from_atom(&atom, 1.0, true)))
     }
 
-    async fn who_knows_exec(&self, topic: &str, limit: usize) -> Result<Vec<WhoKnowsEntry>> {
-        let hits = self.hybrid_hits(topic, limit.max(1)).await?;
-        let ids: Vec<String> = hits.iter().map(|r| r.atom.id.clone()).collect();
-        self.activity.record("who_knows", topic, ids, None);
-        Ok(who_knows_from_hits(&hits))
+    /// Bump access timestamp (UI focus / explicit touch).
+    pub async fn touch_access(&self, id: &str) -> Result<Option<KnowledgeAtom>> {
+        self.touch_access_for_caller(id, None).await
+    }
+
+    pub async fn touch_access_for_caller(
+        &self,
+        id: &str,
+        caller_ctx: Option<&WriteContext>,
+    ) -> Result<Option<KnowledgeAtom>> {
+        let filter = SearchFilter::default().with_provenance_caller(None, caller_ctx);
+        let Some(atom) = self.store.get(id).await? else {
+            return Ok(None);
+        };
+        if !filter.atom_visible(&atom) {
+            return Ok(None);
+        }
+        self.store.touch_access(id).await?;
+        self.store.get(id).await
+    }
+
+    async fn touch_access_many(&self, ids: &[String]) {
+        for id in ids {
+            let _ = self.store.touch_access(id).await;
+        }
     }
 }
 
-/// Map raw hits to the token-capped view payload shared by Rust and Blood read paths.
-fn agent_atom_views(results: Vec<SearchResult>) -> Vec<AgentAtomView> {
-    results
-        .into_iter()
-        .map(|r| AgentAtomView::from_atom(&r.atom, r.score, DEFAULT_EXCERPT_CAP))
-        .collect()
+fn view_from_result(r: &SearchResult) -> AgentAtomView {
+    let mut view = AgentAtomView::from_atom(&r.atom, r.score, DEFAULT_EXCERPT_CAP);
+    view.degraded = r.degraded.clone();
+    view
 }
 
 /// Cap how many hits any one connector can take in an unscoped search.
@@ -497,7 +1064,7 @@ impl BrainService {
             .await
     }
 
-    /// MCP/CLI scoped search read path with optional BloodQL plan validation.
+    /// Search views with optional BloodQL plan validation.
     pub async fn search_views_scoped_via_blood(
         &self,
         query: &str,
@@ -505,10 +1072,33 @@ impl BrainService {
         include_quarantine: bool,
         source: Option<&str>,
     ) -> Result<Vec<AgentAtomView>> {
-        Ok(agent_atom_views(
-            self.search_scoped_via_blood(query, limit, include_quarantine, source)
-                .await?,
-        ))
+        Ok(self
+            .search_views_hub_ctx_via_blood(query, limit, include_quarantine, source, None, None)
+            .await?
+            .0)
+    }
+
+    /// Search views with caller lane/provenance scope and BloodQL validation.
+    pub async fn search_views_hub_ctx_via_blood(
+        &self,
+        query: &str,
+        limit: usize,
+        include_quarantine: bool,
+        source: Option<&str>,
+        hub_team_id: Option<&str>,
+        caller_ctx: Option<&WriteContext>,
+    ) -> Result<(Vec<AgentAtomView>, Vec<String>)> {
+        let (results, degraded) = self
+            .search_scoped_hub_ctx_via_blood(
+                query,
+                limit,
+                include_quarantine,
+                source,
+                hub_team_id,
+                caller_ctx,
+            )
+            .await?;
+        Ok((results.iter().map(view_from_result).collect(), degraded))
     }
 
     /// HTTP/MCP/CLI scoped search read path returning raw store hits.
@@ -519,23 +1109,53 @@ impl BrainService {
         include_quarantine: bool,
         source: Option<&str>,
     ) -> Result<Vec<SearchResult>> {
-        if let Ok(limit) = u64::try_from(limit) {
+        Ok(self
+            .search_scoped_hub_ctx_via_blood(query, limit, include_quarantine, source, None, None)
+            .await?
+            .0)
+    }
+
+    /// Scoped search with caller lane/provenance scope and BloodQL validation.
+    pub async fn search_scoped_hub_ctx_via_blood(
+        &self,
+        query: &str,
+        limit: usize,
+        include_quarantine: bool,
+        source: Option<&str>,
+        hub_team_id: Option<&str>,
+        caller_ctx: Option<&WriteContext>,
+    ) -> Result<(Vec<SearchResult>, Vec<String>)> {
+        if let Ok(plan_limit) = u64::try_from(limit) {
             let expected = BloodQlPlan {
                 op: BloodQlOp::Search,
                 query: query.to_string(),
                 project: None,
-                limit,
+                limit: plan_limit,
                 trusted_only: !include_quarantine,
                 tags: Vec::new(),
             };
             if let Some(plan) = self.plan_blood_read(expected).await {
                 return self
-                    .search_scoped_exec(&plan.query, plan.limit as usize, plan.trusted_only, source)
+                    .search_scoped_hub_ctx(
+                        &plan.query,
+                        plan.limit as usize,
+                        !plan.trusted_only,
+                        source,
+                        hub_team_id,
+                        caller_ctx,
+                    )
                     .await;
             }
         }
-        self.search_scoped(query, limit, include_quarantine, source)
-            .await
+        self.search_scoped_hub_ctx(
+            query,
+            limit,
+            include_quarantine,
+            source,
+            hub_team_id,
+            caller_ctx,
+        )
+        .await
     }
 
     /// MCP recall read path with optional BloodQL plan validation.
@@ -546,35 +1166,72 @@ impl BrainService {
         limit: usize,
         include_quarantine: bool,
     ) -> Result<Vec<AgentAtomView>> {
+        Ok(self
+            .recall_for_agent_ctx_via_blood(project, query, limit, include_quarantine, None, None)
+            .await?
+            .0)
+    }
+
+    /// Recall with caller lane/provenance scope and BloodQL validation.
+    pub async fn recall_for_agent_ctx_via_blood(
+        &self,
+        project: &str,
+        query: &str,
+        limit: usize,
+        include_quarantine: bool,
+        hub_team_id: Option<&str>,
+        caller_ctx: Option<&WriteContext>,
+    ) -> Result<(Vec<AgentAtomView>, Vec<String>)> {
         let normalized_project = normalize_project(project);
         let effective_limit = limit.max(1);
         if let Ok(plan_limit) = u64::try_from(effective_limit) {
             let expected = BloodQlPlan {
                 op: BloodQlOp::Recall,
                 query: query.to_string(),
-                project: Some(normalized_project),
+                project: Some(normalized_project.clone()),
                 limit: plan_limit,
                 trusted_only: !include_quarantine,
                 tags: Vec::new(),
             };
             if let Some(plan) = self.plan_blood_read(expected).await {
-                let planned_project = plan.project.as_deref().unwrap_or_default();
+                let planned_project = plan.project.as_deref().unwrap_or(&normalized_project);
                 return self
-                    .recall_for_agent_exec(
+                    .recall_for_agent_ctx(
                         planned_project,
                         &plan.query,
                         plan.limit as usize,
-                        plan.trusted_only,
+                        !plan.trusted_only,
+                        hub_team_id,
+                        caller_ctx,
                     )
                     .await;
             }
         }
-        self.recall_for_agent(project, query, limit, include_quarantine)
-            .await
+        self.recall_for_agent_ctx(
+            project,
+            query,
+            limit,
+            include_quarantine,
+            hub_team_id,
+            caller_ctx,
+        )
+        .await
     }
 
     /// MCP cite read path with optional BloodQL plan validation.
     pub async fn cite_via_blood(&self, source: &str, source_id: &str) -> Result<Option<Citation>> {
+        self.cite_for_caller_via_blood(source, source_id, None, None)
+            .await
+    }
+
+    /// Cite with caller lane/provenance scope and BloodQL validation.
+    pub async fn cite_for_caller_via_blood(
+        &self,
+        source: &str,
+        source_id: &str,
+        hub_team_id: Option<&str>,
+        caller_ctx: Option<&WriteContext>,
+    ) -> Result<Option<Citation>> {
         let expected = BloodQlPlan {
             op: BloodQlOp::Cite,
             query: format!("{source}/{source_id}"),
@@ -586,14 +1243,17 @@ impl BrainService {
         if let Some(plan) = self.plan_blood_read(expected).await {
             if let Some((planned_source, planned_source_id)) = plan.query.split_once('/') {
                 if planned_source == source && planned_source_id == source_id {
-                    return self.cite_exec(planned_source, planned_source_id).await;
+                    return self
+                        .cite_for_caller(planned_source, planned_source_id, hub_team_id, caller_ctx)
+                        .await;
                 }
             }
             tracing::warn!(
                 "Blood cite plan did not map back to source/source_id; using Rust cite path"
             );
         }
-        self.cite_exec(source, source_id).await
+        self.cite_for_caller(source, source_id, hub_team_id, caller_ctx)
+            .await
     }
 
     /// MCP/CLI who_knows read path with optional BloodQL plan validation.
@@ -601,6 +1261,18 @@ impl BrainService {
         &self,
         topic: &str,
         limit: usize,
+    ) -> Result<Vec<WhoKnowsEntry>> {
+        self.who_knows_for_caller_via_blood(topic, limit, None, None)
+            .await
+    }
+
+    /// Who-knows with caller lane/provenance scope and BloodQL validation.
+    pub async fn who_knows_for_caller_via_blood(
+        &self,
+        topic: &str,
+        limit: usize,
+        hub_team_id: Option<&str>,
+        caller_ctx: Option<&WriteContext>,
     ) -> Result<Vec<WhoKnowsEntry>> {
         let effective_limit = limit.max(1);
         if let Ok(plan_limit) = u64::try_from(effective_limit) {
@@ -613,10 +1285,13 @@ impl BrainService {
                 tags: Vec::new(),
             };
             if let Some(plan) = self.plan_blood_read(expected).await {
-                return self.who_knows_exec(&plan.query, plan.limit as usize).await;
+                return self
+                    .who_knows_for_caller(&plan.query, plan.limit as usize, hub_team_id, caller_ctx)
+                    .await;
             }
         }
-        self.who_knows_exec(topic, limit).await
+        self.who_knows_for_caller(topic, limit, hub_team_id, caller_ctx)
+            .await
     }
 }
 
@@ -628,7 +1303,7 @@ impl BrainService {
         query: &str,
         limit: usize,
     ) -> Result<Vec<AgentAtomView>> {
-        self.search_views(query, limit).await
+        self.search_views_scoped(query, limit, false, None).await
     }
 
     pub async fn search_views_scoped_via_blood(
@@ -642,6 +1317,28 @@ impl BrainService {
             .await
     }
 
+    pub async fn search_views_hub_ctx_via_blood(
+        &self,
+        query: &str,
+        limit: usize,
+        include_quarantine: bool,
+        source: Option<&str>,
+        hub_team_id: Option<&str>,
+        caller_ctx: Option<&WriteContext>,
+    ) -> Result<(Vec<AgentAtomView>, Vec<String>)> {
+        let (results, degraded) = self
+            .search_scoped_hub_ctx(
+                query,
+                limit,
+                include_quarantine,
+                source,
+                hub_team_id,
+                caller_ctx,
+            )
+            .await?;
+        Ok((results.iter().map(view_from_result).collect(), degraded))
+    }
+
     pub async fn search_scoped_via_blood(
         &self,
         query: &str,
@@ -651,6 +1348,26 @@ impl BrainService {
     ) -> Result<Vec<SearchResult>> {
         self.search_scoped(query, limit, include_quarantine, source)
             .await
+    }
+
+    pub async fn search_scoped_hub_ctx_via_blood(
+        &self,
+        query: &str,
+        limit: usize,
+        include_quarantine: bool,
+        source: Option<&str>,
+        hub_team_id: Option<&str>,
+        caller_ctx: Option<&WriteContext>,
+    ) -> Result<(Vec<SearchResult>, Vec<String>)> {
+        self.search_scoped_hub_ctx(
+            query,
+            limit,
+            include_quarantine,
+            source,
+            hub_team_id,
+            caller_ctx,
+        )
+        .await
     }
 
     pub async fn recall_for_agent_via_blood(
@@ -664,8 +1381,39 @@ impl BrainService {
             .await
     }
 
+    pub async fn recall_for_agent_ctx_via_blood(
+        &self,
+        project: &str,
+        query: &str,
+        limit: usize,
+        include_quarantine: bool,
+        hub_team_id: Option<&str>,
+        caller_ctx: Option<&WriteContext>,
+    ) -> Result<(Vec<AgentAtomView>, Vec<String>)> {
+        self.recall_for_agent_ctx(
+            project,
+            query,
+            limit,
+            include_quarantine,
+            hub_team_id,
+            caller_ctx,
+        )
+        .await
+    }
+
     pub async fn cite_via_blood(&self, source: &str, source_id: &str) -> Result<Option<Citation>> {
-        self.cite_exec(source, source_id).await
+        self.cite_scoped(source, source_id, None).await
+    }
+
+    pub async fn cite_for_caller_via_blood(
+        &self,
+        source: &str,
+        source_id: &str,
+        hub_team_id: Option<&str>,
+        caller_ctx: Option<&WriteContext>,
+    ) -> Result<Option<Citation>> {
+        self.cite_for_caller(source, source_id, hub_team_id, caller_ctx)
+            .await
     }
 
     pub async fn who_knows_via_blood(
@@ -673,7 +1421,18 @@ impl BrainService {
         topic: &str,
         limit: usize,
     ) -> Result<Vec<WhoKnowsEntry>> {
-        self.who_knows_exec(topic, limit).await
+        self.who_knows_with_team(topic, limit, None).await
+    }
+
+    pub async fn who_knows_for_caller_via_blood(
+        &self,
+        topic: &str,
+        limit: usize,
+        hub_team_id: Option<&str>,
+        caller_ctx: Option<&WriteContext>,
+    ) -> Result<Vec<WhoKnowsEntry>> {
+        self.who_knows_for_caller(topic, limit, hub_team_id, caller_ctx)
+            .await
     }
 }
 
@@ -684,31 +1443,15 @@ impl AgentRead for BrainService {
     }
 
     async fn cite(&self, source: &str, source_id: &str) -> Result<Option<Citation>> {
-        self.cite_exec(source, source_id).await
+        self.cite_scoped(source, source_id, None).await
     }
 
     async fn ask(&self, question: &str) -> Result<Answer> {
-        let primary = self.hybrid_hits(question, 8).await?;
-        let hits = multi_hop_expand(self, primary, 8).await?;
-        let mut answer = self.synthesizer.synthesize(question, &hits).await?;
-        if answer.graph_chain.is_empty() {
-            answer.graph_chain = crate::synthesize::graph_chain_from_hits(&hits);
-        }
-        let ids: Vec<String> = hits.iter().map(|r| r.atom.id.clone()).collect();
-        let detail: Option<String> = {
-            let t: String = answer.answer.chars().take(160).collect();
-            if t.is_empty() {
-                None
-            } else {
-                Some(t)
-            }
-        };
-        self.activity.record("ask", question, ids, detail);
-        Ok(answer)
+        self.ask_with_team(question, None).await
     }
 
     async fn who_knows(&self, topic: &str, limit: usize) -> Result<Vec<WhoKnowsEntry>> {
-        self.who_knows_exec(topic, limit).await
+        self.who_knows_with_team(topic, limit, None).await
     }
 }
 
@@ -796,6 +1539,7 @@ impl BrainService {
             metadata: meta,
             ..Default::default()
         };
+        crate::provenance::stamp_atom(&mut atom, ctx, "agent_write");
 
         let outcome = evaluate(self.store.as_ref(), &atom).await?;
         apply_gate(&mut atom, outcome);
@@ -813,9 +1557,10 @@ impl BrainService {
 
         // KTD7: skip embed on quarantine (don't pay / pollute atoms_vec).
         if atom.trust_lane == crate::types::TrustLane::Trusted && self.embedder.is_live() {
-            let text = format!("{}\n{}", atom.title, atom.content);
+            let text = crate::embed::embed_input(&atom);
             if let Ok(emb) = self.embedder.embed(&text).await {
                 atom.embedding = Some(emb);
+                atom.embed_model = Some(crate::embed::embed_model_id(self.embedder.as_ref()));
             }
         } else {
             atom.embedding = None;
@@ -986,6 +1731,7 @@ mod tests {
                 score: 1.0,
                 rank: 0,
                 matched_by: vec!["fts".into()],
+                degraded: Vec::new(),
             }
         }
         let pond: Vec<_> = (0..8).map(|i| hit(&format!("p{i}"), "pond")).collect();
@@ -998,5 +1744,41 @@ mod tests {
         assert_eq!(notes_n, 1);
         assert_eq!(out.len(), 5);
         assert!(pond_n <= 4);
+    }
+
+    #[tokio::test]
+    async fn unscoped_search_excludes_default_noisy_pond() {
+        let brain = brain_with_fixture().await;
+        let mut pond = crate::types::KnowledgeAtom {
+            id: "pond-noise".into(),
+            source: "pond".into(),
+            source_id: "p1".into(),
+            title: "tool call noise LANENOISETOKEN".into(),
+            content: "LANENOISETOKEN external_agent_tool_call bash".into(),
+            summary: "noise".into(),
+            tags: vec!["pond".into()],
+            ..Default::default()
+        };
+        pond.trust_lane = crate::types::TrustLane::Trusted;
+        brain.store().upsert(&pond).await.unwrap();
+
+        let hits = brain
+            .search_scoped("LANENOISETOKEN", 10, false, None)
+            .await
+            .unwrap();
+        assert!(
+            hits.iter().all(|h| h.atom.source != "pond"),
+            "unscoped must sequester pond: {:?}",
+            hits.iter().map(|h| &h.atom.source).collect::<Vec<_>>()
+        );
+
+        let pinned = brain
+            .search_scoped("LANENOISETOKEN", 10, false, Some("pond"))
+            .await
+            .unwrap();
+        assert!(
+            pinned.iter().any(|h| h.atom.source == "pond"),
+            "source=pond pin must still return pond"
+        );
     }
 }

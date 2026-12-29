@@ -8,6 +8,10 @@
         "chunk_count": "2",
         "chunk_index": "0",
         "content_hash": "42f7169eb08650aa86d1c6ebd1dbcb3adb324bf2c94e0e74a1111dc51cfec9d7",
+        "doc_title": "My Note",
+        "doc_type": "Runbook",
+        "fm_related": "[a, b]",
+        "fm_supersedes": "old-note",
         "heading": "Intro",
         "quality_score": "0.2459",
         "rel_path": "notes/file.md"
@@ -31,6 +35,10 @@
         "chunk_count": "2",
         "chunk_index": "1",
         "content_hash": "39defb864b8e960c64f8529215a55838cceb4e3b2ce59b056cba0af06121fe9f",
+        "doc_title": "My Note",
+        "doc_type": "Runbook",
+        "fm_related": "[a, b]",
+        "fm_supersedes": "old-note",
         "heading": "Details",
         "quality_score": "0.2434",
         "rel_path": "notes/file.md"

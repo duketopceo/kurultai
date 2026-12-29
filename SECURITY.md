@@ -11,7 +11,7 @@ If you discover a security vulnerability in Kurultai, please report it responsib
 ### How to Report
 **Do not** open a public issue for security vulnerabilities.
 
-Instead, send an email to: [duketopceo@gmail.com](mailto:duketopceo@gmail.com)
+Instead, use GitHub private vulnerability reporting: [open a private advisory](https://github.com/duketopceo/kurultai/security/advisories/new).
 
 Include the following information in your report:
 - Description of the vulnerability

@@ -1,6 +1,6 @@
 {
   "name": "kurultai-brain-ui-source",
-  "version": "2.0.0",
+  "version": "0.7.0",
   "private": true,
   "description": "React + Three.js brain UI source. Build outputs to ui/ for Rust embedding.",
   "type": "module",
@@ -8,19 +8,22 @@
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
-    "test:layout": "node --experimental-strip-types --test src/brain/layout/*.test.ts"
+    "test": "node --experimental-strip-types --test src/brain/layout/*.test.ts src/brain/*.test.ts src/brain/v2/*.test.ts src/repos/*.test.ts src/components/chatboard/*.test.ts src/components/hey-kanban/*.test.ts src/*.test.ts src/ui/*.test.ts"
   },
   "dependencies": {
-    "react": "^19.2.8",
-    "react-dom": "^19.2.8",
-    "three": "^0.185.1"
+    "@mshafiqyajid/react-kanban": "^1.0.0",
+    "@openrouter/sdk": "1.5.273",
+    "@xyflow/react": "^13.1.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "three": "^0.188.0"
   },
   "devDependencies": {
-    "@types/react": "^19.2.18",
-    "@types/react-dom": "^19.2.4",
-    "@types/three": "^0.185.4",
-    "@vitejs/plugin-react": "^6.0.5",
-    "typescript": "^7.0.2",
-    "vite": "^8.2.1"
+    "@types/react": "^19.3.0",
+    "@types/react-dom": "^19.3.0",
+    "@types/three": "^0.188.0",
+    "@vitejs/plugin-react": "^6.4.0",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.6"
   }
 }

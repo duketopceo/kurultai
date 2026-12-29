@@ -2,6 +2,7 @@
   "answer": "Based on indexed atoms:\n-  (markdown/docs/empty.md): ",
   "citations": [
     {
+      "atom_id": "id-1",
       "excerpt": "",
       "file_path": "docs/empty.md",
       "source": "markdown",
@@ -18,5 +19,6 @@
   "question": "Anything?",
   "sources_used": [
     "markdown"
-  ]
+  ],
+  "synthesizer": "extractive"
 }

@@ -1,0 +1,80 @@
+namespace rrf
+
+fn ids(move items: Vec<(str, f64)>, move method: str) -> RankedList {
+    RankedList { items, method }
+}
+
+test "candidate_limit_clamps" {
+    assert candidate_limit(1) == 20
+    assert candidate_limit(10) == 40
+    assert candidate_limit(50) == 100
+}
+
+test "rrf_sums_shared_id" {
+    let fused = fuse_rrf_ids(
+        [
+            ids([("shared", 0.9), ("fts-only", 0.8)], "fts"),
+            ids([("shared", 0.5), ("vec-only", 0.4)], "vector"),
+        ],
+        RRF_K,
+    )
+    assert fused[0].id == "shared"
+    assert fused[0].matched_by == ["fts", "vector"]
+    let expected: f64 = 1.0 / (60.0 + 1.0) + 1.0 / (60.0 + 1.0)
+    assert std.f64.abs(fused[0].score - expected) < 0.000000001
+    assert fused.len() == 3
+}
+
+test "rrf_tie_breaks_by_id" {
+    let fused = fuse_rrf_ids(
+        [ids([("aaa", 1.0)], "fts"), ids([("bbb", 1.0)], "vector")],
+        RRF_K,
+    )
+    assert fused[0].id == "aaa"
+    assert fused[1].id == "bbb"
+}
+
+test "single_list_preserves_order" {
+    let fused = fuse_rrf_ids([ids([("1", 1.0), ("2", 0.5)], "fts")], RRF_K)
+    assert fused[0].id == "1"
+    assert fused[1].id == "2"
+    assert fused[0].matched_by == ["fts"]
+}
+
+test "fuse_rrf_ids_orders_by_score" {
+    let fused = fuse_rrf_ids([ids([("a", 1.0), ("b", 0.5)], "fts")], RRF_K)
+    assert fused[0].id == "a"
+    assert fused[1].id == "b"
+}
+
+test "golden_empty_lists" {
+    let empty_lists: [RankedList] = []
+    assert fuse_rrf_ids(empty_lists, RRF_K).is_empty()
+    assert fuse_rrf_ids([ids([], "fts"), ids([], "vector")], RRF_K).is_empty()
+}
+
+test "golden_three_way_shared_scores" {
+    let fused = fuse_rrf_ids(
+        [
+            ids([("x", 1.0), ("y", 0.5)], "fts"),
+            ids([("x", 1.0), ("z", 0.5)], "vector"),
+        ],
+        RRF_K,
+    )
+    assert fused[0].id == "x"
+    assert std.f64.abs(fused[0].score - 2.0 / 61.0) < 0.000000000001
+    assert fused[0].matched_by == ["fts", "vector"]
+    assert fused[1].id == "y"
+    assert fused[2].id == "z"
+    assert std.f64.abs(fused[1].score - 1.0 / 62.0) < 0.000000000001
+}
+
+test "golden_single_list_rank_contributions" {
+    let fused = fuse_rrf_ids(
+        [ids([("a", 1.0), ("b", 0.9), ("c", 0.8)], "fts")],
+        RRF_K,
+    )
+    assert std.f64.abs(fused[0].score - 1.0 / 61.0) < 0.000000000001
+    assert std.f64.abs(fused[1].score - 1.0 / 62.0) < 0.000000000001
+    assert std.f64.abs(fused[2].score - 1.0 / 63.0) < 0.000000000001
+}

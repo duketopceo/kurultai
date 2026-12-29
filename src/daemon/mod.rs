@@ -4,7 +4,7 @@ use crate::connectors::ConnectorRegistry;
 use crate::error::Result;
 use crate::http;
 use crate::mcp::BrainService;
-use crate::pipeline::IndexPipeline;
+use crate::pipeline::{IndexPipeline, ReconcileMode};
 use crate::security::validate_readable_path;
 use crate::types::{SourceConfig, SourceKind};
 use chrono::Timelike;
@@ -17,6 +17,10 @@ use tokio::task::JoinHandle;
 
 /// Debounce window before a notify burst triggers one incremental index.
 pub const WATCH_DEBOUNCE: Duration = Duration::from_millis(300);
+/// Minimum spacing between watch-triggered index cycles. Debounce collapses
+/// bursts, but a sustained event stream (sync loop, log writer) otherwise
+/// re-indexes back-to-back forever — observed ~2,000 cycles/46min at 800%+ CPU.
+pub const WATCH_MIN_INTERVAL: Duration = Duration::from_secs(30);
 
 /// Delay before re-arming notify after the watch task ends unexpectedly.
 const WATCH_REARM_DELAY: Duration = Duration::from_secs(2);
@@ -37,6 +41,11 @@ pub struct DaemonOptions {
     pub inactivity_threshold_hours: Option<u64>,
     /// Shared secret for MCP HTTP/SSE (`POST /mcp`). None disables.
     pub mcp_http_secret: Option<String>,
+    /// `--bind` override (e.g. `tailscale`, `0.0.0.0`, a literal IP). None = env/default.
+    pub bind: Option<String>,
+    /// Tier policy for the nightly consolidation sweep (U5). When set, a
+    /// `sweep::run` pass follows each nightly full sync and posts to Hey.
+    pub tier_policy: Option<crate::memory::TierPolicy>,
 }
 
 /// Live daemon scheduler state for `/api/status` (#73).
@@ -51,6 +60,8 @@ pub struct DaemonStatus {
     pub nightly_hour: std::sync::atomic::AtomicU8,
     /// Inbox tray roots for pending/failed counts in `/api/status`.
     pub inbox_roots: std::sync::Mutex<Vec<PathBuf>>,
+    /// Reconcile mode of each source, for `/api/status`. Not in `snapshot`.
+    pub reconcile_modes: std::sync::Mutex<Vec<(String, ReconcileMode)>>,
 }
 
 impl DaemonStatus {
@@ -229,6 +240,8 @@ pub async fn run(
     let connectors = Arc::new(connectors);
     let flight = Arc::new(Mutex::new(()));
     let mut bg = AbortOnDrop(Vec::new());
+    // Indexed source roots, kept for `GET /api/open` containment.
+    let open_roots = opts.watch_roots.clone();
 
     let status = Arc::new(DaemonStatus::default());
     {
@@ -241,6 +254,9 @@ pub async fn run(
         );
         status.touch_client_activity();
         status.set_inbox_roots(opts.inbox_roots.clone());
+        if let Ok(mut modes) = status.reconcile_modes.lock() {
+            *modes = pipeline.reconcile_modes(&connectors);
+        }
     }
 
     if opts.poll {
@@ -288,8 +304,19 @@ pub async fn run(
             let connectors = Arc::clone(&connectors);
             let flight = Arc::clone(&flight);
             let status = Arc::clone(&status);
+            let sweep_store = pipeline.store();
+            let tier_policy = opts.tier_policy.clone();
             bg.0.push(tokio::spawn(async move {
-                nightly_full_loop(pipeline, connectors, flight, status, hour).await;
+                nightly_full_loop(
+                    pipeline,
+                    connectors,
+                    flight,
+                    status,
+                    hour,
+                    sweep_store,
+                    tier_policy,
+                )
+                .await;
             }));
         }
     }
@@ -300,8 +327,10 @@ pub async fn run(
         http::ServeOptions {
             port: opts.port,
             mcp_http_secret: opts.mcp_http_secret,
-            bind_all: false,
-            hub: crate::http::HubGate::default(),
+            bind_all: http::resolve_bind_all_from_env(),
+            bind: opts.bind,
+            hub: http::resolve_hub_gate_from_env(),
+            open_roots,
         },
     )
     .await;
@@ -382,16 +411,22 @@ pub(crate) async fn poll_loop(
             )
             .await;
         }
+        if let Err(e) = pipeline.store().checkpoint_wal().await {
+            tracing::warn!(error = %e, "wal checkpoint failed");
+        }
         tokio::time::sleep(interval).await;
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn nightly_full_loop(
     pipeline: Arc<IndexPipeline>,
     connectors: Arc<ConnectorRegistry>,
     flight: Arc<Mutex<()>>,
     status: Arc<DaemonStatus>,
     hour: u8,
+    sweep_store: Arc<dyn crate::store::Store>,
+    tier_policy: Option<crate::memory::TierPolicy>,
 ) {
     let mut last_run_day = String::new();
     loop {
@@ -408,6 +443,12 @@ async fn nightly_full_loop(
                 true,
             )
             .await;
+            if let Some(policy) = &tier_policy {
+                match crate::sweep::run(sweep_store.as_ref(), policy, false, true).await {
+                    Ok(report) => tracing::info!(summary = %report.summary(), "nightly sweep done"),
+                    Err(e) => tracing::warn!(error = %e, "nightly sweep failed"),
+                }
+            }
             last_run_day = day;
         }
         tokio::time::sleep(Duration::from_secs(60)).await;
@@ -480,6 +521,11 @@ async fn watch_session(
     // Keep watcher alive for the duration of this session.
     let _watcher = watcher;
 
+    // checked_sub: Instant's epoch may be boot-time — subtracting the floor
+    // panics when uptime < WATCH_MIN_INTERVAL (early-boot daemon).
+    let mut last_cycle = Instant::now()
+        .checked_sub(WATCH_MIN_INTERVAL)
+        .unwrap_or_else(Instant::now);
     loop {
         match rx.recv().await {
             Some(Ok(_event)) => {}
@@ -505,6 +551,13 @@ async fn watch_session(
                 Err(_) => break,
             }
         }
+
+        // Rate-limit: events arriving during the wait stay buffered and all
+        // collapse into this one cycle.
+        let wait = WATCH_MIN_INTERVAL.saturating_sub(last_cycle.elapsed());
+        if !wait.is_zero() {
+            tokio::time::sleep(wait).await;
+        }
         while rx.try_recv().is_ok() {}
 
         run_poll_cycle(
@@ -516,6 +569,7 @@ async fn watch_session(
             false,
         )
         .await;
+        last_cycle = Instant::now();
     }
 }
 
@@ -668,6 +722,8 @@ mod tests {
             nightly_full_sync_hour: None,
             inactivity_threshold_hours: None,
             mcp_http_secret: None,
+            bind: None,
+            tier_policy: None,
         }
     }
 

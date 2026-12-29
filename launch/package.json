@@ -1,0 +1,27 @@
+{
+  "name": "kurultai-launch-video",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Kurultai launch video — 'The brain your agents share'. Isolated Remotion project; never shipped in the daemon.",
+  "license": "AGPL-3.0-only",
+  "scripts": {
+    "studio": "remotion studio src/index.ts",
+    "render": "remotion render src/index.ts KurultaiLaunch out/kurultai-launch.mp4",
+    "render:proto": "remotion render src/index.ts KurultaiLaunchProto out/kurultai-proto.mp4",
+    "qc": "bash scripts/qc.sh"
+  },
+  "dependencies": {
+    "@react-three/fiber": "^9.8.2",
+    "@remotion/cli": "4.0.551",
+    "@remotion/three": "4.0.551",
+    "@types/three": "^0.188.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "remotion": "4.0.551",
+    "three": "^0.188.0"
+  },
+  "devDependencies": {
+    "@types/react": "19.3.4",
+    "typescript": "7.1.2"
+  }
+}

@@ -1,0 +1,13 @@
+Package {
+    name: "compare"
+    version: "0.1.0"
+    entry: "compare.main"
+    deps: [
+        Dep { name: "metrics", source: .Path { path: "../metrics" } }
+        Dep { name: "rrf", source: .Path { path: "../rrf" } }
+        Dep { name: "extract", source: .Path { path: "../extract" } }
+        Dep { name: "dump", source: .Path { path: "../dump" } }
+        Dep { name: "tier", source: .Path { path: "../tier" } }
+        Dep { name: "gaps", source: .Path { path: "../gaps" } }
+    ]
+}

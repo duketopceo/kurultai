@@ -134,6 +134,19 @@ pub fn provision_docs(docs_arg: Option<&str>, config_path: &Path) -> Result<Docs
     })
 }
 
+/// Point `[sources.notes]` at `dir` (created if missing) without writing a
+/// starter note. Used by the self-host bootstrap so an empty brain stays empty
+/// until the user adds something.
+pub fn enable_notes_source(config_path: &Path, dir: &Path) -> Result<()> {
+    fs::create_dir_all(dir)?;
+    let raw = fs::read_to_string(config_path)?;
+    let updated = upsert_notes_source(&raw, &dir.to_string_lossy())?;
+    if updated != raw {
+        atomic_write(config_path, updated.as_bytes())?;
+    }
+    Ok(())
+}
+
 /// Printed after `kurultai init` so CLI tests can assert the same walkthrough.
 pub fn init_walkthrough(
     config_path: &Path,
@@ -201,7 +214,7 @@ pub fn init_walkthrough(
 /// Upsert `[sources.notes]` without dropping other sources. Prefers splicing the
 /// dotted table so comments elsewhere in the file survive.
 fn upsert_notes_source(raw: &str, root_path: &str) -> Result<String> {
-    let mut value: toml::Value = raw.parse().map_err(|e: toml::de::Error| {
+    let mut value: toml::Value = toml::from_str(raw).map_err(|e: toml::de::Error| {
         KurultaiError::config(format!(
             "existing config is not valid TOML ({e}); fix it before re-running init --docs"
         ))
@@ -408,7 +421,7 @@ fn wire_codex_at(path: &Path, kurultai_bin: &str) -> Result<PathBuf> {
     ensure_parent_dir(path)?;
 
     let mut root: toml::Value = match fs::read_to_string(path) {
-        Ok(raw) => raw.parse::<toml::Value>().map_err(|e| {
+        Ok(raw) => toml::from_str::<toml::Value>(&raw).map_err(|e| {
             KurultaiError::config(format!(
                 "existing {} is not valid TOML ({e}); fix or move it before re-running init — refusing to overwrite other MCP servers",
                 path.display()
@@ -542,10 +555,14 @@ fn resolve_kurultai_bin() -> Result<String> {
 
 /// Ensure a default config.toml exists matching the Rust `FileConfig` shape.
 pub fn ensure_default_config() -> Result<PathBuf> {
+    ensure_default_config_at(crate::config::config_path()?)
+}
+
+/// Same as [`ensure_default_config`] but at an explicit path (`--config` flag).
+pub fn ensure_default_config_at(path: PathBuf) -> Result<PathBuf> {
     use std::fs::OpenOptions;
     use std::io::Write;
 
-    let path = crate::config::config_path()?;
     ensure_parent_dir(&path)?;
     match OpenOptions::new().write(true).create_new(true).open(&path) {
         Ok(mut file) => {
@@ -602,7 +619,7 @@ root_path = "/tmp/data"
         let out = upsert_notes_source(raw, "/tmp/docs").unwrap();
         assert!(out.contains("# keep this comment"));
         assert!(out.contains("root_path = \"/tmp/data\""));
-        let parsed: toml::Value = out.parse().unwrap();
+        let parsed: toml::Value = toml::from_str(&out).unwrap();
         assert_eq!(
             parsed["sources"]["notes"]["kind"].as_str(),
             Some("markdown")
@@ -626,7 +643,7 @@ poll_interval_secs = 90
 custom = "keep-me"
 "#;
         let out = upsert_notes_source(raw, "/new").unwrap();
-        let parsed: toml::Value = out.parse().unwrap();
+        let parsed: toml::Value = toml::from_str(&out).unwrap();
         assert_eq!(
             parsed["sources"]["notes"]["root_path"].as_str(),
             Some("/new")
@@ -640,6 +657,19 @@ custom = "keep-me"
             parsed["sources"]["notes"]["custom"].as_str(),
             Some("keep-me")
         );
+    }
+
+    #[test]
+    fn ensure_default_config_at_honors_explicit_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let cfg = dir.path().join("nested").join("config.toml");
+        let written = ensure_default_config_at(cfg.clone()).unwrap();
+        assert_eq!(written, cfg);
+        assert!(cfg.exists());
+        // Second call keeps an existing config untouched.
+        fs::write(&cfg, "environment = \"dev\"\n").unwrap();
+        ensure_default_config_at(cfg.clone()).unwrap();
+        assert_eq!(fs::read_to_string(&cfg).unwrap(), "environment = \"dev\"\n");
     }
 
     #[test]
@@ -663,7 +693,7 @@ custom = "keep-me"
         let cfg_raw = fs::read_to_string(&cfg).unwrap();
         assert!(cfg_raw.contains("[sources.notes]"));
         assert!(cfg_raw.contains("kind = \"markdown\""));
-        let parsed: toml::Value = cfg_raw.parse().unwrap();
+        let parsed: toml::Value = toml::from_str(&cfg_raw).unwrap();
         assert_eq!(
             parsed["sources"]["notes"]["root_path"].as_str(),
             Some(docs.to_str().unwrap())
@@ -745,7 +775,7 @@ custom = "keep-me"
 
         wire_codex_at(&path, "/bin/kurultai").unwrap();
         let raw = fs::read_to_string(&path).unwrap();
-        let root: toml::Value = raw.parse().unwrap();
+        let root: toml::Value = toml::from_str(&raw).unwrap();
         assert_eq!(root["model"].as_str(), Some("gpt-5"));
         assert_eq!(root["mcp_servers"]["other"]["command"].as_str(), Some("x"));
         assert_eq!(
@@ -756,7 +786,7 @@ custom = "keep-me"
         assert_eq!(args[0].as_str(), Some("mcp"));
 
         wire_codex_at(&path, "/opt/kurultai").unwrap();
-        let root: toml::Value = fs::read_to_string(&path).unwrap().parse().unwrap();
+        let root: toml::Value = toml::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
         assert_eq!(
             root["mcp_servers"]["kurultai"]["command"].as_str(),
             Some("/opt/kurultai")

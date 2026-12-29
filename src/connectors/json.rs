@@ -10,13 +10,12 @@
 //! Use **one source per mixed folder** (do not also point a `markdown` source at the same root).
 //! Stable `source_id` is relative path (+ record index for JSON) via the shared dump atomizer.
 
-use crate::connectors::Connector;
+use crate::connectors::manifest::scan_dump_root;
+use crate::connectors::{Connector, Listing, Scan};
 use crate::error::{KurultaiError, Result};
-use crate::ingest::dump;
 use crate::security::validate_readable_path;
 use crate::types::{KnowledgeAtom, SourceConfig};
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
 use std::path::PathBuf;
 use std::sync::Mutex;
 use std::time::SystemTime;
@@ -37,34 +36,12 @@ impl JsonConnector {
         }
     }
 
-    fn collect_atoms(&self, since: Option<SystemTime>) -> Result<Vec<KnowledgeAtom>> {
+    fn scan_root(&self, since: Option<SystemTime>) -> Result<Scan> {
         let root = self
             .root_path
             .as_ref()
             .ok_or_else(|| KurultaiError::connector(&self.source_name, "not initialized"))?;
-
-        let mut atoms = Vec::new();
-        dump::walk_dump_files(root, &[], &mut |path| {
-            let meta = std::fs::metadata(path).map_err(|e| {
-                KurultaiError::connector(&self.source_name, format!("stat {}: {e}", path.display()))
-            })?;
-            let mtime = meta.modified().ok();
-            if let (Some(since), Some(mtime)) = (since, mtime) {
-                if mtime <= since {
-                    return Ok(());
-                }
-            }
-
-            let updated = mtime
-                .and_then(|t| t.duration_since(SystemTime::UNIX_EPOCH).ok())
-                .map(|d| DateTime::from_timestamp(d.as_secs() as i64, 0).unwrap_or_else(Utc::now))
-                .unwrap_or_else(Utc::now);
-
-            atoms.extend(dump::atomize_path(&self.source_name, root, path, updated)?);
-            Ok(())
-        })?;
-
-        Ok(atoms)
+        scan_dump_root(&self.source_name, root, since)
     }
 }
 
@@ -78,6 +55,10 @@ impl Default for JsonConnector {
 impl Connector for JsonConnector {
     fn name(&self) -> &str {
         "json"
+    }
+
+    fn listing(&self) -> Listing {
+        Listing::Complete
     }
 
     async fn init(&mut self, config: &SourceConfig) -> Result<()> {
@@ -97,7 +78,7 @@ impl Connector for JsonConnector {
             .last_poll
             .lock()
             .map_err(|e| KurultaiError::connector(&self.source_name, format!("lock: {e}")))?;
-        let atoms = self.collect_atoms(since)?;
+        let atoms = self.scan_root(since)?.atoms;
         *self
             .last_poll
             .lock()
@@ -107,13 +88,17 @@ impl Connector for JsonConnector {
     }
 
     async fn full_sync(&self) -> Result<Vec<KnowledgeAtom>> {
-        let atoms = self.collect_atoms(None)?;
+        Ok(self.scan().await?.atoms)
+    }
+
+    async fn scan(&self) -> Result<Scan> {
+        let scan = self.scan_root(None)?;
         *self
             .last_poll
             .lock()
             .map_err(|e| KurultaiError::connector(&self.source_name, format!("lock: {e}")))? =
             Some(SystemTime::now());
-        Ok(atoms)
+        Ok(scan)
     }
 }
 

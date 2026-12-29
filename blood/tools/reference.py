@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Independent Python reference for Kurultai's deterministic core.
 
-Transcribed from Rust source at kurultai@82d77bc (read-only checkout):
+Transcribed from Rust source at kurultai@ba8f795 (read-only checkout):
   src/quality/gate.rs, src/quality/merge.rs, src/query/rrf.rs,
   src/query/hybrid.rs, src/rerank/mod.rs, src/store/mod.rs (FTS query),
   src/ingest/dump.rs, src/project.rs, src/environment.rs, src/write_policy.rs,
@@ -406,7 +406,6 @@ def environment_profile(raw: str) -> dict[str, Any]:
         "storage_relative": ENVIRONMENT_STORAGE[env],
         "default_log_filter": ENVIRONMENT_DEFAULT_LOG[env],
         "cli_log_filter": ENVIRONMENT_CLI_LOG[env],
-        "requires_embed_api_key": env != "dev",
     }
 
 
@@ -725,6 +724,137 @@ def title_from_path(rel: str) -> str:
     return stem.replace("-", " ").replace("_", " ")
 
 
+CODE_FILE_NAMES = {"dockerfile", "makefile", "rakefile", "gemfile", "justfile"}
+CODE_EXTENSIONS = {
+    "astro", "bash", "bat", "c", "cc", "cjs", "clj", "conf", "cpp", "cs",
+    "css", "cts", "cxx", "dart", "erl", "ex", "exs", "fish", "go", "gradle",
+    "groovy", "h", "hcl", "hpp", "hs", "htm", "html", "ini", "java", "js",
+    "json", "jsonc", "jsx", "kt", "kts", "less", "lua", "m", "mjs", "mm",
+    "mts", "nix", "php", "pl", "proto", "ps1", "py", "r", "rb", "rs",
+    "sass", "scala", "scss", "sh", "sql", "svelte", "swift", "tf", "tfvars",
+    "toml", "ts", "tsx", "vue", "xml", "yaml", "yml", "zig", "zsh",
+}
+GENERIC_FILE_NAMES = {
+    "__init__.py", "index.js", "index.md", "index.ts", "index.tsx",
+    "lib.rs", "main.go", "main.py", "main.rs", "mod.rs", "readme.md",
+}
+
+
+def blood_file_name(path: str) -> str:
+    trimmed = path.rstrip("/")
+    if not trimmed:
+        return ""
+    return trimmed.rsplit("/", 1)[-1]
+
+
+def file_title(path: str) -> str:
+    file = blood_file_name(path)
+    if file.lower() in GENERIC_FILE_NAMES:
+        trimmed = path.rstrip("/")
+        if "/" in trimmed:
+            parent = trimmed.rsplit("/", 1)[0]
+            parent_name = blood_file_name(parent)
+            if parent_name:
+                return f"{parent_name}/{file}"
+    return file
+
+
+def is_code_path(path: str) -> bool:
+    file = blood_file_name(path).lower()
+    if file in CODE_FILE_NAMES:
+        return True
+    if "." not in file:
+        return False
+    return file.rsplit(".", 1)[1] in CODE_EXTENSIONS
+
+
+def doc_frontmatter(text: str) -> str | None:
+    text = text.lstrip("\ufeff")
+    if text.startswith("---\n"):
+        rest = text[4:]
+    elif text.startswith("---\r\n"):
+        rest = text[5:]
+    else:
+        return None
+    end = rest.find("\n---")
+    return rest[:end] if end != -1 else None
+
+
+def frontmatter_value(text: str, keys: tuple[str, ...]) -> str | None:
+    fm = doc_frontmatter(text)
+    if fm is None:
+        return None
+    for line in fm.splitlines():
+        if ":" not in line:
+            continue
+        key, value = line.split(":", 1)
+        key = key.strip()
+        if not any(key.lower() == k.lower() for k in keys):
+            continue
+        value = value.strip().strip("\"'").strip()
+        if value:
+            return value
+    return None
+
+
+def first_h1(text: str) -> str | None:
+    body = text
+    fm = doc_frontmatter(text)
+    if fm is not None:
+        at = text.find(fm)
+        body = text[at + len(fm):] if at != -1 else text
+    fenced = False
+    for line in body.splitlines():
+        trimmed = line.lstrip()
+        if trimmed.startswith("```") or trimmed.startswith("~~~"):
+            fenced = not fenced
+        elif not fenced and line.startswith("# "):
+            heading = line[2:].strip().rstrip("#").strip()
+            if heading:
+                return heading
+    return None
+
+
+def clean_name(raw: str) -> str:
+    spaced = "".join(
+        " " if ord(c) <= 31 or 127 <= ord(c) <= 159 else c
+        for c in raw
+        if not (
+            0x200B <= ord(c) <= 0x200F
+            or 0x202A <= ord(c) <= 0x202E
+            or 0x2066 <= ord(c) <= 0x2069
+            or ord(c) == 0xFEFF
+        )
+    )
+    parts = []
+    cur: list[str] = []
+    for c in spaced:
+        if is_rust_whitespace(ord(c)):
+            if cur:
+                parts.append("".join(cur))
+                cur = []
+        else:
+            cur.append(c)
+    if cur:
+        parts.append("".join(cur))
+    return " ".join(parts)[:120]
+
+
+def document_title(path: str, text: str) -> str:
+    from_text = None
+    if not is_code_path(path):
+        from_text = frontmatter_value(text, ("title",)) or first_h1(text)
+    name = clean_name(from_text or "")
+    return name if name else clean_name(file_title(path))
+
+
+def document_type(path: str, text: str) -> str | None:
+    if is_code_path(path):
+        return None
+    value = frontmatter_value(text, ("type", "class", "category"))
+    return clean_name(value) if value is not None else None
+
+
 def finish_atom(source: str, source_id: str, title: str, content: str,
                 tags: list[str], metadata: dict[str, str]) -> dict[str, Any]:
     h = sha256_hex(content)
@@ -740,7 +870,8 @@ def finish_atom(source: str, source_id: str, title: str, content: str,
 
 
 def make_atom(source: str, rel_path: str, heading: str | None, title: str,
-              content: str, tags: list[str], chunk_index: int, chunk_count: int) -> dict[str, Any]:
+              content: str, tags: list[str], chunk_index: int, chunk_count: int,
+              fm: dict[str, str]) -> dict[str, Any]:
     if heading is not None and heading:
         source_id = f"{rel_path}#{heading}#c{chunk_index}"
     elif chunk_count > 1:
@@ -754,7 +885,20 @@ def make_atom(source: str, rel_path: str, heading: str | None, title: str,
     }
     if heading:
         meta["heading"] = heading
+    for key in ("supersedes", "related", "depends_on", "references", "links"):
+        if key in fm:
+            meta[f"fm_{key}"] = fm[key]
     return finish_atom(source, source_id, title, content, tags, meta)
+
+
+def record_document_metadata(atoms: list[dict[str, Any]], path: str, text: str) -> list[dict[str, Any]]:
+    title = document_title(path, text)
+    kind = document_type(path, text)
+    for atom in atoms:
+        atom["metadata"]["doc_title"] = title
+        if kind is not None:
+            atom["metadata"]["doc_type"] = kind
+    return atoms
 
 
 def atomize_markdown(source: str, rel_path: str, text: str) -> list[dict[str, Any]]:
@@ -768,7 +912,8 @@ def atomize_markdown(source: str, rel_path: str, text: str) -> list[dict[str, An
         content = body.strip()
         if not content:
             return []
-        return [make_atom(source, rel_path, None, file_title, content, tags, 0, 1)]
+        atoms = [make_atom(source, rel_path, None, file_title, content, tags, 0, 1, fm)]
+        return record_document_metadata(atoms, rel_path, text)
     count = len(chunks)
     out = []
     for idx, chunk in enumerate(chunks):
@@ -776,15 +921,18 @@ def atomize_markdown(source: str, rel_path: str, text: str) -> list[dict[str, An
         title = file_title if not h else f"{file_title} — {h}"
         prefix = f"[{rel_path} > {file_title} > {h}]"
         content = chunk["body"] if not h else f"{prefix}\n{chunk['body']}"
-        out.append(make_atom(source, rel_path, h if h else None, title, content, tags, idx, count))
-    return out
+        out.append(make_atom(source, rel_path, h if h else None, title, content, tags, idx, count, fm))
+    return record_document_metadata(out, rel_path, text)
 
 
 def atomize_plain(source: str, rel_path: str, text: str) -> list[dict[str, Any]]:
     content = text.strip()
     if not content:
         return []
-    return [finish_atom(source, rel_path, title_from_path(rel_path), content, [], {"rel_path": rel_path})]
+    return [finish_atom(source, rel_path, title_from_path(rel_path), content, [], {
+        "rel_path": rel_path,
+        "doc_title": document_title(rel_path, content),
+    })]
 
 
 # ── JSON / NDJSON dump atomization ──────────────────────────────────────────
@@ -978,6 +1126,7 @@ def citation_from_atom(atom: dict[str, Any], excerpt: str) -> dict[str, Any]:
     if section is None:
         section = section_from_title(atom["title"])
     start, end = excerpt_range_in_content(atom["content"], excerpt)
+    atom_id = "" if atom["source"] == "web" else atom["id"]
     out: dict[str, Any] = {
         "source": atom["source"],
         "source_id": atom["source_id"],
@@ -986,6 +1135,8 @@ def citation_from_atom(atom: dict[str, Any], excerpt: str) -> dict[str, Any]:
         "excerpt": excerpt,
         "title_hash": short_title_hash(atom["title"]),
     }
+    if atom_id != "":
+        out["atom_id"] = atom_id
     if file_path is not None:
         out["file_path"] = file_path
     if section is not None:
@@ -1043,6 +1194,7 @@ def extractive_answer(question: str, hits: list[dict[str, Any]]) -> dict[str, An
             "citations": [],
             "sources_used": [],
             "confidence": 0.0,
+            "synthesizer": "extractive",
         }
     citations = citations_from_hits(hits)
     body = "\n".join(
@@ -1055,6 +1207,7 @@ def extractive_answer(question: str, hits: list[dict[str, Any]]) -> dict[str, An
         "citations": citations,
         "sources_used": [c["source"] for c in citations],
         "confidence": confidence_from_hits(hits),
+        "synthesizer": "extractive",
     }
     chain = graph_chain_from_hits(hits)
     if chain:
@@ -1402,7 +1555,7 @@ def config_validation_error(cfg: dict[str, Any]) -> str | None:
     backend = cfg.get("embed_backend")
     if backend is not None:
         if _ascii_lower(_rust_trim(str(backend))) != "local":
-            return f'embed.backend must be "local" or omitted, got {rust_debug_str(str(backend))}'
+            return f'embed.backend must be "local", "perplexity", or omitted, got {rust_debug_str(str(backend))}'
     names: set[str] = set()
     for source in cfg["sources"]:
         name = str(source["name"])

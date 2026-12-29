@@ -2,6 +2,7 @@
   "answer": "Based on indexed atoms:\n- Deploy Guide — Database migration (markdown/docs/runbook.md): Intro café 🚀 then rollback steps and more.\n- Issue - Rollback plan (github/duketopceo/kurultai#12): Summary: café rollback steps.\n- Design / Caching > Edge (notes/note-7):   spaced summary kept as-is  \n- Alpha - Beta — Gamma (web/w-1): Prefix with accents éé and target text.",
   "citations": [
     {
+      "atom_id": "id-1",
       "excerpt": "Intro café 🚀 then rollback steps and more.",
       "excerpt_end": 42,
       "excerpt_start": 0,
@@ -14,6 +15,7 @@
       "url": "https://example.test/runbook"
     },
     {
+      "atom_id": "id-1",
       "excerpt": "Summary: café rollback steps.",
       "file_path": "duketopceo/kurultai#12",
       "section": "Rollback plan",
@@ -24,6 +26,7 @@
       "url": null
     },
     {
+      "atom_id": "id-1",
       "excerpt": "  spaced summary kept as-is  ",
       "file_path": "",
       "section": "Edge",
@@ -58,5 +61,6 @@
     "github",
     "notes",
     "web"
-  ]
+  ],
+  "synthesizer": "extractive"
 }

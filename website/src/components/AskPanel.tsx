@@ -17,7 +17,7 @@ export function AskPanel() {
     setAnswer('Thinking…');
     try {
       const result = await askBrain(question.trim(), ac.signal);
-      setAnswer(result);
+      setAnswer(result.answer);
     } catch (err) {
       if ((err as Error).name !== 'AbortError') {
         setAnswer('The daemon could not answer that question.');
@@ -28,7 +28,7 @@ export function AskPanel() {
   };
 
   return (
-    <section className="panel ask-panel" aria-labelledby="ask-heading">
+    <section className="panel chrome-panel ask-panel" aria-labelledby="ask-heading">
       <div className="panel-heading">
         <p className="eyebrow">Synthesize</p>
         <h2 id="ask-heading">Ask the brain</h2>

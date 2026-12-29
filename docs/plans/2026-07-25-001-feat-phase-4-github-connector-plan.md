@@ -9,6 +9,8 @@ execution: code
 authority: "GitHub #27 Phase 4 · #8 umbrella; builds on #62 Dayflow/Pond slice"
 depth: standard
 origin: "User /lfg next phase — Phases 1–3 complete; Phase 4 Pond+Dayflow shipped; next slice = GitHub code"
+status: completed
+merged_prs: [63]
 ---
 
 # feat: Phase 4 GitHub filesystem code connector
@@ -20,7 +22,7 @@ origin: "User /lfg next phase — Phases 1–3 complete; Phase 4 Pond+Dayflow sh
 
 ## Goal Capsule
 
-Solo users can index a **local git/checkout tree** (Pace-Server, luke-agents, kurultai itself, etc.) into the same SQLite brain via `kind = "github"` — FTS-first, no GitHub API key, no CodeGraph/Composio.
+Solo users can index a **local git/checkout tree** (other projects, kurultai itself, etc.) into the same SQLite brain via `kind = "github"` — FTS-first, no GitHub API key, no CodeGraph/Composio.
 
 **Stop when:** fixture repo indexes to searchable atoms; missing/invalid `root_path` errors clearly; registry wires `SourceKind::GitHub`; tests + CI green on a PR; README notes GitHub filesystem slice.
 

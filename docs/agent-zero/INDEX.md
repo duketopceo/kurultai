@@ -89,7 +89,7 @@ Full Agent Zero specs (problem, architecture, AC, open questions):
 
 ## Auth note
 
-Issues were created with `LukeDuke-Bartlett` (can open/close issues). Milestone + custom label create returned 404 (needs `duketopceo` admin). Re-auth when ready:
+Issues were created with a second GitHub account (can open/close issues). Milestone + custom label create returned 404 (needs `duketopceo` admin). Re-auth when ready:
 
 ```bash
 gh auth login -h github.com -u duketopceo

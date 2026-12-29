@@ -19,7 +19,7 @@ pub fn atom_id_from_hash(source: &str, source_id: &str, content_hash: &str) -> S
     sha256_hex(&format!("{source}\0{source_id}\0{content_hash}"))
 }
 
-fn hex_encode(bytes: &[u8]) -> String {
+pub(crate) fn hex_encode(bytes: &[u8]) -> String {
     const HEX: &[u8; 16] = b"0123456789abcdef";
     let mut out = String::with_capacity(bytes.len() * 2);
     for &b in bytes {

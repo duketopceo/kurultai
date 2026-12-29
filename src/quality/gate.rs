@@ -4,6 +4,7 @@ use crate::error::Result;
 use crate::hashutil::sha256_hex;
 use crate::store::Store;
 use crate::types::{KnowledgeAtom, TrustLane};
+use std::collections::HashSet;
 
 /// Minimum trimmed content length for trusted lane (characters).
 const MIN_TRUSTED_CHARS: usize = 80;
@@ -40,16 +41,33 @@ fn is_thin_or_boilerplate(content: &str) -> bool {
     let words: Vec<&str> = trimmed.split_whitespace().collect();
     // Extremely low lexical diversity (e.g. same word repeated).
     let unique: std::collections::HashSet<&str> = words.iter().copied().collect();
-    if words.len() >= 12 && unique.len() * 4 <= words.len() {
-        return true;
-    }
-    false
+    words.len() >= 12 && unique.len() * 4 <= words.len()
+}
+
+/// Stored rows a full index is about to overwrite or drop. They do not count
+/// as duplicates of the atoms replacing them.
+pub struct Replaced<'a> {
+    /// Set when the whole source is being replaced.
+    pub source: Option<&'a str>,
+    /// Ids of the incoming atoms.
+    pub ids: &'a HashSet<String>,
+    /// Rows of `source` that stay, so still count.
+    pub standing: &'a HashSet<String>,
 }
 
 /// Evaluate the sync quality gate (no embed / near-dupe / LLM).
 pub async fn evaluate(store: &dyn Store, atom: &KnowledgeAtom) -> Result<GateOutcome> {
+    evaluate_replacing(store, atom, None).await
+}
+
+/// [`evaluate`], ignoring the rows named by `replaced`.
+pub async fn evaluate_replacing(
+    store: &dyn Store,
+    atom: &KnowledgeAtom,
+    replaced: Option<&Replaced<'_>>,
+) -> Result<GateOutcome> {
     #[cfg(feature = "blood-core")]
-    if crate::blood_core::runtime_enabled() {
+    if replaced.is_none() && crate::blood_core::runtime_enabled() {
         match crate::blood_core::BloodCore::from_env() {
             Ok(core) => {
                 match crate::blood_core::evaluate_gate_via_store(&core, store, atom).await {
@@ -72,7 +90,19 @@ pub async fn evaluate(store: &dyn Store, atom: &KnowledgeAtom) -> Result<GateOut
     }
 
     let hash = sha256_hex(&atom.content);
-    if let Some(existing) = store.find_trusted_by_content_hash(&hash).await? {
+    let existing = match replaced {
+        None => store.find_trusted_by_content_hash(&hash).await?,
+        Some(replaced) => store
+            .trusted_by_content_hash(&hash)
+            .await?
+            .into_iter()
+            .find(|(id, source)| {
+                (replaced.source != Some(source.as_str()) || replaced.standing.contains(id))
+                    && !replaced.ids.contains(id)
+            })
+            .map(|(id, _)| id),
+    };
+    if let Some(existing) = existing {
         if existing != atom.id {
             return Ok(GateOutcome::Quarantine {
                 reason: format!("exact_duplicate:{existing}"),

@@ -46,6 +46,9 @@ jobs:
       - name: Clippy
         run: cargo clippy --all-targets -- -D warnings
 
+      - name: Blood oracle compiles (experiments/blood stays in sync)
+        run: cargo check --manifest-path experiments/blood/oracle/Cargo.toml --target-dir target
+
       - name: Install nextest
         uses: taiki-e/install-action@nextest
 
@@ -62,7 +65,7 @@ jobs:
           cargo llvm-cov report --html --output-dir coverage-html
 
       - name: Upload coverage artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: coverage-report
           path: |
@@ -84,8 +87,8 @@ jobs:
           node-version-file: ".nvmrc"
           cache: npm
           cache-dependency-path: website/package-lock.json
-      - name: Layout math tests
-        run: node --experimental-strip-types --test website/src/brain/layout/*.test.ts
+      - name: Website unit tests
+        run: cd website && npm ci && npm test
       - name: Build website/ → ui/
         run: bash scripts/build-ui.sh
       - name: Embedded ui/ matches website source
@@ -167,3 +170,16 @@ jobs:
 
       - name: Postgres store tests
         run: cargo nextest run --locked --features postgres
+
+  container-build:
+    name: Container build
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build hub image
+        run: docker build -t kurultai:smoke .
+
+      - name: Smoke test binary
+        run: docker run --rm kurultai:smoke --version

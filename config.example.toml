@@ -11,6 +11,17 @@ environment = "dev"   # dev | staging | prod
 path = "~/.local/share/kurultai/dev/store.db"
 
 # --- Sources (enable at least one) ------------------------------------------
+# Deleted files (markdown / json / github): reconcile = "off" | "report" | "apply"
+#   off    a full index removes rows of gone files at once
+#   report as off, and records what apply would do (default on the local store;
+#          Postgres hubs and other source kinds default to off)
+#   apply  marks gone files, archives them after 2 full scans and 24h, keeps the
+#          archive 30 days. Back up the store before the first apply run.
+# Preview with `kurultai index --full --dry-run`. A run that must remove more
+# than 10% (floor 20) or half of a source needs `--allow-mass-delete <source>`,
+# both when marking and when purging. Rows apply mode kept stay if the mode is
+# changed back, until `kurultai reconcile clear <source>`. After moving a root,
+# `kurultai reconcile reset-root <source>`.
 # Solo shortcut: `kurultai init --docs` creates Documents/kurultai and enables notes.
 
 [sources.notes]
@@ -18,8 +29,10 @@ enabled = true
 kind = "markdown"                # dump formats: .md / .json / .jsonl / .ndjson / .txt
 root_path = "/Users/you/Documents/notes"
 poll_interval_secs = 60
+# reconcile = "report"                    # off | report | apply
 # default_corpus_tier = "public"          # public | private (solo default: public)
 # default_visibility_labels = "finance"  # comma-separated KTD15 labels
+# default_visibility_scope = "personal"  # personal | team | company (solo default: personal)
 
 # kb-it-docs: hashtag-line tags, no YAML frontmatter. Mark private for IT.
 # [sources.it_docs]
@@ -28,6 +41,7 @@ poll_interval_secs = 60
 # root_path = "/path/to/kb-it-docs"
 # default_corpus_tier = "private"
 # default_visibility_labels = "it"
+# default_visibility_scope = "team"  # personal | team | company
 # Use ONE source per mixed folder (do not also point json/inbox at the same root).
 
 [sources.data]
@@ -49,32 +63,61 @@ kind = "dayflow"
 [sources.pond]
 enabled = false
 kind = "pond"
+# Sequester session logs from trusted hot retrieval (promote explicitly if needed):
+# default_trust_lane = "quarantine"
 
 [sources.code]
 enabled = false
 kind = "github"
 root_path = "/Users/you/src/your-repo"
 
-# --- Embeddings -------------------------------------------------------------
+# --- Embeddings (OpenRouter — default with OPENROUTER_API_KEY set) ----------
 
 [embed]
-# OpenRouter / cloud (default when OPENROUTER_API_KEY or KURULTAI_API_KEY is set):
+# One OPENROUTER_API_KEY (env) powers embeddings here and chat models below.
 model = "openai/text-embedding-3-large"
 dimension = 3072
+# Perplexity alternative (PERPLEXITY_API_KEY env; ~30x cheaper, quantized output):
+# Replace the two lines above — do not leave conflicting model/dimension active:
+# backend = "perplexity"
+# model = "pplx-embed-v1-0.6b"   # or "pplx-embed-v1-4b" @ dimension = 2560
+# dimension = 1024
 # Local ONNX alternative (requires: cargo build --features local-embed).
 # Replace the two lines above — do not leave conflicting model/dimension active:
 # backend = "local"
 # model = "AllMiniLML6V2"
 # dimension = 384
 
-# --- Runtime ----------------------------------------------------------------
+# [embed.late] — optional ColBERT late-interaction rerank lane. When enabled,
+# trusted atoms also get per-token multi-vectors (atoms_multivec) and the top
+# fused candidates are rescored with MaxSim, replacing the LLM reranker.
+# backend = "http" runs a sidecar serving pplx-embed-v2-late-*:
+#   pip install 'sentence-transformers>=6.0.0' 'transformers>=5.4.0'
+#   python3 scripts/late-embed-server.py    # listens on 127.0.0.1:8790
+# [embed.late]
+# backend = "http"
+# url = "http://127.0.0.1:8790"
+# token_dim = 128           # pplx-embed-v2-late; BGE-M3 local backend is 1024
+# max_doc_tokens = 512
+# backend = "local" uses the BGE-M3 ColBERT head (requires --features local-embed).
+
+# --- Runtime (rerank + search tuning) --------------------------------------
+
+[judge]
+# Jev judge for `kurultai eval`, `ask --web` sufficiency, and `kurultai review`.
+# Uses the same OPENROUTER_API_KEY as [embed]; set enabled = false to force
+# labels-only/no-web-gate behavior even with a key present.
+# enabled = true
+# model = "typesafe/jev-1.13"   # pinned; ~latest alias moves
 
 [runtime]
 poll_interval_secs = 300
+# Rerank top fused hits via OpenRouter (same API key as [embed]):
+reranker_model = "openai/gpt-4o-mini"
+# LLM `ask` also uses openai/gpt-4o-mini by default when the key is set.
+# mcp_http_secret = "…"               # optional; prefer env KURULTAI_MCP_HTTP_SECRET
 # nightly_full_sync_hour = 2          # local hour 0–23 for nightly full reindex
 # inactivity_threshold_hours = 24     # skip poll when idle this many hours
-# reranker_model = "openai/gpt-4o-mini"
-# mcp_http_secret = "…"               # optional; prefer env KURULTAI_MCP_HTTP_SECRET
 # Hub mode (optional): prefer env KURULTAI_HUB_AUTH=api_key, KURULTAI_HUB_API_KEYS, KURULTAI_HUB_BIND=all
 # Loopback dump ingest (POST /ingest) uses env KURULTAI_INGEST_SECRET only — no config key.
 #
@@ -82,6 +125,17 @@ poll_interval_secs = 300
 # Build with --features postgres, set KURULTAI_FEATURE_HUB=1, then open via
 # open_hub_store("postgres://…", embed_dim). One database per organization.
 # Copy team/company atoms only — never personal, never in-place convert of store.db.
+
+# --- Ontology ---------------------------------------------------------------
+# Documents are classified as they are indexed. Results are queued as proposals
+# from `auto-classify`; nothing is classed until a human approves.
+
+# [ontology]
+# auto_classify = true
+# max_proposals_per_run = 50
+# max_pending = 200        # stop queueing while this many wait for review
+# llm = false              # true sends titles and excerpts to OpenRouter
+# llm_model = "openai/gpt-4o-mini"
 
 # --- CLI presentation -------------------------------------------------------
 

@@ -1,7 +1,7 @@
 mod file;
 mod loader;
 
-pub use file::FileConfig;
+pub use file::{FileBrokerConfig, FileConfig};
 pub use loader::{config_path, load_config, load_config_from, load_config_with_env};
 
 /// Canonical on-disk default matching [`FileConfig`] section shape.
@@ -55,9 +55,9 @@ pub fn validate(config: &Config) -> Result<()> {
 
     if let Some(backend) = config.embed_backend.as_deref() {
         let b = backend.trim().to_ascii_lowercase();
-        if b != "local" {
+        if !matches!(b.as_str(), "local" | "perplexity") {
             return Err(KurultaiError::config(format!(
-                "embed.backend must be \"local\" or omitted, got {backend:?}"
+                "embed.backend must be \"local\", \"perplexity\", or omitted, got {backend:?}"
             )));
         }
     }
@@ -70,6 +70,8 @@ pub fn validate(config: &Config) -> Result<()> {
                 source.name
             )));
         }
+
+        crate::pipeline::ReconcileMode::for_source(source, false)?;
 
         if source.enabled && matches!(source.kind, SourceKind::Markdown) {
             let root = source
@@ -134,6 +136,12 @@ mod tests {
             inactivity_threshold_hours: None,
             mcp_http_secret: None,
             banner: crate::art::BannerMode::Auto,
+            tier_policy: crate::memory::TierPolicy::default(),
+            judge_enabled: true,
+            judge_model: None,
+            broker: Default::default(),
+            embed_late: Default::default(),
+            ontology: Default::default(),
         };
         assert!(validate(&config).is_err());
     }

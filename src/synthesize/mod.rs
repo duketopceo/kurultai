@@ -4,12 +4,13 @@
 //! Degrade path: extractive bullets from hits (no API key).
 
 use crate::error::{KurultaiError, Result};
-use crate::security::SecretString;
 use crate::types::{Answer, Citation, SearchResult};
 use serde::Deserialize;
 use std::time::Duration;
 
 const OPENROUTER_CHAT_URL: &str = "https://openrouter.ai/api/v1/chat/completions";
+/// Chat model used when none is configured.
+pub const DEFAULT_SYNTHESIS_MODEL: &str = "openai/gpt-4o-mini";
 const MAX_HITS: usize = 8;
 const EXCERPT_CAP: usize = 400;
 
@@ -28,6 +29,10 @@ pub trait Synthesizer: Send + Sync {
 /// Extractive synthesis — no network.
 pub struct ExtractiveSynthesizer;
 
+/// Values of [`Synthesizer::name`] and `Answer::synthesizer`.
+const EXTRACTIVE: &str = "extractive";
+const OPENROUTER: &str = "openrouter";
+
 impl ExtractiveSynthesizer {
     pub fn new() -> Self {
         Self
@@ -43,7 +48,7 @@ impl Default for ExtractiveSynthesizer {
 #[async_trait::async_trait]
 impl Synthesizer for ExtractiveSynthesizer {
     fn name(&self) -> &str {
-        "extractive"
+        EXTRACTIVE
     }
 
     fn is_live(&self) -> bool {
@@ -57,21 +62,32 @@ impl Synthesizer for ExtractiveSynthesizer {
 
 /// OpenRouter chat synthesizer.
 pub struct OpenRouterSynthesizer {
-    api_key: SecretString,
+    key: crate::security::KeyHolder,
     model: String,
     client: reqwest::Client,
+    /// Chat completions endpoint; a field so tests can point it at a fake.
+    url: String,
+    overrides: crate::settings::Overrides,
 }
 
 impl OpenRouterSynthesizer {
     pub fn new(api_key: String, model: String) -> Self {
+        Self::with_holder(crate::security::KeyHolder::fixed(api_key), model)
+    }
+
+    /// Reads the key from `key` on every request; answers extractively while
+    /// the holder is empty.
+    pub fn with_holder(key: crate::security::KeyHolder, model: String) -> Self {
         let client = reqwest::Client::builder()
             .timeout(Duration::from_secs(60))
             .build()
             .unwrap_or_else(|_| reqwest::Client::new());
         Self {
-            api_key: SecretString::new(api_key),
+            overrides: crate::settings::Overrides::global(),
+            key,
             model,
             client,
+            url: OPENROUTER_CHAT_URL.to_string(),
         }
     }
 }
@@ -94,13 +110,24 @@ struct ChatMessage {
 #[async_trait::async_trait]
 impl Synthesizer for OpenRouterSynthesizer {
     fn name(&self) -> &str {
-        "openrouter"
+        if self.key.is_set() {
+            OPENROUTER
+        } else {
+            EXTRACTIVE
+        }
+    }
+
+    fn is_live(&self) -> bool {
+        self.key.is_set()
     }
 
     async fn synthesize(&self, question: &str, hits: &[SearchResult]) -> Result<Answer> {
         if hits.is_empty() {
             return Ok(empty_answer(question));
         }
+        let Some(api_key) = self.key.get() else {
+            return Ok(extractive_answer(question, hits));
+        };
         let citations = citations_from_hits(hits);
         let context = hits
             .iter()
@@ -125,7 +152,10 @@ If excerpts are insufficient, say so briefly. Keep the answer concise.";
         let user = format!("Question: {question}\n\nExcerpts:\n{context}");
 
         let body = serde_json::json!({
-            "model": self.model,
+            "model": self
+                .overrides
+                .get(crate::settings::SYNTHESIZER_MODEL)
+                .unwrap_or_else(|| self.model.clone()),
             "messages": [
                 {"role": "system", "content": system},
                 {"role": "user", "content": user}
@@ -135,8 +165,8 @@ If excerpts are insufficient, say so briefly. Keep the answer concise.";
 
         let resp = self
             .client
-            .post(OPENROUTER_CHAT_URL)
-            .header("Authorization", format!("Bearer {}", self.api_key.expose()))
+            .post(&self.url)
+            .header("Authorization", format!("Bearer {}", api_key.expose()))
             .header("Content-Type", "application/json")
             .header("HTTP-Referer", "https://github.com/duketopceo/kurultai")
             .header("X-Title", "Kurultai")
@@ -148,6 +178,12 @@ If excerpts are insufficient, say so briefly. Keep the answer concise.";
         if !resp.status().is_success() {
             let status = resp.status();
             let text = resp.text().await.unwrap_or_default();
+            if let Some(msg) =
+                crate::openrouter_connect::explain_openrouter_error(status.as_u16(), &text)
+            {
+                tracing::warn!(%status, "{msg}");
+                return Ok(extractive_answer(question, hits));
+            }
             tracing::warn!(%status, body = %text, "synthesize HTTP error — falling back extractive");
             return Ok(extractive_answer(question, hits));
         }
@@ -176,24 +212,27 @@ If excerpts are insufficient, say so briefly. Keep the answer concise.";
             citations,
             confidence: confidence_from_hits(hits),
             graph_chain: graph_chain_from_hits(hits),
+            gaps: vec![],
+            synthesizer: OPENROUTER.into(),
         })
     }
 }
 
-/// Prefer live synthesizer when keyed; otherwise extractive.
+/// Live synthesizer reading `key` per request; extractive while it is empty.
+pub fn synthesizer_with_holder(
+    model: Option<&str>,
+    key: crate::security::KeyHolder,
+) -> std::sync::Arc<dyn Synthesizer> {
+    let model = model
+        .filter(|m| !m.trim().is_empty())
+        .unwrap_or(DEFAULT_SYNTHESIS_MODEL)
+        .to_string();
+    std::sync::Arc::new(OpenRouterSynthesizer::with_holder(key, model))
+}
+
+/// Resolve the key now (env, then key file) and build the synthesizer.
 pub fn synthesizer_from_env(model: Option<&str>) -> std::sync::Arc<dyn Synthesizer> {
-    let key = crate::security::api_key_from_env_optional("OPENROUTER_API_KEY")
-        .or_else(|| crate::security::api_key_from_env_optional("KURULTAI_API_KEY"));
-    match key {
-        Some(k) => {
-            let model = model
-                .filter(|m| !m.trim().is_empty())
-                .unwrap_or("openai/gpt-4o-mini")
-                .to_string();
-            std::sync::Arc::new(OpenRouterSynthesizer::new(k.expose().to_string(), model))
-        }
-        None => std::sync::Arc::new(ExtractiveSynthesizer::new()),
-    }
+    synthesizer_with_holder(model, crate::security::KeyHolder::resolve())
 }
 
 pub fn empty_answer(question: &str) -> Answer {
@@ -204,6 +243,8 @@ pub fn empty_answer(question: &str) -> Answer {
         sources_used: vec![],
         confidence: 0.0,
         graph_chain: vec![],
+        gaps: vec![],
+        synthesizer: EXTRACTIVE.into(),
     }
 }
 
@@ -230,6 +271,8 @@ pub fn extractive_answer(question: &str, hits: &[SearchResult]) -> Answer {
         citations,
         confidence: confidence_from_hits(hits),
         graph_chain: graph_chain_from_hits(hits),
+        gaps: vec![],
+        synthesizer: EXTRACTIVE.into(),
     }
 }
 
@@ -337,6 +380,7 @@ mod tests {
             score,
             rank: 1,
             matched_by: vec!["fts".into()],
+            degraded: Vec::new(),
         }
     }
 
@@ -356,6 +400,74 @@ mod tests {
         assert!(a.answer.contains("Deploy") || a.answer.contains("fixture-ops-runbook"));
         assert_eq!(a.citations.len(), 1);
         assert!(a.confidence > 0.0);
+    }
+
+    /// Serve one canned chat-completions response on loopback.
+    async fn fake_chat(status: u16, body: &'static str) -> String {
+        let app = axum::Router::new().route(
+            "/chat",
+            axum::routing::post(move || async move {
+                (axum::http::StatusCode::from_u16(status).unwrap(), body)
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(listener, app).await });
+        format!("http://{addr}/chat")
+    }
+
+    fn openrouter_at(url: String) -> OpenRouterSynthesizer {
+        let mut s = OpenRouterSynthesizer::new("sk-or-v1-testkey123".into(), "m".into());
+        s.url = url;
+        s
+    }
+
+    async fn synthesizer_of(s: &dyn Synthesizer, hits: &[SearchResult]) -> serde_json::Value {
+        let answer = s.synthesize("ops?", hits).await.unwrap();
+        serde_json::to_value(answer).unwrap()["synthesizer"].clone()
+    }
+
+    #[tokio::test]
+    async fn answers_name_the_path_that_produced_the_text() {
+        let hits = vec![hit("Deploy", "fixture-ops-runbook checklist", 0.8)];
+        let extractive = ExtractiveSynthesizer::new();
+        assert_eq!(synthesizer_of(&extractive, &hits).await, "extractive");
+        assert_eq!(synthesizer_of(&extractive, &[]).await, "extractive");
+
+        let ok = fake_chat(200, r#"{"choices":[{"message":{"content":"prose"}}]}"#).await;
+        let live = openrouter_at(ok);
+        assert_eq!(synthesizer_of(&live, &hits).await, "openrouter");
+        // No hits means no model call, so no model is credited.
+        assert_eq!(synthesizer_of(&live, &[]).await, "extractive");
+    }
+
+    #[tokio::test]
+    async fn openrouter_fallbacks_report_extractive() {
+        let hits = vec![hit("Deploy", "fixture-ops-runbook checklist", 0.8)];
+        for (status, body) in [
+            (401, r#"{"error":{"message":"bad key"}}"#),
+            (500, "boom"),
+            (200, r#"{"choices":[{"message":{"content":"  "}}]}"#),
+        ] {
+            let s = openrouter_at(fake_chat(status, body).await);
+            assert_eq!(synthesizer_of(&s, &hits).await, "extractive", "{status}");
+        }
+    }
+
+    #[tokio::test]
+    async fn citations_carry_the_atom_id_but_not_for_web_hits() {
+        let mut web = hit("Web", "from the web", 0.5);
+        web.atom.id = "web-0123456789abcdef".into();
+        web.atom.source = "web".into();
+        let hits = vec![hit("Deploy", "checklist", 0.8), web];
+        let answer = ExtractiveSynthesizer::new()
+            .synthesize("q", &hits)
+            .await
+            .unwrap();
+        let v = serde_json::to_value(answer).unwrap();
+        assert_eq!(v["citations"][0]["atom_id"], "Deploy");
+        // Web pseudo-hits are never stored, so there is no atom to open.
+        assert!(v["citations"][1].get("atom_id").is_none());
     }
 
     #[test]
@@ -423,6 +535,8 @@ mod tests {
                 citations,
                 confidence: confidence_from_hits(hits),
                 graph_chain: graph_chain_from_hits(hits),
+                gaps: vec![],
+                synthesizer: "fixed".into(),
             })
         }
     }
@@ -437,5 +551,61 @@ mod tests {
         assert_eq!(a.citations.len(), 1);
         assert_eq!(a.citations[0].source, "markdown");
         assert!(a.confidence > 0.0);
+    }
+
+    #[test]
+    fn synthesizer_from_env_uses_key_file_when_no_env() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("openrouter.key");
+        std::fs::write(&path, "sk-or-v1-fromfile123\n").unwrap();
+        let path_s: &'static str = Box::leak(path.to_string_lossy().into_owned().into_boxed_str());
+        let _env = crate::testutil::EnvGuard::apply(&[
+            ("OPENROUTER_API_KEY", None),
+            ("KURULTAI_API_KEY", None),
+            ("KURULTAI_API_KEY_FILE", Some(path_s)),
+        ]);
+        let s = synthesizer_from_env(None);
+        assert!(s.is_live(), "key file must enable the synthesizer");
+        assert_eq!(s.name(), "openrouter");
+    }
+
+    #[test]
+    fn synthesizer_from_env_extractive_without_any_key() {
+        let _env = crate::testutil::EnvGuard::apply(&[
+            ("OPENROUTER_API_KEY", None),
+            ("KURULTAI_API_KEY", None),
+            (
+                "KURULTAI_API_KEY_FILE",
+                Some("/nonexistent/kurultai-no-key"),
+            ),
+        ]);
+        assert!(!synthesizer_from_env(None).is_live());
+    }
+
+    #[test]
+    fn env_key_wins_over_key_file_and_swap_goes_live() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("openrouter.key");
+        std::fs::write(&path, "sk-or-v1-fromfile123").unwrap();
+        let path_s: &'static str = Box::leak(path.to_string_lossy().into_owned().into_boxed_str());
+        let _env = crate::testutil::EnvGuard::apply(&[
+            ("OPENROUTER_API_KEY", Some("sk-or-v1-fromenv456")),
+            ("KURULTAI_API_KEY", None),
+            ("KURULTAI_API_KEY_FILE", Some(path_s)),
+        ]);
+        let holder = crate::security::KeyHolder::resolve();
+        assert_eq!(holder.get().unwrap().expose(), "sk-or-v1-fromenv456");
+        // A Connect swap updates the file slot but never overrides env.
+        holder.set_file_key("sk-or-v1-swapped789");
+        assert_eq!(holder.get().unwrap().expose(), "sk-or-v1-fromenv456");
+    }
+
+    #[test]
+    fn swap_makes_empty_synthesizer_live() {
+        let holder = crate::security::KeyHolder::default();
+        let s = synthesizer_with_holder(None, holder.clone());
+        assert!(!s.is_live());
+        holder.set_file_key("sk-or-v1-swapped789");
+        assert!(s.is_live());
     }
 }

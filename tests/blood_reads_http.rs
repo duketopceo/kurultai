@@ -120,6 +120,10 @@ fn hub_app(brain: BrainService) -> Router {
         HubGate {
             auth: HubAuth::ApiKey,
             api_keys: vec![TOKEN.into()],
+            agent_store: None,
+            cf_access: None,
+            #[cfg(feature = "postgres")]
+            key_store: None,
         },
     )
 }
@@ -383,12 +387,12 @@ async fn assert_http_read_semantics(app: &Router) {
     assert!(!search_titles(&pinned).contains(&"Gamma Deployment Plan"));
     assert!(!search_titles(&pinned).contains(&"Quarantine Deployment Plan"));
 
-    // The non-/api alias keeps its existing auth policy (not under hub API key gate).
+    // The non-/api alias is behind the same hub API key gate.
     let (status, body) = send(
         app,
         "POST",
         "/search",
-        None,
+        Some(TOKEN),
         Some(json!({"query": MARKER, "limit": 5})),
     )
     .await;
@@ -435,7 +439,7 @@ async fn assert_http_read_semantics(app: &Router) {
         app,
         "POST",
         "/cite",
-        None,
+        Some(TOKEN),
         Some(json!({"source": "teamdocs", "source_id": "runbook/alpha"})),
     )
     .await;
@@ -449,7 +453,7 @@ async fn assert_http_read_semantics(app: &Router) {
         app,
         "POST",
         "/cite",
-        None,
+        Some(TOKEN),
         Some(json!({"source": "agent", "source_id": "missing"})),
     )
     .await;
@@ -464,7 +468,7 @@ async fn assert_http_read_semantics(app: &Router) {
         app,
         "POST",
         "/who_knows",
-        None,
+        Some(TOKEN),
         Some(json!({"topic": MARKER, "limit": 10})),
     )
     .await;

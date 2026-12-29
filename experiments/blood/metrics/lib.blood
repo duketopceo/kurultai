@@ -1,0 +1,73 @@
+namespace metrics
+
+/// Fraction of all relevant items that appear in the top `k` ranks.
+/// `total_relevant == 0` returns 1.0 (nothing to recall).
+pub fn recall_at_k(ranked_relevant: [bool], total_relevant: u64, k: u64) -> f64 {
+    if total_relevant == 0 {
+        return 1.0
+    }
+    let hits: u64 = 0
+    let n: u64 = std.num.min(k, ranked_relevant.len())
+    for i in 0..n {
+        if ranked_relevant[i] {
+            hits += 1
+        }
+    }
+    hits.to_f64() / total_relevant.to_f64()
+}
+
+/// Fraction of the top `k` ranks that are relevant.
+pub fn precision_at_k(ranked_relevant: [bool], k: u64) -> f64 {
+    let k: u64 = std.num.min(k, ranked_relevant.len())
+    if k == 0 {
+        return 0.0
+    }
+    let hits: u64 = 0
+    for i in 0..k {
+        if ranked_relevant[i] {
+            hits += 1
+        }
+    }
+    hits.to_f64() / k.to_f64()
+}
+
+/// Reciprocal rank of the first relevant hit; 0.0 when none is present.
+pub fn mrr(ranked_relevant: [bool]) -> f64 {
+    for i in 0..ranked_relevant.len() {
+        if ranked_relevant[i] {
+            return 1.0 / (i + 1).to_f64()
+        }
+    }
+    0.0
+}
+
+fn dcg_at_k(gains: [f64], k: u64) -> f64 {
+    let n: u64 = std.num.min(k, gains.len())
+    let sum: f64 = 0.0
+    for i in 0..n {
+        sum += gains[i] / std.f64.log2(i.to_f64() + 2.0)
+    }
+    sum
+}
+
+/// Normalized discounted cumulative gain at `k` over graded `gains`.
+/// Zero-ideal returns 1.0.
+pub fn ndcg_at_k(gains: [f64], ideal: [f64], k: u64) -> f64 {
+    let ideal_dcg: f64 = dcg_at_k(ideal, k)
+    if ideal_dcg == 0.0 {
+        return 1.0
+    }
+    dcg_at_k(gains, k) / ideal_dcg
+}
+
+/// Arithmetic mean, 0.0 on empty input.
+pub fn mean(xs: [f64]) -> f64 {
+    if xs.is_empty() {
+        return 0.0
+    }
+    let sum: f64 = 0.0
+    for x in xs {
+        sum += x
+    }
+    sum / xs.len().to_f64()
+}

@@ -3,5 +3,6 @@
   "citations": [],
   "confidence": 0.0,
   "question": "What does the brain know?",
-  "sources_used": []
+  "sources_used": [],
+  "synthesizer": "extractive"
 }

@@ -116,20 +116,17 @@ def main() -> int:
         "storage_relative": ".local/share/kurultai/dev/store.db",
         "default_log_filter": "kurultai=debug,info",
         "cli_log_filter": "warn",
-        "requires_embed_api_key": False,
     }
     staging = ref.environment_profile("STG")
     assert staging["environment"] == "staging"
     assert staging["storage_relative"] == ".local/share/kurultai/staging/store.db"
     assert staging["default_log_filter"] == "kurultai=info,warn"
     assert staging["cli_log_filter"] == "error"
-    assert staging["requires_embed_api_key"] is True
     prod = ref.environment_profile("Production")
     assert prod["environment"] == "prod"
     assert prod["storage_relative"] == ".local/share/kurultai/store.db"
     assert prod["default_log_filter"] == "kurultai=warn,error"
     assert prod["cli_log_filter"] == "error"
-    assert prod["requires_embed_api_key"] is True
     assert ref.environment_profile("QA") == {
         "ok": False,
         "error": "configuration error: invalid environment 'qa' — expected dev, staging, or prod",
@@ -178,8 +175,20 @@ def main() -> int:
     assert atoms[0]["source_id"] == "dir/my-note_v1.md#Intro#c0"
     assert atoms[0]["metadata"]["heading"] == "Intro"
     assert atoms[0]["metadata"]["rel_path"] == "dir/my-note_v1.md"
+    assert atoms[0]["metadata"]["doc_title"] == "my-note_v1.md"
     assert atoms[0]["id"] == ref.atom_id("notes", atoms[0]["source_id"], atoms[0]["metadata"]["content_hash"])
     assert ref.atomize_markdown("notes", "empty.md", "---\ntitle: X\n---\n") == []
+    doc_atoms = ref.atomize_markdown(
+        "notes", "dir/index.md",
+        "---\ntitle: Runbook\ntype: guide\nsupersedes: old\nrelated: [a, b]\n---\n# Body\n")
+    assert doc_atoms[0]["metadata"]["doc_title"] == "Runbook"
+    assert doc_atoms[0]["metadata"]["doc_type"] == "guide"
+    assert doc_atoms[0]["metadata"]["fm_supersedes"] == "old"
+    assert doc_atoms[0]["metadata"]["fm_related"] == "[a, b]"
+    assert ref.document_title("dir/x.md", "# Real Title\n") == "Real Title"
+    assert ref.document_title("src/lib.rs", "# Not Title\n") == "src/lib.rs"
+    assert ref.document_title("dir/x.md", "plain body") == "x.md"
+    assert ref.document_title("dir/x.md", "---\n# yaml comment\n---\n# Body H1\n") == "Body H1"
 
     # Soft label normalization.
     labels = ref.parse_soft_labels([
@@ -255,7 +264,7 @@ def main() -> int:
     assert ref.config_validate(cfg(embed_model=" "))["error"] == (
         "configuration error: embed.model must not be empty")
     assert ref.config_validate(cfg(embed_backend="openai"))["error"] == (
-        'configuration error: embed.backend must be "local" or omitted, got "openai"')
+        'configuration error: embed.backend must be "local", "perplexity", or omitted, got "openai"')
     assert ref.config_validate(cfg(sources=[src("a", extra={"root_path": "/x"})])) == {"ok": True}
     assert ref.config_validate(cfg(sources=[
         src("a", extra={"vault_path": "/v"})])) == {"ok": True}

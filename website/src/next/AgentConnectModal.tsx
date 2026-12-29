@@ -1,0 +1,270 @@
+import { useEffect, useState, type FormEvent } from 'react';
+import * as api from '../api';
+import { READ_TOKEN, resolveApiOrigin, tokenSnippets, urlSnippets } from '../agentConnect';
+import type { MintTokenResponse } from '../api';
+import { AgentRoster } from './AgentRoster';
+import { revokes } from '../agentConnect';
+import { Button, CopyBlock, Dialog, ErrorState, Input, Tabs, TokenReveal } from '../ui';
+
+export interface AgentConnectModalProps {
+  mcpPath: string;
+  /** `null` while unknown. */
+  mcpEnabled: boolean | null;
+  mcpError?: string | null;
+  instanceName?: string | null;
+  initialTab?: 'url' | 'mint' | 'oauth';
+  onClose: () => void;
+}
+
+const PRESET_CODENAMES = [
+  'claude',
+  'codex',
+  'cursor',
+  'hermes',
+  'antigravity',
+] as const;
+
+export function resolveLaneName(hostname: string, instanceName?: string | null): 'work' | 'personal' {
+  if (hostname.startsWith('work.') || instanceName?.trim().toLowerCase() === 'work') {
+    return 'work';
+  }
+  return 'personal';
+}
+
+export function AgentConnectModal({
+  mcpPath,
+  mcpEnabled,
+  mcpError,
+  instanceName,
+  initialTab = 'url',
+  onClose,
+}: AgentConnectModalProps) {
+  const [tab, setTab] = useState<'url' | 'mint' | 'oauth'>(initialTab);
+  const [codename, setCodename] = useState('claude');
+  const [instanceId, setInstanceId] = useState('laptop-a');
+  const [minting, setMinting] = useState(false);
+  const [minted, setMinted] = useState<MintTokenResponse | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [rosterKey, setRosterKey] = useState(0);
+  // Server-configured agent URL and whether OAuth is on; `null` while unknown.
+  const [server, setServer] = useState<{ apiUrl: string | null; oauth: boolean } | null>(null);
+
+  const hostname = typeof window !== 'undefined' ? window.location.hostname : '';
+  const origin = typeof window !== 'undefined' ? window.location.origin : '';
+  const apiOrigin = resolveApiOrigin(server?.apiUrl, origin);
+  const mcpUrl = `${apiOrigin}${mcpPath || '/mcp'}`;
+  const lane = resolveLaneName(hostname, instanceName);
+
+  useEffect(() => {
+    const ac = new AbortController();
+    api.fetchStatus(ac.signal).then(
+      (s) => setServer({ apiUrl: s.api_url ?? null, oauth: s.auth?.oauth === true }),
+      () => { if (!ac.signal.aborted) setError('Could not read the server URL. Showing this page address.'); },
+    );
+    return () => ac.abort();
+  }, []);
+
+  const handleMint = async (e: FormEvent) => {
+    e.preventDefault();
+    const cleanCode = codename.trim().toLowerCase();
+    const cleanSeat = instanceId.trim() || 'default';
+    if (!cleanCode) {
+      setError('Enter an agent codename first.');
+      return;
+    }
+    setMinting(true);
+    setError(null);
+    try {
+      const res = await api.mintAgentToken(cleanCode, cleanSeat);
+      setMinted(res);
+      setRosterKey((n) => n + 1);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Token mint failed');
+    } finally {
+      setMinting(false);
+    }
+  };
+
+  const previewCodename = codename.trim().toLowerCase() || 'claude';
+  const previewSeat = instanceId.trim() || 'default';
+  const connectCmd = `kurultai connect ${apiOrigin} --codename ${previewCodename} --instance-id ${previewSeat}`;
+  const byUrl = urlSnippets(`kurultai-${lane}`, mcpUrl);
+  const shell = minted && tokenSnippets({ lane, codename: minted.codename, seat: minted.instance_id, mcpUrl });
+
+  return (
+    <Dialog label="Agents & tokens" onClose={onClose} className="v2-palette v2-agent-modal">
+        <header className="v2-modal-head">
+          <div>
+            <strong>Agents &amp; tokens</strong>
+            <span className="v2-meta"> · {lane} lane · {apiOrigin}</span>
+          </div>
+          <Button onClick={onClose}>close</Button>
+        </header>
+
+        <Tabs
+          label="Agent auth mode"
+          className="v2-tabs"
+          value={tab}
+          onChange={setTab}
+          options={[
+            { key: 'url', label: 'Connect by URL' },
+            { key: 'mint', label: 'Advanced: mint token' },
+            { key: 'oauth', label: 'Device code (/connect)' },
+          ]}
+        />
+
+        {mcpError && <p className="v2-meta v2-err" role="alert">Could not check whether MCP HTTP is on: {mcpError}</p>}
+        {mcpEnabled === false && (
+          <p className="v2-meta v2-err">
+            MCP HTTP is off (no KURULTAI_MCP_HTTP_SECRET and OAuth is not enabled). REST API tokens still work on /api/*.
+          </p>
+        )}
+
+        {tab === 'url' ? (
+          <div className="v2-modal-body">
+            <p className="v2-sum">
+              Give an MCP client only the URL. It opens a sign-in page where you approve it and name its seat.
+              No token to copy.
+            </p>
+            {server && !server.oauth && (
+              <p className="v2-meta v2-err">
+                OAuth is off on this server (set KURULTAI_OAUTH_ISSUER and KURULTAI_PUBLIC_URL). Use a minted token instead.
+              </p>
+            )}
+            <CopyBlock label="MCP URL" value={mcpUrl} />
+            <CopyBlock label="Claude Code" value={byUrl.claude} />
+            <CopyBlock label="Other MCP clients" value={byUrl.json} />
+            <AgentRoster reloadKey={rosterKey} onMinted={(m) => { setMinted(m); setTab('mint'); }} onRevoked={(c, seat) => setMinted((m) => (m && revokes(m, c, seat) ? null : m))} />
+          </div>
+        ) : tab === 'mint' ? (
+          <div className="v2-modal-body">
+            <form onSubmit={handleMint} className="v2-agent-form">
+              <div className="v2-chip-row" aria-label="Common codenames">
+                {PRESET_CODENAMES.map((c) => (
+                  <button
+                    key={c}
+                    type="button"
+                    className={codename.trim().toLowerCase() === c ? 'on' : ''}
+                    onClick={() => setCodename(c)}
+                  >
+                    {c}
+                  </button>
+                ))}
+              </div>
+              <div className="v2-field-grid">
+                <label>
+                  <span className="v2-meta">codename</span>
+                  <Input
+                    type="text"
+                    value={codename}
+                    onChange={(e) => setCodename(e.target.value)}
+                    placeholder="claude"
+                    maxLength={32}
+                    required
+                  />
+                </label>
+                <label>
+                  <span className="v2-meta">seat / instance_id</span>
+                  <Input
+                    type="text"
+                    value={instanceId}
+                    onChange={(e) => setInstanceId(e.target.value)}
+                    placeholder="laptop-a"
+                    maxLength={64}
+                  />
+                </label>
+              </div>
+              <div className="v2-actions">
+                <Button type="submit" variant="primary" disabled={minting || !codename.trim()}>
+                  {minting ? 'minting...' : 'Mint seat token'}
+                </Button>
+              </div>
+            </form>
+
+            {error && <ErrorState>{error}</ErrorState>}
+
+            {minted && (
+              <TokenReveal key={minted.token} name={`${minted.codename}@${minted.instance_id}`} token={minted.token}>
+                <CopyBlock label="1. In your shell, then paste the token at the silent prompt" value={READ_TOKEN} />
+                {shell && (
+                  <>
+                    <CopyBlock label="Save to OmaSeal" value={shell.omaseal} />
+                    <CopyBlock label="Claude Code MCP" value={shell.claude} />
+                  </>
+                )}
+                <CopyBlock
+                  label="Codex / generic MCP JSON"
+                  value={JSON.stringify(
+                    {
+                      url: mcpUrl,
+                      headers: {
+                        Authorization: `Bearer ${minted.token}`,
+                        'X-Kurultai-Chat': minted.instance_id,
+                      },
+                    },
+                    null,
+                    2,
+                  )}
+                />
+              </TokenReveal>
+            )}
+
+            <AgentRoster
+              reloadKey={rosterKey}
+              onMinted={setMinted}
+              onRevoked={(c, seat) => setMinted((m) => (m && revokes(m, c, seat) ? null : m))}
+            />
+          </div>
+        ) : (
+          <div className="v2-modal-body">
+            <p className="v2-sum">
+              Approve agents on remote laptops, servers, or containers using device OAuth (RFC 8628).
+              The CLI prints a short user code and polls until you approve it on <code>/connect</code>.
+            </p>
+            <div className="v2-field-grid">
+              <label>
+                <span className="v2-meta">codename</span>
+                <Input
+                  type="text"
+                  value={codename}
+                  onChange={(e) => setCodename(e.target.value)}
+                  placeholder="claude"
+                  maxLength={32}
+                />
+              </label>
+              <label>
+                <span className="v2-meta">seat / instance_id</span>
+                <Input
+                  type="text"
+                  value={instanceId}
+                  onChange={(e) => setInstanceId(e.target.value)}
+                  placeholder="laptop-a"
+                  maxLength={64}
+                />
+              </label>
+            </div>
+            <CopyBlock
+              label="Run on agent machine"
+              value={connectCmd}
+            />
+            <div className="v2-actions">
+              <a className="v2-link-btn" href="/connect" target="_blank" rel="noreferrer">
+                Open /connect approval page
+              </a>
+              <a
+                className="v2-link-btn"
+                href="https://github.com/duketopceo/kurultai/blob/main/docs/AGENT_CONNECTION_PROMPT.md"
+                target="_blank"
+                rel="noreferrer"
+              >
+                Agent setup guide
+              </a>
+            </div>
+            <p className="v2-meta">
+              MCP endpoint for bearer-authenticated clients: <code>{mcpUrl}</code>
+            </p>
+          </div>
+        )}
+    </Dialog>
+  );
+}

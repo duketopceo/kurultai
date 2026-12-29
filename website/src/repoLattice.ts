@@ -31,7 +31,9 @@ export function isJunkLatticeName(name: string): boolean {
 }
 
 export function isCodeSource(source: string): boolean {
-  return /^(code|github|git|repo)\b/i.test(source) || /github/i.test(source);
+  // `repos` is the hosted github-connector source name (dogfood); `repo` alone
+  // must not miss the plural — `\brepo\b` does not match `repos`.
+  return /^(code|github|git|repos?)\b/i.test(source) || /github/i.test(source);
 }
 
 function looksLikeRepoSegment(seg: string): boolean {
@@ -59,7 +61,7 @@ function ownerRepoFromPath(path: string): string | null {
       b.length >= 2 &&
       !GENERIC_DIR.has(b.toLowerCase())
     ) {
-      // Bartlett-Roofs/yam, duketopceo/kurultai
+      // acme-org/widgets, duketopceo/kurultai
       if (/^[A-Za-z0-9-]+$/.test(a) && /^[A-Za-z0-9._-]+$/.test(b)) {
         return `${a}/${b}`;
       }

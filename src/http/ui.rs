@@ -1,6 +1,6 @@
 //! Brain UI assets served at `GET /ui` — single product surface.
 //!
-//! Source files live under `ui/` (HTML/CSS/JS/images). They are embedded at
+//! Source files live under `ui/` (HTML/CSS/JS). They are embedded at
 //! compile time so the binary does not depend on a Vite process or a filesystem
 //! layout next to the executable. Optional Vite preview lives under `website/`
 //! and is not a second product.
@@ -22,8 +22,8 @@ where
     S: Clone + Send + Sync + 'static,
 {
     Router::new()
+        .route("/", get(|| async { Redirect::permanent("/ui/") }))
         .route("/ui", get(|| async { Redirect::permanent("/ui/") }))
-        .route("/ui/", get(|| async { serve_asset("brain.html") }))
         .route("/ui/{*path}", get(ui_path))
 }
 
@@ -38,10 +38,15 @@ async fn ui_path(Path(path): Path<String>) -> Response {
     serve_asset(clean)
 }
 
+/// The Brain UI entry document (`/ui/`).
+pub(super) fn index_response() -> Response {
+    serve_asset("ui-next.html")
+}
+
 fn serve_asset(path: &str) -> Response {
     let path = path.trim_start_matches('/');
     if path.is_empty() {
-        return serve_asset("brain.html");
+        return serve_asset("ui-next.html");
     }
     if path.contains("..") || path.starts_with('/') {
         return StatusCode::NOT_FOUND.into_response();
@@ -79,7 +84,12 @@ mod tests {
     async fn ui_root_serves_brain_html() {
         let app = routes::<()>();
         let resp = app
-            .oneshot(Request::builder().uri("/ui/").body(Body::empty()).unwrap())
+            .oneshot(
+                Request::builder()
+                    .uri("/ui/ui-next.html")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
             .await
             .unwrap();
         assert_eq!(resp.status(), StatusCode::OK);
@@ -127,6 +137,22 @@ mod tests {
             .and_then(|v| v.to_str().ok())
             .unwrap_or("");
         assert_eq!(loc, "/ui/");
+    }
+
+    #[tokio::test]
+    async fn root_redirects_to_ui() {
+        let app = routes::<()>();
+        let resp = app
+            .oneshot(Request::builder().uri("/").body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert!(resp.status().is_redirection());
+        assert_eq!(
+            resp.headers()
+                .get(header::LOCATION)
+                .and_then(|v| v.to_str().ok()),
+            Some("/ui/")
+        );
     }
 
     #[tokio::test]
@@ -179,5 +205,35 @@ mod tests {
             cache.contains("immutable"),
             "hashed assets should be immutable, got {cache}"
         );
+    }
+
+    #[tokio::test]
+    async fn ui_redirects_legacy_landing_paths() {
+        for path in ["/ui/index.html", "/ui/index.js", "/ui/index.css"] {
+            let app = routes::<()>();
+            let resp = app
+                .oneshot(Request::builder().uri(path).body(Body::empty()).unwrap())
+                .await
+                .unwrap();
+            assert!(
+                resp.status().is_redirection(),
+                "{path} should redirect, got {}",
+                resp.status()
+            );
+            let loc = resp
+                .headers()
+                .get(header::LOCATION)
+                .and_then(|v| v.to_str().ok())
+                .unwrap_or("");
+            assert_eq!(loc, "/ui/", "{path} location");
+        }
+    }
+
+    #[test]
+    fn ui_embed_omits_landing_files() {
+        for name in UiAssets::iter() {
+            assert_ne!(name.as_ref(), "index.html");
+            assert!(!name.ends_with(".jpg"), "unexpected jpg embed {name}");
+        }
     }
 }

@@ -1,13 +1,13 @@
 ---
 index: kurultai/v1
 folder: blood/fixtures
-updated: 2026-12-28
-version: 12
+updated: 2026-12-29
+version: 13
 ---
 
 # `blood/fixtures/`
 
-**Does:** Golden JSON fixtures for Blood-vs-Python-reference parity. Each `*.input.json` has a matching `*.expected.json`; `99-malformed.input.txt` expects a nonzero exit with empty stdout. The `56*` fixtures cover JSON/NDJSON record atomization; the `57*` fixtures cover extractive synthesis, citation metadata, graph chain, and `who_knows` helpers; the `58*`–`60*` fixtures cover markdown context coordinates, excerpts, and budgeted merging; the `61*` fixtures cover MCP source diversification; the `62*` fixtures cover the adapted BloodDB vector cosine kernel; the `63*` fixtures cover soft-label normalization; the `64*` fixtures cover agent atom view excerpt derivation; the `65*` fixtures cover deployment environment profile parsing and defaults; the `66*` fixtures cover secret redaction; the `67*` fixtures cover config validation; the `68*` fixtures cover MCP agent-target parsing and errors; the `69*` fixtures cover the init walkthrough renderer.
+**Does:** Golden JSON fixtures for Blood-vs-Python-reference parity: 207 input/expected pairs plus one malformed-input case (208 parity fixtures total). Each `*.input.json` has a matching `*.expected.json`; `99-malformed.input.txt` expects a nonzero exit with empty stdout. The `28*` fixtures cover markdown atomization, including document metadata and title selection; the `29*` fixtures cover plain atomization; the `56*` fixtures cover JSON/NDJSON record atomization; the `57*` fixtures cover extractive synthesis, `Answer.synthesizer`, citation metadata including `Citation.atom_id`, graph chain, and `who_knows` helpers; the `58*`–`60*` fixtures cover markdown context coordinates, excerpts, and budgeted merging; the `61*` fixtures cover MCP source diversification; the `62*` fixtures cover the adapted BloodDB vector cosine kernel; the `63*` fixtures cover soft-label normalization; the `64*` fixtures cover agent atom view excerpt derivation; the `65*` fixtures cover deployment environment profile parsing and defaults; the `66*` fixtures cover secret redaction; the `67*` fixtures cover config validation; the `68*` fixtures cover MCP agent-target parsing and errors; the `69*` fixtures cover the init walkthrough renderer.
 
 **Up:** [`../INDEX.md`](../INDEX.md)
 
@@ -95,13 +95,17 @@ version: 12
 | `27-chunk-markdown.input.json` | parity fixture | — | — | 2026-12-28 | 1 | initial fixture set |
 | `27b-chunk-markdown-split.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | initial fixture set |
 | `27b-chunk-markdown-split.input.json` | parity fixture | — | — | 2026-12-28 | 1 | initial fixture set |
-| `28-atomize-markdown.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | initial fixture set |
-| `28-atomize-markdown.input.json` | parity fixture | — | — | 2026-12-28 | 1 | initial fixture set |
-| `28b-atomize-markdown-fallback.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | initial fixture set |
+| `28-atomize-markdown.expected.json` | parity fixture | — | — | 2026-12-29 | 2 | document metadata and title selection |
+| `28-atomize-markdown.input.json` | parity fixture | — | — | 2026-12-29 | 2 | document metadata and title selection |
+| `28b-atomize-markdown-fallback.expected.json` | parity fixture | — | — | 2026-12-29 | 2 | document metadata and title selection |
 | `28b-atomize-markdown-fallback.input.json` | parity fixture | — | — | 2026-12-28 | 1 | initial fixture set |
 | `28c-atomize-markdown-empty.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | initial fixture set |
 | `28c-atomize-markdown-empty.input.json` | parity fixture | — | — | 2026-12-28 | 1 | initial fixture set |
-| `29-atomize-plain.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | initial fixture set |
+| `28d-atomize-markdown-code-path.expected.json` | parity fixture | — | — | 2026-12-29 | 1 | document metadata and title selection |
+| `28d-atomize-markdown-code-path.input.json` | parity fixture | — | — | 2026-12-29 | 1 | document metadata and title selection |
+| `28e-atomize-markdown-h1-title.expected.json` | parity fixture | — | — | 2026-12-29 | 1 | document metadata and title selection |
+| `28e-atomize-markdown-h1-title.input.json` | parity fixture | — | — | 2026-12-29 | 1 | document metadata and title selection |
+| `29-atomize-plain.expected.json` | parity fixture | — | — | 2026-12-29 | 2 | document metadata and title selection |
 | `29-atomize-plain.input.json` | parity fixture | — | — | 2026-12-28 | 1 | initial fixture set |
 | `29b-atomize-plain-empty.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | initial fixture set |
 | `29b-atomize-plain-empty.input.json` | parity fixture | — | — | 2026-12-28 | 1 | initial fixture set |
@@ -211,11 +215,11 @@ version: 12
 | `56f-ndjson-empty.input.json` | parity fixture | — | — | 2026-12-28 | 2 | JSON/NDJSON atomization |
 | `56g-json-duplicate-keys.expected.json` | parity fixture | — | — | 2026-12-28 | 2 | JSON/NDJSON atomization |
 | `56g-json-duplicate-keys.input.json` | parity fixture | — | — | 2026-12-28 | 2 | JSON/NDJSON atomization |
-| `57-synthesize-empty.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | extractive synthesis and who_knows |
+| `57-synthesize-empty.expected.json` | parity fixture | — | — | 2026-12-29 | 2 | add synthesizer and citation atom_id |
 | `57-synthesize-empty.input.json` | parity fixture | — | — | 2026-12-28 | 1 | extractive synthesis and who_knows |
-| `57b-synthesize-excerpts.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | extractive synthesis and who_knows |
+| `57b-synthesize-excerpts.expected.json` | parity fixture | — | — | 2026-12-29 | 2 | add synthesizer and citation atom_id |
 | `57b-synthesize-excerpts.input.json` | parity fixture | — | — | 2026-12-28 | 1 | extractive synthesis and who_knows |
-| `57c-synthesize-caps.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | extractive synthesis and who_knows |
+| `57c-synthesize-caps.expected.json` | parity fixture | — | — | 2026-12-29 | 2 | add synthesizer and citation atom_id |
 | `57c-synthesize-caps.input.json` | parity fixture | — | — | 2026-12-28 | 1 | extractive synthesis and who_knows |
 | `57d-who-knows.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | extractive synthesis and who_knows |
 | `57d-who-knows.input.json` | parity fixture | — | — | 2026-12-28 | 1 | extractive synthesis and who_knows |
@@ -223,7 +227,7 @@ version: 12
 | `57e-who-knows-empty.input.json` | parity fixture | — | — | 2026-12-28 | 1 | extractive synthesis and who_knows |
 | `57f-graph-chain.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | extractive synthesis and who_knows |
 | `57f-graph-chain.input.json` | parity fixture | — | — | 2026-12-28 | 1 | extractive synthesis and who_knows |
-| `57g-synthesize-empty-fields.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | extractive synthesis and who_knows |
+| `57g-synthesize-empty-fields.expected.json` | parity fixture | — | — | 2026-12-29 | 2 | add synthesizer and citation atom_id |
 | `57g-synthesize-empty-fields.input.json` | parity fixture | — | — | 2026-12-28 | 1 | extractive synthesis and who_knows |
 | `58-context-coords.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | markdown context helpers |
 | `58-context-coords.input.json` | parity fixture | — | — | 2026-12-28 | 1 | markdown context helpers |
@@ -299,21 +303,21 @@ version: 12
 | `64h-agent-view-excerpt-default-cap.input.json` | parity fixture | — | — | 2026-12-28 | 1 | agent atom view excerpt |
 | `64i-agent-view-excerpt-empty.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | agent atom view excerpt |
 | `64i-agent-view-excerpt-empty.input.json` | parity fixture | — | — | 2026-12-28 | 1 | agent atom view excerpt |
-| `65-environment-dev.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | environment profile defaults |
+| `65-environment-dev.expected.json` | parity fixture | — | — | 2026-12-29 | 2 | drop requires_embed_api_key |
 | `65-environment-dev.input.json` | parity fixture | — | — | 2026-12-28 | 1 | environment profile defaults |
-| `65b-environment-development-alias.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | environment profile defaults |
+| `65b-environment-development-alias.expected.json` | parity fixture | — | — | 2026-12-29 | 2 | drop requires_embed_api_key |
 | `65b-environment-development-alias.input.json` | parity fixture | — | — | 2026-12-28 | 1 | environment profile defaults |
-| `65c-environment-local-mixed-case.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | environment profile defaults |
+| `65c-environment-local-mixed-case.expected.json` | parity fixture | — | — | 2026-12-29 | 2 | drop requires_embed_api_key |
 | `65c-environment-local-mixed-case.input.json` | parity fixture | — | — | 2026-12-28 | 1 | environment profile defaults |
-| `65d-environment-staging-upper.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | environment profile defaults |
+| `65d-environment-staging-upper.expected.json` | parity fixture | — | — | 2026-12-29 | 2 | drop requires_embed_api_key |
 | `65d-environment-staging-upper.input.json` | parity fixture | — | — | 2026-12-28 | 1 | environment profile defaults |
-| `65e-environment-stage-alias.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | environment profile defaults |
+| `65e-environment-stage-alias.expected.json` | parity fixture | — | — | 2026-12-29 | 2 | drop requires_embed_api_key |
 | `65e-environment-stage-alias.input.json` | parity fixture | — | — | 2026-12-28 | 1 | environment profile defaults |
-| `65f-environment-stg-alias.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | environment profile defaults |
+| `65f-environment-stg-alias.expected.json` | parity fixture | — | — | 2026-12-29 | 2 | drop requires_embed_api_key |
 | `65f-environment-stg-alias.input.json` | parity fixture | — | — | 2026-12-28 | 1 | environment profile defaults |
-| `65g-environment-prod.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | environment profile defaults |
+| `65g-environment-prod.expected.json` | parity fixture | — | — | 2026-12-29 | 2 | drop requires_embed_api_key |
 | `65g-environment-prod.input.json` | parity fixture | — | — | 2026-12-28 | 1 | environment profile defaults |
-| `65h-environment-production-alias.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | environment profile defaults |
+| `65h-environment-production-alias.expected.json` | parity fixture | — | — | 2026-12-29 | 2 | drop requires_embed_api_key |
 | `65h-environment-production-alias.input.json` | parity fixture | — | — | 2026-12-28 | 1 | environment profile defaults |
 | `65i-environment-invalid.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | environment profile defaults |
 | `65i-environment-invalid.input.json` | parity fixture | — | — | 2026-12-28 | 1 | environment profile defaults |
@@ -369,9 +373,9 @@ version: 12
 | `67k-config-invalid-embed-dim-zero.input.json` | parity fixture | — | — | 2026-12-28 | 1 | configuration validation |
 | `67l-config-invalid-embed-model-whitespace.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | configuration validation |
 | `67l-config-invalid-embed-model-whitespace.input.json` | parity fixture | — | — | 2026-12-28 | 1 | configuration validation |
-| `67m-config-invalid-backend.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | configuration validation |
+| `67m-config-invalid-backend.expected.json` | parity fixture | — | — | 2026-12-29 | 2 | include perplexity backend in error |
 | `67m-config-invalid-backend.input.json` | parity fixture | — | — | 2026-12-28 | 1 | configuration validation |
-| `67n-config-invalid-backend-debug-escape.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | configuration validation |
+| `67n-config-invalid-backend-debug-escape.expected.json` | parity fixture | — | — | 2026-12-29 | 2 | include perplexity backend in error |
 | `67n-config-invalid-backend-debug-escape.input.json` | parity fixture | — | — | 2026-12-28 | 1 | configuration validation |
 | `67o-config-invalid-duplicate-source.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | configuration validation |
 | `67o-config-invalid-duplicate-source.input.json` | parity fixture | — | — | 2026-12-28 | 1 | configuration validation |
@@ -443,3 +447,4 @@ version: 12
 - 2026-12-28 — add 12 secret redaction cases (166 parity fixtures total).
 - 2026-12-28 — add 24 config validation cases (190 parity fixtures total).
 - 2026-12-28 — add 16 MCP init agent-target and walkthrough cases (206 parity fixtures total).
+- 2026-12-29 — add markdown code-path and H1 title fixtures; align fixtures with `origin/main` document metadata, synthesis/citation fields, environment profiles, and config error text (208 parity fixtures total).

@@ -51,6 +51,13 @@ pub struct AgentAtomView {
     pub question: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub resolution: Option<String>,
+    /// Retrieval arms that failed for this search (`fts`, `vector`, `rerank`).
+    /// Omitted when healthy (additive, backward-compatible).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub degraded: Vec<String>,
+    /// Exact lineage when present (`legacy` marks pre-v18 / backfilled rows).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub provenance: Option<crate::types::AgentProvenanceSummary>,
 }
 
 /// Default excerpt cap for MCP read responses (characters, not tokens — tune per model later).
@@ -87,6 +94,8 @@ impl AgentAtomView {
             project: atom.project_id().to_string(),
             question: atom.question.clone(),
             resolution: atom.resolution.clone(),
+            degraded: Vec::new(),
+            provenance: crate::types::AgentProvenanceSummary::from_provenance(&atom.provenance),
         }
     }
 }
@@ -118,6 +127,34 @@ mod tests {
         let view = AgentAtomView::from_atom(&atom, 0.9, 50);
         assert!(view.excerpt.len() <= 50);
         assert!(!view.excerpt.contains(&"x".repeat(500)));
+    }
+
+    #[test]
+    fn view_includes_compact_provenance() {
+        let mut atom = KnowledgeAtom {
+            id: "a".into(),
+            source: "remember".into(),
+            source_id: "r1".into(),
+            title: "T".into(),
+            summary: "s".into(),
+            content: "c".into(),
+            provenance: crate::types::AtomProvenance {
+                capture_kind: "agent_write".into(),
+                device_id: Some("dev1".into()),
+                agent_id: Some("cursor".into()),
+                message_id: Some("msg-1".into()),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let view = AgentAtomView::from_atom(&atom, 1.0, 80);
+        let prov = view.provenance.expect("provenance");
+        assert_eq!(prov.capture_kind, "agent_write");
+        assert_eq!(prov.agent_id.as_deref(), Some("cursor"));
+        assert_eq!(prov.message_id.as_deref(), Some("msg-1"));
+        atom.provenance = crate::types::AtomProvenance::default();
+        let bare = AgentAtomView::from_atom(&atom, 1.0, 80);
+        assert!(bare.provenance.is_none());
         assert_eq!(view.visibility, "personal");
     }
 
@@ -135,5 +172,19 @@ mod tests {
         atom.visibility = crate::types::VisibilityScope::Team;
         let view = AgentAtomView::from_atom(&atom, 0.5, 80);
         assert_eq!(view.visibility, "team");
+    }
+
+    #[test]
+    fn view_degraded_field_is_additive() {
+        let atom = KnowledgeAtom::default();
+        let mut v = AgentAtomView::from_atom(&atom, 1.0, 10);
+        let healthy = serde_json::to_value(&v).unwrap();
+        assert!(healthy.get("degraded").is_none());
+        v.degraded = vec!["vector".into()];
+        let json = serde_json::to_value(&v).unwrap();
+        assert_eq!(json["degraded"][0], "vector");
+        // Old payloads (no field) still deserialize.
+        let back: AgentAtomView = serde_json::from_value(healthy).unwrap();
+        assert!(back.degraded.is_empty());
     }
 }

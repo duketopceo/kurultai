@@ -190,6 +190,42 @@ fn source_config_default_visibility_labels_empty_when_absent() {
     assert!(cfg.default_visibility_labels().is_empty());
 }
 
+#[test]
+fn source_config_default_visibility_scope_personal_when_absent() {
+    let cfg = SourceConfig {
+        name: "s".into(),
+        kind: SourceKind::Markdown,
+        enabled: true,
+        poll_interval_secs: 60,
+        extra: HashMap::new(),
+    };
+    assert_eq!(cfg.default_visibility_scope(), VisibilityScope::Personal);
+}
+
+#[test]
+fn source_config_default_visibility_scope_team_when_set() {
+    let cfg = SourceConfig {
+        name: "s".into(),
+        kind: SourceKind::Markdown,
+        enabled: true,
+        poll_interval_secs: 60,
+        extra: HashMap::from([("default_visibility_scope".into(), "team".into())]),
+    };
+    assert_eq!(cfg.default_visibility_scope(), VisibilityScope::Team);
+}
+
+#[test]
+fn source_config_default_visibility_scope_unknown_fail_closed_to_personal() {
+    let cfg = SourceConfig {
+        name: "s".into(),
+        kind: SourceKind::Markdown,
+        enabled: true,
+        poll_interval_secs: 60,
+        extra: HashMap::from([("default_visibility_scope".into(), "public".into())]),
+    };
+    assert_eq!(cfg.default_visibility_scope(), VisibilityScope::Personal);
+}
+
 // ── TA-11: Hub store gate (feature-flagged) ──────────────────────────────────
 // The Postgres+pgvector hub store is behind `--features postgres` AND the
 // `KURULTAI_FEATURE_HUB=1` runtime flag. Without the flag it must refuse.
@@ -197,13 +233,9 @@ fn source_config_default_visibility_labels_empty_when_absent() {
 #[tokio::test]
 async fn open_hub_store_refuses_without_feature_flag() {
     // Explicitly disable the hub flag — CI's Postgres job sets KURULTAI_FEATURE_HUB=1.
-    let prev = std::env::var("KURULTAI_FEATURE_HUB").ok();
-    std::env::set_var("KURULTAI_FEATURE_HUB", "0");
+    let _guard = kurultai::testutil::EnvGuard::set("KURULTAI_FEATURE_HUB", "0");
     let result = kurultai::store::open_hub_store("postgres://localhost/x", 4).await;
-    match prev {
-        Some(v) => std::env::set_var("KURULTAI_FEATURE_HUB", v),
-        None => std::env::remove_var("KURULTAI_FEATURE_HUB"),
-    }
+    drop(_guard);
     assert!(
         result.is_err(),
         "hub store must refuse without the feature flag"

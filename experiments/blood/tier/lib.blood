@@ -1,0 +1,110 @@
+namespace tier
+
+pub const DAY_MS: i64 = 86400000
+pub const HOUR_MS: i64 = 3600000
+
+@derive(Copy, Eq, Show)
+pub enum MemoryTier { Hot, Warm, Cold }
+
+@derive(Copy, Eq, Show)
+pub enum TrustLane { Trusted, Quarantine }
+
+@derive(Eq, Show)
+pub struct TierRule {
+    pub source: Option<str>,
+    pub tag: Option<str>,
+    pub trust_lane: Option<TrustLane>,
+    pub cap: MemoryTier,
+}
+
+@derive(Eq, Show)
+pub struct TierPolicy {
+    pub hot_access_days: i64,
+    pub hot_index_hours: i64,
+    pub cold_days: i64,
+    pub rules: Vec<TierRule>,
+}
+
+@derive(Eq, Show)
+pub struct AtomStub {
+    pub source: str,
+    pub tags: Vec<str>,
+    pub trust_lane: TrustLane,
+    pub indexed_at: i64,
+    pub last_accessed_at: i64,
+}
+
+pub fn default_policy() -> TierPolicy {
+    TierPolicy {
+        hot_access_days: 7,
+        hot_index_hours: 48,
+        cold_days: 180,
+        rules: [],
+    }
+}
+
+fn tier_rank(t: MemoryTier) -> u8 {
+    match t {
+        .Hot => 0,
+        .Warm => 1,
+        .Cold => 2,
+    }
+}
+
+fn colder(a: MemoryTier, b: MemoryTier) -> MemoryTier {
+    if tier_rank(a) >= tier_rank(b) {
+        a
+    } else {
+        b
+    }
+}
+
+fn rule_matches(rule: TierRule, atom: AtomStub) -> bool {
+    if rule.source is .Some(s) {
+        if atom.source != s {
+            return false
+        }
+    }
+    if rule.tag is .Some(t) {
+        let found: bool = false
+        for tag in atom.tags {
+            if tag == t {
+                found = true
+            }
+        }
+        if !found {
+            return false
+        }
+    }
+    if rule.trust_lane is .Some(l) {
+        if atom.trust_lane != l {
+            return false
+        }
+    }
+    true
+}
+
+/// Classify by timestamps at `now` (epoch millis) under `policy`.
+pub fn classify(indexed_at: i64, last_accessed_at: i64, now: i64, policy: TierPolicy) -> MemoryTier {
+    let hot_access_cut: i64 = now - policy.hot_access_days * DAY_MS
+    let hot_index_cut: i64 = now - policy.hot_index_hours * HOUR_MS
+    if last_accessed_at >= hot_access_cut || indexed_at >= hot_index_cut {
+        return .Hot
+    }
+    let cold_cut: i64 = now - policy.cold_days * DAY_MS
+    if last_accessed_at < cold_cut && indexed_at < cold_cut {
+        return .Cold
+    }
+    .Warm
+}
+
+/// Time-based tier, then the first matching rule caps it. Rules only lower.
+pub fn classify_atom(atom: AtomStub, now: i64, policy: TierPolicy) -> MemoryTier {
+    let t: MemoryTier = classify(atom.indexed_at, atom.last_accessed_at, now, policy)
+    for rule in policy.rules {
+        if rule_matches(rule, atom) {
+            return colder(t, rule.cap)
+        }
+    }
+    t
+}

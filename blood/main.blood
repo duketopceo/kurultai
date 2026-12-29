@@ -1,5 +1,5 @@
 // kurultai_core: Blood port of Kurultai's deterministic retrieval + ingest core.
-// Semantics mirror Rust sources at kurultai@82d77bc (2026-12-28):
+// Semantics mirror Rust sources at kurultai@ba8f795 (2026-12-29):
 //   src/quality/gate.rs, src/quality/merge.rs, src/query/rrf.rs, src/types.rs,
 //   src/query/hybrid.rs, src/rerank/mod.rs, src/store/mod.rs (FTS query),
 //   src/ingest/dump.rs, src/project.rs, src/environment.rs, src/write_policy.rs,
@@ -725,10 +725,6 @@ pub fn environment_cli_log_filter(env: EnvironmentKind) -> str {
     }
 }
 
-pub fn environment_requires_embed_api_key(env: EnvironmentKind) -> bool {
-    env != EnvironmentKind.Dev
-}
-
 // ── MCP init (src/mcp/init.rs) ──────────────────────────────────────────────
 
 @derive(Eq)
@@ -976,7 +972,7 @@ pub fn config_validation_error(cfg: std.json.Value) -> Option<str> fails { BadIn
         Option.Some(backend) => {
             let b = std.text.ascii_lower_str(rust_trim(backend))
             if b != "local" {
-                return Option.Some("embed.backend must be \"local\" or omitted, got ${rust_debug_str(backend)}")
+                return Option.Some("embed.backend must be \"local\", \"perplexity\", or omitted, got ${rust_debug_str(backend)}")
             }
         },
         Option.None => {},
@@ -1388,6 +1384,230 @@ pub fn title_from_path(rel: str) -> str {
     out
 }
 
+pub fn blood_file_name(path: str) -> str {
+    let p = path.clone()
+    while p.len() > 1 && p.ends_with("/") {
+        p = p[0..p.len() - 1].clone()
+    }
+    if p.is_empty() || p == "/" {
+        return ""
+    }
+    let r = try p.rfind("/")
+    if r.is_ok() {
+        let pos = r.ok() ?? 0
+        return p[pos + 1..p.len()].clone()
+    }
+    p
+}
+
+pub fn file_title(path: str) -> str {
+    let file = blood_file_name(path.clone())
+    let generic: Vec<str> = [
+        "__init__.py", "index.js", "index.md", "index.ts", "index.tsx",
+        "lib.rs", "main.go", "main.py", "main.rs", "mod.rs", "readme.md",
+    ]
+    if generic.contains(std.text.ascii_lower_str(file.clone())) {
+        let p = path.clone()
+        while p.len() > 1 && p.ends_with("/") {
+            p = p[0..p.len() - 1].clone()
+        }
+        let r = try p.rfind("/")
+        if r.is_ok() {
+            let pos = r.ok() ?? 0
+            if pos > 0 {
+                let parent = p[0..pos].clone()
+                let parent_name = blood_file_name(parent)
+                if !parent_name.is_empty() {
+                    return "${parent_name}/${file}"
+                }
+            }
+        }
+    }
+    file
+}
+
+pub fn is_code_path(path: str) -> bool {
+    let file = std.text.ascii_lower_str(blood_file_name(path))
+    let code_names: Vec<str> = ["dockerfile", "makefile", "rakefile", "gemfile", "justfile"]
+    if code_names.contains(file.clone()) {
+        return true
+    }
+    let r = try file.rfind(".")
+    if r.is_ok() {
+        let pos = r.ok() ?? 0
+        let ext = file[pos + 1..file.len()].clone()
+        let code_exts: Vec<str> = [
+            "astro", "bash", "bat", "c", "cc", "cjs", "clj", "conf", "cpp", "cs",
+            "css", "cts", "cxx", "dart", "erl", "ex", "exs", "fish", "go", "gradle",
+            "groovy", "h", "hcl", "hpp", "hs", "htm", "html", "ini", "java", "js",
+            "json", "jsonc", "jsx", "kt", "kts", "less", "lua", "m", "mjs", "mm",
+            "mts", "nix", "php", "pl", "proto", "ps1", "py", "r", "rb", "rs",
+            "sass", "scala", "scss", "sh", "sql", "svelte", "swift", "tf",
+            "tfvars", "toml", "ts", "tsx", "vue", "xml", "yaml", "yml", "zig", "zsh",
+        ]
+        return code_exts.contains(ext)
+    }
+    false
+}
+
+pub fn doc_frontmatter(text: str) -> Option<str> {
+    let t = strip_bom(text)
+    let rest = ""
+    if t.starts_with("---\n") {
+        rest = t[4..t.len()].clone()
+    } else if t.starts_with("---\r\n") {
+        rest = t[5..t.len()].clone()
+    } else {
+        return Option.None
+    }
+    let r = try rest.find("\n---")
+    if r.is_ok() {
+        let end = r.ok() ?? 0
+        return Option.Some(rest[0..end].clone())
+    }
+    Option.None
+}
+
+fn trim_quote_chars(s: str) -> str {
+    let out = s.clone()
+    let done = false
+    while !done && out.len() > 0 {
+        let before = out.len()
+        if out.starts_with("\"") || out.starts_with("'") {
+            out = out[1..out.len()].clone()
+        }
+        if out.len() > 0 && (out.ends_with("\"") || out.ends_with("'")) {
+            out = out[0..out.len() - 1].clone()
+        }
+        if out.len() == before {
+            done = true
+        }
+    }
+    out
+}
+
+pub fn frontmatter_value(text: str, keys: Vec<str>) -> Option<str> {
+    match doc_frontmatter(text) {
+        Option.None => Option.None,
+        Option.Some(fm) => {
+            for line in fm.lines() {
+                let r = try line.find(":")
+                if r.is_ok() {
+                    let pos = r.ok() ?? 0
+                    let key = line[0..pos].trim().clone()
+                    let matched = false
+                    for k in keys.clone() {
+                        if std.text.eq_ignore_ascii_case(key.clone(), k) {
+                            matched = true
+                        }
+                    }
+                    if matched {
+                        let raw = line[pos + 1..line.len()].trim().clone()
+                        let value = trim_quote_chars(raw).trim().clone()
+                        if !value.is_empty() {
+                            return Option.Some(value)
+                        }
+                    }
+                }
+            }
+            Option.None
+        },
+    }
+}
+
+pub fn first_h1(text: str) -> Option<str> {
+    let body = text.clone()
+    match doc_frontmatter(text.clone()) {
+        Option.Some(fm) => {
+            let r = try text.find(fm.clone())
+            if r.is_ok() {
+                let pos = r.ok() ?? 0
+                body = text[pos + fm.len()..text.len()].clone()
+            }
+        },
+        Option.None => {},
+    }
+    let fenced = false
+    for line in body.lines() {
+        let trimmed = line.trim_start().clone()
+        if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
+            fenced = !fenced
+        } else if !fenced {
+            if line.starts_with("# ") {
+                let h0 = line[2..line.len()].trim().clone()
+                let h = trim_trailing_chars(h0, "#").trim().clone()
+                if !h.is_empty() {
+                    return Option.Some(h)
+                }
+            }
+        }
+    }
+    Option.None
+}
+
+pub fn clean_name(raw: str) -> str {
+    let spaced = ""
+    for c in raw.chars() {
+        let drop = (c >= 8203u32 && c <= 8207u32)
+            || (c >= 8234u32 && c <= 8238u32)
+            || (c >= 8294u32 && c <= 8297u32)
+            || c == 65279u32
+        if drop {
+            continue
+        }
+        if c <= 31u32 || (c >= 127u32 && c <= 159u32) {
+            std.text.push_scalar(mut spaced, 32u32)
+        } else {
+            std.text.push_scalar(mut spaced, c)
+        }
+    }
+    let joined = std.text.join(spaced.split_whitespace(), " ")
+    let out = ""
+    let n: u64 = 0
+    for c in joined.chars() {
+        if n >= 120 {
+            break
+        }
+        std.text.push_scalar(mut out, c)
+        n = n + 1
+    }
+    out
+}
+
+pub fn document_title(path: str, text: str) -> str {
+    let from_text: Option<str> = if is_code_path(path.clone()) {
+        Option.None
+    } else {
+        let keys: Vec<str> = ["title"]
+        let fmv = frontmatter_value(text.clone(), keys)
+        match fmv {
+            Option.Some(v) => Option.Some(v),
+            Option.None => first_h1(text.clone()),
+        }
+    }
+    let raw = match from_text {
+        Option.Some(v) => v,
+        Option.None => "",
+    }
+    let name = clean_name(raw)
+    if name.is_empty() {
+        clean_name(file_title(path))
+    } else {
+        name
+    }
+}
+
+pub fn document_type(path: str, text: str) -> Option<str> {
+    if is_code_path(path) {
+        return Option.None
+    }
+    let keys: Vec<str> = ["type", "class", "category"]
+    match frontmatter_value(text, keys) {
+        Option.Some(v) => Option.Some(clean_name(v)),
+        Option.None => Option.None,
+    }
+}
+
 pub fn finish_atom(source: str, source_id: str, title: str, content: str, tags: Vec<str>, metadata: Map<str, str>) -> Atom {
     let hash = sha256_hex(content.clone())
     let meta = metadata.clone()
@@ -1419,7 +1639,7 @@ pub fn finish_atom(source: str, source_id: str, title: str, content: str, tags: 
     }
 }
 
-pub fn make_atom(source: str, rel_path: str, heading: Option<str>, title: str, content: str, tags: Vec<str>, chunk_index: u64, chunk_count: u64) -> Atom {
+pub fn make_atom(source: str, rel_path: str, heading: Option<str>, title: str, content: str, tags: Vec<str>, chunk_index: u64, chunk_count: u64, fm: Map<str, str>) -> Atom {
     let source_id = rel_path.clone()
     match heading {
         Option.Some(h) => {
@@ -1447,11 +1667,37 @@ pub fn make_atom(source: str, rel_path: str, heading: Option<str>, title: str, c
         },
         Option.None => {},
     }
+    let fm_keys: Vec<str> = ["supersedes", "related", "depends_on", "references", "links"]
+    for key in fm_keys {
+        match fm.lookup(key.clone()) {
+            Option.Some(v) => {
+                meta.insert("fm_${key}".clone(), v.clone())
+            },
+            Option.None => {},
+        }
+    }
     finish_atom(source, source_id, title, content, tags, meta)
 }
 
+pub fn record_document_metadata(mut atoms: Vec<Atom>, path: str, text: str) -> Vec<Atom> {
+    let doc_title = document_title(path.clone(), text.clone())
+    let doc_type = document_type(path.clone(), text.clone())
+    let i: u64 = 0
+    while i < atoms.len() {
+        atoms[i].metadata.insert("doc_title".clone(), doc_title.clone())
+        match doc_type.clone() {
+            Option.Some(kind) => {
+                atoms[i].metadata.insert("doc_type".clone(), kind.clone())
+            },
+            Option.None => {},
+        }
+        i = i + 1
+    }
+    atoms.clone()
+}
+
 pub fn atomize_markdown(source: str, rel_path: str, text: str) -> Vec<Atom> {
-    let fm = split_frontmatter(text)
+    let fm = split_frontmatter(text.clone())
     let file_title = match fm.fields.lookup("title") {
         Option.Some(t) => t.clone(),
         Option.None => title_from_path(rel_path.clone()),
@@ -1469,8 +1715,8 @@ pub fn atomize_markdown(source: str, rel_path: str, text: str) -> Vec<Atom> {
         if content.is_empty() {
             return atoms
         }
-        atoms.push(make_atom(source.clone(), rel_path.clone(), Option.None, file_title.clone(), content.clone(), final_tags.clone(), 0, 1))
-        return atoms
+        atoms.push(make_atom(source.clone(), rel_path.clone(), Option.None, file_title.clone(), content.clone(), final_tags.clone(), 0, 1, fm.fields.clone()))
+        return record_document_metadata(mut atoms, rel_path.clone(), text.clone())
     }
     let chunk_count = chunks.len()
     let chunk_index: u64 = 0
@@ -1491,10 +1737,10 @@ pub fn atomize_markdown(source: str, rel_path: str, text: str) -> Vec<Atom> {
         } else {
             Option.Some(chunk.heading.clone())
         }
-        atoms.push(make_atom(source.clone(), rel_path.clone(), heading_opt, title.clone(), content.clone(), final_tags.clone(), chunk_index, chunk_count))
+        atoms.push(make_atom(source.clone(), rel_path.clone(), heading_opt, title.clone(), content.clone(), final_tags.clone(), chunk_index, chunk_count, fm.fields.clone()))
         chunk_index = chunk_index + 1
     }
-    atoms
+    record_document_metadata(mut atoms, rel_path.clone(), text.clone())
 }
 
 pub fn atomize_plain(source: str, rel_path: str, text: str) -> Vec<Atom> {
@@ -1505,6 +1751,7 @@ pub fn atomize_plain(source: str, rel_path: str, text: str) -> Vec<Atom> {
     }
     let meta: Map<str, str> = Map.new<str, str>()
     meta.insert("rel_path".clone(), rel_path.clone())
+    meta.insert("doc_title".clone(), document_title(rel_path.clone(), content.clone()))
     out.push(finish_atom(source.clone(), rel_path.clone(), title_from_path(rel_path.clone()), content.clone(), [], meta))
     out
 }
@@ -2060,7 +2307,7 @@ fn parse_ranked_list(v: std.json.Value) -> Vec<Ranked> fails { BadInput } {
 // ── Extractive synthesis + who_knows pure layer ─────────────────────────────
 //
 // Ported from src/synthesize/mod.rs and Citation::from_atom in src/types.rs at
-// kurultai@82d77bc. Live LLM/network synthesis stays in the Rust host; this
+// kurultai@ba8f795. Live LLM/network synthesis stays in the Rust host; this
 // owns only the deterministic extractive answer/citation helpers and source
 // aggregation.
 
@@ -2075,6 +2322,7 @@ pub struct SearchHit {
 }
 
 struct CitationView {
+    atom_id: str,
     source: str,
     source_id: str,
     title: str,
@@ -2203,7 +2451,9 @@ fn citation_from_atom(atom: Atom, excerpt: str) -> CitationView {
         .None => section_from_title(atom.title.clone()),
     }
     let range = excerpt_range(atom.content.clone(), excerpt.clone())
+    let atom_id = if atom.source == "web" { "" } else { atom.id.clone() }
     CitationView {
+        atom_id: atom_id.clone(),
         source: atom.source.clone(),
         source_id: atom.source_id.clone(),
         title: atom.title.clone(),
@@ -2573,6 +2823,9 @@ priv fn cosine_kernel(a: [u8], b: [u8], energy: f64, bb: f64, known: bool) -> (f
 
 fn citation_json(c: CitationView) -> std.json.Value {
     let o = std.json.object()
+    if !c.atom_id.is_empty() {
+        o.push("atom_id", std.json.Value.Str { value: c.atom_id.clone() })
+    }
     o.push("source", std.json.Value.Str { value: c.source.clone() })
     o.push("source_id", std.json.Value.Str { value: c.source_id.clone() })
     o.push("title", std.json.Value.Str { value: c.title.clone() })
@@ -2612,6 +2865,7 @@ fn empty_answer_json(question: str) -> std.json.Value {
     o.push("citations", json_str_list(no_items.clone()))
     o.push("sources_used", json_str_list(no_items))
     o.push("confidence", std.json.Value.from_f64(0.0))
+    o.push("synthesizer", std.json.Value.Str { value: "extractive" })
     o.finish()
 }
 
@@ -2645,6 +2899,7 @@ fn extractive_answer_json(question: str, hits: Vec<SearchHit>) -> std.json.Value
     if chain.len() > 0 {
         o.push("graph_chain", json_str_list(chain))
     }
+    o.push("synthesizer", std.json.Value.Str { value: "extractive" })
     o.finish()
 }
 
@@ -2930,7 +3185,6 @@ pub fn run_op(root: std.json.Value) -> std.json.Value fails { BadInput } {
                 o.push("storage_relative", std.json.Value.Str { value: environment_storage_relative(env) })
                 o.push("default_log_filter", std.json.Value.Str { value: environment_default_log_filter(env) })
                 o.push("cli_log_filter", std.json.Value.Str { value: environment_cli_log_filter(env) })
-                o.push("requires_embed_api_key", std.json.Value.Bool { value: environment_requires_embed_api_key(env) })
             },
             Option.None => {
                 o.push("ok", std.json.Value.Bool { value: false })
@@ -4249,7 +4503,6 @@ test "deployment environment profiles" {
             assert environment_storage_relative(env) == ".local/share/kurultai/dev/store.db"
             assert environment_default_log_filter(env) == "kurultai=debug,info"
             assert environment_cli_log_filter(env) == "warn"
-            assert !environment_requires_embed_api_key(env)
         },
         Option.None => assert false,
     }
@@ -4260,7 +4513,6 @@ test "deployment environment profiles" {
             assert environment_storage_relative(env) == ".local/share/kurultai/staging/store.db"
             assert environment_default_log_filter(env) == "kurultai=info,warn"
             assert environment_cli_log_filter(env) == "error"
-            assert environment_requires_embed_api_key(env)
         },
         Option.None => assert false,
     }
@@ -4271,7 +4523,6 @@ test "deployment environment profiles" {
             assert environment_storage_relative(env) == ".local/share/kurultai/store.db"
             assert environment_default_log_filter(env) == "kurultai=warn,error"
             assert environment_cli_log_filter(env) == "error"
-            assert environment_requires_embed_api_key(env)
         },
         Option.None => assert false,
     }
@@ -4313,7 +4564,7 @@ test "config validation" {
     let vault: Option<str> = try run_raw("{\"op\":\"config_validate\",\"config\":{\"storage_path\":\"/tmp/store.db\",\"embed_model\":\"m\",\"embed_dim\":1,\"sources\":[{\"name\":\"notes\",\"kind\":\"Markdown\",\"enabled\":true,\"poll_interval_secs\":300,\"extra\":{\"vault_path\":\"/tmp/v\"}}]}}")
     assert (vault ?? "").contains("\"ok\":true")
     let backend: Option<str> = try run_raw("{\"op\":\"config_validate\",\"config\":{\"storage_path\":\"/tmp/store.db\",\"embed_model\":\"m\",\"embed_dim\":1,\"embed_backend\":\"openai\",\"sources\":[]}}")
-    assert (backend ?? "").contains("embed.backend must be \\\"local\\\" or omitted, got \\\"openai\\\"")
+    assert (backend ?? "").contains("embed.backend must be \\\"local\\\", \\\"perplexity\\\", or omitted, got \\\"openai\\\"")
     let nbsp_backend: Option<str> = try run_raw("{\"op\":\"config_validate\",\"config\":{\"storage_path\":\"/tmp/store.db\",\"embed_model\":\"m\",\"embed_dim\":1,\"embed_backend\":\"\u{00a0}local\u{00a0}\",\"sources\":[]}}")
     assert (nbsp_backend ?? "").contains("\"ok\":true")
     let nbsp_storage: Option<str> = try run_raw("{\"op\":\"config_validate\",\"config\":{\"storage_path\":\"\u{00a0}\",\"embed_model\":\"m\",\"embed_dim\":1,\"sources\":[]}}")

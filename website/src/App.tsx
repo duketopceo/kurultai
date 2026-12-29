@@ -1,6 +1,8 @@
 import { useReducer, useEffect, useCallback, useRef, useState } from 'react';
 import { reducer, initialState, AppContext } from './state';
-import { fetchStatus, fetchGraph, fetchOntology } from './api';
+import { fetchStatus, fetchGraph, fetchOntology, loadRepoCounts, errorText } from './api';
+import { safeGet, safeSet, savedLoadTier } from './storage';
+import { filterSince } from './since';
 import { TopBar } from './components/TopBar';
 import { BrainStage, BrainStageHandle } from './components/BrainStage';
 import { CommandStrip } from './components/CommandStrip';
@@ -8,38 +10,51 @@ import { ActivityPanel } from './components/ActivityPanel';
 import { InspectorPanel } from './components/InspectorPanel';
 import { AskPanel } from './components/AskPanel';
 import { StatsPanel } from './components/StatsPanel';
-import { RepoStrip, countCodeRepos } from './components/RepoBrain';
-import { isCodeSource } from './repoLattice';
+import { HeyPanel } from './components/HeyPanel';
+import { ProposalsPanel } from './components/ProposalsPanel';
+import { RepoStrip } from './components/RepoBrain';
+import { CommandRail, type RailTab } from './components/CommandRail';
+import { MissionControl, type MissionTab } from './components/MissionControl';
+import { SettingsPanel } from './components/SettingsPanel';
+import { LogsPanel } from './components/LogsPanel';
 import type { Atom, LayoutMode, LoadTier, OntologyResponse } from './types';
 import { LOAD_TIER_CAPS } from './types';
+import { initPerf, perfTierOf, reportPerf, setPerfTier } from './perf';
 
 const dbg = (...args: unknown[]) => console.debug('[kurultai:app]', ...args);
 
-function dateValue(atom: Atom): number {
-  const d = Date.parse(atom.indexed_at || atom.last_accessed_at || '');
-  return Number.isFinite(d) ? d : 0;
+function initialTheme(): string {
+  if (typeof window === 'undefined') return 'dark';
+  const saved = safeGet('kurultai-theme');
+  if (saved === 'light' || saved === 'dark') return saved;
+  return window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
 }
 
 export function App() {
   const [state, dispatch] = useReducer(reducer, initialState);
   const [selected, setSelected] = useState<Atom | null>(null);
   const [live, setLive] = useState(true);
-  const [loadMsg, setLoadMsg] = useState('Loading memories…');
   const [codeRepos, setCodeRepos] = useState<{ name: string; count: number }[]>([]);
-  const [loadTier, setLoadTier] = useState<LoadTier>('low');
+  const [codeReposError, setCodeReposError] = useState<string | null>(null);
+  const [loadTier, setLoadTier] = useState<LoadTier>(savedLoadTier);
+  const [layout, setLayout] = useState<LayoutMode>(initialState.layout);
+  const [theme, setTheme] = useState(initialTheme);
+  const [rightTab, setRightTab] = useState<RailTab>('hey');
+  const [missionTab, setMissionTab] = useState<MissionTab>('pulse');
   const [ontology, setOntology] = useState<OntologyResponse>({ ok: true, entities: [], links: [] });
   const graphAbortRef = useRef<AbortController | null>(null);
   const statusAbortRef = useRef<AbortController | null>(null);
   const brainRef = useRef<BrainStageHandle | null>(null);
 
-  const filteredAtoms = useCallback(() => {
-    if (state.since <= 0 || !state.atoms.length) return state.atoms;
-    const horizon = state.since;
-    const dates = state.atoms.map(dateValue).filter(Boolean);
-    const min = Math.min(...dates, Date.now());
-    const cutoff = min + (Date.now() - min) * (1 - horizon);
-    return state.atoms.filter((a) => !dateValue(a) || dateValue(a) >= cutoff);
-  }, [state.atoms, state.since]);
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme;
+    safeSet('kurultai-theme', theme);
+  }, [theme]);
+
+  const filteredAtoms = useCallback(
+    () => filterSince(state.atoms, state.since),
+    [state.atoms, state.since],
+  );
 
   const loadAtoms = useCallback(async (tier: LoadTier = loadTier) => {
     graphAbortRef.current?.abort();
@@ -47,25 +62,29 @@ export function App() {
     graphAbortRef.current = ac;
     try {
       dbg('fetchGraph start, tier:', tier);
-      setLoadMsg(`Loading ${tier}…`);
       const t0 = performance.now();
-      const [all, onto] = await Promise.all([
-        fetchGraph(ac.signal),
+      const cap = LOAD_TIER_CAPS[tier];
+      const [brainAtoms, repoList, onto] = await Promise.all([
+        fetchGraph({ limit: cap, excludeSource: 'repos' }, ac.signal),
+        loadRepoCounts(ac.signal).then(
+          (repos) => ({ repos, error: null }),
+          (e) => ({ repos: null, error: errorText(e) }),
+        ),
         fetchOntology(ac.signal).catch(() => ({ ok: true, entities: [], links: [] })),
       ]);
       if (!ac.signal.aborted) setOntology(onto);
-      const brainAtoms = all.filter((a) => !isCodeSource(a.source));
-      setCodeRepos(countCodeRepos(all));
-      const cap = LOAD_TIER_CAPS[tier];
+      if (!ac.signal.aborted) {
+        if (repoList.repos) setCodeRepos(repoList.repos);
+        setCodeReposError(repoList.error);
+      }
       const atoms = brainAtoms.slice(0, cap);
-      const elapsed = (performance.now() - t0).toFixed(0);
-      dbg(`fetchGraph done: ${atoms.length}/${brainAtoms.length} brain atoms (${all.length} total) in ${elapsed}ms (tier: ${tier})`);
-      setLoadMsg(`${atoms.length} memories · ${tier}`);
+      const elapsed = performance.now() - t0;
+      dbg(`fetchGraph done: ${atoms.length} cortex + ${repoList.repos?.length ?? 0} repos in ${elapsed.toFixed(0)}ms (tier: ${tier})`);
+      reportPerf('tier_load_ms', elapsed, perfTierOf(tier));
       dispatch({ type: 'SET_ATOMS', atoms, total: brainAtoms.length });
     } catch (e) {
       if ((e as Error)?.name !== 'AbortError') {
         dbg('fetchGraph error:', e);
-        setLoadMsg('Failed to load memories — check daemon');
       }
     }
   }, [loadTier]);
@@ -92,18 +111,18 @@ export function App() {
     };
   }, []);
 
-  useEffect(() => { loadAtoms(loadTier); }, [loadTier]);
+  useEffect(() => { initPerf(); }, []);
+  useEffect(() => { setPerfTier(perfTierOf(loadTier)); loadAtoms(loadTier); }, [loadTier]);
 
   const handleLayoutChange = (mode: LayoutMode) => {
+    setLayout(mode);
     dispatch({ type: 'SET_LAYOUT', layout: mode });
-    try {
-      localStorage.setItem('kurultai-layout', mode);
-    } catch { /* best-effort persistence */ }
+    safeSet('kurultai-layout', mode);
   };
 
   const handleLoadTier = (tier: LoadTier) => {
     setLoadTier(tier);
-    localStorage.setItem('kurultai-load-tier', tier);
+    safeSet('kurultai-load-tier', tier);
   };
 
   const handleSince = (since: number) => {
@@ -115,14 +134,22 @@ export function App() {
     brainRef.current?.focusAtom(atom);
   };
 
-  const handleRandom = () => {
-    brainRef.current?.randomConnection();
-  };
+  const handleRandom = () => brainRef.current?.randomConnection();
 
   const visible = filteredAtoms();
   const renderCap = LOAD_TIER_CAPS[loadTier];
 
   const caption = (() => {
+    if (layout === 'ontology') {
+      const classes = ontology.entities.filter((e) => e.kind === 'class').length;
+      const instances = ontology.entities.filter((e) => e.kind === 'instance').length;
+      if (instances === 0) {
+        return classes > 0
+          ? 'Ontology scaffold ready — select a memory, then Promote in the inspector'
+          : 'Ontology empty — select a memory and Promote in the inspector';
+      }
+      return `${classes} classes · ${instances} instances · expand a class in ontology mode`;
+    }
     const shown = Math.min(visible.length, renderCap);
     const total = Math.max(state.atomTotal, state.atoms.length);
     if (total === 0) return '0 memories — kurultai init --docs · then index --full';
@@ -130,44 +157,77 @@ export function App() {
     return `${shown} memories · ${loadTier} · hover to trace connections`;
   })();
 
+  const handleOntologyChanged = useCallback((onto: OntologyResponse) => setOntology(onto), []);
+
   return (
     <AppContext.Provider value={{ state, dispatch }}>
       <a className="skip-link" href="#workspace">Skip to workspace</a>
       <TopBar daemonOk={state.daemonOk} daemonVersion={state.daemonVersion} />
-      <main id="workspace">
-        <section id="brain" className="brain-hero" aria-label="Brain visualization">
+      <main id="workspace" className="workspace">
+        <div className="top-pill">
+          <CommandStrip
+            layout={layout}
+            loadTier={loadTier}
+            atomTotal={state.atomTotal}
+            atomsLoaded={state.atoms.length}
+            onLayoutChange={handleLayoutChange}
+            onLoadTier={handleLoadTier}
+            onSince={handleSince}
+            onSelectAtom={handleSelectAndFocus}
+            onRandom={handleRandom}
+          />
+        </div>
+        <section id="brain" className="brain-hero theme-dark" aria-label="Brain visualization">
           <BrainStage
             ref={brainRef}
             atoms={visible}
             renderCap={renderCap}
-            layout={state.layout}
+            layout={layout}
             ontology={ontology}
-            atomTotal={state.atomTotal}
             onSelect={setSelected}
             onHover={(atom) => { if (atom) setSelected(atom); }}
+            onOntologyChanged={handleOntologyChanged}
             caption={caption}
           />
         </section>
-        <CommandStrip
-          layout={state.layout}
-          loadTier={loadTier}
-          atomTotal={state.atomTotal}
-          atomsLoaded={state.atoms.length}
-          onLayoutChange={handleLayoutChange}
-          onLoadTier={handleLoadTier}
-          onSince={handleSince}
-          onSelectAtom={handleSelectAndFocus}
-          onRandom={handleRandom}
-        />
-        <section className="dashboard-grid" aria-label="Brain dashboard">
-          <ActivityPanel live={live} onLiveToggle={setLive} />
-          <InspectorPanel atom={selected} allAtoms={visible} />
-          <AskPanel />
-          <StatsPanel atoms={visible} atomTotal={state.atomTotal} />
-        </section>
-        <RepoStrip repos={codeRepos} />
+        {selected && (
+          <aside className="floating-inspector" aria-label="Node inspector">
+            <button className="floating-inspector-close" type="button" onClick={() => setSelected(null)} aria-label="Close inspector">×</button>
+            <InspectorPanel atom={selected} allAtoms={visible} onOntologyChanged={handleOntologyChanged} />
+          </aside>
+        )}
+        <CommandRail
+          active={rightTab}
+          onChange={setRightTab}
+          daemonOk={state.daemonOk}
+          daemonVersion={state.daemonVersion}
+        >
+          {{
+            hey: <HeyPanel />,
+            repos: <RepoStrip repos={codeRepos} error={codeReposError} />,
+            logs: <LogsPanel />,
+            settings: (
+              <SettingsPanel
+                theme={theme}
+                onTheme={setTheme}
+                loadTier={loadTier}
+                onLoadTier={handleLoadTier}
+                layout={layout}
+                onLayout={handleLayoutChange}
+              />
+            ),
+          }}
+        </CommandRail>
+        <MissionControl active={missionTab} onChange={setMissionTab}>
+          {{
+            pulse: <ActivityPanel live={live} onLiveToggle={setLive} />,
+            focus: <StatsPanel atoms={visible} atomTotal={state.atomTotal} />,
+            synthesize: <AskPanel />,
+            ask: <ProposalsPanel onOntologyChanged={handleOntologyChanged} />,
+          }}
+        </MissionControl>
       </main>
-      <footer>Kurultai runs locally. Your knowledge remains yours.</footer>
+      <footer className="footer">Kurultai — your knowledge remains yours.</footer>
     </AppContext.Provider>
   );
 }

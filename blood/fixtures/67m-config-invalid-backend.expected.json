@@ -1,4 +1,4 @@
 {
-  "error": "configuration error: embed.backend must be \"local\" or omitted, got \"openai\"",
+  "error": "configuration error: embed.backend must be \"local\", \"perplexity\", or omitted, got \"openai\"",
   "ok": false
 }

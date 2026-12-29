@@ -9,6 +9,8 @@ product_contract_source: legacy-requirements
 authority: "User /lfg — Wave G HUB-2 · GitHub #176 · Linear PRO-760"
 depth: standard
 origin: "docs/brainstorms/2026-08-07---tiered-access-hosted-hub-requirements.md R7/AE4; docs/plans/phase-6-next-work-orders.md; GitHub #176"
+status: completed
+merged_prs: [197]
 ---
 
 # feat: Postgres+pgvector Store for shared hub (HUB-2)
@@ -16,7 +18,7 @@ origin: "docs/brainstorms/2026-08-07---tiered-access-hosted-hub-requirements.md 
 **Target repo:** `duketopceo/kurultai`
 **Audience:** solo (must not regress) → team (shared store foundation)
 **Base:** `main` after #195 / #196
-**Tracking:** [#176](https://github.com/duketopceo/kurultai/issues/176) · Linear [PRO-760](https://linear.app/bartlettroofs-it/issue/PRO-760/hub-2-postgres-backed-multi-tenant-store) · milestone [Tiered Access + Hosted Hub](https://github.com/duketopceo/kurultai/milestone/8)
+**Tracking:** [#176](https://github.com/duketopceo/kurultai/issues/176) · Linear PRO-760 · milestone [Tiered Access + Hosted Hub](https://github.com/duketopceo/kurultai/milestone/8)
 **Process:** PR-only
 
 ## Goal Capsule

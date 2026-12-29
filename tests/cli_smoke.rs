@@ -10,6 +10,10 @@ fn bin() -> Command {
     // Force FTS-only — ambient API keys must not hit OpenRouter or trip dim mismatch.
     cmd.env_remove("OPENROUTER_API_KEY");
     cmd.env_remove("KURULTAI_API_KEY");
+    // Solo CLI smoke: CI's Postgres job sets KURULTAI_FEATURE_HUB=1 for Store tests.
+    // The binary inherits that and would then demand DATABASE_URL (which that job
+    // does not set — it uses KURULTAI_TEST_DATABASE_URL).
+    cmd.env_remove("KURULTAI_FEATURE_HUB");
     cmd
 }
 
@@ -704,4 +708,92 @@ fn mcp_accepts_agent_identity_flags() {
         .write_stdin("")
         .assert()
         .success();
+}
+
+#[test]
+fn daemon_demo_flag_fails_closed_without_config() {
+    // --demo resolves KURULTAI_DEMO_CONFIG or ./demo/config.toml; with neither
+    // present it must error clearly instead of booting against a real store.
+    let tmp = tempfile::TempDir::new().unwrap();
+    bin()
+        .current_dir(tmp.path())
+        .env_remove("KURULTAI_DEMO_CONFIG")
+        .args(["daemon", "--demo", "--port", "0"])
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("demo config not found"));
+}
+
+#[test]
+fn demo_fixture_config_parses() {
+    let cfg = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("demo/config.toml");
+    kurultai::config::load_config_from(&cfg).expect("demo/config.toml parses");
+}
+
+#[test]
+fn dry_run_indexes_nothing_and_reconcile_commands_run() {
+    let tmp = tempfile::tempdir().unwrap();
+    let cfg = fixture_config(&tmp);
+    let cfg = cfg.to_str().unwrap();
+    bin()
+        .args(["--config", cfg, "index", "--full", "--dry-run"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("notes [report]"))
+        .stdout(predicate::str::contains("absent rows apply would hold: 0"));
+    bin()
+        .args(["--config", cfg, "status"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("Atoms:   0"))
+        .stdout(predicate::str::contains("notes [report] pending 0"));
+    bin()
+        .args(["--config", cfg, "index", "--dry-run"])
+        .assert()
+        .failure();
+    bin()
+        .args([
+            "--config",
+            cfg,
+            "index",
+            "--full",
+            "--allow-mass-delete",
+            "nope",
+        ])
+        .assert()
+        .failure();
+    bin()
+        .args([
+            "--config",
+            cfg,
+            "index",
+            "--full",
+            "--allow-mass-delete",
+            "notes",
+        ])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("reconcile report:"));
+    for args in [
+        &["reconcile", "archive", "list"][..],
+        &["reconcile", "reset-root", "notes"],
+        &["reconcile", "clear", "notes"],
+    ] {
+        bin().args(["--config", cfg]).args(args).assert().success();
+    }
+    bin()
+        .args(["--config", cfg, "reconcile", "archive", "restore", "nope"])
+        .assert()
+        .failure();
+    bin()
+        .args(["--config", cfg, "reconcile", "drop-restored", "nope"])
+        .assert()
+        .failure();
+    for command in ["reset-root", "clear"] {
+        bin()
+            .args(["--config", cfg, "reconcile", command, "ntoes"])
+            .assert()
+            .failure()
+            .stderr(predicate::str::contains("no source named ntoes"));
+    }
 }

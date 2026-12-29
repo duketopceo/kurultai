@@ -17,6 +17,10 @@ pub enum KurultaiError {
     #[error("store error: {0}")]
     Store(String),
 
+    /// The active store backend does not implement this operation.
+    #[error("{0}")]
+    Unsupported(String),
+
     #[error("embed error: {0}")]
     Embed(String),
 

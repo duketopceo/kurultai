@@ -1,0 +1,24 @@
+{
+  "atoms": [
+    {
+      "content": "# Ignored H1\npub fn x() {}",
+      "id": "0360988137e4dd5da5ffa403a4dcceb800644d968d9142072a26ca7ca639bc9d",
+      "indexed_at": "",
+      "metadata": {
+        "chunk_count": "1",
+        "chunk_index": "0",
+        "content_hash": "548058a81fac76461a852ec41e33a3c47bc85d6675f799774dee84fdf595d22b",
+        "doc_title": "src/lib.rs",
+        "quality_score": "0.2425",
+        "rel_path": "src/lib.rs"
+      },
+      "resolution": null,
+      "source": "notes",
+      "source_id": "src/lib.rs",
+      "summary": "# Ignored H1\npub fn x() {}",
+      "tags": [],
+      "title": "Ignored",
+      "trust_lane": "trusted"
+    }
+  ]
+}

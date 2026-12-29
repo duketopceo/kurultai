@@ -107,6 +107,15 @@ pub struct WriteContext {
     pub namespace: Option<String>,
     pub transport: WriteTransport,
     pub mode: WriteMode,
+    /// Device that originated the write (`x-kurultai-device` / `KURULTAI_DEVICE_ID`).
+    pub device_id: Option<String>,
+    /// Conversation or chat id (`x-kurultai-chat`).
+    pub conversation_id: Option<String>,
+    /// Source message id within the conversation (`x-kurultai-message-id`).
+    pub message_id: Option<String>,
+    /// Authenticated seat label (`codename` or `codename@instance`) for
+    /// ontology proposals. `None` on unauthenticated transports.
+    pub proposer: Option<String>,
 }
 
 impl WriteContext {
@@ -117,6 +126,10 @@ impl WriteContext {
             namespace: None,
             transport,
             mode: WriteMode::Solo,
+            device_id: None,
+            conversation_id: None,
+            message_id: None,
+            proposer: None,
         }
     }
 
@@ -131,6 +144,10 @@ impl WriteContext {
             namespace: pick(namespace, ENV_NAMESPACE),
             transport,
             mode: WriteMode::from_env(),
+            device_id: None,
+            conversation_id: None,
+            message_id: None,
+            proposer: None,
         }
     }
 
@@ -151,6 +168,11 @@ impl WriteContext {
             Some(id) => format!("{}:{}", self.transport.as_str(), id),
             None => self.transport.as_str().to_string(),
         }
+    }
+
+    /// Who a proposal is attributed to: the seat label, else [`Self::actor`].
+    pub fn proposer_label(&self) -> String {
+        self.proposer.clone().unwrap_or_else(|| self.actor())
     }
 
     /// Namespace to stamp on writes, if any was claimed.
@@ -232,6 +254,10 @@ mod tests {
                 namespace: None,
                 transport,
                 mode: WriteMode::SharedClosed,
+                device_id: None,
+                conversation_id: None,
+                message_id: None,
+                proposer: None,
             };
             assert_eq!(ctx.contains_writes(), contained, "{transport:?}");
         }
@@ -244,6 +270,10 @@ mod tests {
             namespace: Some("kurultai".into()),
             transport: WriteTransport::Mcp,
             mode: WriteMode::SharedClosed,
+            device_id: None,
+            conversation_id: None,
+            message_id: None,
+            proposer: None,
         };
         assert_eq!(ctx.actor(), "mcp:session-3");
     }
@@ -255,6 +285,10 @@ mod tests {
             namespace: Some("ns-a".into()),
             transport: WriteTransport::Mcp,
             mode: WriteMode::SharedClosed,
+            device_id: None,
+            conversation_id: None,
+            message_id: None,
+            proposer: None,
         };
         let mut meta = HashMap::new();
         meta.insert(META_AGENT_ID.to_string(), "forged".to_string());

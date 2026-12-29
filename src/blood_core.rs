@@ -1450,6 +1450,7 @@ mod tests {
                 score: 0.8,
                 rank: 0,
                 matched_by: vec!["fts".into()],
+                degraded: Vec::new(),
             },
             SearchResult {
                 atom: KnowledgeAtom {
@@ -1459,6 +1460,7 @@ mod tests {
                 score: 0.4,
                 rank: 1,
                 matched_by: vec!["vector".into()],
+                degraded: Vec::new(),
             },
         ]
     }

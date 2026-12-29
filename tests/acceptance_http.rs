@@ -72,7 +72,8 @@ async fn fixture_brain() -> BrainService {
 async fn empty_brain() -> BrainService {
     static N: AtomicU64 = AtomicU64::new(0);
     let dir = std::env::temp_dir().join(format!(
-        "khan251-http-empty-{}-{}",
+        "khan251-http-empty-{}-{}-{}",
+        std::process::id(),
         Utc::now().timestamp_nanos_opt().unwrap_or(0),
         N.fetch_add(1, Ordering::Relaxed)
     ));
@@ -446,7 +447,12 @@ async fn brain_ui_route_redirects_to_slash() {
 async fn brain_ui_index_route_responds_ok() {
     let app = app(empty_brain().await, HubGate::default());
     let resp = app
-        .oneshot(Request::builder().uri("/ui/").body(Body::empty()).unwrap())
+        .oneshot(
+            Request::builder()
+                .uri("/ui/?welcome=0")
+                .body(Body::empty())
+                .unwrap(),
+        )
         .await
         .unwrap();
     assert_eq!(resp.status(), StatusCode::OK);
@@ -458,6 +464,10 @@ fn gate_with_key(key: &str) -> HubGate {
     HubGate {
         auth: HubAuth::ApiKey,
         api_keys: vec![key.into()],
+        agent_store: None,
+        cf_access: None,
+        #[cfg(feature = "postgres")]
+        key_store: None,
     }
 }
 
@@ -493,12 +503,62 @@ async fn hub_auth_allows_api_with_valid_bearer() {
 }
 
 #[tokio::test]
-async fn hub_auth_allows_non_api_routes_without_token() {
+async fn hub_auth_allows_health_without_token() {
     let app = app(empty_brain().await, gate_with_key("secret-123"));
     let resp = app
         .oneshot(
             Request::builder()
                 .uri("/health")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+}
+
+#[tokio::test]
+async fn hub_auth_blocks_unprefixed_query_routes_without_token() {
+    let brain = empty_brain().await;
+    let app = app(brain, gate_with_key("secret-123"));
+
+    let routes = [
+        ("GET", "/search?q=test"),
+        ("POST", "/search"),
+        ("GET", "/ask?question=test"),
+        ("POST", "/ask"),
+        ("POST", "/cite"),
+        ("POST", "/who_knows"),
+    ];
+
+    for (method, uri) in routes {
+        let resp = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(method)
+                    .uri(uri)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            resp.status(),
+            StatusCode::UNAUTHORIZED,
+            "route {method} {uri} must require hub authentication"
+        );
+    }
+}
+
+#[tokio::test]
+async fn hub_auth_allows_unprefixed_query_routes_with_token() {
+    let app = app(empty_brain().await, gate_with_key("secret-123"));
+    let resp = app
+        .oneshot(
+            Request::builder()
+                .uri("/search?q=test")
+                .header("authorization", "Bearer secret-123")
                 .body(Body::empty())
                 .unwrap(),
         )
@@ -534,6 +594,10 @@ async fn hub_auth_accepts_sha256_hashed_key() {
         HubGate {
             auth: HubAuth::ApiKey,
             api_keys: vec![hashed],
+            agent_store: None,
+            cf_access: None,
+            #[cfg(feature = "postgres")]
+            key_store: None,
         },
     );
     let resp = app
@@ -547,6 +611,86 @@ async fn hub_auth_accepts_sha256_hashed_key() {
         .await
         .unwrap();
     assert_eq!(resp.status(), StatusCode::OK);
+}
+
+// ── /api/ontology/promote ────────────────────────────────────────────────────
+
+#[tokio::test]
+async fn http_ontology_promote_maps_atom_to_instance() {
+    let app = app(fixture_brain().await, HubGate::default());
+    // Pick any indexed atom id from /api/atoms
+    let list = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/atoms?limit=1")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(list.status(), StatusCode::OK);
+    let atoms: serde_json::Value = serde_json::from_str(&body_str(list).await).unwrap();
+    let atom_id = atoms[0]["atom"]["id"]
+        .as_str()
+        .or_else(|| atoms[0]["id"].as_str())
+        .expect("fixture atom id");
+
+    let resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/ontology/promote")
+                .header("content-type", "application/json")
+                .body(Body::from(format!(
+                    r#"{{"atom_id":"{atom_id}","class_id":"class:note"}}"#
+                )))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let v: serde_json::Value = serde_json::from_str(&body_str(resp).await).unwrap();
+    assert_eq!(v["ok"], true);
+    assert_eq!(v["entity_id"], format!("ent:{atom_id}"));
+    assert_eq!(v["class_id"], "class:note");
+
+    let onto = app
+        .oneshot(
+            Request::builder()
+                .uri("/api/ontology")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let o: serde_json::Value = serde_json::from_str(&body_str(onto).await).unwrap();
+    let links = o["links"].as_array().unwrap();
+    assert!(links.iter().any(|l| {
+        l["from_id"].as_str() == Some(&format!("ent:{atom_id}"))
+            && l["to_id"].as_str() == Some("class:note")
+            && l["rel"].as_str() == Some("instance_of")
+    }));
+}
+
+#[tokio::test]
+async fn http_ontology_promote_missing_atom_is_404() {
+    let app = app(empty_brain().await, HubGate::default());
+    let resp = app
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/ontology/promote")
+                .header("content-type", "application/json")
+                .body(Body::from(
+                    r#"{"atom_id":"does-not-exist","class_id":"class:note"}"#,
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::NOT_FOUND);
 }
 
 // ── /api/promote gate ────────────────────────────────────────────────────────

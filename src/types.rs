@@ -82,6 +82,9 @@ pub enum OntologyLinkType {
     AssociatesWith,
     TriggeredBy,
     Contradicts,
+    /// Zero-LLM extraction edge: `[[wiki-link]]`, `@mention`, or frontmatter
+    /// `related:`/`depends_on:` found in atom content at index time.
+    References,
 }
 
 impl OntologyLinkType {
@@ -92,6 +95,7 @@ impl OntologyLinkType {
             Self::AssociatesWith => "associates_with",
             Self::TriggeredBy => "triggered_by",
             Self::Contradicts => "contradicts",
+            Self::References => "references",
         }
     }
 
@@ -103,6 +107,7 @@ impl OntologyLinkType {
             "associates_with" => Some(Self::AssociatesWith),
             "triggered_by" => Some(Self::TriggeredBy),
             "contradicts" => Some(Self::Contradicts),
+            "references" => Some(Self::References),
             _ => None,
         }
     }
@@ -137,6 +142,166 @@ pub struct OntologyLink {
     pub actor: String,
 }
 
+/// What auto-classification last did with one document.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ClassifiedMarker {
+    pub entity_id: String,
+    /// Hash over the document's chunk contents when it was evaluated.
+    pub content_hash: String,
+    /// `proposed` is final; `existing` / `refused` are re-read after an edit.
+    pub outcome: String,
+    /// Current first chunk of the document.
+    pub atom_id: String,
+}
+
+/// `[ontology]` settings for classification at index time.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct OntologyConfig {
+    #[serde(default = "default_true")]
+    pub auto_classify: bool,
+    /// Proposals one index run may submit.
+    #[serde(default = "default_max_per_run")]
+    pub max_proposals_per_run: usize,
+    /// Submission stops while this many classifier proposals are pending.
+    #[serde(default = "default_max_pending")]
+    pub max_pending: usize,
+    /// Ask the synthesis model to pick the class. Off by default.
+    #[serde(default)]
+    pub llm: bool,
+    #[serde(default)]
+    pub llm_model: Option<String>,
+}
+
+fn default_max_per_run() -> usize {
+    50
+}
+
+fn default_max_pending() -> usize {
+    200
+}
+
+impl Default for OntologyConfig {
+    fn default() -> Self {
+        Self {
+            auto_classify: true,
+            max_proposals_per_run: default_max_per_run(),
+            max_pending: default_max_pending(),
+            llm: false,
+            llm_model: None,
+        }
+    }
+}
+
+/// O3: a proposed ontology mutation awaiting human review (#118).
+///
+/// Proposals are drafts — they never mutate entities/links until a human
+/// decides. `kind` selects the apply path in [`crate::ontology`]:
+/// `promote_atom` (`atom_id` + `class_id`), `new_link` (`from_id`, `to_id`,
+/// `rel`, optional `confidence`), `new_entity` (`id`, `kind`, `name`,
+/// optional `atom_id`/`attributes`).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct OntologyProposal {
+    pub id: String,
+    /// `promote_atom` | `new_link` | `new_entity`.
+    pub kind: String,
+    /// Kind-specific parameters, validated at submit time.
+    pub payload: serde_json::Value,
+    /// `pending` | `approved` | `rejected`.
+    pub status: String,
+    /// Proposer identity — agent `codename`/`codename@instance` or MCP actor.
+    pub proposed_by: String,
+    /// Proposer's rationale; reused as reviewer note on decide.
+    pub reason: Option<String>,
+    pub created_at: String,
+    pub decided_by: Option<String>,
+    pub decided_at: Option<String>,
+    /// Exact lineage of the proposing agent/session (schema v23).
+    #[serde(default, skip_serializing_if = "AtomProvenance::is_unset")]
+    pub proposer_provenance: AtomProvenance,
+}
+
+/// Exact source lineage for a knowledge atom (device, agent, conversation, message).
+///
+/// Persisted in `provenance_json` (schema v18+). Legacy rows backfill `capture_kind: legacy`.
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
+pub struct AtomProvenance {
+    /// `legacy` | `indexed` | `agent_write` | `ingest` | future variants.
+    #[serde(default)]
+    pub capture_kind: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub device_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_id: Option<String>,
+    /// Chat / thread / session id (broker `x-kurultai-chat`, ingest namespace).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub conversation_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub write_transport: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub captured_at: Option<String>,
+    /// Snapshot of atom `source` at legacy backfill (audit).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project_id: Option<String>,
+}
+
+impl AtomProvenance {
+    pub fn is_unset(&self) -> bool {
+        self.capture_kind.is_empty()
+    }
+}
+
+/// Compact provenance exposed on MCP `search` / `recall` / `cite` (optional field).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct AgentProvenanceSummary {
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub capture_kind: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub device_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub conversation_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub write_transport: Option<String>,
+}
+
+impl AgentProvenanceSummary {
+    /// Build a compact summary when any lineage signal exists (includes `legacy`).
+    pub fn from_provenance(p: &AtomProvenance) -> Option<Self> {
+        if p.is_unset() {
+            return None;
+        }
+        let has_detail = p.device_id.is_some()
+            || p.agent_id.is_some()
+            || p.conversation_id.is_some()
+            || p.message_id.is_some()
+            || p.write_transport.is_some();
+        if p.capture_kind != "legacy" || has_detail {
+            return Some(Self {
+                capture_kind: if p.capture_kind.is_empty() {
+                    "legacy".into()
+                } else {
+                    p.capture_kind.clone()
+                },
+                device_id: p.device_id.clone(),
+                agent_id: p.agent_id.clone(),
+                conversation_id: p.conversation_id.clone(),
+                message_id: p.message_id.clone(),
+                write_transport: p.write_transport.clone(),
+            });
+        }
+        None
+    }
+}
+
 /// A single knowledge atom — the unit of indexed information.
 ///
 /// Stored in SQL for speed; agents receive [`crate::brain::AgentAtomView`] via MCP,
@@ -145,7 +310,7 @@ pub struct OntologyLink {
 pub struct KnowledgeAtom {
     /// Unique ID (hash of source + source_id + content)
     pub id: String,
-    /// Which source this came from (e.g. "markdown", "appflowy", "pond", "github")
+    /// Which source this came from (e.g. "markdown", "pond", "github")
     pub source: String,
     /// ID within the source (page ID, file path, message ID, etc.)
     pub source_id: String,
@@ -190,6 +355,21 @@ pub struct KnowledgeAtom {
     /// Tiered visibility (`personal` | `team` | `company`). Default personal (#178).
     #[serde(default)]
     pub visibility: VisibilityScope,
+    /// Bi-temporal-lite (sweep U4): when this atom was superseded by a newer
+    /// one. NULL/None = currently valid; superseded atoms are excluded from
+    /// default search/ask and reachable via `--as-of`/`--include-superseded`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub superseded_at: Option<DateTime<Utc>>,
+    /// Id of the atom that superseded this one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub superseded_by: Option<String>,
+    /// `name@dim` of the embedder that made `embedding`. Set wherever a vector
+    /// is; a vector written without it is never reused by a full index.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub embed_model: Option<String>,
+    /// Exact write/index provenance (schema v18 `provenance_json`).
+    #[serde(default)]
+    pub provenance: AtomProvenance,
 }
 
 impl Default for KnowledgeAtom {
@@ -215,11 +395,15 @@ impl Default for KnowledgeAtom {
             corpus_tier: CorpusTier::Public,
             visibility_labels: Vec::new(),
             visibility: VisibilityScope::Personal,
+            superseded_at: None,
+            superseded_by: None,
+            embed_model: None,
+            provenance: AtomProvenance::default(),
         }
     }
 }
 
-/// Bartlett-sized corpus isolation. Not a multi-person SaaS tenant.
+/// Single-organisation corpus isolation. Not a multi-person SaaS tenant.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum CorpusTier {
@@ -293,6 +477,10 @@ pub struct SearchResult {
     pub score: f64,
     pub rank: usize,
     pub matched_by: Vec<String>, // which retrieval methods matched ("vector", "fts", etc.)
+    /// Retrieval arms that failed and were skipped for this query (`fts`, `vector`,
+    /// `rerank`). Omitted when the search was fully healthy.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub degraded: Vec<String>,
 }
 
 /// A synthesized answer with citations.
@@ -307,10 +495,20 @@ pub struct Answer {
     /// Not a graph edge walk — use for provenance, not path reconstruction.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub graph_chain: Vec<String>,
+    /// What the brain lacks — deterministic coverage gaps (empty hits, thin
+    /// coverage, quarantine-only, unmatched query terms). Empty = adequate.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub gaps: Vec<String>,
+    /// What produced `answer`: `openrouter`, or `extractive` when no model ran.
+    #[serde(default)]
+    pub synthesizer: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Citation {
+    /// Stored atom behind this citation; empty for web hits, which are not stored.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub atom_id: String,
     pub source: String,
     pub source_id: String,
     pub title: String,
@@ -330,6 +528,8 @@ pub struct Citation {
     pub excerpt_start: Option<usize>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub excerpt_end: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provenance: Option<AgentProvenanceSummary>,
 }
 
 impl Citation {
@@ -348,7 +548,13 @@ impl Citation {
             .cloned()
             .or_else(|| section_from_title(&atom.title));
         let (excerpt_start, excerpt_end) = excerpt_range_in_content(&atom.content, &excerpt);
+        let atom_id = if atom.source == "web" {
+            String::new()
+        } else {
+            atom.id.clone()
+        };
         Self {
+            atom_id,
             source: atom.source.clone(),
             source_id: atom.source_id.clone(),
             title: atom.title.clone(),
@@ -359,6 +565,7 @@ impl Citation {
             title_hash: Some(short_title_hash(&atom.title)),
             excerpt_start,
             excerpt_end,
+            provenance: AgentProvenanceSummary::from_provenance(&atom.provenance),
         }
     }
 }
@@ -428,17 +635,32 @@ impl SourceConfig {
             })
             .unwrap_or_default()
     }
+
+    /// `extra.default_visibility_scope` = `personal` | `team` | `company`.
+    /// Missing → `personal` (solo default). Unknown values fail closed to `personal`.
+    pub fn default_visibility_scope(&self) -> VisibilityScope {
+        self.extra
+            .get("default_visibility_scope")
+            .map(|s| VisibilityScope::parse(s.trim()))
+            .unwrap_or(VisibilityScope::Personal)
+    }
+
+    /// `extra.default_trust_lane` = `trusted` | `quarantine`.
+    /// Missing → None (connector/gate decide). Used to sequester noisy sources at ingest.
+    pub fn default_trust_lane(&self) -> Option<TrustLane> {
+        self.extra
+            .get("default_trust_lane")
+            .map(|s| TrustLane::parse(s.trim()))
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum SourceKind {
-    AppFlowy,
     /// Local `.md` directory (Obsidian vault, git wiki, any markdown tree).
     Markdown,
     Pond,
     /// Dayflow Mac activity journal (`chunks.sqlite` timeline cards).
     Dayflow,
-    TechTracker,
     GitHub,
     /// JSON / NDJSON file ingestion. Reads dump formats (`.json` / `.jsonl` / `.ndjson`,
     /// plus markdown and plain text for format parity) from a `root_path`.
@@ -475,6 +697,53 @@ pub struct Config {
     /// CLI banner presentation (`[cli] banner`); default auto = TTY only.
     #[serde(default)]
     pub banner: crate::art::BannerMode,
+    /// Hot/warm/cold classification policy (`[tiers]` + `[[tiers.rule]]`, #325).
+    /// Runtime-only: populated by config loader; skipped on (de)serialize.
+    #[serde(skip)]
+    pub tier_policy: crate::memory::TierPolicy,
+    /// `[judge] enabled` — false forces `NullJudge` regardless of keys.
+    #[serde(default = "default_true")]
+    pub judge_enabled: bool,
+    /// `[judge] model` — override the pinned Jev judge model.
+    #[serde(default)]
+    pub judge_model: Option<String>,
+    /// `[broker]` — device broker settings (`kurultai broker`).
+    #[serde(default)]
+    pub broker: crate::config::FileBrokerConfig,
+    /// `[embed.late]` — late-interaction rerank lane.
+    #[serde(default)]
+    pub embed_late: LateEmbedConfig,
+    /// `[ontology]` — classification at index time.
+    #[serde(default)]
+    pub ontology: OntologyConfig,
+}
+
+/// Runtime `[embed.late]` config (resolved from `FileLateEmbedConfig`).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LateEmbedConfig {
+    /// `off` (default) | `http` | `local`.
+    pub backend: String,
+    /// `http` backend sidecar base URL.
+    pub url: Option<String>,
+    /// Expected per-token dim (validated against backend responses).
+    pub token_dim: usize,
+    /// Per-atom token cap written to `atoms_multivec`.
+    pub max_doc_tokens: usize,
+}
+
+impl Default for LateEmbedConfig {
+    fn default() -> Self {
+        Self {
+            backend: "off".into(),
+            url: None,
+            token_dim: 128,
+            max_doc_tokens: 512,
+        }
+    }
+}
+
+fn default_true() -> bool {
+    true
 }
 
 #[cfg(test)]

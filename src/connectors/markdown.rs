@@ -1,12 +1,11 @@
 //! Markdown folder connector with dump format parity (md / json / ndjson / txt).
 
-use crate::connectors::Connector;
+use crate::connectors::manifest::scan_dump_root;
+use crate::connectors::{Connector, Listing, Scan};
 use crate::error::{KurultaiError, Result};
-use crate::ingest::dump;
 use crate::security::validate_readable_path;
 use crate::types::{KnowledgeAtom, SourceConfig};
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
 use std::path::PathBuf;
 use std::sync::Mutex;
 use std::time::SystemTime;
@@ -49,34 +48,12 @@ impl MarkdownConnector {
         ))
     }
 
-    fn collect_atoms(&self, since: Option<SystemTime>) -> Result<Vec<KnowledgeAtom>> {
+    fn scan_root(&self, since: Option<SystemTime>) -> Result<Scan> {
         let root = self
             .root_path
             .as_ref()
             .ok_or_else(|| KurultaiError::connector("markdown", "not initialized"))?;
-
-        let mut atoms = Vec::new();
-        dump::walk_dump_files(root, &[], &mut |path| {
-            let meta = std::fs::metadata(path).map_err(|e| {
-                KurultaiError::connector("markdown", format!("stat {}: {e}", path.display()))
-            })?;
-            let mtime = meta.modified().ok();
-            if let (Some(since), Some(mtime)) = (since, mtime) {
-                if mtime <= since {
-                    return Ok(());
-                }
-            }
-
-            let updated = mtime
-                .and_then(|t| t.duration_since(SystemTime::UNIX_EPOCH).ok())
-                .map(|d| DateTime::from_timestamp(d.as_secs() as i64, 0).unwrap_or_else(Utc::now))
-                .unwrap_or_else(Utc::now);
-
-            atoms.extend(dump::atomize_path(&self.source_name, root, path, updated)?);
-            Ok(())
-        })?;
-
-        Ok(atoms)
+        scan_dump_root(&self.source_name, root, since)
     }
 }
 
@@ -90,6 +67,10 @@ impl Default for MarkdownConnector {
 impl Connector for MarkdownConnector {
     fn name(&self) -> &str {
         "markdown"
+    }
+
+    fn listing(&self) -> Listing {
+        Listing::Complete
     }
 
     async fn init(&mut self, config: &SourceConfig) -> Result<()> {
@@ -106,7 +87,7 @@ impl Connector for MarkdownConnector {
             .last_poll
             .lock()
             .map_err(|e| KurultaiError::connector("markdown", format!("lock: {e}")))?;
-        let atoms = self.collect_atoms(since)?;
+        let atoms = self.scan_root(since)?.atoms;
         *self
             .last_poll
             .lock()
@@ -116,13 +97,17 @@ impl Connector for MarkdownConnector {
     }
 
     async fn full_sync(&self) -> Result<Vec<KnowledgeAtom>> {
-        let atoms = self.collect_atoms(None)?;
+        Ok(self.scan().await?.atoms)
+    }
+
+    async fn scan(&self) -> Result<Scan> {
+        let scan = self.scan_root(None)?;
         *self
             .last_poll
             .lock()
             .map_err(|e| KurultaiError::connector("markdown", format!("lock: {e}")))? =
             Some(SystemTime::now());
-        Ok(atoms)
+        Ok(scan)
     }
 }
 
@@ -130,6 +115,7 @@ impl Connector for MarkdownConnector {
 mod tests {
     use super::*;
     use crate::types::SourceKind;
+    use chrono::Utc;
     use std::collections::HashMap;
     use std::fs;
     use std::io::Write;
@@ -137,7 +123,8 @@ mod tests {
     #[tokio::test]
     async fn full_sync_indexes_fixture_files() {
         let dir = std::env::temp_dir().join(format!(
-            "kurultai-md-{}",
+            "kurultai-md-{}-{}",
+            std::process::id(),
             Utc::now().timestamp_nanos_opt().unwrap_or(0)
         ));
         fs::create_dir_all(dir.join("sub")).unwrap();

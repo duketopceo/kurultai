@@ -10,12 +10,19 @@ assert.equal(
   'duketopceo/kurultai',
 );
 assert.equal(
-  codeLatticeOf({ source: 'github', source_id: 'Bartlett-Roofs/help-dashboard/app/page.tsx' }),
-  'Bartlett-Roofs/help-dashboard',
+  codeLatticeOf({ source: 'github', source_id: 'acme-org/web-app/app/page.tsx' }),
+  'acme-org/web-app',
 );
 assert.equal(codeLatticeOf({ source: 'code', source_id: 'src/http/mod.rs' }), 'code');
 assert.equal(isCodeSource('code'), true);
 assert.equal(isCodeSource('notes'), false);
+assert.equal(isCodeSource('repos'), true);
+assert.equal(isCodeSource('repo'), true);
+assert.equal(isCodeSource('github'), true);
+assert.equal(
+  codeLatticeOf({ source: 'repos', source_id: 'duketopceo/kurultai/src/http/mod.rs' }),
+  'duketopceo/kurultai',
+);
 assert.equal(isJunkLatticeName('7689'), true);
 assert.equal(isJunkLatticeName('README.md#c0'), true);
 

@@ -7,6 +7,25 @@ mod local;
 #[cfg(feature = "local-embed")]
 pub use local::LocalEmbedder;
 
+mod late;
+#[cfg(feature = "local-embed")]
+pub use late::LateBgem3Embedder;
+pub use late::{maxsim, LateHttpEmbedder, MultiVectorEmbedder, NullMultiVectorEmbedder};
+
+mod perplexity;
+pub use perplexity::PerplexityEmbedder;
+
+/// The exact text every write path sends to the embedder for an atom. Stores
+/// hash it to tell whether a vector still matches its row.
+pub fn embed_input(atom: &crate::types::KnowledgeAtom) -> String {
+    format!("{}\n{}", atom.title, atom.content)
+}
+
+/// How a vector's maker is recorded: `name@dim`.
+pub fn embed_model_id(embedder: &dyn Embedder) -> String {
+    format!("{}@{}", embedder.name(), embedder.dim())
+}
+
 /// Generates embeddings for text via an API or local model.
 #[async_trait::async_trait]
 pub trait Embedder: Send + Sync {
@@ -35,7 +54,7 @@ pub(crate) fn reject_empty_embed_texts(texts: &[&str]) -> Result<()> {
 
 /// Uses OpenRouter API for embeddings (fast, no local GPU).
 pub struct OpenRouterEmbedder {
-    api_key: String,
+    key: crate::security::KeyHolder,
     model: String,
     dimension: usize,
     client: reqwest::Client,
@@ -43,12 +62,18 @@ pub struct OpenRouterEmbedder {
 
 impl OpenRouterEmbedder {
     pub fn new(api_key: String, model: String, dimension: usize) -> Self {
+        Self::with_holder(crate::security::KeyHolder::fixed(api_key), model, dimension)
+    }
+
+    /// Reads the key from `key` on every request, so a swapped key applies
+    /// immediately. Not live (FTS-only) while the holder is empty.
+    pub fn with_holder(key: crate::security::KeyHolder, model: String, dimension: usize) -> Self {
         let client = reqwest::Client::builder()
             .timeout(Duration::from_secs(60))
             .build()
             .unwrap_or_else(|_| reqwest::Client::new());
         Self {
-            api_key,
+            key,
             model,
             dimension,
             client,
@@ -66,12 +91,17 @@ impl OpenRouterEmbedder {
             "input": texts,
         });
 
+        let api_key = self
+            .key
+            .get()
+            .ok_or_else(|| KurultaiError::Embed("no OpenRouter API key set".into()))?;
+
         let mut last_err = String::new();
         for attempt in 0..MAX_RETRIES {
             let response = self
                 .client
                 .post(OPENROUTER_URL)
-                .bearer_auth(&self.api_key)
+                .bearer_auth(api_key.expose())
                 .header("Content-Type", "application/json")
                 .header("HTTP-Referer", "https://github.com/duketopceo/kurultai")
                 .header("X-Title", "Kurultai")
@@ -91,6 +121,12 @@ impl OpenRouterEmbedder {
                     }
                     if !status.is_success() {
                         let body = resp.text().await.unwrap_or_default();
+                        if let Some(msg) = crate::openrouter_connect::explain_openrouter_error(
+                            status.as_u16(),
+                            &body,
+                        ) {
+                            return Err(KurultaiError::Embed(msg));
+                        }
                         return Err(KurultaiError::Embed(format!(
                             "OpenRouter {status}: {}",
                             body.chars().take(200).collect::<String>()
@@ -148,13 +184,17 @@ impl OpenRouterEmbedder {
 #[async_trait::async_trait]
 impl Embedder for OpenRouterEmbedder {
     fn name(&self) -> &str {
-        &self.model
+        if self.key.is_set() {
+            &self.model
+        } else {
+            "none"
+        }
     }
     fn dim(&self) -> usize {
         self.dimension
     }
     fn is_live(&self) -> bool {
-        true
+        self.key.is_set()
     }
 
     async fn embed(&self, text: &str) -> Result<Vec<f32>> {
@@ -256,6 +296,12 @@ mod tests {
             inactivity_threshold_hours: None,
             mcp_http_secret: None,
             banner: crate::art::BannerMode::Auto,
+            tier_policy: crate::memory::TierPolicy::default(),
+            judge_enabled: true,
+            judge_model: None,
+            broker: Default::default(),
+            embed_late: Default::default(),
+            ontology: Default::default(),
         };
         assert!(crate::config::validate(&cfg).is_ok());
         cfg.embed_backend = Some("cloud".into());

@@ -1,0 +1,178 @@
+namespace rtext
+
+const CAPITAL_I_DOT: u32 = 304
+const CAPITAL_SIGMA: u32 = 931
+
+fn owned(s: view str) -> str {
+    "$s"
+}
+
+fn utf8_len(c: std.text.Char) -> u64 {
+    if c < 128 {
+        1
+    } else if c < 2048 {
+        2
+    } else if c < 65536 {
+        3
+    } else {
+        4
+    }
+}
+
+/// Rust `str::trim`: strips the Unicode White_Space property from both ends.
+/// Blood's `str.trim()` is ASCII-only.
+pub fn trim(s: str) -> str {
+    let start: u64 = 0
+    let end: u64 = 0
+    let seen: bool = false
+    for pair in std.text.char_indices(s) {
+        if !std.text.is_whitespace(pair.1) {
+            if !seen {
+                start = pair.0
+                seen = true
+            }
+            end = pair.0 + utf8_len(pair.1)
+        }
+    }
+    owned(s[start..end])
+}
+
+/// Rust `str::split_whitespace`. Blood's `std.text.split_whitespace` is ASCII-only.
+pub fn split_whitespace(s: str) -> Vec<str> {
+    let words: Vec<str> = []
+    let cur: str = ""
+    for c in std.text.chars(s) {
+        if std.text.is_whitespace(c) {
+            if !cur.is_empty() {
+                words.push(cur.clone())
+                cur = ""
+            }
+        } else {
+            cur.push_char(c)
+        }
+    }
+    if !cur.is_empty() {
+        words.push(cur)
+    }
+    words
+}
+
+fn matches_at(s: str, at: u64, pat: str) -> bool {
+    for k in 0..pat.len() {
+        if s.byte(at + k) != pat.byte(k) {
+            return false
+        }
+    }
+    true
+}
+
+/// Rust `str::trim_start_matches` with a string pattern: strips every leading repeat.
+pub fn trim_start_matches(s: str, pat: str) -> str {
+    let start: u64 = 0
+    loop {
+        if pat.is_empty() || start + pat.len() > s.len() || !matches_at(s, start, pat) {
+            break
+        }
+        start += pat.len()
+    }
+    owned(s[start..])
+}
+
+/// Rust `str::trim_end_matches` with a string pattern: strips every trailing repeat.
+pub fn trim_end_matches(s: str, pat: str) -> str {
+    let end: u64 = s.len()
+    loop {
+        if pat.is_empty() || end < pat.len() || !matches_at(s, end - pat.len(), pat) {
+            break
+        }
+        end = end - pat.len()
+    }
+    owned(s[0..end])
+}
+
+/// Rust `item.trim().trim_matches('"').trim_matches('\'')`: double quotes first, then single.
+pub fn trim_item(s: str) -> str {
+    trim(s).trim_matches("\"").trim_matches("'")
+}
+
+fn in_ranges(table: [u32], c: u32) -> bool {
+    let lo: u64 = 0
+    let hi: u64 = table.len() / 2
+    loop {
+        if lo >= hi {
+            break
+        }
+        let mid: u64 = lo + (hi - lo) / 2
+        if c < table[mid * 2] {
+            hi = mid
+        } else if c > table[mid * 2 + 1] {
+            lo = mid + 1
+        } else {
+            return true
+        }
+    }
+    false
+}
+
+fn sigma_is_final(cs: [std.text.Char], at: u64) -> bool {
+    let cased_before: bool = false
+    let i: u64 = at
+    loop {
+        if i == 0 {
+            break
+        }
+        i = i - 1
+        let c: u32 = cs[i]
+        if !in_ranges(IGNORABLE, c) {
+            cased_before = in_ranges(CASED, c)
+            break
+        }
+    }
+    if !cased_before {
+        return false
+    }
+    let j: u64 = at + 1
+    loop {
+        if j >= cs.len() {
+            break
+        }
+        let c: u32 = cs[j]
+        if !in_ranges(IGNORABLE, c) {
+            return !in_ranges(CASED, c)
+        }
+        j += 1
+    }
+    true
+}
+
+/// Rust `str::to_lowercase`. `std.text.lower` uses the one-to-one mapping, which
+/// differs only for U+0130 (`i` plus U+0307) and for a word-final U+03A3.
+pub fn to_lowercase(s: str) -> str {
+    let cs: Vec<std.text.Char> = []
+    let special: bool = false
+    for c in std.text.chars(s) {
+        if c == CAPITAL_I_DOT || c == CAPITAL_SIGMA {
+            special = true
+        }
+        cs.push(c)
+    }
+    if !special {
+        return std.text.lower(s)
+    }
+    let out: str = ""
+    for i in 0..cs.len() {
+        let c: std.text.Char = cs[i]
+        if c == CAPITAL_I_DOT {
+            out.push("i\u{307}")
+        } else if c == CAPITAL_SIGMA {
+            if sigma_is_final(cs, i) {
+                out.push("\u{3c2}")
+            } else {
+                out.push("\u{3c3}")
+            }
+        } else {
+            out.push_char(std.text.lower_char(c))
+        }
+    }
+    out
+}

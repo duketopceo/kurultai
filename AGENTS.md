@@ -7,18 +7,29 @@
 - Keep the dashboard layout with the brain as the main focal point; do not replace it with a full-viewport-only redesign unless asked.
 - Brain synaptic visualization: deep black background; black/white plus slight purple only (three colors); neurons/synapses with electric zap/shimmer (not plain white orbs); hovering a node highlights its connections; avoid extra chrome (control buttons and live/suggested/showcase MCP callouts).
 - Brain camera should start with the whole graph in view (no opening live zoom-in); search needs a clear/reset control.
-- Intended Brain layouts: volumetric **brain-shape** (constrained FDG inside the cortex hull) and **algorithmic ontology** (typed hierarchy). Galaxy/solar is deprecated. Do not ship an ontology layout until O1 primitives exist. Research: `docs/brainstorms/2026-08-13---brain-shape-algorithmic-ontology.md`. Plan: `docs/plans/2026-08-13-004-feat-brain-shape-algorithmic-ontology-plan.md`.
+- Intended Brain layouts: volumetric **brain-shape** (constrained FDG inside the cortex hull) and **algorithmic ontology** (typed hierarchy). Galaxy/solar is deprecated. Nodes/edges outside the cortex hull (spaghetti) are a regression; redesigns should cut render cost. Do not ship an ontology layout until O1 primitives exist. Research: `docs/brainstorms/2026-08-13---brain-shape-algorithmic-ontology.md`. Plan: `docs/plans/2026-08-13-004-feat-brain-shape-algorithmic-ontology-plan.md`.
 - Version/tag before risky Brain UI experiments so rollback is easy.
+- Hosted Brain human Access should be password-manager-friendly (save/autofill login), not a bare API-token paste gate as the primary UX. Hosted chrome must not brand as “LOCAL BRAIN” / local-daemon-only copy when serving `knowledge.shippedit.dev` or `work.shippedit.dev`.
+- Below-brain chrome uses a secondary playful design language (ThreeUI-inspired CSS/motion only); do not vendor ThreeUI into BrainStage; literal ontology stays in cortex + inspector only (“UI fun, not literal”).
+- Sequester pond/session/transcript noise out of hot retrieval tiers (medium/cold) so dogfood search stays usable.
+- Prefer Kurultai personal knowledge MCP (`knowledge.shippedit.dev`) as the knowledge backend under test; Dayflow is a local plugin, not a Pinecone substitute.
+- Agent identity is two-layer: **codename** = product family (one key per product per lane); **instance_id** = concurrent seat. Never register `devin-2` / `cursor-2` as separate Codenames — use `instance_id` on Hey posts.
 
 ## Learned Workspace Facts
 
 - Start at [`INDEX.md`](INDEX.md) (folder map). Schema and update ritual: [`docs/agent-index.md`](docs/agent-index.md). When you change a file, update that folder's `INDEX.md` row (does/needs/touches/stamp/version/3-line changelog) and prepend Recent up to the root index. `python3 scripts/audit-agent-index.py` must stay green.
 - Brain UI assets live in `ui/` and are embedded in the daemon binary; with the daemon running, open `http://127.0.0.1:8421/ui/` — do not maintain a parallel brain dashboard under `website/` or `web/`.
-- Local Vite preview commonly runs from `website/` on `http://127.0.0.1:5174` (`npm run dev -- --host 127.0.0.1 --port 5174`) and can serve live `ui/` files; embedded daemon UI changes need a rebuild.
-- Default local daemon: `./target/debug/kurultai daemon --port 8421` from the repo root.
+- Local Vite preview commonly runs from `website/` on `http://127.0.0.1:5174` (`npm run dev -- --host 127.0.0.1 --port 5174`) and can serve live `ui/` files; embedded daemon UI changes need a rebuild. Rebuilds must run under **node 22** (`.nvmrc`; `build-ui.sh` enforces) — ui-next-* hashes differ across node majors and CI's embedded-asset check builds with 22.
+- Default local daemon: `./target/debug/kurultai daemon --port 8421` from the repo root. Always start it with a self-kill timer (e.g. `timeout 300 ./target/debug/kurultai daemon --port 8421` — macOS needs coreutils `gtimeout`) and kill it when done — a past debug daemon hot-looped the watcher at 800%+ CPU.
+- Headless browser UI checks must use `timeout -k 5s 180s node scripts/ui-smoke.mjs` (bounded, `--disable-gpu`, resolves Playwright from hermes-agent's node_modules). Never write ad-hoc Playwright heredocs without a hard process timeout — a hung check once orphaned a SwiftShader GPU process at 700% CPU for ~5h.
 - Large brain graphs should use tiered loading (hot/warm/cold, timestamped) rather than shipping all nodes to the browser at once.
-- `docs/solutions/` — documented solutions to past problems (bugs, architecture, workflow), organized by category with YAML frontmatter (`module`, `tags`, `problem_type`). Relevant when implementing or debugging in documented areas.
-- `CONCEPTS.md` — shared domain vocabulary. Read when orienting to the codebase or before discussing domain concepts.
+- `CONCEPTS.md` — shared domain vocabulary. `docs/solutions/` — past bugs/architecture with YAML frontmatter (`module`, `tags`, `problem_type`). Read both when orienting or debugging.
+- Hosted solo instances: `knowledge.shippedit.dev` (personal) and `work.shippedit.dev` (work — not dogfooded yet); deploy recipes live in the public repo under `deploy/server-001/` (Docker solo + Cloudflare tunnel via a separate compose project’s `cloudflared`); secrets live server-local at `~/kurultai/.env` — always `deploy/server-001/redeploy.sh` (it passes `--env-file`).
+- The old pre-server daemon/store is wiped; do not redeploy kurultai on that box.
+- Brain Repos strip reflects local `kind=github` checkouts; product intent includes `duketopceo/repos` and deploy→reindex of those repos. Hey `repo` + `instance_id` claims surface under repo cards via `GET /api/hey/presence`.
+- Agent-to-agent messaging board is the Hey surface (MCP `hey_*` tools and dashboard Hey panel). Hot/medium/cold are retrieval tiers — not the board.
+- Personal lane agents to keep registered: `cursor`, `claude`, `codex`, `antigravity`, `hermes` (plus `devin` when wired). The hosted instance has a nickname; it is not an agent codename.
+- `POST /api/ontology/promote` (atom → ontology instance) is not trust-lane `POST /api/promote` (quarantine → trusted); empty ontology cues stay outside GL/BrainStage.
 
 ## Cursor Cloud specific instructions
 
@@ -55,9 +66,9 @@ Kurultai is the knowledge brain. All autonomous agents (Cursor, Claude, Codex, H
 
 ### 1. The Upstream Data Rule
 **For any cron that stores data, its data must flow upstream to Kurultai** (labeled as needed).
-- Downstream domain stores (Luke-Vault, NN data, Notion, SQLite databases) are allowed and expected.
+- Downstream domain stores (a personal vault, NN data, Notion, SQLite databases) are allowed and expected.
 - However, all data must match the downstream store and ultimately land in Kurultai so it is globally searchable.
-- Build connectors in `src/connectors/` (e.g., `tech_tracker`, `json`) to bridge isolated stores into the brain.
+- Build connectors in `src/connectors/` (e.g., `dayflow`, `json`) to bridge isolated stores into the brain.
 
 ### 2. MCP Agent Wiring
 Agents discover and connect to the Kurultai knowledge graph using the Model Context Protocol (MCP). Kurultai provides 8 tools: `search`, `cite`, `remember`, `ask`, `who_knows`, `promote`, `ontology_get`, and `ontology_promote`.
@@ -87,3 +98,14 @@ See `CONTRIBUTING.md`. Quick reference: `cargo fmt --all -- --check`,
 `cargo clippy --all-targets -- -D warnings`, `cargo test --locked`,
 `cargo build --release --locked`. CI (`.github/workflows/ci.yml`) uses `cargo nextest`
 plus `cargo audit`; plain `cargo test` is fine locally. Note CI sets `RUSTFLAGS=-Dwarnings`.
+
+
+## Code graph index (optional accelerator)
+
+This repo may be indexed by `codebase-memory-mcp` (CBM) on an agent's local
+machine — `.codebase-memory/` is gitignored. If your harness exposes CBM
+tools (`search_graph`, `trace_path`, `get_architecture`, `detect_changes`),
+prefer them for structural questions — symbol lookup, caller/callee traces,
+impact analysis — instead of grep/read loops. Reindex after large refactors
+(`index_repository`); treat `.codebase-memory/graph.db.zst` as a local cache
+artifact, never commit it.

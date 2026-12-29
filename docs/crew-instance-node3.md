@@ -1,4 +1,4 @@
-# Crew instance on one box (node3-fedora-16gb)
+# Crew instance on one box (16 GB Linux box)
 
 Runbook for a **shared** kurultai instance serving N Claude Code sessions that
 all run on one machine as **one unix user**.
@@ -23,7 +23,7 @@ see "Not yet done" below.
 
 Verified in source, not docs:
 
-- `Commands::Mcp` (`src/main.rs`) calls `kurultai::mcp::run_stdio`, which is
+- `Commands::Mcp` (`src/main.rs`) calls `kurultai::mcp::run_stdio_with`, which is
   pure stdin/stdout JSON-RPC (`src/mcp/server.rs`). It opens SQLite directly
   via `App::from_config`. **Zero network involvement.** N `kurultai mcp` child
   processes each open `store.db` themselves.
@@ -98,8 +98,7 @@ poll_interval_secs = 300
 ```
 
 `environment = "prod"` is safe with no embedding API key on the box.
-`Environment::requires_embed_api_key()` returns true for prod but **has no call
-sites** — it is dead code. The live path is `build_embedder`
+The live path is `build_embedder`
 (`src/app/context.rs`), which warns and falls back to `NullEmbedder`. With no
 key you get an FTS-only brain: `search`, `who_knows`, and extractive `ask` all
 work.
@@ -122,7 +121,7 @@ Start with three or four doc directories, a few hundred atoms:
 [sources.it_docs]
 enabled = true
 kind = "markdown"
-root_path = "/home/<user>/dev/repos/<org>/kb-it-docs"
+root_path = "/home/<user>/dev/repos/<org>/it-docs"
 default_corpus_tier = "private"
 default_visibility_labels = "it"
 
@@ -231,7 +230,7 @@ reads.
 These are real and verified in source. They are not addressed by this document
 and each needs its own change.
 
-- **Any session can promote its own writes.** `run_stdio` hands
+- **Any session can promote its own writes.** `run_stdio_with` hands
   `ToolSurface::Full` to every message, so every session gets `remember`,
   `promote`, and `ontology_promote`. The quality gate quarantines untagged /
   short / boilerplate writes, but the same session can then call `promote` on

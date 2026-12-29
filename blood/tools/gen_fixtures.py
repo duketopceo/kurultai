@@ -221,7 +221,7 @@ def main():
     })
     write_case("28-atomize-markdown", {
         "op": "atomize_markdown", "source": "notes", "rel_path": "notes/file.md",
-        "text": "---\ntitle: My Note\ntags: [alpha, beta]\n---\n## Intro\nHello #ignored world.\n## Details\nMore text #beta\n",
+        "text": "---\ntitle: My Note\ntags: [alpha, beta]\ntype: Runbook\nsupersedes: old-note\nrelated: [a, b]\n---\n## Intro\nHello #ignored world.\n## Details\nMore text #beta\n",
     })
     write_case("28b-atomize-markdown-fallback", {
         "op": "atomize_markdown", "source": "notes", "rel_path": "dir/my-note_v1.md",
@@ -229,6 +229,14 @@ def main():
     })
     write_case("28c-atomize-markdown-empty", {
         "op": "atomize_markdown", "source": "notes", "rel_path": "empty.md", "text": "---\ntitle: X\n---\n",
+    })
+    write_case("28d-atomize-markdown-code-path", {
+        "op": "atomize_markdown", "source": "notes", "rel_path": "src/lib.rs",
+        "text": "---\ntitle: Ignored\ntype: code\n---\n# Ignored H1\npub fn x() {}\n",
+    })
+    write_case("28e-atomize-markdown-h1-title", {
+        "op": "atomize_markdown", "source": "notes", "rel_path": "dir/index.md",
+        "text": "---\n# yaml comment\ncategory: Guide\n---\n# Real H1\nBody text.\n",
     })
     write_case("29-atomize-plain", {
         "op": "atomize_plain", "source": "notes", "rel_path": "dir/alpha-note.md",

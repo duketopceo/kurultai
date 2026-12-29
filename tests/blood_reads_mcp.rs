@@ -46,7 +46,7 @@ fn atom(
     }
 }
 
-async fn seed_brain() -> (BrainService, Arc<SqliteVecStore>) {
+async fn seed_brain() -> (BrainService, Arc<SqliteVecStore>, tempfile::TempDir) {
     let dir = tempfile::tempdir().expect("tempdir");
     let store = Arc::new(SqliteVecStore::open(dir.path().join("store.db"), 4).expect("store"));
     store
@@ -104,7 +104,7 @@ async fn seed_brain() -> (BrainService, Arc<SqliteVecStore>) {
         Arc::new(NullReranker::new()),
         Arc::new(ExtractiveSynthesizer::new()),
     );
-    (brain, store)
+    (brain, store, dir)
 }
 
 async fn call(brain: &BrainService, name: &str, args: Value) -> Value {
@@ -370,7 +370,7 @@ async fn mcp_read_paths_use_bloodql_plan_and_fall_back_safely() {
     let dir = tempfile::tempdir().expect("tempdir");
     let log = dir.path().join("requests.log");
     let wrapper = write_logging_wrapper(dir.path(), &real_bin, &log);
-    let (brain, store) = seed_brain().await;
+    let (brain, store, _seed_dir) = seed_brain().await;
 
     // Flag off: all four MCP reads stay on Rust and never spawn the sidecar.
     std::env::set_var("KURULTAI_FEATURE_BLOOD_CORE", "0");

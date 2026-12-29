@@ -1,11 +1,13 @@
 //! Local filesystem code connector (`kind = "github"`).
 //!
-//! Indexes a checkout on disk (Pace-Server, luke-agents, etc.). No GitHub API —
+//! Indexes a checkout on disk (one directory per repo). No GitHub API —
 //! name matches the Phase 4 roadmap “GitHub/Code” source.
 
-use crate::connectors::Connector;
+use crate::connectors::{Connector, Listing, Manifest, Scan};
 use crate::error::{KurultaiError, Result};
 use crate::hashutil::{atom_id_from_hash, sha256_hex};
+use crate::ingest::dump;
+use crate::ontology::document::record_document;
 use crate::security::validate_readable_path;
 use crate::types::{KnowledgeAtom, SourceConfig};
 use async_trait::async_trait;
@@ -103,13 +105,19 @@ fn is_minified_content(content: &str) -> bool {
 /// Indexes source files from a local repository tree.
 ///
 /// Config: `kind = "github"`, `root_path = "/path/to/checkout"`.
-/// Optional: `extensions` (comma list), `max_file_bytes`.
+/// Optional: `extensions` (comma list), `max_file_bytes`, and `repos` (comma list
+/// of `owner/repo`, matched case-insensitively against `<root>/<owner>/<repo>`;
+/// other owner and repo directories are not walked).
 pub struct GitHubConnector {
     source_name: String,
     root_path: Option<PathBuf>,
     extensions: HashSet<String>,
     max_file_bytes: u64,
+    /// Lowercased `owner/repo` entries; `None` walks every directory.
+    repos: Option<HashSet<String>>,
     last_poll: Mutex<Option<SystemTime>>,
+    /// Sync list used by the last poll, to notice live edits.
+    applied_repos: std::sync::Mutex<Option<Option<HashSet<String>>>>,
 }
 
 impl GitHubConnector {
@@ -124,6 +132,8 @@ impl GitHubConnector {
                 .map(|e| (*e).to_string())
                 .collect(),
             max_file_bytes: DEFAULT_MAX_FILE_BYTES,
+            repos: None,
+            applied_repos: Default::default(),
             last_poll: Mutex::new(None),
         }
     }
@@ -148,7 +158,40 @@ impl GitHubConnector {
         }
     }
 
-    async fn sync_atoms(&self, since: Option<SystemTime>) -> Result<Vec<KnowledgeAtom>> {
+    fn parse_repos(source: &str, raw: Option<&String>) -> Result<Option<HashSet<String>>> {
+        let mut repos = HashSet::new();
+        let entries = raw.map(String::as_str).unwrap_or_default().split(',');
+        for entry in entries.map(str::trim).filter(|e| !e.is_empty()) {
+            let is_owner_repo = entry
+                .split_once('/')
+                .is_some_and(|(o, r)| !o.is_empty() && !r.is_empty() && !r.contains('/'));
+            if !is_owner_repo {
+                return Err(KurultaiError::connector(
+                    source,
+                    format!("repos entry '{entry}' must be owner/repo"),
+                ));
+            }
+            repos.insert(entry.to_ascii_lowercase());
+        }
+        Ok((!repos.is_empty()).then_some(repos))
+    }
+
+    /// The stored override for this source wins over the file's `repos`.
+    fn effective_repos(&self) -> Result<Option<HashSet<String>>> {
+        let key = format!("{}{}", crate::settings::REPOS_PREFIX, self.source_name);
+        match crate::settings::Overrides::global().get(&key) {
+            Some(raw) => Self::parse_repos(&self.source_name, Some(&raw)),
+            None => Ok(self.repos.clone()),
+        }
+    }
+
+    fn applied(&self) -> Result<std::sync::MutexGuard<'_, Option<Option<HashSet<String>>>>> {
+        self.applied_repos
+            .lock()
+            .map_err(|e| KurultaiError::connector("github", format!("lock: {e}")))
+    }
+
+    async fn sync_atoms(&self, since: Option<SystemTime>, full: bool) -> Result<Scan> {
         let scan_start = SystemTime::now();
         // Coarse FS mtimes (1s) can round edits to at/before scan_start; overlap re-scan.
         let since = since.map(|t| t.checked_sub(Duration::from_secs(2)).unwrap_or(t));
@@ -159,9 +202,18 @@ impl GitHubConnector {
             .ok_or_else(|| KurultaiError::connector("github", "not initialized"))?;
         let extensions = self.extensions.clone();
         let max_file_bytes = self.max_file_bytes;
+        let repos = self.effective_repos()?;
 
-        let atoms = tokio::task::spawn_blocking(move || {
-            collect_atoms(source_name, root, extensions, max_file_bytes, since)
+        let scan = tokio::task::spawn_blocking(move || {
+            collect_atoms(
+                source_name,
+                root,
+                extensions,
+                max_file_bytes,
+                repos,
+                since,
+                full,
+            )
         })
         .await
         .map_err(|e| KurultaiError::connector("github", format!("spawn_blocking: {e}")))??;
@@ -171,7 +223,7 @@ impl GitHubConnector {
             .lock()
             .map_err(|e| KurultaiError::connector("github", format!("lock: {e}")))? =
             Some(scan_start);
-        Ok(atoms)
+        Ok(scan)
     }
 }
 
@@ -187,11 +239,16 @@ impl Connector for GitHubConnector {
         "github"
     }
 
+    fn listing(&self) -> Listing {
+        Listing::Complete
+    }
+
     async fn init(&mut self, config: &SourceConfig) -> Result<()> {
         self.source_name = config.name.clone();
         let root = Self::resolve_root(config)?;
         let resolved = validate_readable_path(&root, "github root")?;
         self.extensions = Self::parse_extensions(config.extra.get("extensions"));
+        self.repos = Self::parse_repos(&config.name, config.extra.get("repos"))?;
         self.max_file_bytes = config
             .extra
             .get("max_file_bytes")
@@ -207,11 +264,22 @@ impl Connector for GitHubConnector {
             .last_poll
             .lock()
             .map_err(|e| KurultaiError::connector("github", format!("lock: {e}")))?;
-        self.sync_atoms(since).await
+        // A changed sync list needs one pass over unchanged files too.
+        let repos = self.effective_repos()?;
+        let changed = self.applied()?.as_ref().is_some_and(|prev| *prev != repos);
+        let since = if changed { None } else { since };
+        let atoms = self.sync_atoms(since, false).await?.atoms;
+        // Only a successful pass counts, so a failed one is retried in full.
+        *self.applied()? = Some(repos);
+        Ok(atoms)
     }
 
     async fn full_sync(&self) -> Result<Vec<KnowledgeAtom>> {
-        self.sync_atoms(None).await
+        Ok(self.scan().await?.atoms)
+    }
+
+    async fn scan(&self) -> Result<Scan> {
+        self.sync_atoms(None, true).await
     }
 }
 
@@ -220,60 +288,115 @@ fn collect_atoms(
     root: PathBuf,
     extensions: HashSet<String>,
     max_file_bytes: u64,
+    repos: Option<HashSet<String>>,
     since: Option<SystemTime>,
-) -> Result<Vec<KnowledgeAtom>> {
+    full: bool,
+) -> Result<Scan> {
+    let mut manifest = Manifest::begin(&root);
     let mut by_source_id: HashMap<String, KnowledgeAtom> = HashMap::new();
-    walk_code_files(&root, &extensions, &mut |path| {
-        let Some((mut file, meta)) = open_regular_nofollow(path)? else {
-            return Ok(());
+    let mut matched_repo = false;
+    let mut keep_dir = |dir: &Path| {
+        let Some(repos) = &repos else {
+            return true;
         };
-        let len = meta.len();
-        if len > max_file_bytes {
-            tracing::debug!(
-                path = %path.display(),
-                len,
-                max = max_file_bytes,
-                "github: skip oversized file"
-            );
-            return Ok(());
+        let rel = dir.strip_prefix(&root).unwrap_or(dir);
+        let parts: Vec<String> = rel
+            .components()
+            .map(|c| c.as_os_str().to_string_lossy().to_ascii_lowercase())
+            .collect();
+        match parts.as_slice() {
+            [owner] => repos
+                .iter()
+                .any(|entry| entry.split_once('/').is_some_and(|(o, _)| o == owner)),
+            [owner, repo] => {
+                let listed = repos.contains(&format!("{owner}/{repo}"));
+                matched_repo |= listed;
+                listed
+            }
+            _ => true,
         }
-        let mtime = meta.modified().ok();
-        if let (Some(since), Some(mtime)) = (since, mtime) {
-            if mtime <= since {
+    };
+    let mut unfollowed = Vec::new();
+    let mut keep_unfollowed = |path: &Path| unfollowed.push(dump::relative_path(&root, path));
+    walk_code_files(
+        &root,
+        &extensions,
+        &mut keep_dir,
+        &mut keep_unfollowed,
+        &mut |path| {
+            let rel = dump::relative_path(&root, path);
+            let Some((mut file, meta)) = open_regular_nofollow(path)? else {
+                manifest.skipped_paths.insert(rel);
+                return Ok(());
+            };
+            let len = meta.len();
+            if len > max_file_bytes {
+                tracing::debug!(
+                    path = %path.display(),
+                    len,
+                    max = max_file_bytes,
+                    "github: skip oversized file"
+                );
+                manifest.skipped_paths.insert(rel);
                 return Ok(());
             }
-        }
-
-        let mut bytes = Vec::with_capacity(len as usize);
-        file.read_to_end(&mut bytes).map_err(|e| {
-            KurultaiError::connector("github", format!("read {}: {e}", path.display()))
-        })?;
-        let text = match String::from_utf8(bytes) {
-            Ok(t) => t,
-            Err(_) => {
-                tracing::debug!(path = %path.display(), "github: skip non-utf8 file");
-                return Ok(());
+            let mtime = meta.modified().ok();
+            if let (Some(since), Some(mtime)) = (since, mtime) {
+                if mtime <= since {
+                    return Ok(());
+                }
             }
-        };
 
-        let rel = path
-            .strip_prefix(&root)
-            .unwrap_or(path)
-            .to_string_lossy()
-            .replace('\\', "/");
+            let mut bytes = Vec::with_capacity(len as usize);
+            file.read_to_end(&mut bytes).map_err(|e| {
+                KurultaiError::connector("github", format!("read {}: {e}", path.display()))
+            })?;
+            let text = match String::from_utf8(bytes) {
+                Ok(t) => t,
+                Err(_) => {
+                    tracing::debug!(path = %path.display(), "github: skip non-utf8 file");
+                    manifest.skipped_paths.insert(rel);
+                    return Ok(());
+                }
+            };
 
-        let updated = mtime
-            .and_then(|t| t.duration_since(SystemTime::UNIX_EPOCH).ok())
-            .map(|d| DateTime::from_timestamp(d.as_secs() as i64, 0).unwrap_or_else(Utc::now))
-            .unwrap_or_else(Utc::now);
+            let updated = mtime
+                .and_then(|t| t.duration_since(SystemTime::UNIX_EPOCH).ok())
+                .map(|d| DateTime::from_timestamp(d.as_secs() as i64, 0).unwrap_or_else(Utc::now))
+                .unwrap_or_else(Utc::now);
 
-        for atom in file_to_atoms(&source_name, &rel, &text, updated) {
-            by_source_id.insert(atom.source_id.clone(), atom);
-        }
-        Ok(())
-    })?;
+            let atoms = file_to_atoms(&source_name, &rel, &text, updated);
+            // Content that yields nothing (minified) is skipped; an empty file is not.
+            if atoms.is_empty() && !text.trim().is_empty() {
+                manifest.skipped_paths.insert(rel);
+            } else {
+                manifest.present_paths.insert(rel);
+            }
+            for atom in atoms {
+                by_source_id.insert(atom.source_id.clone(), atom);
+            }
+            Ok(())
+        },
+    )?;
+    manifest.skipped_paths.extend(unfollowed);
 
-    Ok(by_source_id.into_values().collect())
+    // A full index drops whatever is not returned, so an allowlist that
+    // matches nothing is named here rather than reported as an empty set.
+    if full && repos.is_some() && !matched_repo {
+        return Err(KurultaiError::connector(
+            "github",
+            format!(
+                "repos allowlist matches no directory under {}; refusing full reindex",
+                root.display()
+            ),
+        ));
+    }
+
+    manifest.finish(&root);
+    Ok(Scan {
+        atoms: by_source_id.into_values().collect(),
+        manifest: Some(manifest),
+    })
 }
 
 /// Open a regular file without following symlinks. Returns `Ok(None)` to skip.
@@ -325,9 +448,13 @@ fn should_skip_dir(name: &str) -> bool {
     name.starts_with('.') || SKIP_DIRS.contains(&name)
 }
 
+/// `unfollowed` gets every entry in scope that is not walked or visited because
+/// it is a link or not a regular file.
 fn walk_code_files(
     root: &Path,
     extensions: &HashSet<String>,
+    keep_dir: &mut dyn FnMut(&Path) -> bool,
+    unfollowed: &mut dyn FnMut(&Path),
     visit: &mut dyn FnMut(&Path) -> Result<()>,
 ) -> Result<()> {
     let entries = fs::read_dir(root).map_err(|e| {
@@ -339,26 +466,34 @@ fn walk_code_files(
             .file_type()
             .map_err(|e| KurultaiError::connector("github", e.to_string()))?;
         let path = entry.path();
+        let name = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or_default();
+        let in_scope_file = path
+            .extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(|e| extensions.contains(&e.to_ascii_lowercase()))
+            && !is_generated_file(&path);
         if file_type.is_symlink() {
+            // A link to a directory, or to nothing, may stand where files were.
+            let may_be_dir = fs::metadata(&path).map_or(true, |m| m.is_dir());
+            if in_scope_file || (may_be_dir && !should_skip_dir(name)) {
+                unfollowed(&path);
+            }
             continue;
         }
         if file_type.is_dir() {
-            let name = path
-                .file_name()
-                .and_then(|n| n.to_str())
-                .unwrap_or_default();
-            if should_skip_dir(name) {
+            if should_skip_dir(name) || !keep_dir(&path) {
                 continue;
             }
-            walk_code_files(&path, extensions, visit)?;
-        } else if file_type.is_file()
-            && path
-                .extension()
-                .and_then(|e| e.to_str())
-                .is_some_and(|e| extensions.contains(&e.to_ascii_lowercase()))
-            && !is_generated_file(&path)
-        {
-            visit(&path)?;
+            walk_code_files(&path, extensions, keep_dir, unfollowed, visit)?;
+        } else if in_scope_file {
+            if file_type.is_file() {
+                visit(&path)?;
+            } else {
+                unfollowed(&path);
+            }
         }
     }
     Ok(())
@@ -376,7 +511,7 @@ fn file_to_atoms(
     }
     let pieces = split_by_words(content, MAX_CHUNK_WORDS);
     let chunk_count = pieces.len() as u32;
-    pieces
+    let mut atoms: Vec<KnowledgeAtom> = pieces
         .into_iter()
         .enumerate()
         .map(|(i, body)| {
@@ -396,7 +531,10 @@ fn file_to_atoms(
                 chunk_count,
             )
         })
-        .collect()
+        .collect();
+    // Read from the whole file: word chunking loses line breaks.
+    record_document(&mut atoms, rel_path, content);
+    atoms
 }
 
 fn split_by_words(text: &str, max_words: usize) -> Vec<String> {
@@ -628,5 +766,151 @@ mod tests {
         let _advance = c.poll().await.unwrap();
         let quiet = c.poll().await.unwrap();
         assert!(quiet.is_empty());
+    }
+
+    fn org_tree() -> tempfile::TempDir {
+        let dir = tempfile::tempdir().unwrap();
+        for repo in ["o/a", "o/b", "p/a"] {
+            let path = dir.path().join(repo).join("src");
+            fs::create_dir_all(&path).unwrap();
+            fs::write(
+                path.join("lib.rs"),
+                format!("// marker {repo}\npub fn f() {{}}\n"),
+            )
+            .unwrap();
+        }
+        dir
+    }
+
+    fn source_with_repos(root: &Path, repos: Option<&str>) -> SourceConfig {
+        let mut extra = HashMap::from([("root_path".into(), root.to_string_lossy().into_owned())]);
+        if let Some(repos) = repos {
+            extra.insert("repos".into(), repos.to_string());
+        }
+        SourceConfig {
+            name: "repos".into(),
+            kind: SourceKind::GitHub,
+            enabled: true,
+            poll_interval_secs: 60,
+            extra,
+        }
+    }
+
+    async fn connector_for(root: &Path, repos: Option<&str>) -> GitHubConnector {
+        let mut c = GitHubConnector::new();
+        c.init(&source_with_repos(root, repos)).await.unwrap();
+        c
+    }
+
+    fn indexed_paths(atoms: &[KnowledgeAtom]) -> Vec<String> {
+        let mut paths: Vec<String> = atoms.iter().map(|a| a.source_id.clone()).collect();
+        paths.sort();
+        paths
+    }
+
+    #[tokio::test]
+    async fn no_repos_key_walks_every_directory() {
+        let dir = org_tree();
+        let atoms = connector_for(dir.path(), None)
+            .await
+            .full_sync()
+            .await
+            .unwrap();
+        assert_eq!(
+            indexed_paths(&atoms),
+            ["o/a/src/lib.rs", "o/b/src/lib.rs", "p/a/src/lib.rs"]
+        );
+    }
+
+    #[tokio::test]
+    async fn repos_key_skips_unlisted_owner_and_repo_dirs() {
+        let dir = org_tree();
+        let c = connector_for(dir.path(), Some("o/a")).await;
+        assert_eq!(
+            indexed_paths(&c.full_sync().await.unwrap()),
+            ["o/a/src/lib.rs"]
+        );
+        assert_eq!(indexed_paths(&c.poll().await.unwrap()), ["o/a/src/lib.rs"]);
+    }
+
+    #[tokio::test]
+    async fn repos_key_tolerates_whitespace_trailing_commas_and_case() {
+        let dir = org_tree();
+        let atoms = connector_for(dir.path(), Some("  O/A , p/a ,, "))
+            .await
+            .full_sync()
+            .await
+            .unwrap();
+        assert_eq!(indexed_paths(&atoms), ["o/a/src/lib.rs", "p/a/src/lib.rs"]);
+    }
+
+    #[tokio::test]
+    async fn blank_repos_key_is_the_same_as_no_key() {
+        let dir = org_tree();
+        let atoms = connector_for(dir.path(), Some(" , "))
+            .await
+            .full_sync()
+            .await
+            .unwrap();
+        assert_eq!(atoms.len(), 3);
+    }
+
+    #[tokio::test]
+    async fn repos_key_rejects_entries_that_are_not_owner_repo() {
+        let dir = org_tree();
+        for bad in ["a", "o/a/src", "o/", "/a", "o/a,b"] {
+            let err = GitHubConnector::new()
+                .init(&source_with_repos(dir.path(), Some(bad)))
+                .await
+                .unwrap_err();
+            assert!(err.to_string().contains("owner/repo"), "{bad}: {err}");
+        }
+    }
+
+    /// Only an allowlist matching nothing is refused. With one listed repo
+    /// absent the full sync returns the present ones, so a reindex drops the
+    /// absent repo's atoms; the sync script aborts before that happens.
+    #[tokio::test]
+    async fn full_sync_proceeds_when_only_some_listed_repos_exist() {
+        let dir = org_tree();
+        let c = connector_for(dir.path(), Some("o/a,o/missing")).await;
+        assert_eq!(
+            indexed_paths(&c.full_sync().await.unwrap()),
+            ["o/a/src/lib.rs"]
+        );
+    }
+
+    #[tokio::test]
+    async fn full_sync_refuses_allowlist_matching_no_directory() {
+        let dir = org_tree();
+        let c = connector_for(dir.path(), Some("o/missing,q/a")).await;
+        let err = c.full_sync().await.unwrap_err();
+        assert!(err.to_string().contains("matches no directory"), "{err}");
+        assert!(c.poll().await.unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn stored_sync_list_overrides_the_file_and_reindexes_unchanged_files() {
+        let tree = org_tree();
+        let mut source = source_with_repos(tree.path(), None);
+        source.name = "override-test".into();
+        let mut connector = GitHubConnector::new();
+        connector.init(&source).await.unwrap();
+        let everything = indexed_paths(&connector.poll().await.unwrap());
+        assert!(!everything.is_empty());
+
+        let first = everything[0].clone();
+        let repo = first.split('/').take(2).collect::<Vec<_>>().join("/");
+        let overrides = crate::settings::Overrides::global();
+        overrides
+            .set("repos.override-test", Some(&repo.to_ascii_lowercase()))
+            .unwrap();
+        let listed = indexed_paths(&connector.poll().await.unwrap());
+        overrides.set("repos.override-test", None).unwrap();
+        assert!(
+            !listed.is_empty() && listed.len() < everything.len(),
+            "{listed:?}"
+        );
+        assert!(listed.iter().all(|p| p.starts_with(&repo)), "{listed:?}");
     }
 }
