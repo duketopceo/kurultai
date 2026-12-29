@@ -2,12 +2,12 @@
 index: kurultai/v1
 folder: blood/fixtures
 updated: 2026-12-28
-version: 5
+version: 6
 ---
 
 # `blood/fixtures/`
 
-**Does:** Golden JSON fixtures for Blood-vs-Python-reference parity. Each `*.input.json` has a matching `*.expected.json`; `99-malformed.input.txt` expects a nonzero exit with empty stdout. The `56*` fixtures cover JSON/NDJSON record atomization; the `57*` fixtures cover extractive synthesis, citation metadata, graph chain, and `who_knows` helpers; the `58*`–`60*` fixtures cover markdown context coordinates, excerpts, and budgeted merging; the `61*` fixtures cover MCP source diversification.
+**Does:** Golden JSON fixtures for Blood-vs-Python-reference parity. Each `*.input.json` has a matching `*.expected.json`; `99-malformed.input.txt` expects a nonzero exit with empty stdout. The `56*` fixtures cover JSON/NDJSON record atomization; the `57*` fixtures cover extractive synthesis, citation metadata, graph chain, and `who_knows` helpers; the `58*`–`60*` fixtures cover markdown context coordinates, excerpts, and budgeted merging; the `61*` fixtures cover MCP source diversification; the `62*` fixtures cover the adapted BloodDB vector cosine kernel.
 
 **Up:** [`../INDEX.md`](../INDEX.md)
 
@@ -261,6 +261,16 @@ version: 5
 | `61f-diversify-overflow-order.input.json` | parity fixture | — | — | 2026-12-28 | 1 | source diversification |
 | `61g-diversify-case-unicode.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | source diversification |
 | `61g-diversify-case-unicode.input.json` | parity fixture | — | — | 2026-12-28 | 1 | source diversification |
+| `62-vector-cosine-orthogonal.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | BloodDB vector cosine |
+| `62-vector-cosine-orthogonal.input.json` | parity fixture | — | — | 2026-12-28 | 1 | BloodDB vector cosine |
+| `62b-vector-cosine-identical.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | BloodDB vector cosine |
+| `62b-vector-cosine-identical.input.json` | parity fixture | — | — | 2026-12-28 | 1 | BloodDB vector cosine |
+| `62c-vector-cosine-opposite.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | BloodDB vector cosine |
+| `62c-vector-cosine-opposite.input.json` | parity fixture | — | — | 2026-12-28 | 1 | BloodDB vector cosine |
+| `62d-vector-cosine-mixed.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | BloodDB vector cosine |
+| `62d-vector-cosine-mixed.input.json` | parity fixture | — | — | 2026-12-28 | 1 | BloodDB vector cosine |
+| `62e-vector-cosine-simd-tail.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | BloodDB vector cosine |
+| `62e-vector-cosine-simd-tail.input.json` | parity fixture | — | — | 2026-12-28 | 1 | BloodDB vector cosine |
 | `99-malformed.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | initial fixture set |
 | `99-malformed.input.txt` | parity fixture | — | — | 2026-12-28 | 1 | initial fixture set |
 
@@ -271,3 +281,4 @@ version: 5
 - 2026-12-28 — add 7 synthesis/citation/graph-chain/`who_knows` cases (106 parity fixtures total).
 - 2026-12-28 — add 11 markdown context coordinate, excerpt, and budgeted-merge cases (117 parity fixtures total).
 - 2026-12-28 — add 7 source diversification cap, overflow, limit-edge, and Unicode cases (124 parity fixtures total).
+- 2026-12-28 — add 5 BloodDB vector cosine cases (129 parity fixtures total).

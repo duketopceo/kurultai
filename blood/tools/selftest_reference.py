@@ -135,6 +135,24 @@ def main() -> int:
     assert atoms[0]["id"] == ref.atom_id("notes", atoms[0]["source_id"], atoms[0]["metadata"]["content_hash"])
     assert ref.atomize_markdown("notes", "empty.md", "---\ntitle: X\n---\n") == []
 
+    # BloodDB vector cosine semantics.
+    assert ref.vector_cosine([3, 4], [3, 4]) == {"score": 1.0, "query_energy": 25.0}
+    assert ref.vector_cosine([1, 0, 0], [0, 1, 0]) == {"score": 0.0, "query_energy": 1.0}
+    assert ref.vector_cosine([1, 2, 3], [-1, -2, -3]) == {"score": -1.0, "query_energy": 14.0}
+    assert abs(ref.vector_cosine([4, 3], [3, 4])["score"] - 0.96) < 1e-12
+    simd = ref.vector_cosine(list(range(1, 18)), list(range(17, 0, -1)))
+    assert simd["query_energy"] == 1785.0
+    assert abs(simd["score"] - 19 / 35) < 1e-12
+    tiny = ref.vector_cosine([1e-30], [1e-30])
+    assert tiny["score"] == 1.0 and tiny["query_energy"] > 0.0
+    for bad_query, bad_row in (([], []), ([1, 2], [1]), ([0], [1]), ([1], [0]), ([True], [1])):
+        try:
+            ref.vector_cosine(bad_query, bad_row)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError((bad_query, bad_row))
+
     # BloodQL.
     plan = ref.parse_bloodql('search "kurultai deploy" project Team-A limit 5 tags ops,release all')
     assert plan == {"ok": True, "plan": {

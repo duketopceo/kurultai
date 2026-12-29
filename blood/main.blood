@@ -1480,6 +1480,27 @@ fn parse_str_list(v: std.json.Value) -> Vec<str> fails { BadInput } {
     out
 }
 
+fn parse_f32_vector(v: std.json.Value) -> Vec<u8> fails { BadInput } {
+    let raw = std.bytes.Bytes.new()
+    match v {
+        .List { items } => {
+            for i in 0..items.len() {
+                let x = as_f64(items[i].clone())?.to_f32()
+                if !x.is_finite() { fail .Bad }
+                raw.push_u32_le(x.to_bits())
+            }
+        },
+        _ => fail .Bad,
+    }
+    let bytes = raw.view_of()
+    let out: Vec<u8> = []
+    for i in 0..bytes.len {
+        out.push(bytes[i])
+    }
+    if out.len() == 0 { fail .Bad }
+    out
+}
+
 fn parse_meta(v: std.json.Value) -> Map<str, str> fails { BadInput } {
     let out: Map<str, str> = Map.new<str, str>()
     match v {
@@ -2022,6 +2043,140 @@ pub fn diversify_by_source(hits: Vec<SearchHit>, limit: u64) -> Vec<SearchHit> {
     kept
 }
 
+// ── Vector cosine math (adapted from 0xkernveil/BloodDB) ───────────────────
+//
+// Source: https://github.com/0xkernveil/BloodDB/blob/341635f144fa0049bc76859ac5d7e3eca64678c3/src/vector_math.blood
+// License: MIT, Copyright (c) 2026 0xkernveil. Full notice in THIRD-PARTY-NOTICES.md.
+// Changes: namespace removed; unused known-energy entrypoint retained for a
+// faithful kernel copy. This pure helper is not wired to SQLite/vec0 storage.
+
+/// Inputs are equal length, nonempty IEEE-754 f32 vectors in little-endian
+/// order. The caller validates lengths and the query. A bad row scores NaN.
+/// Reading byte slices allows an unaligned payload inside a log record.
+priv fn component(b: [u8], at: u64) -> f64 {
+    std.f32.from_bits(std.bytes.load_u32_le(b, at)).to_f64()
+}
+
+priv fn cosine_ratio(dot: f64, aa: f64, bb: f64) -> f64 {
+    let score = dot / (aa * bb).sqrt()
+    if score > 1.0 { 1.0 } else if score < -1.0 { -1.0 } else { score }
+}
+
+priv fn wide_cosine(a: [u8], b: [u8]) -> f64 {
+    let aa: f64 = 0.0
+    let bb: f64 = 0.0
+    let dot: f64 = 0.0
+    let at: u64 = 0
+    while at < a.len {
+        let x = component(a, at)
+        let y = component(b, at)
+        aa += x * x
+        bb += y * y
+        dot += x * y
+        at += 4
+    }
+    // A finite, nonzero f32 always has a finite positive square in f64.
+    // Test before division and clamping, including NaNs in any SIMD lane.
+    if !aa.is_finite() || aa == 0.0 { return std.f64.NAN }
+    cosine_ratio(dot, aa, bb)
+}
+
+// Preserve the exact lane order, 256-component fold and scalar remainder
+// used by the original pairwise kernel. One norm serves the whole scan.
+priv fn query_energy(b: [u8]) -> f64 {
+    let bb: f64 = 0.0
+    let at: u64 = 0
+    while at + 16 <= b.len {
+        let end = std.num.min(at + 1024, b.len)
+        let yy = std.simd.f32x4.splat(0.0)
+        while at + 16 <= end {
+            let y = std.simd.f32x4.load(b, at)
+            yy = std.simd.f32x4.add(yy, std.simd.f32x4.mul(y, y))
+            at += 16
+        }
+        bb += std.simd.f32x4.reduce_add(yy).to_f64()
+    }
+    while at < b.len {
+        let y = component(b, at)
+        bb += y * y
+        at += 4
+    }
+    bb
+}
+
+@inline(never)
+priv fn cosine_and_energy(a: [u8], b: [u8], bb: f64) -> (f64, f64) {
+    cosine_kernel(a, b, 0.0, bb, false)
+}
+
+priv fn cosine(a: [u8], b: [u8], bb: f64) -> f64 {
+    let (score, _) = cosine_and_energy(a, b, bb)
+    score
+}
+
+@inline(never)
+priv fn cosine_known(a: [u8], b: [u8], aa: f64, bb: f64) -> f64 {
+    let (score, _) = cosine_kernel(a, b, aa, bb, true)
+    score
+}
+
+// Specialize a dot-only loop for suites with several distinct queries of
+// the same dimension. Both paths use exactly the same ordered reductions.
+@inline(always)
+priv fn cosine_kernel(a: [u8], b: [u8], energy: f64, bb: f64, known: bool) -> (f64, f64) {
+    let aa = energy
+    let dot: f64 = 0.0
+    let at: u64 = 0
+    // Fold short partial sums into f64 to bound rounding error on long rows.
+    while at + 16 <= a.len {
+        let end = std.num.min(at + 1024, a.len)
+        let xx = std.simd.f32x4.splat(0.0)
+        let xy = std.simd.f32x4.splat(0.0)
+        // Issue four loads per stream together. Accumulate in lane order to
+        // keep ties and returned scores bit-identical across the cutoff.
+        while at + 64 <= end {
+            let x0 = std.simd.f32x4.load(a, at)
+            let y0 = std.simd.f32x4.load(b, at)
+            let x1 = std.simd.f32x4.load(a, at + 16)
+            let y1 = std.simd.f32x4.load(b, at + 16)
+            let x2 = std.simd.f32x4.load(a, at + 32)
+            let y2 = std.simd.f32x4.load(b, at + 32)
+            let x3 = std.simd.f32x4.load(a, at + 48)
+            let y3 = std.simd.f32x4.load(b, at + 48)
+            if !known { xx = std.simd.f32x4.add(xx, std.simd.f32x4.mul(x0, x0)) }
+            xy = std.simd.f32x4.add(xy, std.simd.f32x4.mul(x0, y0))
+            if !known { xx = std.simd.f32x4.add(xx, std.simd.f32x4.mul(x1, x1)) }
+            xy = std.simd.f32x4.add(xy, std.simd.f32x4.mul(x1, y1))
+            if !known { xx = std.simd.f32x4.add(xx, std.simd.f32x4.mul(x2, x2)) }
+            xy = std.simd.f32x4.add(xy, std.simd.f32x4.mul(x2, y2))
+            if !known { xx = std.simd.f32x4.add(xx, std.simd.f32x4.mul(x3, x3)) }
+            xy = std.simd.f32x4.add(xy, std.simd.f32x4.mul(x3, y3))
+            at += 64
+        }
+        while at + 16 <= end {
+            let x = std.simd.f32x4.load(a, at)
+            let y = std.simd.f32x4.load(b, at)
+            if !known { xx = std.simd.f32x4.add(xx, std.simd.f32x4.mul(x, x)) }
+            xy = std.simd.f32x4.add(xy, std.simd.f32x4.mul(x, y))
+            at += 16
+        }
+        if !known { aa += std.simd.f32x4.reduce_add(xx).to_f64() }
+        dot += std.simd.f32x4.reduce_add(xy).to_f64()
+    }
+    while at < a.len {
+        let x = component(a, at)
+        let y = component(b, at)
+        if !known { aa += x * x }
+        dot += x * y
+        at += 4
+    }
+    // Squaring a finite f32 can still underflow or overflow in a SIMD lane.
+    if !aa.is_finite() || !bb.is_finite() || !dot.is_finite() || aa < 1e-20 || bb < 1e-20 {
+        return (wide_cosine(a, b), aa)
+    }
+    (cosine_ratio(dot, aa, bb), aa)
+}
+
 fn citation_json(c: CitationView) -> std.json.Value {
     let o = std.json.object()
     o.push("source", std.json.Value.Str { value: c.source.clone() })
@@ -2429,6 +2584,20 @@ pub fn run_op(root: std.json.Value) -> std.json.Value fails { BadInput } {
         let hits = parse_search_hits(field(root.clone(), "hits")?)?
         let limit = as_u64(field(root, "limit")?)?
         return diversify_hits_json(diversify_by_source(hits, limit))
+    }
+    if op == "vector_cosine" {
+        let query = parse_f32_vector(field(root.clone(), "query")?)?
+        let row = parse_f32_vector(field(root, "row")?)?
+        if query.len() != row.len() { fail .Bad }
+        let query_bytes = query.view_of()
+        let row_bytes = row.view_of()
+        let query_energy = query_energy(query_bytes)
+        let score = cosine(row_bytes, query_bytes, query_energy)
+        if !score.is_finite() { fail .Bad }
+        let o = std.json.object()
+        o.push("score", std.json.Value.from_f64(score))
+        o.push("query_energy", std.json.Value.from_f64(query_energy))
+        return o.finish()
     }
     if op == "context_chunk_coords" {
         let atom = parse_atom(field(root, "atom")?)?
@@ -3417,6 +3586,30 @@ test "source diversification pure helper" {
     let filled = diversify_by_source(same, 5)
     assert filled.len() == 5
     assert filled[4].atom.id == "s4"
+}
+
+test "blooddb vector cosine helper" {
+    let same: Option<str> = try run_raw("{\"op\":\"vector_cosine\",\"query\":[3,4],\"row\":[3,4]}")
+    assert same.is_some()
+    assert (same ?? "").contains("\"score\":1")
+    assert (same ?? "").contains("\"query_energy\":25")
+    let ortho: Option<str> = try run_raw("{\"op\":\"vector_cosine\",\"query\":[1,0,0],\"row\":[0,1,0]}")
+    assert ortho.is_some()
+    assert (ortho ?? "").contains("\"score\":0")
+    let opposite: Option<str> = try run_raw("{\"op\":\"vector_cosine\",\"query\":[1,2,3],\"row\":[-1,-2,-3]}")
+    assert opposite.is_some()
+    assert (opposite ?? "").contains("\"score\":-1")
+    assert (opposite ?? "").contains("\"query_energy\":14")
+    let simd: Option<str> = try run_raw("{\"op\":\"vector_cosine\",\"query\":[1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17],\"row\":[17,16,15,14,13,12,11,10,9,8,7,6,5,4,3,2,1]}")
+    assert simd.is_some()
+    assert (simd ?? "").contains("\"query_energy\":1785")
+    assert (simd ?? "").contains("\"score\":0.542857")
+    let mismatch: Option<str> = try run_raw("{\"op\":\"vector_cosine\",\"query\":[1,2],\"row\":[1]}")
+    assert mismatch.is_none()
+    let zero: Option<str> = try run_raw("{\"op\":\"vector_cosine\",\"query\":[0],\"row\":[1]}")
+    assert zero.is_none()
+    let empty: Option<str> = try run_raw("{\"op\":\"vector_cosine\",\"query\":[],\"row\":[]}")
+    assert empty.is_none()
 }
 
 test "json cli smoke and malformed input" {

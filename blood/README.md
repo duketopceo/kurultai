@@ -2,7 +2,7 @@
 
 This directory is the isolated Blood rewrite of Kurultai's deterministic core on branch `feat/blood-core-rewrite`. It is not merged to `main` and not released.
 
-The Blood package (`package.blood`, toolchain `0.0.23`) compiles to a single binary with a JSON CLI. It ports pure decision logic from the Rust crate at `82d77bc664ac7a02e2064d2bd480ba39e99c069c` and proves the port against an independent Python reference, golden fixtures, and a Rust differential oracle.
+The Blood package (`package.blood`, toolchain `0.0.23`) compiles to a single binary with a JSON CLI. It ports pure decision logic from the Rust crate at `82d77bc664ac7a02e2064d2bd480ba39e99c069c`, plus one adapted MIT vector cosine kernel from BloodDB (see `ECOSYSTEM.md` and `THIRD-PARTY-NOTICES.md`), and proves the port against an independent Python reference, golden fixtures, and a Rust differential oracle.
 
 Phase 1/2 wiring adds an optional Blood sidecar behind Cargo feature `blood-core` (default off) and runtime flag `blood_core` (default off). Storage, SQL execution, network, auth, and HTTP transport stay in the Rust host. When the feature and runtime flag are on, MCP, CLI, and HTTP read paths validate host-built BloodQL typed plans with Blood, then execute the existing Rust store calls. BloodQL remains an internal typed plan boundary, never raw SQL; any rejection, mismatch, or sidecar failure falls back to the original Rust path.
 
@@ -16,11 +16,13 @@ Phase 1/2 wiring adds an optional Blood sidecar behind Cargo feature `blood-core
 | `tools/parity.py` | Runs `kurultai-core` against fixtures and compares to expected JSON |
 | `tools/gen_fixtures.py` | Generates golden fixtures from `reference.py` |
 | `tools/selftest_reference.py` | Hard-coded assertions for the reference implementation |
-| `fixtures/` | 123 golden JSON input/expected pairs plus one malformed-input exit case (124 parity fixtures total) |
+| `fixtures/` | 128 golden JSON input/expected pairs plus one malformed-input exit case (129 parity fixtures total) |
 | `PARITY-STATUS.md` | Claim boundary: verified, unverified, caveats, known limits |
 | `RESEARCH.md` | Repo/architecture research, rewrite blockers, BloodQL assessment, phased plan |
+| `ECOSYSTEM.md` | BloodDB, blood-browser, wirelab, and bloodql evaluation; adoption boundary and blockers |
+| `THIRD-PARTY-NOTICES.md` | MIT attribution and full notice for the adapted BloodDB vector kernel |
 | `../src/blood_core.rs` | Rust host boundary: strict sidecar client, typed BloodQL plan, host plan encoder, store-backed gate bridge |
-| `../src/blood_core_tests.rs` | Rust differential oracle over 100 non-BloodQL fixtures plus 23 typed BloodQL checks and malformed-dump rejection parity |
+| `../src/blood_core_tests.rs` | Rust differential oracle over 105 non-BloodQL fixtures plus 23 typed BloodQL checks and malformed-dump rejection parity |
 | `../tests/blood_sidecar.rs` | Feature-gated integration tests: typed plan, real SQLite store gate parity, missing binary, default-off flag |
 | `../tests/blood_hook.rs` | Runtime flag test: gate dispatches to fake sidecar, then falls back to Rust when flag is off, binary is missing, or timeout config is invalid |
 | `../tests/blood_reads_mcp.rs` | MCP read-path tests: feature off/on dispatch, exact plan validation, trust/project/source/cite/who_knows parity, auth gate, and fail-closed fallbacks |
@@ -39,6 +41,7 @@ Phase 1/2 wiring adds an optional Blood sidecar behind Cargo feature `blood-core
 - Extractive synthesis helpers: empty/extractive answer assembly, excerpt char offsets, citation metadata (`url` precedence, file path, section, title hash), graph-chain ordering/deduplication, confidence scoring, and `who_knows` aggregation with hit/citation/line caps.
 - Markdown context expansion helpers: chunk metadata coordinates with Rust-compatible `u32` parsing, hit/neighbor excerpt selection and character caps, and newline-budgeted hit-first context merging under a character cap.
 - MCP source diversification helper: per-source cap of 3, first-pass selection order, overflow preservation/fill, case-sensitive/Unicode source matching, and exact limit edge behavior.
+- BloodDB vector cosine helper (adapted MIT kernel): SIMD `f32x4` accumulation with f64 lane folding, scalar remainder, wide fallback, clamping, and finite/nonzero vector validation through JSON op `vector_cosine`; not wired to `vec0` or runtime retrieval.
 - BloodQL prototype: typed parser/validator producing a query plan for `search`, `recall`, `cite`, `who_knows`.
 
 ## What is not ported
@@ -51,6 +54,7 @@ Phase 1/2 wiring adds an optional Blood sidecar behind Cargo feature `blood-core
 - Runtime wiring of deterministic synthesis helpers: extractive answers, citations, graph chain, and `who_knows` aggregation are ported as pure Blood operations and fixture-verified, but synthesis service/read-path wiring and OpenRouter calls stay Rust-owned.
 - Runtime wiring of markdown context expansion: `chunk_coords`, `hit_excerpt`, `neighbor_snippet`, and `merge_budgeted` are ported as pure Blood operations, but neighbor store lookups and `expand_markdown_context` execution stay Rust-owned and are not wired to Blood.
 - Runtime wiring of MCP source diversification: `diversify_by_source` is ported as a pure Blood operation, but MCP search orchestration and brain service wiring stay Rust-owned and are not wired to Blood.
+- Runtime vector retrieval: the adapted BloodDB cosine helper is a pure JSON sidecar operation; `sqlite-vec`/`vec0` search and embedding ranking stay Rust-owned.
 - Postgres/pgvector and local embeddings (explicitly out of this phase).
 
 See `PARITY-STATUS.md` for the exact verification boundary and `RESEARCH.md` for why these stay host-owned for now.
@@ -98,13 +102,13 @@ cargo test --locked --features blood-core --test blood_sidecar_hardening
 cargo test --locked --features blood-core --test blood_sidecar_config
 ```
 
-Current branch results: Blood inline tests `25 passed`; parity `124/124`; Rust baseline `242 passed`; feature lib blood-core checks `12 passed` (10 unit checks plus 2 differential tests covering 100 valid fixtures, 23 typed BloodQL checks, and 7 malformed JSON/NDJSON rejection cases); full feature lib `254 passed`; sidecar integration `4 passed` including a real temporary SQLite store gate parity check; runtime hook `1 passed` including invalid timeout fallback; MCP read integration `1 passed`; CLI read integration `1 passed`; HTTP read integration `1 passed`; sidecar hardening integration `6 passed`; sidecar config integration `1 passed`; full `cargo test --locked --features blood-core --tests` passed.
+Current branch results: Blood inline tests `26 passed`; parity `129/129`; Rust baseline `242 passed`; feature lib blood-core checks `12 passed` (10 unit checks plus 2 differential tests covering 105 valid fixtures, 23 typed BloodQL checks, and 7 malformed JSON/NDJSON rejection cases); full feature lib `254 passed`; sidecar integration `4 passed` including a real temporary SQLite store gate parity check; runtime hook `1 passed` including invalid timeout fallback; MCP read integration `1 passed`; CLI read integration `1 passed`; HTTP read integration `1 passed`; sidecar hardening integration `6 passed`; sidecar config integration `1 passed`; full `cargo test --locked --features blood-core --tests` passed.
 
 ## JSON CLI operations
 
 `<binary> <file.json>` runs one of:
 
-`ping`, `fts_sanitize`, `gate`, `normalize_body`, `jaccard`, `merge_conflict`, `bodies_similar`, `survivor`, `merge_additive`, `candidate_limit`, `rrf`, `soft_label_boost`, `quality_boost`, `rerank_order`, `quality_score`, `frontmatter`, `parse_tags`, `hashtag_tags`, `chunk_markdown`, `atomize_markdown`, `atomize_plain`, `atomize_json`, `atomize_ndjson`, `project_normalize`, `resolve_project`, `write_policy`, `actor_transport`, `tier_classify`, `synthesize_extractive`, `graph_chain`, `who_knows`, `diversify_by_source`, `context_chunk_coords`, `context_excerpts`, `context_merge`, `bloodql`.
+`ping`, `fts_sanitize`, `gate`, `normalize_body`, `jaccard`, `merge_conflict`, `bodies_similar`, `survivor`, `merge_additive`, `candidate_limit`, `rrf`, `soft_label_boost`, `quality_boost`, `rerank_order`, `quality_score`, `frontmatter`, `parse_tags`, `hashtag_tags`, `chunk_markdown`, `atomize_markdown`, `atomize_plain`, `atomize_json`, `atomize_ndjson`, `project_normalize`, `resolve_project`, `write_policy`, `actor_transport`, `tier_classify`, `synthesize_extractive`, `graph_chain`, `who_knows`, `diversify_by_source`, `vector_cosine`, `context_chunk_coords`, `context_excerpts`, `context_merge`, `bloodql`.
 
 ## BloodQL prototype
 
@@ -126,5 +130,5 @@ BloodQL is a typed front-end plan layer. It does not execute SQL and does not re
 - Blood `std.crypto` is early pre-alpha and unaudited. This branch uses `sha256` only for content-addressed atom IDs and parity fixtures, never for authentication, password storage, or signatures.
 - The Blood core is deterministic and side-effect-free apart from stdout/stderr. Storage, network, filesystem watching, embedding/LLM calls, and MCP/HTTP transport remain host-owned. The gate hook and MCP/CLI/HTTP read-plan adapters are off unless the `blood-core` feature is compiled and `KURULTAI_FEATURE_BLOOD_CORE=1` is set.
 - JSON/NDJSON atomization rejects malformed or non-object records with a generic sidecar `BadInput` error; rejection behavior matches Rust, but exact serde_json diagnostic text is not reproduced. Fallback canonical JSON serialization is fixture-verified; exotic float boundaries outside the fixture set are not exhaustively tested.
-- Sidecar boundary hardening bounds time, I/O, environment, and process cleanup, but does not sandbox the sidecar's filesystem or network access. Deterministic synthesis helpers, markdown context helpers, and source diversification are pure Blood operations; they do not perform network/LLM calls or store lookups and are not wired into runtime read paths. Timeout configuration accepts strict ASCII digits only (no signs, decimals, or whitespace); invalid values make each dispatch fall back to Rust. Unix uses the executable bit check and process-group `SIGKILL`; non-Unix targets only kill and reap the direct child and have not been tested on this branch.
+- Sidecar boundary hardening bounds time, I/O, environment, and process cleanup, but does not sandbox the sidecar's filesystem or network access. Deterministic synthesis helpers, markdown context helpers, source diversification, and the adapted BloodDB vector cosine kernel are pure Blood operations; they do not perform network/LLM calls or store lookups and are not wired into runtime read paths. The vector kernel is MIT-licensed BloodDB code; see `THIRD-PARTY-NOTICES.md`. Timeout configuration accepts strict ASCII digits only (no signs, decimals, or whitespace); invalid values make each dispatch fall back to Rust. Unix uses the executable bit check and process-group `SIGKILL`; non-Unix targets only kill and reap the direct child and have not been tested on this branch.
 - Do not treat this branch as a deployable service or a finished rewrite. See `RESEARCH.md` and `PARITY-STATUS.md`.

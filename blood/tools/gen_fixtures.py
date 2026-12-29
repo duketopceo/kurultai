@@ -442,6 +442,24 @@ def main():
         "limit": 10,
     })
 
+    write_case("62-vector-cosine-orthogonal", {
+        "op": "vector_cosine", "query": [1, 0, 0], "row": [0, 1, 0],
+    })
+    write_case("62b-vector-cosine-identical", {
+        "op": "vector_cosine", "query": [3, 4], "row": [3, 4],
+    })
+    write_case("62c-vector-cosine-opposite", {
+        "op": "vector_cosine", "query": [1, 2, 3], "row": [-1, -2, -3],
+    })
+    write_case("62d-vector-cosine-mixed", {
+        "op": "vector_cosine", "query": [4, 3], "row": [3, 4],
+    })
+    write_case("62e-vector-cosine-simd-tail", {
+        "op": "vector_cosine",
+        "query": list(range(1, 18)),
+        "row": list(range(17, 0, -1)),
+    })
+
     write_case("30-project-normalize", {"op": "project_normalize", "project": "  Team-Alpha  "})
     write_case("30b-project-normalize-long", {
         "op": "project_normalize", "project": "A" * 70 + "tail",

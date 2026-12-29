@@ -278,9 +278,35 @@ async fn rust_gate_fixture(input: &Value) -> Value {
     }
 }
 
+fn rust_vector_cosine(input: &Value) -> Value {
+    let parse = |key: &str| -> Vec<f64> {
+        input
+            .get(key)
+            .and_then(Value::as_array)
+            .unwrap_or_else(|| panic!("vector_cosine missing array {key}"))
+            .iter()
+            .map(|x| {
+                x.as_f64()
+                    .unwrap_or_else(|| panic!("vector_cosine {key} entry is not a number"))
+                    as f32 as f64
+            })
+            .collect()
+    };
+    let query = parse("query");
+    let row = parse("row");
+    assert_eq!(query.len(), row.len(), "vector_cosine length mismatch");
+    assert!(!query.is_empty(), "vector_cosine empty vector");
+    let query_energy: f64 = query.iter().map(|x| x * x).sum();
+    let row_energy: f64 = row.iter().map(|x| x * x).sum();
+    let dot: f64 = query.iter().zip(&row).map(|(x, y)| x * y).sum();
+    let score = (dot / (query_energy * row_energy).sqrt()).clamp(-1.0, 1.0);
+    json!({"score": score, "query_energy": query_energy})
+}
+
 async fn rust_oracle(input: &Value) -> Value {
     let op = str_field(input, "op");
     match op {
+        "vector_cosine" => rust_vector_cosine(input),
         "fts_sanitize" => json!({"query": sanitize_fts_query(str_field(input, "query"))}),
         "gate" => rust_gate_fixture(input).await,
         "normalize_body" => json!({"normalized": normalize_body(str_field(input, "content"))}),
@@ -632,7 +658,7 @@ async fn blood_core_matches_rust_oracle_on_all_fixtures() {
         })
         .collect();
     paths.sort();
-    assert_eq!(paths.len(), 123, "unexpected Blood fixture count");
+    assert_eq!(paths.len(), 128, "unexpected Blood fixture count");
 
     let mut bloodql_count = 0usize;
     let mut oracle_count = 0usize;
@@ -700,7 +726,7 @@ async fn blood_core_matches_rust_oracle_on_all_fixtures() {
         }
     }
     assert_eq!(bloodql_count, 23, "BloodQL fixture count");
-    assert_eq!(oracle_count, 100, "Rust differential fixture count");
+    assert_eq!(oracle_count, 105, "Rust differential fixture count");
 }
 
 #[tokio::test]

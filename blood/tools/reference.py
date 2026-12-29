@@ -9,6 +9,9 @@ Transcribed from Rust source at kurultai@82d77bc (read-only checkout):
   src/query/context.rs, src/mcp/brain.rs (diversify_by_source).
 It is NOT upstream code and upstream was not executed for parity. This module
 generates golden fixtures and independently checks the Blood port.
+
+vector_cosine is an independent scalar f64 transcription of the BloodDB MIT
+vector cosine semantics adapted in blood/main.blood; it is not from Rust.
 """
 from __future__ import annotations
 
@@ -928,6 +931,35 @@ def diversify_hits_out(hits: list[dict[str, Any]]) -> list[dict[str, Any]]:
     ]
 
 
+def vector_cosine(query: Any, row: Any) -> dict[str, float]:
+    if not isinstance(query, list) or not isinstance(row, list):
+        raise ValueError("query and row must be number arrays")
+    if not query or len(query) != len(row):
+        raise ValueError("query and row must be nonempty and equal length")
+    qvals: list[float] = []
+    rvals: list[float] = []
+    for x in query:
+        if isinstance(x, bool) or not isinstance(x, (int, float)):
+            raise ValueError("query entries must be numbers")
+        qvals.append(f32(float(x)))
+    for x in row:
+        if isinstance(x, bool) or not isinstance(x, (int, float)):
+            raise ValueError("row entries must be numbers")
+        rvals.append(f32(float(x)))
+    if not all(math.isfinite(x) for x in qvals + rvals):
+        raise ValueError("vector entries must be finite f32")
+    query_energy = sum(x * x for x in qvals)
+    row_energy = sum(x * x for x in rvals)
+    dot = sum(x * y for x, y in zip(qvals, rvals))
+    if (query_energy == 0.0 or row_energy == 0.0
+            or not math.isfinite(query_energy) or not math.isfinite(row_energy)):
+        raise ValueError("vector norms must be finite and nonzero")
+    score = max(-1.0, min(1.0, dot / math.sqrt(query_energy * row_energy)))
+    if not math.isfinite(score):
+        raise ValueError("score must be finite")
+    return {"score": score, "query_energy": query_energy}
+
+
 def who_knows_from_hits(hits: list[dict[str, Any]]) -> list[dict[str, Any]]:
     out: list[dict[str, Any]] = []
     for hit in hits:
@@ -1213,6 +1245,8 @@ def run(inp: dict[str, Any]) -> dict[str, Any]:
     if op == "diversify_by_source":
         hits = parse_search_results(inp["hits"])
         return {"hits": diversify_hits_out(diversify_by_source(hits, int(inp["limit"])))}
+    if op == "vector_cosine":
+        return vector_cosine(inp["query"], inp["row"])
     if op == "context_chunk_coords":
         atom = parse_atom(inp["atom"])
         return {"coords": chunk_coords(atom)}

@@ -7,7 +7,7 @@ version: 1
 
 # `blood/tools/`
 
-**Does:** Python verification tooling for the Blood core rewrite. Reference implementation is transcribed from Rust source at `82d77bc`; upstream Rust was not executed as an oracle.
+**Does:** Python verification tooling for the Blood core rewrite. Reference implementation is transcribed from Rust source at `82d77bc` plus an independent scalar f64 reference for the adapted BloodDB vector cosine kernel; upstream Rust was not executed as an oracle.
 
 **Up:** [`../INDEX.md`](../INDEX.md)
 
@@ -15,10 +15,10 @@ version: 1
 
 | File | Does | Needs | Touches | Stamp | Ver | Changelog |
 |------|------|-------|---------|-------|-----|-----------|
-| [`gen_fixtures.py`](gen_fixtures.py) | Generates golden fixtures from `reference.py` | `reference.py` | `../fixtures/` | 2026-12-28 | 4 | add source diversification fixtures |
+| [`gen_fixtures.py`](gen_fixtures.py) | Generates golden fixtures from `reference.py` | `reference.py` | `../fixtures/` | 2026-12-28 | 5 | add BloodDB vector cosine fixtures |
 | [`parity.py`](parity.py) | Runs `kurultai-core` against fixtures and compares JSON | built binary | — | 2026-12-28 | 1 | initial parity runner |
-| [`reference.py`](reference.py) | Independent Python transcription of pure Rust behavior | Python stdlib | — | 2026-12-28 | 4 | add source diversification helper |
-| [`selftest_reference.py`](selftest_reference.py) | Hard-coded sanity assertions for the reference | `reference.py` | — | 2026-12-28 | 1 | initial selftest |
+| [`reference.py`](reference.py) | Independent Python transcription of pure Rust behavior plus scalar vector cosine reference | Python stdlib | — | 2026-12-28 | 5 | add BloodDB vector cosine reference |
+| [`selftest_reference.py`](selftest_reference.py) | Hard-coded sanity assertions for the reference | `reference.py` | — | 2026-12-28 | 2 | add vector cosine assertions |
 
 ## Recent
 
@@ -26,3 +26,4 @@ version: 1
 - 2026-12-28 — extend reference and fixture generator for extractive synthesis, citations, graph chain, and `who_knows`.
 - 2026-12-28 — extend reference and fixture generator for markdown context coordinates, excerpts, and budgeted merging.
 - 2026-12-28 — extend reference and fixture generator for MCP source diversification.
+- 2026-12-28 — extend reference, selftest, and fixture generator for BloodDB vector cosine.

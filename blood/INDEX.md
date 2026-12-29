@@ -7,13 +7,13 @@ version: 1
 
 # `blood/`
 
-**Does:** Isolated Blood rewrite of Kurultai's deterministic core, parity harness, and research notes on `feat/blood-core-rewrite`. Not merged or released. Rust host wiring is opt-in behind `blood-core` + `KURULTAI_FEATURE_BLOOD_CORE=1` for the quality gate and MCP/CLI/HTTP read-plan validation; deterministic synthesis/citation/`who_knows`, markdown context, and source-diversification helpers are ported as pure Blood operations but are not runtime-wired, and storage, SQL execution, auth, and network stay in Rust.
+**Does:** Isolated Blood rewrite of Kurultai's deterministic core, parity harness, and research notes on `feat/blood-core-rewrite`. Not merged or released. Rust host wiring is opt-in behind `blood-core` + `KURULTAI_FEATURE_BLOOD_CORE=1` for the quality gate and MCP/CLI/HTTP read-plan validation; deterministic synthesis/citation/`who_knows`, markdown context, source-diversification, and the adapted BloodDB cosine helper are ported as pure Blood operations but are not runtime-wired, and storage, SQL execution, auth, and network stay in Rust.
 
 **Up:** [`../INDEX.md`](../INDEX.md)
 
 ## Children
 
-- [`fixtures/`](fixtures/INDEX.md) — 123 golden JSON input/expected pairs plus malformed-input case (124 parity fixtures)
+- [`fixtures/`](fixtures/INDEX.md) — 128 golden JSON input/expected pairs plus malformed-input case (129 parity fixtures)
 - [`tools/`](tools/INDEX.md) — independent Python reference, parity runner, fixture generator, reference selftest
 
 ## Files
@@ -21,10 +21,12 @@ version: 1
 | File | Does | Needs | Touches | Stamp | Ver | Changelog |
 |------|------|-------|---------|-------|-----|-----------|
 | [`.gitignore`](.gitignore) | Ignores built `kurultai-core` and Python cache | — | — | 2026-12-28 | 1 | added with Blood branch |
-| [`README.md`](README.md) | Branch scope, ported/not-ported list, build/verify commands, BloodQL grammar | `package.blood` | — | 2026-12-28 | 9 | document source diversification pure-layer parity and test evidence |
-| [`PARITY-STATUS.md`](PARITY-STATUS.md) | Verified vs unverified claim boundary and known limits | — | — | 2026-12-28 | 9 | add source diversification pure-layer evidence |
+| [`README.md`](README.md) | Branch scope, ported/not-ported list, build/verify commands, BloodQL grammar | `package.blood` | — | 2026-12-28 | 10 | document ecosystem evaluation and adapted BloodDB vector cosine helper |
+| [`PARITY-STATUS.md`](PARITY-STATUS.md) | Verified vs unverified claim boundary and known limits | — | — | 2026-12-28 | 10 | add BloodDB vector cosine parity evidence and attribution boundary |
 | [`RESEARCH.md`](RESEARCH.md) | Repo/architecture research, rewrite blockers, BloodQL assessment, phased plan, evidence files | — | — | 2026-12-28 | 1 | initial research notes |
-| [`main.blood`](main.blood) | Deterministic core, JSON CLI, BloodQL parser/planner, inline tests | `package.blood` | — | 2026-12-28 | 5 | port source diversification helper |
+| [`ECOSYSTEM.md`](ECOSYSTEM.md) | License, toolchain, activity, dependency-risk, and architecture-fit evaluation of four Blood projects | — | — | 2026-12-28 | 1 | initial ecosystem evaluation |
+| [`THIRD-PARTY-NOTICES.md`](THIRD-PARTY-NOTICES.md) | Full MIT notice and adaptation attribution for BloodDB vector cosine kernel | — | — | 2026-12-28 | 1 | initial third-party notice |
+| [`main.blood`](main.blood) | Deterministic core, JSON CLI, BloodQL parser/planner, inline tests | `package.blood` | — | 2026-12-28 | 6 | add adapted BloodDB vector cosine helper |
 | [`package.blood`](package.blood) | Blood package manifest, toolchain 0.0.23 | — | — | 2026-12-28 | 1 | initial package |
 
 ## Recent
@@ -37,3 +39,4 @@ version: 1
 - 2026-12-28 — port extractive synthesis, citation metadata, graph-chain, and `who_knows` pure helpers with Python parity and Rust differential fixtures.
 - 2026-12-28 — port markdown context chunk-coordinate, excerpt, and budgeted-merge helpers with Python parity and Rust differential fixtures.
 - 2026-12-28 — port MCP source diversification helper with Python parity and Rust differential fixtures.
+- 2026-12-28 — evaluate BloodDB, blood-browser, wirelab, and bloodql; adapt only BloodDB MIT vector cosine kernel behind the opt-in sidecar with attribution and differential tests.

@@ -1,0 +1,11 @@
+{
+  "op": "vector_cosine",
+  "query": [
+    3,
+    4
+  ],
+  "row": [
+    3,
+    4
+  ]
+}
