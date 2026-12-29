@@ -2,7 +2,7 @@
 index: kurultai/v1
 folder: .
 updated: 2026-12-29
-version: 63
+version: 64
 ---
 
 # `.`
@@ -51,18 +51,18 @@ Live product queue: [`docs/plans/phase-6-next-work-orders.md`](docs/plans/phase-
 | [`.gitignore`](.gitignore) | Ignored build, env, agent workspace, eval report, design-lab output, worktree paths | — | — | 2026-10-19 | 8 | 2026-10-19 `.worktrees/` (salvaged from docs/tighten-agent-facing-docs) · 2026-09-26 `design-lab/out/` (batch variants are scratch) · 2026-09-18 root `node_modules/` (Argus tooling shim) · 2026-09-17 `evals/reports/` · 2026-09-01 unignore .devcontainer for dogfood · 2026-09-01 add .devcontainer ignore · 2026-08-16 ignore Python __pycache__ · 2026-08-16 indexed (v1 seed) |
 | [`.nvmrc`](.nvmrc) | Node 22 pin for website/ui build | — | — | 2026-08-12 | 1 | 2026-08-16 indexed (v1 seed) |
 | [`AGENTS.md`](AGENTS.md) | Agent start-here: preferences, daemon/UI facts, MCP wiring | `INDEX.md` · `docs/agent-index.md` | — | 2026-10-19 | 4 | 2026-10-19 ui rebuilds require node 22 (hash parity w/ CI) · 2026-09-05 hosted brain + ontology promote notes · 2026-08-16 point agents at INDEX.md · 2026-08-16 indexed (v1 seed) |
-| [`CHANGELOG.md`](CHANGELOG.md) | Shipped crate versions and unreleased hub notes | — | — | 2026-12-28 | 14 | 2026-12-28 Blood extract filter note · 2026-12-28 reconcile locking note (#607) · 2026-12-28 reconcile performance entry (#607) |
+| [`CHANGELOG.md`](CHANGELOG.md) | Shipped crate versions and unreleased hub notes | — | 2026-12-29 | 15 | 2026-12-29 v0.8.0 release notes (#634, #637-#641) · 14 | 2026-12-28 Blood extract filter note · 2026-12-28 reconcile locking note (#607) · 2026-12-28 reconcile performance entry (#607) |
 | [`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md) | Contributor covenant | — | — | 2026-07-22 | 1 | 2026-08-16 indexed (v1 seed) |
 | [`CONCEPTS.md`](CONCEPTS.md) | Shared domain vocabulary (atoms, hub, FTS-first, ontology, golden set, judge, web augmentation) | — | — | 2026-12-29 | 4 | 2026-12-29 Tono Ring vocabulary and banner policy · 2026-09-17 golden set / judge / web augmentation terms · 2026-08-29 Hub paragraph points at railway-hub.md |
 | [`CONTRIBUTING.md`](CONTRIBUTING.md) | Dev setup, tests, PR and architecture guidelines | `INDEX.md` · `docs/agent-index.md` | — | 2026-09-15 | 4 | 2026-09-15 FEATURE_MATRIX sync-contract note (#329) |
-| [`Cargo.lock`](Cargo.lock) | Locked Rust dependency graph for reproducible CI | — | — | 2026-08-13 | 1 | 2026-08-16 indexed (v1 seed) |
-| [`Cargo.toml`](Cargo.toml) | Rust crate manifest (v0.7.0) and optional features | — | — | 2026-12-29 | 8 | 2026-12-29 release codegen-units = 1 for binary size · 2026-12-25 drop duplicate `tempfile` dev-dependency · 2026-10-06 bump to v0.7.0 (#415) |
+| [`Cargo.lock`](Cargo.lock) | Locked Rust dependency graph for reproducible CI | — | 2026-12-29 | 2 | 2026-12-29 bump kurultai package to 0.8.0 · 1 | 2026-08-16 indexed (v1 seed) |
+| [`Cargo.toml`](Cargo.toml) | Rust crate manifest (v0.7.0) and optional features | — | 2026-12-29 | 9 | 2026-12-29 bump to v0.8.0 · 8 | 2026-12-29 release codegen-units = 1 for binary size · 2026-12-25 drop duplicate `tempfile` dev-dependency · 2026-10-06 bump to v0.7.0 (#415) |
 | [`Dockerfile`](Dockerfile) | Multi-stage hub image (`--features postgres`) | `docs/deploy/railway-hub.md` | `docker-compose.hub.yml` | 2026-08-29 | 1 | 2026-08-29 HUB-3 Railway/compose image |
 | [`FEATURE_MATRIX.md`](FEATURE_MATRIX.md) | Kurultai Feature Matrix (KHAN-251) | — | — | 2026-09-15 | 2 | 2026-09-15 ported from kurultai-private + sync-contract note (#329) |
-| [`INSTALL_GUIDE.md`](INSTALL_GUIDE.md) | Kurultai Install Guide (macOS) | — | — | 2026-10-19 | 2 | 2026-10-19 version refs v0.4.1 → v0.7.0 (stale 2 releases) · 2026-08-16 indexed (v1 seed) |
+| [`INSTALL_GUIDE.md`](INSTALL_GUIDE.md) | Kurultai Install Guide (macOS) | — | 2026-12-29 | 3 | 2026-12-29 version refs v0.8.0 · 2 | 2026-10-19 version refs v0.4.1 → v0.7.0 (stale 2 releases) · 2026-08-16 indexed (v1 seed) |
 | [`LICENSE`](LICENSE) | AGPL-3.0-only license | — | — | 2026-10-15 | 2 | 2026-10-15 MIT → AGPL-3.0-only (#443) · 2026-08-16 indexed (v1 seed) |
 | [`DESIGN.md`](DESIGN.md) | Design direction proposal "Council Ring": tokens, glyphs, motion, surfaces | docs/design/bases/linear.DESIGN.md | website/src/next tokens | 2026-10-10 | 1 | 2026-10-10 created (repo program) |
-| [`README.md`](README.md) | Recruiter-clean product README: what/why/run/architecture/status | — | — | 2026-12-29 | 7 | 2026-12-29 document Tono Ring, banner env override, width fallback · 2026-09-12 link ROADMAP.md in Status · 2026-09-11 v0.6.0 release stack facts |
+| [`README.md`](README.md) | Recruiter-clean product README: what/why/run/architecture/status | — | 2026-12-29 | 8 | 2026-12-29 v0.8.0 release refs and status row · 7 | 2026-12-29 document Tono Ring, banner env override, width fallback · 2026-09-12 link ROADMAP.md in Status · 2026-09-11 v0.6.0 release stack facts |
 | [`ROADMAP.md`](ROADMAP.md) | Living audience roadmap: solo → team → company stages, exit criteria, non-goals | `docs/plans/2026-10-05-001-docs-program-roadmap-plan.md` · `docs/plans/phase-6-next-work-orders.md` · `docs/plans/YEAR-1-MILESTONES.md` | `README.md` | 2026-10-05 | 2 | 2026-10-05 lists program roadmap plan first · 2026-09-12 created — issue #122 |
 | [`SECURITY.md`](SECURITY.md) | Vulnerability reporting | — | — | 2026-07-22 | 1 | 2026-08-16 indexed (v1 seed) |
 | [`argus-reviewer.config.ts`](argus-reviewer.config.ts) | Argus reviewer config — code-review-only (`run: 'false'`), OpenRouter BYOK, Jev secrets adjudication on | `.github/workflows/argus-reviewer.yml` · `package.json` | — | 2026-09-18 | 1 | 2026-09-18 Argus PR review wiring |
@@ -76,6 +76,7 @@ Live product queue: [`docs/plans/phase-6-next-work-orders.md`](docs/plans/phase-
 
 ## Recent
 
+- 2026-12-29 — v0.8.0 release prep: crate/website versions → 0.8.0; CHANGELOG, README, install docs, active indexes; Brain UI rebuilt
 - 2026-12-29 — sync `origin/main` into `feat/blood-core-rewrite`; Blood runtime dispatch preserves main retrieval degradation, scoping, and temporal filters
 - 2026-12-28 — Blood FTS sanitizer runtime wiring, Unicode whitespace fix, and read-test/index coverage.
 - 2026-12-29 — perf recovery U7 review fixes: KURULTAI_BANNER env override disables plugin art, unknown TTY width falls back to compact, MCP help guard skips global value flags, docs/indexes updated

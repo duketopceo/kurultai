@@ -2,8 +2,8 @@
 index: kurultai/v1
 folder: website/src
 parent: website/INDEX.md
-updated: 2026-12-28
-version: 23
+updated: 2026-12-29
+version: 24
 ---
 
 # `website/src`
@@ -40,7 +40,7 @@ version: 23
 | [`proposals.test.ts`](proposals.test.ts) | describeProposal unit tests | `website/src/proposals` | — | 2026-12-25 | 6 | 2026-12-25 category and memory-link drafts get class and link tiers · 2026-12-25 bulk selection, failure and UTC bound cases (#540) · 2026-12-17 propose_memory_link + propose_class describe cases (#564) · 2026-09-11 added (#118) |
 | [`ontologyUi.ts`](ontologyUi.ts) | Class tree from API `classes` + `class_counts` | `website/src/types` · `website/src/next/gen/worksurface/worksurface` | `website/src/next/App.tsx` · `website/src/ontologyUi.test.ts` | 2026-12-25 | 3 | 2026-12-25 relation rows · 2026-12-17 added for ui-next ontology tab (#564) |
 | [`ontologyUi.test.ts`](ontologyUi.test.ts) | buildClassTree unit tests | `website/src/ontologyUi` | — | 2026-12-25 | 3 | 2026-12-25 relation rows · 2026-12-17 added (#564) |
-| [`version.ts`](version.ts) | UI version string | — | — | 2026-10-19 | 3 | 2026-10-19 bump to 0.7.0 · 2026-09-11 bump to 0.6.0 · 2026-08-16 indexed (v1 seed) |
+| [`version.ts`](version.ts) | UI version string | — | 2026-12-29 | 4 | 2026-12-29 bump to 0.8.0 · 3 | 2026-10-19 bump to 0.7.0 · 2026-09-11 bump to 0.6.0 · 2026-08-16 indexed (v1 seed) |
 | [`activity.ts`](activity.ts) | Pulse activity cursor and server-count mapping (pure) | `website/src/types` | `website/src/next/App.tsx` | 2026-12-25 | 1 | 2026-12-25 added |
 | [`activity.test.ts`](activity.test.ts) | Activity cursor and Pulse count tests | `website/src/activity` | — | 2026-12-25 | 1 | 2026-12-25 added |
 | [`hey.ts`](hey.ts) | Hey ordering, reaction grouping, presence age (pure) | — | `website/src/next/App.tsx` · `website/src/next/gen/worksurface/worksurface.tsx` | 2026-12-25 | 1 | 2026-12-25 added |
@@ -69,6 +69,7 @@ version: 23
 
 ## Recent
 
+- 2026-12-29 — `version.ts`: UI_VERSION → 0.8.0
 - 2026-12-28 — stale code removed: unread `loadMsg` state and `theme` field
 - 2026-12-25 — dead code: unused `atomTotal` prop, import and type alias removed
 - 2026-12-25 — `styles.css`: `.logs-note`

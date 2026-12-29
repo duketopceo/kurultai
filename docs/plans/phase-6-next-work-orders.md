@@ -5,8 +5,8 @@ status: reference
 
 # Phase 6 — next work orders (post–Wave B)
 
-**Status:** Current release **v0.7.0** (2026-10-06) · v0.6.0 (2026-09-11) · v0.5.0 Team/hub (2026-09-01) · v0.4.1 solo kernel (2026-08-13)  
-**Date:** 2026-08-12 · **Updated:** 2026-10-11  
+**Status:** Current release **v0.8.0** (2026-12-29) · v0.7.0 (2026-10-06) · v0.6.0 (2026-09-11) · v0.5.0 Team/hub (2026-09-01) · v0.4.1 solo kernel (2026-08-13)
+**Date:** 2026-08-12 · **Updated:** 2026-12-29
 **Current roadmap:** [`ROADMAP.md`](../../ROADMAP.md) · program plan [`2026-10-10-001-docs-program-overlay-plan.md`](2026-10-10-001-docs-program-overlay-plan.md). Sections below are kept as Phase 6 history.  
 **Base:** `main` after Wave B foundation (MCP HTTP/SSE · thin metrics · soft labels · export/import · Brain UI)  
 **Umbrella:** [#10](https://github.com/duketopceo/kurultai/issues/10) Open Source Launch · Milestone 6  
@@ -16,7 +16,7 @@ status: reference
 **Linear:** Khan team — `KHAN-*` only (not `PRO-*`).  
 **Audience spine:** developer ✅ → solo ✅ (kernel) → **team 🔜** → company ([#25](https://github.com/duketopceo/kurultai/issues/25))
 
-**Next LFG:** see [`ROADMAP.md`](../../ROADMAP.md) (v0.7.0 released 2026-10-06; v0.5.0 Team released 2026-09-01)
+**Next LFG:** see [`ROADMAP.md`](../../ROADMAP.md) (v0.8.0 released 2026-12-29; v0.7.0 released 2026-10-06)
 
 ## Version flags
 
@@ -30,7 +30,7 @@ Override with `KURULTAI_FEATURE_<ID>=0|1`. Catalog: `src/features.rs` · `kurult
 | `local_embed` | v0.3.0 | cargo feature | `--features local-embed` |
 | `hub` | **v0.5.0** | **off** | Team/company hub (HUB-3 transport shipped: `Dockerfile`, [`docs/deploy/railway-hub.md`](../deploy/railway-hub.md)); still default off |
 
-**v0.3.1 was skipped.** Latest release is [v0.7.0](https://github.com/duketopceo/kurultai/releases/tag/v0.7.0); the hub track first shipped in **v0.5.0**.
+**v0.3.1 was skipped.** Latest release is [v0.8.0](https://github.com/duketopceo/kurultai/releases/tag/v0.8.0); the hub track first shipped in **v0.5.0**.
 
 ## Reality check
 
