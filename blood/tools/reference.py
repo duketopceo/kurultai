@@ -5,7 +5,7 @@ Transcribed from Rust source at kurultai@82d77bc (read-only checkout):
   src/quality/gate.rs, src/quality/merge.rs, src/query/rrf.rs,
   src/query/hybrid.rs, src/rerank/mod.rs, src/store/mod.rs (FTS query),
   src/ingest/dump.rs, src/project.rs, src/environment.rs, src/write_policy.rs,
-  src/security/redact.rs,
+  src/security/redact.rs, src/config/mod.rs,
   src/memory/tier.rs, src/synthesize/mod.rs, src/types.rs (Citation, SoftLabel),
   src/query/context.rs, src/brain/mod.rs (AgentAtomView excerpt),
   src/mcp/brain.rs (diversify_by_source).
@@ -1276,6 +1276,86 @@ def parse_bloodql(text: str) -> dict[str, Any]:
 
 # ── Operation dispatcher ─────────────────────────────────────────────────────
 
+_RUST_WHITESPACE = {
+    0x09, 0x0A, 0x0B, 0x0C, 0x0D, 0x20, 0x85, 0xA0, 0x1680,
+    0x2000, 0x2001, 0x2002, 0x2003, 0x2004, 0x2005, 0x2006, 0x2007,
+    0x2008, 0x2009, 0x200A, 0x2028, 0x2029, 0x202F, 0x205F, 0x3000,
+}
+
+
+def _rust_trim(s: str) -> str:
+    start = 0
+    end = len(s)
+    while start < end and ord(s[start]) in _RUST_WHITESPACE:
+        start += 1
+    while end > start and ord(s[end - 1]) in _RUST_WHITESPACE:
+        end -= 1
+    return s[start:end]
+
+
+def _ascii_lower(s: str) -> str:
+    return s.translate(str.maketrans("ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrstuvwxyz"))
+
+
+def rust_debug_str(s: str) -> str:
+    out = ['"']
+    for ch in s:
+        if ch == '"':
+            out.append('\\"')
+        elif ch == "\\":
+            out.append("\\\\")
+        elif ch == "\n":
+            out.append("\\n")
+        elif ch == "\r":
+            out.append("\\r")
+        elif ch == "\t":
+            out.append("\\t")
+        elif ch == "\0":
+            out.append("\\0")
+        else:
+            out.append(ch)
+    out.append('"')
+    return "".join(out)
+
+
+def config_validation_error(cfg: dict[str, Any]) -> str | None:
+    storage = str(cfg["storage_path"])
+    if _rust_trim(storage) == "":
+        return "storage.path must not be empty"
+    if int(cfg["embed_dim"]) == 0:
+        return "embed.dimension must be > 0"
+    model = str(cfg["embed_model"])
+    if _rust_trim(model) == "":
+        return "embed.model must not be empty"
+    backend = cfg.get("embed_backend")
+    if backend is not None:
+        if _ascii_lower(_rust_trim(str(backend))) != "local":
+            return f'embed.backend must be "local" or omitted, got {rust_debug_str(str(backend))}'
+    names: set[str] = set()
+    for source in cfg["sources"]:
+        name = str(source["name"])
+        if name in names:
+            return f"duplicate source name: {name}"
+        names.add(name)
+        if bool(source["enabled"]) and str(source["kind"]) == "Markdown":
+            extra = source.get("extra") or {}
+            root = extra.get("root_path")
+            if root is None:
+                root = extra.get("vault_path")
+            if root is None:
+                root = ""
+            if _rust_trim(str(root)) == "":
+                return f"source '{name}' (markdown) requires root_path"
+    return None
+
+
+def config_validate(cfg: dict[str, Any]) -> dict[str, Any]:
+    err = config_validation_error(cfg)
+    if err is None:
+        return {"ok": True}
+    return {"ok": False, "error": f"configuration error: {err}"}
+
+
 def run(inp: dict[str, Any]) -> dict[str, Any]:
     op = inp["op"]
     if op == "fts_sanitize":
@@ -1374,6 +1454,8 @@ def run(inp: dict[str, Any]) -> dict[str, Any]:
         return environment_profile(str(inp["raw"]))
     if op == "redact_secrets":
         return {"redacted": redact_secrets(str(inp["text"]))}
+    if op == "config_validate":
+        return config_validate(inp["config"])
     if op == "write_policy":
         return write_policy(inp)
     if op == "actor_transport":

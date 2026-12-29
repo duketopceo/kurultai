@@ -1,0 +1,4 @@
+{
+  "error": "configuration error: source 'notes' (markdown) requires root_path",
+  "ok": false
+}

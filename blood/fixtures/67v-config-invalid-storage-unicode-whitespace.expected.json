@@ -1,0 +1,4 @@
+{
+  "error": "configuration error: storage.path must not be empty",
+  "ok": false
+}

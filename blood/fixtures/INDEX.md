@@ -2,12 +2,12 @@
 index: kurultai/v1
 folder: blood/fixtures
 updated: 2026-12-28
-version: 9
+version: 10
 ---
 
 # `blood/fixtures/`
 
-**Does:** Golden JSON fixtures for Blood-vs-Python-reference parity. Each `*.input.json` has a matching `*.expected.json`; `99-malformed.input.txt` expects a nonzero exit with empty stdout. The `56*` fixtures cover JSON/NDJSON record atomization; the `57*` fixtures cover extractive synthesis, citation metadata, graph chain, and `who_knows` helpers; the `58*`–`60*` fixtures cover markdown context coordinates, excerpts, and budgeted merging; the `61*` fixtures cover MCP source diversification; the `62*` fixtures cover the adapted BloodDB vector cosine kernel; the `63*` fixtures cover soft-label normalization; the `64*` fixtures cover agent atom view excerpt derivation; the `65*` fixtures cover deployment environment profile parsing and defaults; the `66*` fixtures cover secret redaction.
+**Does:** Golden JSON fixtures for Blood-vs-Python-reference parity. Each `*.input.json` has a matching `*.expected.json`; `99-malformed.input.txt` expects a nonzero exit with empty stdout. The `56*` fixtures cover JSON/NDJSON record atomization; the `57*` fixtures cover extractive synthesis, citation metadata, graph chain, and `who_knows` helpers; the `58*`–`60*` fixtures cover markdown context coordinates, excerpts, and budgeted merging; the `61*` fixtures cover MCP source diversification; the `62*` fixtures cover the adapted BloodDB vector cosine kernel; the `63*` fixtures cover soft-label normalization; the `64*` fixtures cover agent atom view excerpt derivation; the `65*` fixtures cover deployment environment profile parsing and defaults; the `66*` fixtures cover secret redaction; the `67*` fixtures cover config validation.
 
 **Up:** [`../INDEX.md`](../INDEX.md)
 
@@ -345,6 +345,54 @@ version: 9
 | `66k-redact-prefix-order.input.json` | parity fixture | — | — | 2026-12-28 | 1 | secret redaction |
 | `66l-redact-unicode-before-sk.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | secret redaction |
 | `66l-redact-unicode-before-sk.input.json` | parity fixture | — | — | 2026-12-28 | 1 | secret redaction |
+| `67-config-valid-empty-sources.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | configuration validation |
+| `67-config-valid-empty-sources.input.json` | parity fixture | — | — | 2026-12-28 | 1 | configuration validation |
+| `67b-config-valid-none-backend.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | configuration validation |
+| `67b-config-valid-none-backend.input.json` | parity fixture | — | — | 2026-12-28 | 1 | configuration validation |
+| `67c-config-valid-local-backend.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | configuration validation |
+| `67c-config-valid-local-backend.input.json` | parity fixture | — | — | 2026-12-28 | 1 | configuration validation |
+| `67d-config-valid-backend-padded-uppercase.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | configuration validation |
+| `67d-config-valid-backend-padded-uppercase.input.json` | parity fixture | — | — | 2026-12-28 | 1 | configuration validation |
+| `67e-config-valid-markdown-root.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | configuration validation |
+| `67e-config-valid-markdown-root.input.json` | parity fixture | — | — | 2026-12-28 | 1 | configuration validation |
+| `67f-config-valid-markdown-vault-fallback.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | configuration validation |
+| `67f-config-valid-markdown-vault-fallback.input.json` | parity fixture | — | — | 2026-12-28 | 1 | configuration validation |
+| `67g-config-valid-markdown-disabled-missing-root.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | configuration validation |
+| `67g-config-valid-markdown-disabled-missing-root.input.json` | parity fixture | — | — | 2026-12-28 | 1 | configuration validation |
+| `67h-config-valid-nonmarkdown-missing-root.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | configuration validation |
+| `67h-config-valid-nonmarkdown-missing-root.input.json` | parity fixture | — | — | 2026-12-28 | 1 | configuration validation |
+| `67i-config-valid-case-sensitive-names.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | configuration validation |
+| `67i-config-valid-case-sensitive-names.input.json` | parity fixture | — | — | 2026-12-28 | 1 | configuration validation |
+| `67j-config-invalid-storage-whitespace.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | configuration validation |
+| `67j-config-invalid-storage-whitespace.input.json` | parity fixture | — | — | 2026-12-28 | 1 | configuration validation |
+| `67k-config-invalid-embed-dim-zero.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | configuration validation |
+| `67k-config-invalid-embed-dim-zero.input.json` | parity fixture | — | — | 2026-12-28 | 1 | configuration validation |
+| `67l-config-invalid-embed-model-whitespace.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | configuration validation |
+| `67l-config-invalid-embed-model-whitespace.input.json` | parity fixture | — | — | 2026-12-28 | 1 | configuration validation |
+| `67m-config-invalid-backend.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | configuration validation |
+| `67m-config-invalid-backend.input.json` | parity fixture | — | — | 2026-12-28 | 1 | configuration validation |
+| `67n-config-invalid-backend-debug-escape.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | configuration validation |
+| `67n-config-invalid-backend-debug-escape.input.json` | parity fixture | — | — | 2026-12-28 | 1 | configuration validation |
+| `67o-config-invalid-duplicate-source.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | configuration validation |
+| `67o-config-invalid-duplicate-source.input.json` | parity fixture | — | — | 2026-12-28 | 1 | configuration validation |
+| `67p-config-invalid-duplicate-before-root.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | configuration validation |
+| `67p-config-invalid-duplicate-before-root.input.json` | parity fixture | — | — | 2026-12-28 | 1 | configuration validation |
+| `67q-config-invalid-markdown-root-missing.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | configuration validation |
+| `67q-config-invalid-markdown-root-missing.input.json` | parity fixture | — | — | 2026-12-28 | 1 | configuration validation |
+| `67r-config-invalid-markdown-root-whitespace.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | configuration validation |
+| `67r-config-invalid-markdown-root-whitespace.input.json` | parity fixture | — | — | 2026-12-28 | 1 | configuration validation |
+| `67s-config-invalid-markdown-root-present-empty.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | configuration validation |
+| `67s-config-invalid-markdown-root-present-empty.input.json` | parity fixture | — | — | 2026-12-28 | 1 | configuration validation |
+| `67t-config-invalid-storage-precedence.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | configuration validation |
+| `67t-config-invalid-storage-precedence.input.json` | parity fixture | — | — | 2026-12-28 | 1 | configuration validation |
+| `67u-config-valid-backend-unicode-whitespace.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | configuration validation |
+| `67u-config-valid-backend-unicode-whitespace.input.json` | parity fixture | — | — | 2026-12-28 | 1 | configuration validation |
+| `67v-config-invalid-storage-unicode-whitespace.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | configuration validation |
+| `67v-config-invalid-storage-unicode-whitespace.input.json` | parity fixture | — | — | 2026-12-28 | 1 | configuration validation |
+| `67w-config-invalid-embed-model-unicode-whitespace.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | configuration validation |
+| `67w-config-invalid-embed-model-unicode-whitespace.input.json` | parity fixture | — | — | 2026-12-28 | 1 | configuration validation |
+| `67x-config-invalid-markdown-root-unicode-whitespace.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | configuration validation |
+| `67x-config-invalid-markdown-root-unicode-whitespace.input.json` | parity fixture | — | — | 2026-12-28 | 1 | configuration validation |
 | `99-malformed.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | initial fixture set |
 | `99-malformed.input.txt` | parity fixture | — | — | 2026-12-28 | 1 | initial fixture set |
 
@@ -360,3 +408,4 @@ version: 9
 - 2026-12-28 — add 9 agent atom view excerpt cases (143 parity fixtures total).
 - 2026-12-28 — add 11 deployment environment profile cases (154 parity fixtures total).
 - 2026-12-28 — add 12 secret redaction cases (166 parity fixtures total).
+- 2026-12-28 — add 24 config validation cases (190 parity fixtures total).

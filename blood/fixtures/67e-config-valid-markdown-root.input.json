@@ -1,0 +1,22 @@
+{
+  "config": {
+    "embed_dim": 3072,
+    "embed_model": "openai/text-embedding-3-large",
+    "environment": "dev",
+    "poll_interval_secs": 300,
+    "reranker_model": null,
+    "sources": [
+      {
+        "enabled": true,
+        "extra": {
+          "root_path": "/tmp/notes"
+        },
+        "kind": "Markdown",
+        "name": "notes",
+        "poll_interval_secs": 300
+      }
+    ],
+    "storage_path": "~/.local/share/kurultai/dev/store.db"
+  },
+  "op": "config_validate"
+}

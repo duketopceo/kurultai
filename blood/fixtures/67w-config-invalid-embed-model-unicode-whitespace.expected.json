@@ -1,0 +1,4 @@
+{
+  "error": "configuration error: embed.model must not be empty",
+  "ok": false
+}

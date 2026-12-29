@@ -6,6 +6,7 @@
 
 use crate::blood_core::{BloodCore, BloodCoreError, BloodQlError, BloodQlPlan, BloodQlResult};
 use crate::brain::{AgentAtomView, DEFAULT_EXCERPT_CAP};
+use crate::config::validate as rust_config_validate;
 use crate::environment::Environment;
 use crate::ingest::dump;
 use crate::mcp::brain::diversify_by_source;
@@ -23,7 +24,9 @@ use crate::rerank::apply_rerank_order;
 use crate::security::redact_secrets;
 use crate::store::{sanitize_fts_query, SqliteVecStore, Store};
 use crate::synthesize::{extractive_answer, graph_chain_from_hits, who_knows_from_hits};
-use crate::types::{normalize_soft_labels, KnowledgeAtom, SearchResult, SoftLabel, TrustLane};
+use crate::types::{
+    normalize_soft_labels, Config, KnowledgeAtom, SearchResult, SoftLabel, TrustLane,
+};
 use crate::write_policy::{
     actor_transport, promote_allowed, WriteContext, WriteMode, WriteTransport,
 };
@@ -354,6 +357,17 @@ async fn rust_oracle(input: &Value) -> Value {
         }
         "redact_secrets" => {
             json!({"redacted": redact_secrets(str_field(input, "text"))})
+        }
+        "config_validate" => {
+            let cfg_value = input
+                .get("config")
+                .expect("config_validate fixture missing config");
+            let cfg: Config = serde_json::from_value(cfg_value.clone())
+                .unwrap_or_else(|e| panic!("config_validate fixture decode: {e}"));
+            match rust_config_validate(&cfg) {
+                Ok(()) => json!({"ok": true}),
+                Err(err) => json!({"ok": false, "error": err.to_string()}),
+            }
         }
         "vector_cosine" => rust_vector_cosine(input),
         "fts_sanitize" => json!({"query": sanitize_fts_query(str_field(input, "query"))}),
@@ -707,7 +721,7 @@ async fn blood_core_matches_rust_oracle_on_all_fixtures() {
         })
         .collect();
     paths.sort();
-    assert_eq!(paths.len(), 165, "unexpected Blood fixture count");
+    assert_eq!(paths.len(), 189, "unexpected Blood fixture count");
 
     let mut bloodql_count = 0usize;
     let mut oracle_count = 0usize;
@@ -775,7 +789,7 @@ async fn blood_core_matches_rust_oracle_on_all_fixtures() {
         }
     }
     assert_eq!(bloodql_count, 23, "BloodQL fixture count");
-    assert_eq!(oracle_count, 142, "Rust differential fixture count");
+    assert_eq!(oracle_count, 166, "Rust differential fixture count");
 }
 
 #[tokio::test]

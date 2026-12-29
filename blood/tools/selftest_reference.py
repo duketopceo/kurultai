@@ -236,6 +236,47 @@ def main() -> int:
     assert ref.parse_bloodql('search "foo"limit 2')["error"]["code"] == "syntax_error"
     assert ref.parse_bloodql("search foo limit 51")["error"]["code"] == "limit_out_of_range"
 
+    # Config validation (src/config/mod.rs).
+    def cfg(**kw):
+        out = {"storage_path": "/tmp/kurultai.db", "embed_model": "m", "embed_dim": 1, "sources": []}
+        out.update(kw)
+        return out
+
+    def src(name, kind="Markdown", enabled=True, extra=None):
+        return {"name": name, "kind": kind, "enabled": enabled,
+                "poll_interval_secs": 300, "extra": extra or {}}
+
+    assert ref.config_validate(cfg()) == {"ok": True}
+    assert ref.config_validate(cfg(embed_backend=" LOCAL ")) == {"ok": True}
+    assert ref.config_validate(cfg(storage_path="  "))["error"] == (
+        "configuration error: storage.path must not be empty")
+    assert ref.config_validate(cfg(embed_dim=0))["error"] == (
+        "configuration error: embed.dimension must be > 0")
+    assert ref.config_validate(cfg(embed_model=" "))["error"] == (
+        "configuration error: embed.model must not be empty")
+    assert ref.config_validate(cfg(embed_backend="openai"))["error"] == (
+        'configuration error: embed.backend must be "local" or omitted, got "openai"')
+    assert ref.config_validate(cfg(sources=[src("a", extra={"root_path": "/x"})])) == {"ok": True}
+    assert ref.config_validate(cfg(sources=[
+        src("a", extra={"vault_path": "/v"})])) == {"ok": True}
+    assert ref.config_validate(cfg(sources=[src("a", enabled=False)])) == {"ok": True}
+    assert ref.config_validate(cfg(sources=[src("a", kind="GitHub")])) == {"ok": True}
+    assert ref.config_validate(cfg(sources=[src("a", kind="GitHub"), src("a")]))["error"] == (
+        "configuration error: duplicate source name: a")
+    assert ref.config_validate(cfg(sources=[src("a")]))["error"] == (
+        "configuration error: source 'a' (markdown) requires root_path")
+    assert ref.config_validate(cfg(sources=[
+        src("a", extra={"root_path": "", "vault_path": "/v"})]))["error"] == (
+        "configuration error: source 'a' (markdown) requires root_path")
+    assert ref.config_validate(cfg(embed_backend="\u00a0LOCAL\u00a0")) == {"ok": True}
+    assert ref.config_validate(cfg(storage_path="\u00a0"))["error"] == (
+        "configuration error: storage.path must not be empty")
+    assert ref.config_validate(cfg(embed_model="\u00a0"))["error"] == (
+        "configuration error: embed.model must not be empty")
+    assert ref.config_validate(cfg(sources=[
+        src("a", extra={"root_path": "\u00a0"})]))["error"] == (
+        "configuration error: source 'a' (markdown) requires root_path")
+
     print("reference selftest: ok")
     return 0
 

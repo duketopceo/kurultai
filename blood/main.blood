@@ -3,7 +3,8 @@
 //   src/quality/gate.rs, src/quality/merge.rs, src/query/rrf.rs, src/types.rs,
 //   src/query/hybrid.rs, src/rerank/mod.rs, src/store/mod.rs (FTS query),
 //   src/ingest/dump.rs, src/project.rs, src/environment.rs, src/write_policy.rs,
-//   src/security/redact.rs, src/memory/tier.rs, src/brain/mod.rs (AgentAtomView excerpt),
+//   src/security/redact.rs, src/config/mod.rs, src/memory/tier.rs,
+//   src/brain/mod.rs (AgentAtomView excerpt),
 //   src/mcp/brain.rs (source diversification).
 // Storage (SQLite/sqlite-vec), embeddings, LLMs, HTTP/TLS, OS watch and MCP
 // transport stay in the Rust host. This package owns pure decisions only.
@@ -790,6 +791,108 @@ pub fn redact_secrets(input: str) -> str {
         }
     }
     out
+}
+
+pub fn rust_trim(s: str) -> str {
+    let out = ""
+    let pending = ""
+    let started = false
+    let has_pending = false
+    for c in s.chars() {
+        if is_rust_whitespace(c) {
+            if started {
+                std.text.push_scalar(mut pending, c)
+                has_pending = true
+            }
+        } else {
+            if has_pending {
+                out = "${out}${pending}"
+                pending = ""
+                has_pending = false
+            }
+            started = true
+            std.text.push_scalar(mut out, c)
+        }
+    }
+    out
+}
+
+// ── Config validation (src/config/mod.rs + src/error.rs) ────────────────────
+
+pub fn rust_debug_str(s: str) -> str {
+    let out = "\""
+    for c in s.chars() {
+        if c == 34u32 {
+            out = "${out}\\\""
+        } else if c == 92u32 {
+            out = "${out}\\\\"
+        } else if c == 10u32 {
+            out = "${out}\\n"
+        } else if c == 13u32 {
+            out = "${out}\\r"
+        } else if c == 9u32 {
+            out = "${out}\\t"
+        } else if c == 0u32 {
+            out = "${out}\\0"
+        } else {
+            std.text.push_scalar(mut out, c)
+        }
+    }
+    "${out}\""
+}
+
+pub fn config_validation_error(cfg: std.json.Value) -> Option<str> fails { BadInput } {
+    let storage = as_str(field(cfg.clone(), "storage_path")?)?
+    if rust_trim(storage).is_empty() {
+        return Option.Some("storage.path must not be empty".clone())
+    }
+    let dim = as_u64(field(cfg.clone(), "embed_dim")?)?
+    if dim == 0u64 {
+        return Option.Some("embed.dimension must be > 0".clone())
+    }
+    let model = as_str(field(cfg.clone(), "embed_model")?)?
+    if rust_trim(model).is_empty() {
+        return Option.Some("embed.model must not be empty".clone())
+    }
+    match opt_str_field(cfg.clone(), "embed_backend")? {
+        Option.Some(backend) => {
+            let b = std.text.ascii_lower_str(rust_trim(backend))
+            if b != "local" {
+                return Option.Some("embed.backend must be \"local\" or omitted, got ${rust_debug_str(backend)}")
+            }
+        },
+        Option.None => {},
+    }
+    let names: Map<str, bool> = Map.new<str, bool>()
+    match field(cfg, "sources")? {
+        .List { items } => {
+            for i in 0..items.len() {
+                let src = items[i].clone()
+                let name = as_str(field(src.clone(), "name")?)?
+                if names.contains(name.clone()) {
+                    return Option.Some("duplicate source name: ${name}")
+                }
+                names.insert(name.clone(), true)
+                let enabled = as_bool(field(src.clone(), "enabled")?)?
+                let kind = as_str(field(src.clone(), "kind")?)?
+                if enabled && kind == "Markdown" {
+                    let extra = parse_meta(field(src.clone(), "extra")?)?
+                    let root = if extra.contains("root_path".clone()) {
+                        extra.get("root_path".clone()) ?? ""
+                    } else if extra.contains("vault_path".clone()) {
+                        extra.get("vault_path".clone()) ?? ""
+                    } else {
+                        ""
+                    }
+                    if rust_trim(root).is_empty() {
+                        return Option.Some("source '${name}' (markdown) requires root_path")
+                    }
+                }
+            }
+        },
+        _ => fail .Bad,
+    }
+    Option.None
 }
 
 // ── Write policy (src/write_policy.rs) ──────────────────────────────────────
@@ -2724,6 +2827,20 @@ pub fn run_op(root: std.json.Value) -> std.json.Value fails { BadInput } {
         o.push("redacted", std.json.Value.Str { value: redact_secrets(text) })
         return o.finish()
     }
+    if op == "config_validate" {
+        let cfg = field(root, "config")?
+        let o = std.json.object()
+        match config_validation_error(cfg)? {
+            Option.Some(msg) => {
+                o.push("ok", std.json.Value.Bool { value: false })
+                o.push("error", std.json.Value.Str { value: "configuration error: ${msg}" })
+            },
+            Option.None => {
+                o.push("ok", std.json.Value.Bool { value: true })
+            },
+        }
+        return o.finish()
+    }
     if op == "write_policy" {
         let mode_s = str_field_or(root.clone(), "mode", "solo")? 
         let mode = if mode_s == "shared_closed" { WriteMode.SharedClosed } else { WriteMode.Solo }
@@ -4014,6 +4131,27 @@ test "secret redaction" {
     assert redact_secrets("sk_test_abcde12345".clone()) == "sk_test_***"
     assert redact_secrets("sk-abcde sk_live_abcdefgh".clone()) == "sk-*** sk_live_***"
     assert redact_secrets("é sk-abcde".clone()) == "é sk-***"
+}
+
+
+test "config validation" {
+    let ok: Option<str> = try run_raw("{\"op\":\"config_validate\",\"config\":{\"storage_path\":\"/tmp/store.db\",\"embed_model\":\"m\",\"embed_dim\":1,\"sources\":[]}}")
+    assert ok.is_some()
+    assert (ok ?? "").contains("\"ok\":true")
+    let pad: Option<str> = try run_raw("{\"op\":\"config_validate\",\"config\":{\"storage_path\":\"/tmp/store.db\",\"embed_model\":\"m\",\"embed_dim\":1,\"embed_backend\":\" LOCAL \",\"sources\":[]}}")
+    assert (pad ?? "").contains("\"ok\":true")
+    let bad: Option<str> = try run_raw("{\"op\":\"config_validate\",\"config\":{\"storage_path\":\" \",\"embed_model\":\"m\",\"embed_dim\":1,\"sources\":[]}}")
+    assert (bad ?? "").contains("storage.path must not be empty")
+    let root: Option<str> = try run_raw("{\"op\":\"config_validate\",\"config\":{\"storage_path\":\"/tmp/store.db\",\"embed_model\":\"m\",\"embed_dim\":1,\"sources\":[{\"name\":\"notes\",\"kind\":\"Markdown\",\"enabled\":true,\"poll_interval_secs\":300,\"extra\":{}}]}}")
+    assert (root ?? "").contains("source 'notes' (markdown) requires root_path")
+    let vault: Option<str> = try run_raw("{\"op\":\"config_validate\",\"config\":{\"storage_path\":\"/tmp/store.db\",\"embed_model\":\"m\",\"embed_dim\":1,\"sources\":[{\"name\":\"notes\",\"kind\":\"Markdown\",\"enabled\":true,\"poll_interval_secs\":300,\"extra\":{\"vault_path\":\"/tmp/v\"}}]}}")
+    assert (vault ?? "").contains("\"ok\":true")
+    let backend: Option<str> = try run_raw("{\"op\":\"config_validate\",\"config\":{\"storage_path\":\"/tmp/store.db\",\"embed_model\":\"m\",\"embed_dim\":1,\"embed_backend\":\"openai\",\"sources\":[]}}")
+    assert (backend ?? "").contains("embed.backend must be \\\"local\\\" or omitted, got \\\"openai\\\"")
+    let nbsp_backend: Option<str> = try run_raw("{\"op\":\"config_validate\",\"config\":{\"storage_path\":\"/tmp/store.db\",\"embed_model\":\"m\",\"embed_dim\":1,\"embed_backend\":\"\u{00a0}local\u{00a0}\",\"sources\":[]}}")
+    assert (nbsp_backend ?? "").contains("\"ok\":true")
+    let nbsp_storage: Option<str> = try run_raw("{\"op\":\"config_validate\",\"config\":{\"storage_path\":\"\u{00a0}\",\"embed_model\":\"m\",\"embed_dim\":1,\"sources\":[]}}")
+    assert (nbsp_storage ?? "").contains("storage.path must not be empty")
 }
 
 fn assert_ql_error(input: str, expected_code: str) {

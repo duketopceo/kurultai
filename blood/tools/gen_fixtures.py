@@ -43,6 +43,27 @@ def search_hit(source, source_id, title, content, score=0.5, summary="", metadat
     }
 
 
+def config(**kw):
+    out = {
+        "environment": "dev",
+        "sources": [],
+        "storage_path": "~/.local/share/kurultai/dev/store.db",
+        "embed_model": "openai/text-embedding-3-large",
+        "embed_dim": 3072,
+        "reranker_model": None,
+        "poll_interval_secs": 300,
+    }
+    out.update(kw)
+    return out
+
+
+def source(name, kind="Markdown", enabled=True, extra=None):
+    return {
+        "name": name, "kind": kind, "enabled": enabled,
+        "poll_interval_secs": 300, "extra": extra or {},
+    }
+
+
 def write_case(name, inp):
     (FIXTURES / f"{name}.input.json").write_text(
         json.dumps(inp, ensure_ascii=False, indent=2, sort_keys=True) + "\n", encoding="utf-8")
@@ -557,6 +578,101 @@ def main():
         ("66l-redact-unicode-before-sk", "é sk-abcde"),
     ]:
         write_case(name, {"op": "redact_secrets", "text": text})
+
+    write_case("67-config-valid-empty-sources", {"op": "config_validate", "config": config()})
+    write_case("67b-config-valid-none-backend", {
+        "op": "config_validate", "config": config(embed_backend=None),
+    })
+    write_case("67c-config-valid-local-backend", {
+        "op": "config_validate", "config": config(embed_backend="local"),
+    })
+    write_case("67d-config-valid-backend-padded-uppercase", {
+        "op": "config_validate", "config": config(embed_backend=" LOCAL "),
+    })
+    write_case("67e-config-valid-markdown-root", {
+        "op": "config_validate",
+        "config": config(sources=[source("notes", extra={"root_path": "/tmp/notes"})]),
+    })
+    write_case("67f-config-valid-markdown-vault-fallback", {
+        "op": "config_validate",
+        "config": config(sources=[source("notes", extra={"vault_path": "/tmp/vault"})]),
+    })
+    write_case("67g-config-valid-markdown-disabled-missing-root", {
+        "op": "config_validate",
+        "config": config(sources=[source("notes", enabled=False)]),
+    })
+    write_case("67h-config-valid-nonmarkdown-missing-root", {
+        "op": "config_validate",
+        "config": config(sources=[source("gh", kind="GitHub", extra={})]),
+    })
+    write_case("67i-config-valid-case-sensitive-names", {
+        "op": "config_validate",
+        "config": config(sources=[
+            source("Notes", extra={"root_path": "/tmp/a"}),
+            source("notes", extra={"root_path": "/tmp/b"}),
+        ]),
+    })
+    write_case("67j-config-invalid-storage-whitespace", {
+        "op": "config_validate", "config": config(storage_path="   "),
+    })
+    write_case("67k-config-invalid-embed-dim-zero", {
+        "op": "config_validate", "config": config(embed_dim=0),
+    })
+    write_case("67l-config-invalid-embed-model-whitespace", {
+        "op": "config_validate", "config": config(embed_model="  "),
+    })
+    write_case("67m-config-invalid-backend", {
+        "op": "config_validate", "config": config(embed_backend="openai"),
+    })
+    write_case("67n-config-invalid-backend-debug-escape", {
+        "op": "config_validate",
+        "config": config(embed_backend='not "local"\nwith\\slash\tok'),
+    })
+    write_case("67o-config-invalid-duplicate-source", {
+        "op": "config_validate",
+        "config": config(sources=[
+            source("notes", extra={"root_path": "/tmp/a"}),
+            source("notes", kind="GitHub"),
+        ]),
+    })
+    write_case("67p-config-invalid-duplicate-before-root", {
+        "op": "config_validate",
+        "config": config(sources=[
+            source("notes", kind="GitHub"),
+            source("notes"),
+        ]),
+    })
+    write_case("67q-config-invalid-markdown-root-missing", {
+        "op": "config_validate",
+        "config": config(sources=[source("notes")]),
+    })
+    write_case("67r-config-invalid-markdown-root-whitespace", {
+        "op": "config_validate",
+        "config": config(sources=[source("notes", extra={"root_path": "   "})]),
+    })
+    write_case("67s-config-invalid-markdown-root-present-empty", {
+        "op": "config_validate",
+        "config": config(sources=[
+            source("notes", extra={"root_path": "", "vault_path": "/tmp/vault"}),
+        ]),
+    })
+    write_case("67t-config-invalid-storage-precedence", {
+        "op": "config_validate",
+        "config": config(storage_path="", embed_dim=0, embed_model="", embed_backend="bad"),
+    })
+    write_case("67u-config-valid-backend-unicode-whitespace", {
+        "op": "config_validate", "config": config(embed_backend="\u00a0LOCAL\u00a0"),
+    })
+    write_case("67v-config-invalid-storage-unicode-whitespace", {
+        "op": "config_validate", "config": config(storage_path="\u00a0"),
+    })
+    write_case("67w-config-invalid-embed-model-unicode-whitespace", {
+        "op": "config_validate", "config": config(embed_model="\u00a0"),
+    })
+    write_case("67x-config-invalid-markdown-root-unicode-whitespace", {
+        "op": "config_validate",
+        "config": config(sources=[source("notes", extra={"root_path": "\u00a0"})]),
+    })
 
     write_case("30-project-normalize", {"op": "project_normalize", "project": "  Team-Alpha  "})
     write_case("30b-project-normalize-long", {

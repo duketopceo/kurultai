@@ -1,0 +1,4 @@
+{
+  "error": "configuration error: embed.backend must be \"local\" or omitted, got \"openai\"",
+  "ok": false
+}

@@ -1,0 +1,12 @@
+{
+  "config": {
+    "embed_dim": 3072,
+    "embed_model": "  ",
+    "environment": "dev",
+    "poll_interval_secs": 300,
+    "reranker_model": null,
+    "sources": [],
+    "storage_path": "~/.local/share/kurultai/dev/store.db"
+  },
+  "op": "config_validate"
+}

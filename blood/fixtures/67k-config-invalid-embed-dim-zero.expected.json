@@ -1,0 +1,4 @@
+{
+  "error": "configuration error: embed.dimension must be > 0",
+  "ok": false
+}
