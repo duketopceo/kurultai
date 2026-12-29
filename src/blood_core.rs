@@ -1,0 +1,506 @@
+//! Experimental Blood sidecar boundary.
+//!
+//! The sidecar owns deterministic decision logic only. Storage, network,
+//! embedding, and transport stay in the Rust host. BloodQL is parsed into a
+//! typed plan here; this module never accepts or executes raw SQL.
+//!
+//! Gated by Cargo feature `blood-core` (default off) and runtime flag
+//! `blood_core` (default off). SHA-256 is used only for exact content-address
+//! duplicate lookup, never for authentication or signatures.
+
+use crate::quality::gate::GateOutcome;
+use crate::store::Store;
+use crate::types::KnowledgeAtom;
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::collections::HashSet;
+use std::path::PathBuf;
+use std::process::Stdio;
+use tokio::io::AsyncWriteExt;
+use tokio::process::Command;
+
+/// Runtime feature flag id for the Blood sidecar path.
+pub const FEATURE_ID: &str = "blood_core";
+
+/// Env override for the compiled Blood JSON CLI binary.
+pub const BINARY_ENV: &str = "KURULTAI_BLOOD_CORE_BIN";
+
+/// Errors from the experimental sidecar boundary.
+#[derive(Debug, thiserror::Error)]
+pub enum BloodCoreError {
+    #[error("Blood core sidecar not found at {}", .path.display())]
+    Unavailable { path: PathBuf },
+    #[error("Blood core sidecar I/O at {}: {source}", .path.display())]
+    Io {
+        path: PathBuf,
+        #[source]
+        source: std::io::Error,
+    },
+    #[error("serialize Blood sidecar request: {0}")]
+    Serialize(#[from] serde_json::Error),
+    #[error("Blood sidecar failed (code {code:?}): {stderr}")]
+    SidecarFailed { code: Option<i32>, stderr: String },
+    #[error("invalid Blood sidecar output: {0}")]
+    InvalidOutput(String),
+    #[error("invalid BloodQL plan: {0}")]
+    InvalidPlan(String),
+    #[error("Rust store lookup for Blood gate failed: {0}")]
+    Store(String),
+}
+
+/// Client for the compiled Blood JSON CLI binary.
+#[derive(Debug, Clone)]
+pub struct BloodCore {
+    binary: PathBuf,
+}
+
+/// Resolve the binary path from `KURULTAI_BLOOD_CORE_BIN`, else the branch build.
+pub fn default_binary_path() -> PathBuf {
+    std::env::var_os(BINARY_ENV)
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| {
+            PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join("blood")
+                .join("kurultai-core")
+        })
+}
+
+/// Whether the runtime flag is on. Defaults off in the feature catalog.
+pub fn runtime_enabled() -> bool {
+    crate::features::enabled(FEATURE_ID)
+}
+
+impl BloodCore {
+    /// Construct a client for an explicit binary path (existence checked on run).
+    pub fn new(binary: impl Into<PathBuf>) -> Self {
+        Self {
+            binary: binary.into(),
+        }
+    }
+
+    /// Construct a client using the env override or the branch build path.
+    pub fn from_env() -> Result<Self, BloodCoreError> {
+        let path = default_binary_path();
+        if !path.is_file() {
+            return Err(BloodCoreError::Unavailable { path });
+        }
+        Ok(Self { binary: path })
+    }
+
+    /// Run one JSON operation and return the parsed JSON object.
+    pub(crate) async fn run_op(&self, request: &Value) -> Result<Value, BloodCoreError> {
+        let bytes = serde_json::to_vec(request)?;
+        let mut child = Command::new(&self.binary)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .kill_on_drop(true)
+            .spawn()
+            .map_err(|source| {
+                if source.kind() == std::io::ErrorKind::NotFound {
+                    BloodCoreError::Unavailable {
+                        path: self.binary.clone(),
+                    }
+                } else {
+                    BloodCoreError::Io {
+                        path: self.binary.clone(),
+                        source,
+                    }
+                }
+            })?;
+
+        if let Some(mut stdin) = child.stdin.take() {
+            if let Err(source) = stdin.write_all(&bytes).await {
+                let _ = child.start_kill();
+                let _ = child.wait().await;
+                return Err(BloodCoreError::Io {
+                    path: self.binary.clone(),
+                    source,
+                });
+            }
+            if let Err(source) = stdin.shutdown().await {
+                let _ = child.start_kill();
+                let _ = child.wait().await;
+                return Err(BloodCoreError::Io {
+                    path: self.binary.clone(),
+                    source,
+                });
+            }
+        }
+
+        let output = child
+            .wait_with_output()
+            .await
+            .map_err(|source| BloodCoreError::Io {
+                path: self.binary.clone(),
+                source,
+            })?;
+        if !output.status.success() {
+            let stderr = String::from_utf8_lossy(&output.stderr)
+                .trim()
+                .chars()
+                .take(400)
+                .collect::<String>();
+            return Err(BloodCoreError::SidecarFailed {
+                code: output.status.code(),
+                stderr,
+            });
+        }
+        if output.stdout.iter().all(u8::is_ascii_whitespace) {
+            return Err(BloodCoreError::InvalidOutput(
+                "sidecar returned empty stdout".into(),
+            ));
+        }
+        let value: Value = serde_json::from_slice(&output.stdout)
+            .map_err(|e| BloodCoreError::InvalidOutput(format!("invalid JSON: {e}")))?;
+        if !value.is_object() {
+            return Err(BloodCoreError::InvalidOutput(
+                "sidecar response is not a JSON object".into(),
+            ));
+        }
+        Ok(value)
+    }
+
+    /// Validate a BloodQL request into a typed plan or typed rejection.
+    pub async fn plan(&self, query: &str) -> Result<BloodQlResult, BloodCoreError> {
+        let response = self
+            .run_op(&json!({"op": "bloodql", "query": query}))
+            .await?;
+        parse_plan_response(&response)
+    }
+
+    /// Evaluate the quality gate through the sidecar with trusted atoms provided by the host.
+    pub async fn gate(
+        &self,
+        atom: &KnowledgeAtom,
+        trusted: &[KnowledgeAtom],
+    ) -> Result<GateOutcome, BloodCoreError> {
+        let trusted_values: Vec<Value> = trusted.iter().map(atom_payload).collect();
+        let request = json!({
+            "op": "gate",
+            "atom": atom_payload(atom),
+            "trusted": trusted_values,
+        });
+        let response = self.run_op(&request).await?;
+        parse_gate_response(&response)
+    }
+}
+
+/// Evaluate the gate through Blood while preserving the Rust store as source of truth.
+///
+/// The host performs the trusted content-hash lookup against the existing store
+/// and passes the matching atom to Blood for the gate decision. No writes occur.
+pub async fn evaluate_gate_via_store(
+    core: &BloodCore,
+    store: &dyn Store,
+    atom: &KnowledgeAtom,
+) -> Result<GateOutcome, BloodCoreError> {
+    // SHA-256 here is exact content-address deduplication only, never security.
+    let hash = crate::hashutil::sha256_hex(&atom.content);
+    let mut trusted = Vec::new();
+    if let Some(existing_id) = store
+        .find_trusted_by_content_hash(&hash)
+        .await
+        .map_err(|e| BloodCoreError::Store(format!("find_trusted_by_content_hash: {e}")))?
+    {
+        let existing = store
+            .get(&existing_id)
+            .await
+            .map_err(|e| BloodCoreError::Store(format!("get {existing_id}: {e}")))?
+            .ok_or_else(|| {
+                BloodCoreError::Store(format!(
+                    "trusted atom {existing_id} disappeared after content-hash lookup"
+                ))
+            })?;
+        trusted.push(existing);
+    }
+    core.gate(atom, &trusted).await
+}
+
+/// BloodQL operation kinds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BloodQlOp {
+    Search,
+    Recall,
+    Cite,
+    WhoKnows,
+}
+
+/// Typed BloodQL plan. This is an internal retrieval-plan boundary, not raw SQL.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BloodQlPlan {
+    pub op: BloodQlOp,
+    pub query: String,
+    pub project: Option<String>,
+    pub limit: u64,
+    pub trusted_only: bool,
+    pub tags: Vec<String>,
+}
+
+/// Typed BloodQL parse/validation error.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BloodQlError {
+    pub code: String,
+    pub message: String,
+}
+
+/// Result of validating BloodQL text.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum BloodQlResult {
+    Plan(BloodQlPlan),
+    Rejected(BloodQlError),
+}
+
+fn atom_payload(atom: &KnowledgeAtom) -> Value {
+    json!({
+        "id": &atom.id,
+        "source": &atom.source,
+        "source_id": &atom.source_id,
+        "title": &atom.title,
+        "summary": &atom.summary,
+        "content": &atom.content,
+        "resolution": &atom.resolution,
+        "tags": &atom.tags,
+        "metadata": &atom.metadata,
+        "soft_labels": &atom.soft_labels,
+        "trust_lane": atom.trust_lane.as_str(),
+        "indexed_at": atom.indexed_at.to_rfc3339(),
+    })
+}
+
+fn parse_gate_response(response: &Value) -> Result<GateOutcome, BloodCoreError> {
+    let obj = response
+        .as_object()
+        .ok_or_else(|| BloodCoreError::InvalidOutput("gate response is not an object".into()))?;
+    let outcome = obj
+        .get("outcome")
+        .and_then(Value::as_str)
+        .ok_or_else(|| BloodCoreError::InvalidOutput("gate response missing outcome".into()))?;
+    match outcome {
+        "trusted" => {
+            if obj.len() != 1 {
+                return Err(BloodCoreError::InvalidOutput(
+                    "trusted gate response has unexpected fields".into(),
+                ));
+            }
+            Ok(GateOutcome::Trusted)
+        }
+        "quarantine" => {
+            if obj.len() != 2 {
+                return Err(BloodCoreError::InvalidOutput(
+                    "quarantine gate response has missing or unexpected fields".into(),
+                ));
+            }
+            let reason = obj
+                .get("reason")
+                .and_then(Value::as_str)
+                .filter(|r| !r.trim().is_empty())
+                .ok_or_else(|| {
+                    BloodCoreError::InvalidOutput(
+                        "quarantine gate response missing non-empty reason".into(),
+                    )
+                })?;
+            Ok(GateOutcome::Quarantine {
+                reason: reason.to_string(),
+            })
+        }
+        other => Err(BloodCoreError::InvalidOutput(format!(
+            "unexpected gate outcome: {other}"
+        ))),
+    }
+}
+
+fn parse_plan_response(response: &Value) -> Result<BloodQlResult, BloodCoreError> {
+    let obj = response
+        .as_object()
+        .ok_or_else(|| BloodCoreError::InvalidOutput("BloodQL response is not an object".into()))?;
+    let ok = obj.get("ok").and_then(Value::as_bool).ok_or_else(|| {
+        BloodCoreError::InvalidOutput("BloodQL response missing boolean ok".into())
+    })?;
+    if ok {
+        if obj.len() != 2 || !obj.contains_key("plan") {
+            return Err(BloodCoreError::InvalidOutput(
+                "BloodQL success response must contain only ok and plan".into(),
+            ));
+        }
+        let plan: BloodQlPlan = serde_json::from_value(obj["plan"].clone())
+            .map_err(|e| BloodCoreError::InvalidOutput(format!("invalid BloodQL plan: {e}")))?;
+        validate_plan(&plan)?;
+        Ok(BloodQlResult::Plan(plan))
+    } else {
+        if obj.len() != 2 || !obj.contains_key("error") {
+            return Err(BloodCoreError::InvalidOutput(
+                "BloodQL rejection response must contain only ok and error".into(),
+            ));
+        }
+        let err: BloodQlError = serde_json::from_value(obj["error"].clone())
+            .map_err(|e| BloodCoreError::InvalidOutput(format!("invalid BloodQL error: {e}")))?;
+        if err.code.trim().is_empty() || err.message.trim().is_empty() {
+            return Err(BloodCoreError::InvalidOutput(
+                "BloodQL error code and message must not be empty".into(),
+            ));
+        }
+        Ok(BloodQlResult::Rejected(err))
+    }
+}
+
+fn validate_plan(plan: &BloodQlPlan) -> Result<(), BloodCoreError> {
+    if plan.query.trim().is_empty() {
+        return Err(BloodCoreError::InvalidPlan(
+            "query must not be empty".into(),
+        ));
+    }
+    if !(1..=50).contains(&plan.limit) {
+        return Err(BloodCoreError::InvalidPlan(
+            "limit must be between 1 and 50".into(),
+        ));
+    }
+    if plan.op == BloodQlOp::Cite && (plan.limit != 1 || !plan.tags.is_empty()) {
+        return Err(BloodCoreError::InvalidPlan(
+            "cite plans require limit 1 and no tags".into(),
+        ));
+    }
+    if let Some(project) = &plan.project {
+        if project.is_empty() || project.trim() != project || project.chars().count() > 64 {
+            return Err(BloodCoreError::InvalidPlan(
+                "project must be a trimmed non-empty value of at most 64 chars".into(),
+            ));
+        }
+    }
+    let mut seen = HashSet::new();
+    for tag in &plan.tags {
+        if tag.is_empty() || tag.trim() != tag {
+            return Err(BloodCoreError::InvalidPlan(
+                "tags must be trimmed non-empty values".into(),
+            ));
+        }
+        if !seen.insert(tag.as_str()) {
+            return Err(BloodCoreError::InvalidPlan("tags must be unique".into()));
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn accepts_valid_plan() {
+        let response = json!({
+            "ok": true,
+            "plan": {
+                "op": "search",
+                "query": "deploy notes",
+                "project": "team-a",
+                "limit": 5,
+                "trusted_only": false,
+                "tags": ["ops", "release"]
+            }
+        });
+        let parsed = parse_plan_response(&response).unwrap();
+        match parsed {
+            BloodQlResult::Plan(plan) => {
+                assert_eq!(plan.op, BloodQlOp::Search);
+                assert_eq!(plan.query, "deploy notes");
+                assert_eq!(plan.project.as_deref(), Some("team-a"));
+                assert_eq!(plan.limit, 5);
+                assert!(!plan.trusted_only);
+                assert_eq!(plan.tags, vec!["ops", "release"]);
+            }
+            BloodQlResult::Rejected(err) => panic!("unexpected rejection: {err:?}"),
+        }
+    }
+
+    #[test]
+    fn rejects_raw_sql_field() {
+        let response = json!({
+            "ok": true,
+            "plan": {
+                "op": "search",
+                "query": "deploy",
+                "project": null,
+                "limit": 10,
+                "trusted_only": true,
+                "tags": [],
+                "sql": "SELECT * FROM knowledge_atoms"
+            }
+        });
+        let err = parse_plan_response(&response).unwrap_err();
+        assert!(matches!(err, BloodCoreError::InvalidOutput(_)));
+    }
+
+    #[test]
+    fn rejects_invalid_cite_plan() {
+        let response = json!({
+            "ok": true,
+            "plan": {
+                "op": "cite",
+                "query": "quote",
+                "project": null,
+                "limit": 2,
+                "trusted_only": true,
+                "tags": []
+            }
+        });
+        let err = parse_plan_response(&response).unwrap_err();
+        assert!(matches!(err, BloodCoreError::InvalidPlan(_)));
+    }
+
+    #[test]
+    fn rejects_duplicate_or_padded_tags() {
+        for tags in [json!(["ops", "ops"]), json!([" ops "]), json!([""])] {
+            let response = json!({
+                "ok": true,
+                "plan": {
+                    "op": "search",
+                    "query": "deploy",
+                    "project": null,
+                    "limit": 10,
+                    "trusted_only": true,
+                    "tags": tags
+                }
+            });
+            let err = parse_plan_response(&response).unwrap_err();
+            assert!(matches!(err, BloodCoreError::InvalidPlan(_)));
+        }
+    }
+
+    #[test]
+    fn accepts_rejection() {
+        let response = json!({
+            "ok": false,
+            "error": {"code": "unknown_op", "message": "op must be search, recall, cite, or who_knows"}
+        });
+        match parse_plan_response(&response).unwrap() {
+            BloodQlResult::Rejected(err) => assert_eq!(err.code, "unknown_op"),
+            BloodQlResult::Plan(plan) => panic!("unexpected plan: {plan:?}"),
+        }
+    }
+
+    #[test]
+    fn gate_response_is_strict() {
+        assert_eq!(
+            parse_gate_response(&json!({"outcome": "trusted"})).unwrap(),
+            GateOutcome::Trusted
+        );
+        assert_eq!(
+            parse_gate_response(&json!({"outcome": "quarantine", "reason": "untagged"})).unwrap(),
+            GateOutcome::Quarantine {
+                reason: "untagged".into()
+            }
+        );
+        assert!(matches!(
+            parse_gate_response(&json!({"outcome": "trusted", "reason": "x"})),
+            Err(BloodCoreError::InvalidOutput(_))
+        ));
+        assert!(matches!(
+            parse_gate_response(&json!({"outcome": "quarantine"})),
+            Err(BloodCoreError::InvalidOutput(_))
+        ));
+    }
+}

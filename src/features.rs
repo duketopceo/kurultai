@@ -52,6 +52,12 @@ pub const ALL: &[FeatureSpec] = &[
         default_on: false,
         summary: "Shared team/company hub (Wave G — not shipped)",
     },
+    FeatureSpec {
+        id: "blood_core",
+        since: "0.5.2",
+        default_on: false,
+        summary: "Experimental Blood deterministic sidecar (no storage/network change)",
+    },
 ];
 
 /// Whether `id` is on after env overlay.
@@ -103,6 +109,9 @@ mod tests {
             .iter()
             .any(|f| f.id == "hub" && !f.default_on && f.since == "0.5.0"));
         assert!(ALL.iter().any(|f| f.id == "brain_ui" && f.since == "0.4.0"));
+        assert!(ALL
+            .iter()
+            .any(|f| f.id == "blood_core" && !f.default_on && f.since == "0.5.2"));
     }
 
     #[test]

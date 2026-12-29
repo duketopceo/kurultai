@@ -2,7 +2,7 @@
 index: kurultai/v1
 folder: src
 parent: INDEX.md
-updated: 2026-08-16
+updated: 2026-12-28
 version: 1
 ---
 
@@ -40,10 +40,12 @@ version: 1
 |------|------|-------|---------|-------|-----|-----------|
 | [`activity.rs`](activity.rs) | In-memory activity events for Brain UI / status | — | `src/mcp/brain.rs` | 2026-07-25 | 1 | 2026-08-16 indexed (v1 seed) |
 | [`art.rs`](art.rs) | Yurt terminal banner art | — | `src/config/file.rs` · `src/config/loader.rs` | 2026-07-26 | 1 | 2026-08-16 indexed (v1 seed) |
+| [`blood_core.rs`](blood_core.rs) | Optional Blood sidecar client, strict BloodQL plan boundary, and store-backed gate bridge (`blood-core` feature) | `src/features` · `src/quality` · `src/store` · `src/types` | `src/quality/gate.rs` · `tests/blood_sidecar.rs` · `tests/blood_hook.rs` | 2026-12-28 | 1 | 2026-12-28 added Phase 1/2 sidecar boundary |
+| [`blood_core_tests.rs`](blood_core_tests.rs) | Rust differential oracle over 68 non-BloodQL fixtures plus 23 typed BloodQL checks | `src/blood_core` · `src/query` · `src/quality` · `src/store` | — | 2026-12-28 | 1 | 2026-12-28 added Phase 1 differential oracle |
 | [`doctor.rs`](doctor.rs) | kurultai doctor PASS/FAIL/WARN diagnostics | `src/config` · `src/embed` · `src/environment` · `src/error` · `src/mcp` | — | 2026-08-13 | 1 | 2026-08-16 indexed (v1 seed) |
 | [`environment.rs`](environment.rs) | KURULTAI_ENV paths (dev/staging/prod store locations) | `src/error` | `src/app/context.rs` · `src/config/loader.rs` · `src/doctor.rs` · `src/logging.rs` · `src/types.rs` | 2026-08-01 | 1 | 2026-08-16 indexed (v1 seed) |
 | [`error.rs`](error.rs) | KurultaiError and Result | — | `src/app/context.rs` · `src/config/loader.rs` · `src/config/mod.rs` · `src/connectors/appflowy.rs` · `src/connectors/dayflow.rs` | 2026-07-18 | 1 | 2026-08-16 indexed (v1 seed) |
-| [`features.rs`](features.rs) | Versioned feature flags (fts, brain_ui, mcp_http, hub) | — | — | 2026-08-14 | 1 | 2026-08-16 indexed (v1 seed) |
+| [`features.rs`](features.rs) | Versioned feature flags (fts, brain_ui, mcp_http, hub, blood_core) | — | — | 2026-08-14 | 1 | 2026-08-16 indexed (v1 seed) |
 | [`hashutil.rs`](hashutil.rs) | Content hashing for incremental index skip | — | `src/connectors/dayflow.rs` · `src/connectors/github.rs` · `src/connectors/pond.rs` · `src/http/auth.rs` · `src/http/ingest.rs` | 2026-07-21 | 1 | 2026-08-16 indexed (v1 seed) |
 | [`lib.rs`](lib.rs) | Crate root: module graph and public error/env re-exports | — | — | 2026-08-14 | 1 | 2026-08-16 indexed (v1 seed) |
 | [`logging.rs`](logging.rs) | tracing-subscriber setup | `src/environment` · `src/error` | — | 2026-07-21 | 1 | 2026-08-16 indexed (v1 seed) |
@@ -55,5 +57,6 @@ version: 1
 
 ## Recent
 
+- 2026-12-28 — added Blood sidecar boundary and differential tests
 - 2026-08-16 — indexed this folder (v1 seed)
 

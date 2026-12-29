@@ -1691,7 +1691,7 @@ fn parse_ontology_link(raw: OntologyLinkRaw) -> Option<OntologyLink> {
 }
 
 /// Build a safe FTS5 MATCH query from free text (AND of quoted tokens).
-fn sanitize_fts_query(query: &str) -> String {
+pub(crate) fn sanitize_fts_query(query: &str) -> String {
     query
         .split_whitespace()
         .filter(|t| t.chars().any(|c| c.is_alphanumeric()))

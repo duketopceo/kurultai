@@ -48,7 +48,7 @@ fn resort_by_score(results: &mut [SearchResult]) {
 }
 
 /// Post-RRF boost when the query matches a soft label (#113).
-fn apply_soft_label_boost(query: &str, results: &mut [SearchResult]) {
+pub(crate) fn apply_soft_label_boost(query: &str, results: &mut [SearchResult]) {
     let q = query.to_lowercase();
     let mut boosted = false;
     for r in results.iter_mut() {
@@ -66,7 +66,7 @@ fn apply_soft_label_boost(query: &str, results: &mut [SearchResult]) {
 }
 
 /// Post-RRF light boost from atom `quality_score` metadata (trusted only).
-fn apply_quality_score_boost(results: &mut [SearchResult]) {
+pub(crate) fn apply_quality_score_boost(results: &mut [SearchResult]) {
     let mut boosted = false;
     for r in results.iter_mut() {
         if r.atom.trust_lane != TrustLane::Trusted {

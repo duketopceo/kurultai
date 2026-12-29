@@ -1,6 +1,8 @@
 pub mod activity;
 pub mod app;
 pub mod art;
+#[cfg(feature = "blood-core")]
+pub mod blood_core;
 pub mod brain;
 pub mod config;
 pub mod connectors;
@@ -33,3 +35,6 @@ pub mod write_policy;
 
 pub use environment::Environment;
 pub use error::{KurultaiError, Result};
+
+#[cfg(all(test, feature = "blood-core"))]
+mod blood_core_tests;

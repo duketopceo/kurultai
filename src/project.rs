@@ -44,12 +44,17 @@ pub fn normalize_project(project: &str) -> String {
 /// Resolve the project for a call: explicit argument, else `KURULTAI_PROJECT`,
 /// else [`DEFAULT_PROJECT`].
 pub fn resolve_project(explicit: Option<&str>) -> String {
+    resolve_project_from(explicit, std::env::var(PROJECT_ENV).ok().as_deref())
+}
+
+/// Pure helper for callers that already resolved the env value (tests, oracle).
+pub(crate) fn resolve_project_from(explicit: Option<&str>, env_value: Option<&str>) -> String {
     let from_arg = explicit.map(str::trim).filter(|p| !p.is_empty());
     match from_arg {
         Some(p) => normalize_project(p),
-        None => match std::env::var(PROJECT_ENV) {
-            Ok(v) if !v.trim().is_empty() => normalize_project(&v),
-            _ => DEFAULT_PROJECT.to_string(),
+        None => match env_value.map(str::trim).filter(|v| !v.is_empty()) {
+            Some(v) => normalize_project(v),
+            None => DEFAULT_PROJECT.to_string(),
         },
     }
 }

@@ -124,7 +124,7 @@ pub fn atomize_bytes(
 
 // ── Markdown ─────────────────────────────────────────────────────────────────
 
-fn atomize_markdown(
+pub(crate) fn atomize_markdown(
     source: &str,
     rel_path: &str,
     text: &str,
@@ -192,7 +192,7 @@ fn atomize_markdown(
     atoms
 }
 
-fn split_frontmatter(text: &str) -> (HashMap<String, String>, &str) {
+pub(crate) fn split_frontmatter(text: &str) -> (HashMap<String, String>, &str) {
     let text = text.trim_start_matches('\u{feff}');
     if let Some(rest) = text.strip_prefix("---\n") {
         if let Some(end) = rest.find("\n---\n") {
@@ -230,7 +230,7 @@ fn parse_simple_yaml(yaml: &str) -> HashMap<String, String> {
     map
 }
 
-fn parse_tags(raw: Option<&str>) -> Vec<String> {
+pub(crate) fn parse_tags(raw: Option<&str>) -> Vec<String> {
     let Some(raw) = raw else {
         return vec![];
     };
@@ -246,7 +246,7 @@ fn parse_tags(raw: Option<&str>) -> Vec<String> {
 /// a heading like `# IT Doc` has a space after `#`, while a tag line like
 /// `#ops #deploy` has no space between `#` and the word. Returns the deduped tag
 /// set across all matching lines (tag word without the leading `#`).
-fn parse_hashtag_line_tags(body: &str) -> Vec<String> {
+pub(crate) fn parse_hashtag_line_tags(body: &str) -> Vec<String> {
     let mut tags = Vec::new();
     let mut seen = std::collections::HashSet::new();
     for line in body.lines() {
@@ -290,12 +290,12 @@ fn parse_hashtag_line(line: &str) -> Option<Vec<String>> {
     }
 }
 
-struct Chunk {
-    heading: String,
-    body: String,
+pub(crate) struct Chunk {
+    pub(crate) heading: String,
+    pub(crate) body: String,
 }
 
-fn chunk_markdown(body: &str) -> Vec<Chunk> {
+pub(crate) fn chunk_markdown(body: &str) -> Vec<Chunk> {
     let mut chunks: Vec<Chunk> = Vec::new();
     let mut current_heading = String::new();
     let mut current_body = String::new();
@@ -515,7 +515,7 @@ fn json_type_name(v: &Value) -> &'static str {
 
 // ── Plain text ───────────────────────────────────────────────────────────────
 
-fn atomize_plain(
+pub(crate) fn atomize_plain(
     source: &str,
     rel_path: &str,
     text: &str,
