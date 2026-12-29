@@ -14,10 +14,12 @@ use crate::types::KnowledgeAtom;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::HashSet;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Stdio;
-use tokio::io::AsyncWriteExt;
-use tokio::process::Command;
+use std::time::Duration;
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
+use tokio::process::{Child, Command};
+use tokio::time::{timeout_at, Instant};
 
 /// Runtime feature flag id for the Blood sidecar path.
 pub const FEATURE_ID: &str = "blood_core";
@@ -25,17 +27,33 @@ pub const FEATURE_ID: &str = "blood_core";
 /// Env override for the compiled Blood JSON CLI binary.
 pub const BINARY_ENV: &str = "KURULTAI_BLOOD_CORE_BIN";
 
+/// Default wall-clock limit for one sidecar invocation.
+pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(5);
+/// Maximum stdout accepted from one sidecar invocation.
+pub const MAX_STDOUT_BYTES: usize = 1024 * 1024;
+/// Maximum stderr accepted from one sidecar invocation.
+pub const MAX_STDERR_BYTES: usize = 64 * 1024;
+
+const SAFE_CHILD_PATH: &str = "/usr/bin:/bin:/usr/sbin:/sbin";
+const KILL_WAIT_TIMEOUT: Duration = Duration::from_secs(1);
+
 /// Errors from the experimental sidecar boundary.
 #[derive(Debug, thiserror::Error)]
 pub enum BloodCoreError {
     #[error("Blood core sidecar not found at {}", .path.display())]
     Unavailable { path: PathBuf },
+    #[error("invalid Blood core sidecar binary at {}: {reason}", .path.display())]
+    InvalidBinary { path: PathBuf, reason: String },
     #[error("Blood core sidecar I/O at {}: {source}", .path.display())]
     Io {
         path: PathBuf,
         #[source]
         source: std::io::Error,
     },
+    #[error("Blood core sidecar timed out after {timeout_ms}ms at {}", .path.display())]
+    TimedOut { path: PathBuf, timeout_ms: u64 },
+    #[error("Blood core sidecar {stream} exceeded {limit} bytes")]
+    OutputLimit { stream: &'static str, limit: usize },
     #[error("serialize Blood sidecar request: {0}")]
     Serialize(#[from] serde_json::Error),
     #[error("Blood sidecar failed (code {code:?}): {stderr}")]
@@ -52,6 +70,7 @@ pub enum BloodCoreError {
 #[derive(Debug, Clone)]
 pub struct BloodCore {
     binary: PathBuf,
+    timeout: Duration,
 }
 
 /// Resolve the binary path from `KURULTAI_BLOOD_CORE_BIN`, else the branch build.
@@ -71,88 +90,241 @@ pub fn runtime_enabled() -> bool {
     crate::features::enabled(FEATURE_ID)
 }
 
+fn validate_binary(path: &Path) -> Result<(), BloodCoreError> {
+    if path.as_os_str().is_empty() {
+        return Err(BloodCoreError::InvalidBinary {
+            path: path.to_path_buf(),
+            reason: "binary path is empty".into(),
+        });
+    }
+    if !path.is_absolute() {
+        return Err(BloodCoreError::InvalidBinary {
+            path: path.to_path_buf(),
+            reason: "binary path must be absolute".into(),
+        });
+    }
+    let metadata = match std::fs::metadata(path) {
+        Ok(metadata) => metadata,
+        Err(source) if source.kind() == std::io::ErrorKind::NotFound => {
+            return Err(BloodCoreError::Unavailable {
+                path: path.to_path_buf(),
+            });
+        }
+        Err(source) => {
+            return Err(BloodCoreError::Io {
+                path: path.to_path_buf(),
+                source,
+            });
+        }
+    };
+    if !metadata.is_file() {
+        return Err(BloodCoreError::InvalidBinary {
+            path: path.to_path_buf(),
+            reason: "not a regular file".into(),
+        });
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        if metadata.permissions().mode() & 0o111 == 0 {
+            return Err(BloodCoreError::InvalidBinary {
+                path: path.to_path_buf(),
+                reason: "not executable".into(),
+            });
+        }
+    }
+    Ok(())
+}
+
+async fn read_bounded<R>(
+    mut reader: R,
+    limit: usize,
+    stream: &'static str,
+    path: &Path,
+) -> Result<Vec<u8>, BloodCoreError>
+where
+    R: AsyncRead + Unpin,
+{
+    let mut out = Vec::new();
+    let mut buf = [0u8; 8192];
+    loop {
+        let read = reader
+            .read(&mut buf)
+            .await
+            .map_err(|source| BloodCoreError::Io {
+                path: path.to_path_buf(),
+                source,
+            })?;
+        if read == 0 {
+            break;
+        }
+        if out.len().saturating_add(read) > limit {
+            return Err(BloodCoreError::OutputLimit { stream, limit });
+        }
+        out.extend_from_slice(&buf[..read]);
+    }
+    Ok(out)
+}
+
+async fn terminate_child(child: &mut Child, pid: Option<u32>) {
+    #[cfg(unix)]
+    if let Some(pid) = pid {
+        // Tokio starts the child in its own process group (see run_op), so
+        // killing the negative PID also stops any descendants it spawned.
+        unsafe {
+            libc::kill(-(pid as i32), libc::SIGKILL);
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = pid;
+    let _ = child.start_kill();
+    let _ = tokio::time::timeout(KILL_WAIT_TIMEOUT, child.wait()).await;
+}
+
 impl BloodCore {
     /// Construct a client for an explicit binary path (existence checked on run).
     pub fn new(binary: impl Into<PathBuf>) -> Self {
         Self {
             binary: binary.into(),
+            timeout: DEFAULT_TIMEOUT,
         }
+    }
+
+    /// Override the wall-clock timeout for one sidecar invocation.
+    pub fn with_timeout(mut self, timeout: Duration) -> Self {
+        self.timeout = timeout;
+        self
     }
 
     /// Construct a client using the env override or the branch build path.
     pub fn from_env() -> Result<Self, BloodCoreError> {
         let path = default_binary_path();
-        if !path.is_file() {
-            return Err(BloodCoreError::Unavailable { path });
+        validate_binary(&path)?;
+        Ok(Self {
+            binary: path,
+            timeout: DEFAULT_TIMEOUT,
+        })
+    }
+
+    fn timeout_error(&self) -> BloodCoreError {
+        BloodCoreError::TimedOut {
+            path: self.binary.clone(),
+            timeout_ms: u64::try_from(self.timeout.as_millis()).unwrap_or(u64::MAX),
         }
-        Ok(Self { binary: path })
     }
 
     /// Run one JSON operation and return the parsed JSON object.
     pub(crate) async fn run_op(&self, request: &Value) -> Result<Value, BloodCoreError> {
+        validate_binary(&self.binary)?;
         let bytes = serde_json::to_vec(request)?;
-        let mut child = Command::new(&self.binary)
+        let mut command = Command::new(&self.binary);
+        command
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .kill_on_drop(true)
-            .spawn()
-            .map_err(|source| {
-                if source.kind() == std::io::ErrorKind::NotFound {
-                    BloodCoreError::Unavailable {
-                        path: self.binary.clone(),
-                    }
-                } else {
-                    BloodCoreError::Io {
-                        path: self.binary.clone(),
-                        source,
-                    }
-                }
-            })?;
-
-        if let Some(mut stdin) = child.stdin.take() {
-            if let Err(source) = stdin.write_all(&bytes).await {
-                let _ = child.start_kill();
-                let _ = child.wait().await;
-                return Err(BloodCoreError::Io {
-                    path: self.binary.clone(),
-                    source,
-                });
-            }
-            if let Err(source) = stdin.shutdown().await {
-                let _ = child.start_kill();
-                let _ = child.wait().await;
-                return Err(BloodCoreError::Io {
-                    path: self.binary.clone(),
-                    source,
-                });
-            }
+            .env_clear()
+            .env("PATH", SAFE_CHILD_PATH);
+        #[cfg(unix)]
+        {
+            command.process_group(0);
         }
+        let mut child = command.spawn().map_err(|source| {
+            if source.kind() == std::io::ErrorKind::NotFound {
+                BloodCoreError::Unavailable {
+                    path: self.binary.clone(),
+                }
+            } else {
+                BloodCoreError::Io {
+                    path: self.binary.clone(),
+                    source,
+                }
+            }
+        })?;
+        let child_pid = child.id();
 
-        let output = child
-            .wait_with_output()
-            .await
-            .map_err(|source| BloodCoreError::Io {
-                path: self.binary.clone(),
-                source,
-            })?;
-        if !output.status.success() {
-            let stderr = String::from_utf8_lossy(&output.stderr)
+        let stdin = child.stdin.take();
+        let stdout = child.stdout.take().ok_or_else(|| BloodCoreError::Io {
+            path: self.binary.clone(),
+            source: std::io::Error::other("sidecar stdout pipe was not captured"),
+        })?;
+        let stderr = child.stderr.take().ok_or_else(|| BloodCoreError::Io {
+            path: self.binary.clone(),
+            source: std::io::Error::other("sidecar stderr pipe was not captured"),
+        })?;
+
+        let path = self.binary.clone();
+        let deadline = Instant::now() + self.timeout;
+        let io = async {
+            let write = async {
+                if let Some(mut stdin) = stdin {
+                    stdin
+                        .write_all(&bytes)
+                        .await
+                        .map_err(|source| BloodCoreError::Io {
+                            path: path.clone(),
+                            source,
+                        })?;
+                    stdin
+                        .shutdown()
+                        .await
+                        .map_err(|source| BloodCoreError::Io {
+                            path: path.clone(),
+                            source,
+                        })?;
+                }
+                Ok::<(), BloodCoreError>(())
+            };
+            let stdout = read_bounded(stdout, MAX_STDOUT_BYTES, "stdout", &path);
+            let stderr = read_bounded(stderr, MAX_STDERR_BYTES, "stderr", &path);
+            let (_, stdout, stderr) = tokio::try_join!(write, stdout, stderr)?;
+            Ok::<(Vec<u8>, Vec<u8>), BloodCoreError>((stdout, stderr))
+        };
+
+        let (stdout, stderr) = match timeout_at(deadline, io).await {
+            Ok(Ok(output)) => output,
+            Ok(Err(error)) => {
+                terminate_child(&mut child, child_pid).await;
+                return Err(error);
+            }
+            Err(_) => {
+                terminate_child(&mut child, child_pid).await;
+                return Err(self.timeout_error());
+            }
+        };
+
+        let status = match timeout_at(deadline, child.wait()).await {
+            Ok(Ok(status)) => status,
+            Ok(Err(source)) => {
+                terminate_child(&mut child, child_pid).await;
+                return Err(BloodCoreError::Io {
+                    path: self.binary.clone(),
+                    source,
+                });
+            }
+            Err(_) => {
+                terminate_child(&mut child, child_pid).await;
+                return Err(self.timeout_error());
+            }
+        };
+
+        if !status.success() {
+            let stderr = String::from_utf8_lossy(&stderr)
                 .trim()
                 .chars()
                 .take(400)
                 .collect::<String>();
             return Err(BloodCoreError::SidecarFailed {
-                code: output.status.code(),
+                code: status.code(),
                 stderr,
             });
         }
-        if output.stdout.iter().all(u8::is_ascii_whitespace) {
+        if stdout.iter().all(u8::is_ascii_whitespace) {
             return Err(BloodCoreError::InvalidOutput(
                 "sidecar returned empty stdout".into(),
             ));
         }
-        let value: Value = serde_json::from_slice(&output.stdout)
+        let value: Value = serde_json::from_slice(&stdout)
             .map_err(|e| BloodCoreError::InvalidOutput(format!("invalid JSON: {e}")))?;
         if !value.is_object() {
             return Err(BloodCoreError::InvalidOutput(

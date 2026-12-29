@@ -26,6 +26,7 @@ Phase 1/2 wiring adds an optional Blood sidecar behind Cargo feature `blood-core
 | `../tests/blood_reads_mcp.rs` | MCP read-path tests: feature off/on dispatch, exact plan validation, trust/project/source/cite/who_knows parity, auth gate, and fail-closed fallbacks |
 | `../tests/blood_reads_cli.rs` | CLI read-path test: feature off/on dispatch for `search` and `who-knows`, sidecar request log, and fixture output parity |
 | `../tests/blood_reads_http.rs` | HTTP read-path tests: feature off/on dispatch for search GET/POST, recall, cite, and who_knows, bearer auth rejection before dispatch, exact plans, and fail-closed fallbacks with store-invariance checks |
+| `../tests/blood_sidecar_hardening.rs` | Sidecar boundary tests: timeout with process-group cleanup, binary path validation, inherited environment scrubbing, stdout/stderr caps, malformed output, and stderr truncation |
 
 ## Ported behavior
 
@@ -67,8 +68,9 @@ python3 tools/parity.py
 
 - Cargo feature: `blood-core` (default off in `Cargo.toml`).
 - Runtime flag: `KURULTAI_FEATURE_BLOOD_CORE=1` (catalog id `blood_core`, default off).
-- Binary path: `KURULTAI_BLOOD_CORE_BIN`, else `<repo>/blood/kurultai-core`.
+- Binary path: `KURULTAI_BLOOD_CORE_BIN`, else `<repo>/blood/kurultai-core`. The path must be absolute, a regular file, and executable on Unix.
 - Host boundary: `src/blood_core.rs`. Calls spawn the Blood binary over stdin/stdout JSON. Storage remains Rust-owned: `quality::gate::evaluate` keeps the Rust path by default; when both compile feature and runtime flag are on, it asks the Rust store for the trusted content-hash match, loads that atom, and sends the gate decision to Blood. If the binary is missing or fails, the host logs a warning and falls back to the Rust gate.
+- Boundary hardening: each invocation has a 5-second wall-clock timeout (overridable with `BloodCore::with_timeout` for tests) and capped stdout (`1 MiB`) and stderr (`64 KiB`). On Unix the sidecar runs in its own process group and timeout/error cleanup sends `SIGKILL` to the group, then reaps the child. The child environment is cleared and only a fixed `PATH` is set. Empty, malformed, or non-object JSON output is rejected as a sidecar failure.
 - BloodQL: `BloodCore::plan` accepts only strict typed `BloodQlPlan` or typed `BloodQlError`; unknown fields, including `sql`, are rejected. `encode_read_plan` quotes caller text and emits only fixed clauses, and `plan_read_exact` requires the sidecar's typed plan to equal the host request exactly.
 - Read wiring (feature + flag on): MCP `search`, `recall`, `cite`, and `who_knows`; CLI `search` and `who-knows`; and HTTP `search` (GET/POST on `/api/search` and `/search`), `recall` (`/api/recall`), `cite` (`/cite`), and `who_knows` (`/who_knows`) validate a host-built plan through Blood, then execute the existing Rust SQL/store call. The sidecar cannot widen trust, project, limit, op, query, or visibility. Existing HTTP bearer auth middleware remains outermost, so rejected `/api/*` requests never dispatch a plan. Flag off, missing binary, rejection, mismatch, or transport failure uses the unchanged Rust path.
 - Gate dispatch and MCP/CLI/HTTP read-plan validation are the production hooks in this phase. Blood receives JSON and writes no storage or network calls; SHA-256 is used only for exact content-address lookup, never security.
@@ -85,9 +87,10 @@ cargo test --locked --features blood-core --test blood_hook
 cargo test --locked --features blood-core --test blood_reads_mcp
 cargo test --locked --features blood-core --test blood_reads_cli
 cargo test --locked --features blood-core --test blood_reads_http
+cargo test --locked --features blood-core --test blood_sidecar_hardening
 ```
 
-Current branch results: Blood inline tests `22 passed`; parity `99/99`; Rust baseline `242 passed`; feature lib blood-core checks `11 passed` (9 unit checks plus 2 differential tests covering 75 valid fixtures, 23 typed BloodQL checks, and 7 malformed JSON/NDJSON rejection cases); full feature lib `253 passed`; sidecar integration `4 passed` including a real temporary SQLite store gate parity check; runtime hook `1 passed`; MCP read integration `1 passed`; CLI read integration `1 passed`; HTTP read integration `1 passed`; full `cargo test --locked --features blood-core --tests` passed.
+Current branch results: Blood inline tests `22 passed`; parity `99/99`; Rust baseline `242 passed`; feature lib blood-core checks `11 passed` (9 unit checks plus 2 differential tests covering 75 valid fixtures, 23 typed BloodQL checks, and 7 malformed JSON/NDJSON rejection cases); full feature lib `253 passed`; sidecar integration `4 passed` including a real temporary SQLite store gate parity check; runtime hook `1 passed`; MCP read integration `1 passed`; CLI read integration `1 passed`; HTTP read integration `1 passed`; sidecar hardening integration `6 passed`; full `cargo test --locked --features blood-core --tests` passed.
 
 ## JSON CLI operations
 
@@ -115,4 +118,5 @@ BloodQL is a typed front-end plan layer. It does not execute SQL and does not re
 - Blood `std.crypto` is early pre-alpha and unaudited. This branch uses `sha256` only for content-addressed atom IDs and parity fixtures, never for authentication, password storage, or signatures.
 - The Blood core is deterministic and side-effect-free apart from stdout/stderr. Storage, network, filesystem watching, embedding/LLM calls, and MCP/HTTP transport remain host-owned. The gate hook and MCP/CLI/HTTP read-plan adapters are off unless the `blood-core` feature is compiled and `KURULTAI_FEATURE_BLOOD_CORE=1` is set.
 - JSON/NDJSON atomization rejects malformed or non-object records with a generic sidecar `BadInput` error; rejection behavior matches Rust, but exact serde_json diagnostic text is not reproduced. Fallback canonical JSON serialization is fixture-verified; exotic float boundaries outside the fixture set are not exhaustively tested.
+- Sidecar boundary hardening bounds time, I/O, environment, and process cleanup, but does not sandbox the sidecar's filesystem or network access. Unix uses the executable bit check and process-group `SIGKILL`; non-Unix targets only kill and reap the direct child and have not been tested on this branch.
 - Do not treat this branch as a deployable service or a finished rewrite. See `RESEARCH.md` and `PARITY-STATUS.md`.
