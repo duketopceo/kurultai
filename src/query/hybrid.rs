@@ -4,7 +4,7 @@ use crate::brain::{AgentAtomView, DEFAULT_EXCERPT_CAP};
 use crate::embed::Embedder;
 use crate::error::Result;
 use crate::ingest::dump::QUALITY_SCORE_KEY;
-use crate::query::rrf::{candidate_limit, fuse_rrf_ids, RRF_K};
+use crate::query::rrf::{candidate_limit, fuse_rrf_ids, FusedId, RRF_K};
 use crate::rerank::{apply_rerank_order, Reranker};
 use crate::store::{SearchFilter, Store};
 use crate::types::{KnowledgeAtom, SearchResult, TrustLane};
@@ -93,6 +93,27 @@ pub(crate) fn apply_quality_score_boost(results: &mut [SearchResult]) {
     }
 }
 
+/// Fuse ranked arms through the gated Blood sidecar, falling back to Rust on any failure.
+async fn fuse_rrf_runtime(arms: &[(Vec<(String, f64)>, &'static str)]) -> Vec<FusedId> {
+    #[cfg(feature = "blood-core")]
+    if crate::blood_core::runtime_enabled() {
+        match crate::blood_core::BloodCore::from_env() {
+            Ok(core) => match core.fuse_rrf_ids(arms).await {
+                Ok(fused) => return fused,
+                Err(err) => tracing::warn!(
+                    error = %err,
+                    "Blood RRF sidecar failed; using Rust RRF"
+                ),
+            },
+            Err(err) => tracing::warn!(
+                error = %err,
+                "Blood RRF sidecar unavailable; using Rust RRF"
+            ),
+        }
+    }
+    fuse_rrf_ids(arms, RRF_K)
+}
+
 /// Parallel FTS + optional vector, fused with RRF (`k=60`), optional LLM rerank.
 pub async fn hybrid_search(
     store: &Arc<dyn Store>,
@@ -161,7 +182,7 @@ pub async fn hybrid_search_filtered(
 
     let (fts_hits, vec_hits) = tokio::join!(fts_fut, vec_fut);
 
-    let mut fused = fuse_rrf_ids(&[(fts_hits, "fts"), (vec_hits, "vector")], RRF_K);
+    let mut fused = fuse_rrf_runtime(&[(fts_hits, "fts"), (vec_hits, "vector")]).await;
     fused.truncate(limit);
 
     let ids: Vec<String> = fused.iter().map(|f| f.id.clone()).collect();

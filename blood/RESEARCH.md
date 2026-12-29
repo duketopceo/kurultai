@@ -55,7 +55,7 @@ Current architectural judgment: Blood owns the deterministic domain core now; Ru
 
 Today Kurultai has no query DSL. Query surfaces are CLI args, MCP JSON tool arguments, HTTP query/JSON bodies, and store-level filters (`SearchFilter { trusted_only, project }`, fixed SQL predicates, FTS5 MATCH + RRF/boosts). There is no arbitrary SQL execution endpoint.
 
-A BloodQL layer is justified only as a typed, validated front-end DSL/planner that compiles into existing search/recall/cite/who-knows plans and `SearchFilter` values. It sits in front of SQL and existing retrieval; it should not replace SQLite FTS5/vec0/SQL and should not expose raw SQL. The prototype in `main.blood` implements parsing, validation, defaults, and JSON plan output with tests and parity fixtures; host execution is not wired.
+A BloodQL layer is justified only as a typed, validated front-end DSL/planner that compiles into existing search/recall/cite/who-knows plans and `SearchFilter` values. It sits in front of SQL and existing retrieval; it should not replace SQLite FTS5/vec0/SQL and should not expose raw SQL. The prototype in `main.blood` implements parsing, validation, defaults, and JSON plan output with tests and parity fixtures; the Rust host validates typed plans behind the default-off feature and executes existing store calls, while SQL execution remains Rust-owned.
 
 ## 6. Branch strategy and phased plan
 

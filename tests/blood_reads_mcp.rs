@@ -164,7 +164,7 @@ exec "{real}" < "$part"
     write_script(dir, "logging-wrapper.sh", &body)
 }
 
-fn logged_requests(log: &Path) -> Vec<(String, String)> {
+fn logged_requests(log: &Path) -> Vec<(String, Value)> {
     let raw = fs::read_to_string(log).unwrap_or_default();
     raw.lines()
         .filter(|line| !line.trim().is_empty())
@@ -174,13 +174,15 @@ fn logged_requests(log: &Path) -> Vec<(String, String)> {
             });
             let op = req["op"].as_str();
             assert!(
-                matches!(op, Some("bloodql" | "fts_sanitize")),
+                matches!(op, Some("bloodql" | "fts_sanitize" | "rrf")),
                 "unexpected sidecar request: {req}"
             );
-            let query = req["query"]
-                .as_str()
-                .unwrap_or_else(|| panic!("missing query in logged request: {req}"));
-            (op.expect("op checked above").to_string(), query.to_string())
+            if op != Some("rrf") {
+                req["query"]
+                    .as_str()
+                    .unwrap_or_else(|| panic!("missing query in logged request: {req}"));
+            }
+            (op.expect("op checked above").to_string(), req)
         })
         .collect()
 }
@@ -189,7 +191,12 @@ fn logged_queries(log: &Path) -> Vec<String> {
     logged_requests(log)
         .into_iter()
         .filter(|(op, _)| op == "bloodql")
-        .map(|(_, query)| query)
+        .map(|(_, req)| {
+            req["query"]
+                .as_str()
+                .expect("query checked in logged_requests")
+                .to_string()
+        })
         .collect()
 }
 
@@ -197,7 +204,20 @@ fn logged_fts_queries(log: &Path) -> Vec<String> {
     logged_requests(log)
         .into_iter()
         .filter(|(op, _)| op == "fts_sanitize")
-        .map(|(_, query)| query)
+        .map(|(_, req)| {
+            req["query"]
+                .as_str()
+                .expect("query checked in logged_requests")
+                .to_string()
+        })
+        .collect()
+}
+
+fn logged_rrf_requests(log: &Path) -> Vec<Value> {
+    logged_requests(log)
+        .into_iter()
+        .filter(|(op, _)| op == "rrf")
+        .map(|(_, req)| req)
         .collect()
 }
 
@@ -402,6 +422,10 @@ async fn mcp_read_paths_use_bloodql_plan_and_fall_back_safely() {
     assert!(
         fts_queries.iter().all(|q| q == MARKER),
         "unexpected fts_sanitize requests: {fts_queries:?}"
+    );
+    assert!(
+        !logged_rrf_requests(&log).is_empty(),
+        "feature-on MCP reads must dispatch rrf"
     );
 
     // Missing sidecar with the flag on: all four reads fall back to Rust.

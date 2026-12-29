@@ -9,11 +9,12 @@
 //! duplicate lookup, never for authentication or signatures.
 
 use crate::quality::gate::GateOutcome;
+use crate::query::{FusedId, RRF_K};
 use crate::store::Store;
 use crate::types::KnowledgeAtom;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::collections::HashSet;
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
@@ -420,6 +421,117 @@ impl BloodCore {
         }
         Ok(sanitized)
     }
+
+    /// Fuse ranked retrieval arms through the sidecar.
+    pub async fn fuse_rrf_ids(
+        &self,
+        arms: &[(Vec<(String, f64)>, &str)],
+    ) -> Result<Vec<FusedId>, BloodCoreError> {
+        let arms_json: Vec<Value> = arms
+            .iter()
+            .map(|(hits, method)| {
+                json!({
+                    "method": method,
+                    "ids": hits.iter().map(|(id, _)| id).collect::<Vec<_>>(),
+                })
+            })
+            .collect();
+        let response = self
+            .run_op(&json!({"op": "rrf", "arms": arms_json, "k": RRF_K}))
+            .await?;
+        parse_rrf_response(&response, arms)
+    }
+}
+
+/// Validate RRF output structurally against the exact arms sent to Blood.
+fn parse_rrf_response(
+    response: &Value,
+    arms: &[(Vec<(String, f64)>, &str)],
+) -> Result<Vec<FusedId>, BloodCoreError> {
+    let invalid = |message: String| BloodCoreError::InvalidOutput(message);
+
+    let items = response
+        .get("fused")
+        .and_then(Value::as_array)
+        .ok_or_else(|| invalid("RRF response missing array fused".into()))?;
+
+    let mut expected: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
+    for (hits, method) in arms {
+        for (id, _) in hits {
+            expected.entry(id.as_str()).or_default().insert(method);
+        }
+    }
+
+    if items.len() != expected.len() {
+        return Err(invalid(format!(
+            "RRF fused count {} does not match unique input ids {}",
+            items.len(),
+            expected.len()
+        )));
+    }
+
+    let mut seen = HashSet::with_capacity(expected.len());
+    let mut out: Vec<FusedId> = Vec::with_capacity(items.len());
+    for (index, item) in items.iter().enumerate() {
+        let object = item
+            .as_object()
+            .ok_or_else(|| invalid(format!("RRF fused[{index}] is not an object")))?;
+        let id = object
+            .get("id")
+            .and_then(Value::as_str)
+            .ok_or_else(|| invalid(format!("RRF fused[{index}] missing string id")))?;
+        if !seen.insert(id) {
+            return Err(invalid(format!("RRF fused[{index}] duplicate id {id:?}")));
+        }
+        let expected_methods = expected
+            .get(id)
+            .ok_or_else(|| invalid(format!("RRF fused[{index}] unknown id {id:?}")))?;
+        let score = object
+            .get("score")
+            .and_then(Value::as_f64)
+            .filter(|score| score.is_finite() && *score > 0.0)
+            .ok_or_else(|| {
+                invalid(format!(
+                    "RRF fused[{index}] for {id:?} must have a finite positive score"
+                ))
+            })?;
+        let methods_json = object
+            .get("matched_by")
+            .and_then(Value::as_array)
+            .ok_or_else(|| {
+                invalid(format!(
+                    "RRF fused[{index}] for {id:?} missing array matched_by"
+                ))
+            })?;
+        let mut methods = Vec::with_capacity(methods_json.len());
+        for method in methods_json {
+            let method = method.as_str().ok_or_else(|| {
+                invalid(format!(
+                    "RRF fused[{index}] for {id:?} has non-string matched_by"
+                ))
+            })?;
+            methods.push(method);
+        }
+        let expected_methods: Vec<&str> = expected_methods.iter().copied().collect();
+        if methods != expected_methods {
+            return Err(invalid(format!(
+                "RRF fused[{index}] for {id:?} matched_by {methods:?} does not match {expected_methods:?}"
+            )));
+        }
+        if let Some(previous) = out.last() {
+            if score > previous.score || (score == previous.score && id < previous.id.as_str()) {
+                return Err(invalid(format!(
+                    "RRF fused[{index}] for {id:?} violates score/id ordering"
+                )));
+            }
+        }
+        out.push(FusedId {
+            id: id.to_owned(),
+            score,
+            matched_by: methods.into_iter().map(str::to_owned).collect(),
+        });
+    }
+    Ok(out)
 }
 
 /// Accept only the quoted-token syntax produced by the FTS sanitizer.
@@ -977,5 +1089,132 @@ mod tests {
             parse_gate_response(&json!({"outcome": "quarantine"})),
             Err(BloodCoreError::InvalidOutput(_))
         ));
+    }
+
+    fn rrf_arms() -> Vec<(Vec<(String, f64)>, &'static str)> {
+        vec![
+            (
+                vec![("shared".to_string(), 0.9), ("fts".to_string(), 0.5)],
+                "fts",
+            ),
+            (
+                vec![("shared".to_string(), 0.8), ("vec".to_string(), 0.4)],
+                "vector",
+            ),
+        ]
+    }
+
+    fn valid_rrf_response() -> Value {
+        json!({
+            "fused": [
+                {"id": "shared", "score": 0.9, "matched_by": ["fts", "vector"]},
+                {"id": "fts", "score": 0.4, "matched_by": ["fts"]},
+                {"id": "vec", "score": 0.4, "matched_by": ["vector"]}
+            ]
+        })
+    }
+
+    #[test]
+    fn accepts_valid_rrf_output_and_empty_arms() {
+        let parsed = parse_rrf_response(&valid_rrf_response(), &rrf_arms()).unwrap();
+        assert_eq!(parsed.len(), 3);
+        assert_eq!(parsed[0].id, "shared");
+        assert_eq!(parsed[0].score, 0.9);
+        assert_eq!(parsed[0].matched_by, vec!["fts", "vector"]);
+        assert_eq!(parsed[1].id, "fts");
+        assert_eq!(parsed[2].id, "vec");
+
+        let empty_arms: Vec<(Vec<(String, f64)>, &'static str)> =
+            vec![(vec![], "fts"), (vec![], "vector")];
+        let parsed = parse_rrf_response(&json!({"fused": []}), &empty_arms).unwrap();
+        assert!(parsed.is_empty());
+    }
+
+    #[test]
+    fn rejects_structurally_invalid_rrf_output() {
+        let arms = rrf_arms();
+        let mut cases = vec![json!({}), json!({"fused": {}}), json!({"fused": [null]})];
+
+        let mut response = valid_rrf_response();
+        response["fused"].as_array_mut().unwrap().pop();
+        cases.push(response);
+
+        let mut response = valid_rrf_response();
+        response["fused"][0]["id"] = json!(7);
+        cases.push(response);
+
+        let mut response = valid_rrf_response();
+        response["fused"][2]["id"] = json!("ghost");
+        cases.push(response);
+
+        let mut response = valid_rrf_response();
+        response["fused"][2]["id"] = json!("shared");
+        cases.push(response);
+
+        let mut response = valid_rrf_response();
+        response["fused"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("score");
+        cases.push(response);
+
+        for bad_score in [json!("1.0"), json!(0.0), json!(-1.0), json!(null)] {
+            let mut response = valid_rrf_response();
+            response["fused"][0]["score"] = bad_score;
+            cases.push(response);
+        }
+
+        let mut response = valid_rrf_response();
+        response["fused"][0]["score"] = json!(0.2);
+        cases.push(response);
+
+        let mut response = valid_rrf_response();
+        response["fused"][1]["score"] = json!(0.4);
+        response["fused"][2]["score"] = json!(0.4);
+        response["fused"].as_array_mut().unwrap().swap(1, 2);
+        cases.push(response);
+
+        let mut response = valid_rrf_response();
+        response["fused"][0]["matched_by"] = json!(["fts"]);
+        cases.push(response);
+
+        let mut response = valid_rrf_response();
+        response["fused"][0]["matched_by"] = json!(["fts", "silent", "vector"]);
+        cases.push(response);
+
+        let mut response = valid_rrf_response();
+        response["fused"][0]["matched_by"] = json!(["vector", "fts"]);
+        cases.push(response);
+
+        let mut response = valid_rrf_response();
+        response["fused"][0]["matched_by"] = json!(["fts", "fts", "vector"]);
+        cases.push(response);
+
+        let mut response = valid_rrf_response();
+        response["fused"][0]["matched_by"] = json!(["fts", 1, "vector"]);
+        cases.push(response);
+
+        let mut response = valid_rrf_response();
+        response["fused"][0]["matched_by"] = json!("fts");
+        cases.push(response);
+
+        let mut response = valid_rrf_response();
+        response["fused"][1]["matched_by"] = json!(["vector"]);
+        cases.push(response);
+
+        let mut response = valid_rrf_response();
+        response["fused"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("matched_by");
+        cases.push(response);
+
+        for response in cases {
+            let err = parse_rrf_response(&response, &arms).unwrap_err();
+            assert!(
+                matches!(err, BloodCoreError::InvalidOutput(_)),
+                "expected InvalidOutput for {response}, got {err:?}"
+            );
+        }
     }
 }
