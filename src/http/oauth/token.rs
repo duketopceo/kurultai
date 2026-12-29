@@ -8,6 +8,7 @@ use super::{no_store_json, random_hex, same_resource, OAuthConfig};
 use crate::hashutil::{hex_encode, sha256_hex};
 use crate::http::AppState;
 use crate::openrouter_connect::s256_challenge;
+use crate::security::constant_time_eq;
 use crate::store::oauth::ACCESS_TOKEN_TTL;
 use crate::store::{NewOAuthTokens, RefreshOutcome, Store};
 use axum::extract::rejection::FormRejection;
@@ -137,15 +138,6 @@ fn is_code_verifier(verifier: &str) -> bool {
         && verifier
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b'_' | b'~'))
-}
-
-/// Comparison whose duration does not depend on where the inputs differ.
-fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
-    if a.len() != b.len() {
-        return false;
-    }
-    let diff = a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y));
-    std::hint::black_box(diff) == 0
 }
 
 /// PKCE S256: `BASE64URL(SHA256(verifier)) == challenge`.
