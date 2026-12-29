@@ -3,7 +3,7 @@
 //   src/quality/gate.rs, src/quality/merge.rs, src/query/rrf.rs, src/types.rs,
 //   src/query/hybrid.rs, src/rerank/mod.rs, src/store/mod.rs (FTS query),
 //   src/ingest/dump.rs, src/project.rs, src/write_policy.rs, src/memory/tier.rs,
-//   src/mcp/brain.rs (source diversification).
+//   src/brain/mod.rs (AgentAtomView excerpt), src/mcp/brain.rs (source diversification).
 // Storage (SQLite/sqlite-vec), embeddings, LLMs, HTTP/TLS, OS watch and MCP
 // transport stay in the Rust host. This package owns pure decisions only.
 
@@ -2039,6 +2039,18 @@ pub fn merge_budgeted(parts: Vec<str>, cap: u64) -> str {
     take_chars(out, cap)
 }
 
+// ── Agent atom view excerpt (src/brain/mod.rs) ──────────────────────────────
+
+pub fn agent_view_excerpt(summary: str, content: str, excerpt_cap: u64) -> str {
+    let cap = if excerpt_cap < 1 { 1 } else { excerpt_cap }
+    if summary.len() >= cap {
+        take_chars(summary, cap)
+    } else {
+        let remainder = cap - summary.len()
+        "${summary}${take_chars(content, remainder)}"
+    }
+}
+
 // ── Source diversification helper (src/mcp/brain.rs) ────────────────────────
 
 pub fn diversify_by_source(hits: Vec<SearchHit>, limit: u64) -> Vec<SearchHit> {
@@ -2628,6 +2640,17 @@ pub fn run_op(root: std.json.Value) -> std.json.Value fails { BadInput } {
         }
         let o = std.json.object()
         o.push("labels", soft_labels_json(normalize_soft_labels(labels)))
+        return o.finish()
+    }
+    if op == "agent_view_excerpt" {
+        let summary = as_str(field(root.clone(), "summary")?)?
+        let content = as_str(field(root.clone(), "content")?)?
+        let cap = match opt_field(root, "excerpt_cap") {
+            .Some(x) => as_u64(x)?,
+            .None => DEFAULT_EXCERPT_CAP,
+        }
+        let o = std.json.object()
+        o.push("excerpt", std.json.Value.Str { value: agent_view_excerpt(summary, content, cap) })
         return o.finish()
     }
     if op == "vector_cosine" {
@@ -3683,6 +3706,16 @@ test "soft label normalization" {
     assert capped[13].label_id == 15
     let empty = normalize_soft_labels([])
     assert empty.len() == 0
+}
+
+test "agent atom view excerpt" {
+    assert agent_view_excerpt("short", "body", 50) == "shortbody"
+    assert agent_view_excerpt("summary", "content", 5) == "summa"
+    assert agent_view_excerpt("", "abc", 0) == "a"
+    assert agent_view_excerpt("é", "abc", 3) == "éa"
+    assert agent_view_excerpt("éé", "z", 3) == "éé"
+    assert agent_view_excerpt("hi", "🚀éxyz", 6) == "hi🚀éxy"
+    assert agent_view_excerpt("", "", 10) == ""
 }
 
 test "json cli smoke and malformed input" {

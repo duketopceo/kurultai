@@ -5,6 +5,7 @@
 //! BloodQL fixtures validate the typed sidecar plan against the raw sidecar result.
 
 use crate::blood_core::{BloodCore, BloodCoreError, BloodQlError, BloodQlPlan, BloodQlResult};
+use crate::brain::{AgentAtomView, DEFAULT_EXCERPT_CAP};
 use crate::ingest::dump;
 use crate::mcp::brain::diversify_by_source;
 use crate::memory::{classify, TierPolicy};
@@ -321,6 +322,19 @@ async fn rust_oracle(input: &Value) -> Value {
                 })
                 .collect();
             json!({"labels": labels})
+        }
+        "agent_view_excerpt" => {
+            let atom = KnowledgeAtom {
+                summary: str_field(input, "summary").to_string(),
+                content: str_field(input, "content").to_string(),
+                ..Default::default()
+            };
+            let cap = input
+                .get("excerpt_cap")
+                .and_then(Value::as_u64)
+                .unwrap_or(DEFAULT_EXCERPT_CAP as u64) as usize;
+            let view = AgentAtomView::from_atom(&atom, 0.0, cap);
+            json!({"excerpt": view.excerpt})
         }
         "vector_cosine" => rust_vector_cosine(input),
         "fts_sanitize" => json!({"query": sanitize_fts_query(str_field(input, "query"))}),
@@ -674,7 +688,7 @@ async fn blood_core_matches_rust_oracle_on_all_fixtures() {
         })
         .collect();
     paths.sort();
-    assert_eq!(paths.len(), 133, "unexpected Blood fixture count");
+    assert_eq!(paths.len(), 142, "unexpected Blood fixture count");
 
     let mut bloodql_count = 0usize;
     let mut oracle_count = 0usize;
@@ -742,7 +756,7 @@ async fn blood_core_matches_rust_oracle_on_all_fixtures() {
         }
     }
     assert_eq!(bloodql_count, 23, "BloodQL fixture count");
-    assert_eq!(oracle_count, 110, "Rust differential fixture count");
+    assert_eq!(oracle_count, 119, "Rust differential fixture count");
 }
 
 #[tokio::test]

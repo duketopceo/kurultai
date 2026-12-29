@@ -7,13 +7,13 @@ version: 1
 
 # `blood/`
 
-**Does:** Isolated Blood rewrite of Kurultai's deterministic core, parity harness, and research notes on `feat/blood-core-rewrite`. Not merged or released. Rust host wiring is opt-in behind `blood-core` + `KURULTAI_FEATURE_BLOOD_CORE=1` for the quality gate and MCP/CLI/HTTP read-plan validation; deterministic synthesis/citation/`who_knows`, markdown context, source-diversification, soft-label normalization, and the adapted BloodDB cosine helper are ported as pure Blood operations but are not runtime-wired, and storage, SQL execution, auth, and network stay in Rust.
+**Does:** Isolated Blood rewrite of Kurultai's deterministic core, parity harness, and research notes on `feat/blood-core-rewrite`. Not merged or released. Rust host wiring is opt-in behind `blood-core` + `KURULTAI_FEATURE_BLOOD_CORE=1` for the quality gate and MCP/CLI/HTTP read-plan validation; deterministic synthesis/citation/`who_knows`, markdown context, source-diversification, soft-label normalization, agent view excerpt derivation, and the adapted BloodDB cosine helper are ported as pure Blood operations but are not runtime-wired, and storage, SQL execution, auth, and network stay in Rust.
 
 **Up:** [`../INDEX.md`](../INDEX.md)
 
 ## Children
 
-- [`fixtures/`](fixtures/INDEX.md) — 133 golden JSON input/expected pairs plus malformed-input case (134 parity fixtures)
+- [`fixtures/`](fixtures/INDEX.md) — 142 golden JSON input/expected pairs plus malformed-input case (143 parity fixtures)
 - [`tools/`](tools/INDEX.md) — independent Python reference, parity runner, fixture generator, reference selftest
 
 ## Files
@@ -21,12 +21,12 @@ version: 1
 | File | Does | Needs | Touches | Stamp | Ver | Changelog |
 |------|------|-------|---------|-------|-----|-----------|
 | [`.gitignore`](.gitignore) | Ignores built `kurultai-core` and Python cache | — | — | 2026-12-28 | 1 | added with Blood branch |
-| [`README.md`](README.md) | Branch scope, ported/not-ported list, build/verify commands, BloodQL grammar | `package.blood` | — | 2026-12-28 | 11 | document soft-label normalization helper |
-| [`PARITY-STATUS.md`](PARITY-STATUS.md) | Verified vs unverified claim boundary and known limits | — | — | 2026-12-28 | 11 | add soft-label normalization differential coverage |
+| [`README.md`](README.md) | Branch scope, ported/not-ported list, build/verify commands, BloodQL grammar | `package.blood` | — | 2026-12-28 | 12 | document agent view excerpt helper |
+| [`PARITY-STATUS.md`](PARITY-STATUS.md) | Verified vs unverified claim boundary and known limits | — | — | 2026-12-28 | 12 | add agent view excerpt differential coverage |
 | [`RESEARCH.md`](RESEARCH.md) | Repo/architecture research, rewrite blockers, BloodQL assessment, phased plan, evidence files | — | — | 2026-12-28 | 1 | initial research notes |
 | [`ECOSYSTEM.md`](ECOSYSTEM.md) | License, toolchain, activity, dependency-risk, and architecture-fit evaluation of four Blood projects | — | — | 2026-12-28 | 1 | initial ecosystem evaluation |
 | [`THIRD-PARTY-NOTICES.md`](THIRD-PARTY-NOTICES.md) | Full MIT notice and adaptation attribution for BloodDB vector cosine kernel | — | — | 2026-12-28 | 1 | initial third-party notice |
-| [`main.blood`](main.blood) | Deterministic core, JSON CLI, BloodQL parser/planner, inline tests | `package.blood` | — | 2026-12-28 | 7 | add soft-label normalization helper |
+| [`main.blood`](main.blood) | Deterministic core, JSON CLI, BloodQL parser/planner, inline tests | `package.blood` | — | 2026-12-28 | 8 | add agent view excerpt helper |
 | [`package.blood`](package.blood) | Blood package manifest, toolchain 0.0.23 | — | — | 2026-12-28 | 1 | initial package |
 
 ## Recent
@@ -41,3 +41,4 @@ version: 1
 - 2026-12-28 — port MCP source diversification helper with Python parity and Rust differential fixtures.
 - 2026-12-28 — evaluate BloodDB, blood-browser, wirelab, and bloodql; adapt only BloodDB MIT vector cosine kernel behind the opt-in sidecar with attribution and differential tests.
 - 2026-12-28 — port `types::normalize_soft_labels` with Python parity and Rust differential fixtures.
+- 2026-12-28 — port `brain::AgentAtomView::from_atom` excerpt derivation with Python parity and Rust differential fixtures.

@@ -151,6 +151,15 @@ def main() -> int:
     assert [l["label_id"] for l in capped] == list(range(2, 16))
     assert ref.normalize_soft_labels([]) == []
 
+    # Agent atom view excerpt (summary byte length compared with char cap).
+    assert ref.agent_view_excerpt("short", "body", 50) == "shortbody"
+    assert ref.agent_view_excerpt("summary", "content", 5) == "summa"
+    assert ref.agent_view_excerpt("", "abc", 0) == "a"
+    assert ref.agent_view_excerpt("é", "abc", 3) == "éa"
+    assert ref.agent_view_excerpt("éé", "z", 3) == "éé"
+    assert ref.agent_view_excerpt("hi", "🚀éxyz", 6) == "hi🚀éxy"
+    assert ref.agent_view_excerpt("", "", 10) == ""
+
     # BloodDB vector cosine semantics.
     assert ref.vector_cosine([3, 4], [3, 4]) == {"score": 1.0, "query_energy": 25.0}
     assert ref.vector_cosine([1, 0, 0], [0, 1, 0]) == {"score": 0.0, "query_energy": 1.0}

@@ -6,7 +6,8 @@ Transcribed from Rust source at kurultai@82d77bc (read-only checkout):
   src/query/hybrid.rs, src/rerank/mod.rs, src/store/mod.rs (FTS query),
   src/ingest/dump.rs, src/project.rs, src/write_policy.rs,
   src/memory/tier.rs, src/synthesize/mod.rs, src/types.rs (Citation, SoftLabel),
-  src/query/context.rs, src/mcp/brain.rs (diversify_by_source).
+  src/query/context.rs, src/brain/mod.rs (AgentAtomView excerpt),
+  src/mcp/brain.rs (diversify_by_source).
 It is NOT upstream code and upstream was not executed for parity. This module
 generates golden fixtures and independently checks the Blood port.
 
@@ -1017,6 +1018,15 @@ def hit_excerpt(atom: dict[str, Any]) -> str:
     return atom["content"][:DEFAULT_EXCERPT_CAP]
 
 
+def agent_view_excerpt(summary: str, content: str, excerpt_cap: int) -> str:
+    # Rust compares summary BYTE length with the character cap; preserve that quirk.
+    cap = max(excerpt_cap, 1)
+    summary_bytes = len(summary.encode("utf-8"))
+    if summary_bytes >= cap:
+        return summary[:cap]
+    return summary + content[:cap - summary_bytes]
+
+
 def neighbor_snippet(atom: dict[str, Any]) -> str:
     raw = atom["summary"] if atom["summary"].strip() else atom["content"]
     return raw[:120]
@@ -1263,6 +1273,11 @@ def run(inp: dict[str, Any]) -> dict[str, Any]:
     if op == "normalize_soft_labels":
         labels = parse_soft_labels(inp.get("labels"))
         return {"labels": normalize_soft_labels(labels)}
+    if op == "agent_view_excerpt":
+        cap = inp.get("excerpt_cap")
+        if cap is None:
+            cap = DEFAULT_EXCERPT_CAP
+        return {"excerpt": agent_view_excerpt(str(inp["summary"]), str(inp["content"]), int(cap))}
     if op == "vector_cosine":
         return vector_cosine(inp["query"], inp["row"])
     if op == "context_chunk_coords":

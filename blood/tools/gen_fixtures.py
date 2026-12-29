@@ -501,6 +501,34 @@ def main():
         "labels": [],
     })
 
+    write_case("64-agent-view-excerpt-basic", {
+        "op": "agent_view_excerpt", "summary": "short", "content": "body", "excerpt_cap": 50,
+    })
+    write_case("64b-agent-view-excerpt-summary-exceeds-cap", {
+        "op": "agent_view_excerpt", "summary": "abcdef", "content": "xyz", "excerpt_cap": 4,
+    })
+    write_case("64c-agent-view-excerpt-summary-equal-cap", {
+        "op": "agent_view_excerpt", "summary": "abcd", "content": "xyz", "excerpt_cap": 4,
+    })
+    write_case("64d-agent-view-excerpt-cap-zero", {
+        "op": "agent_view_excerpt", "summary": "", "content": "hello", "excerpt_cap": 0,
+    })
+    write_case("64e-agent-view-excerpt-unicode-summary-bytes", {
+        "op": "agent_view_excerpt", "summary": "é", "content": "abc", "excerpt_cap": 3,
+    })
+    write_case("64f-agent-view-excerpt-unicode-summary-cap", {
+        "op": "agent_view_excerpt", "summary": "éé", "content": "xyz", "excerpt_cap": 3,
+    })
+    write_case("64g-agent-view-excerpt-content-unicode", {
+        "op": "agent_view_excerpt", "summary": "hi", "content": "🚀éxyz", "excerpt_cap": 6,
+    })
+    write_case("64h-agent-view-excerpt-default-cap", {
+        "op": "agent_view_excerpt", "summary": "Sum", "content": "x" * 500,
+    })
+    write_case("64i-agent-view-excerpt-empty", {
+        "op": "agent_view_excerpt", "summary": "", "content": "", "excerpt_cap": 10,
+    })
+
     write_case("30-project-normalize", {"op": "project_normalize", "project": "  Team-Alpha  "})
     write_case("30b-project-normalize-long", {
         "op": "project_normalize", "project": "A" * 70 + "tail",

@@ -2,12 +2,12 @@
 index: kurultai/v1
 folder: blood/fixtures
 updated: 2026-12-28
-version: 6
+version: 7
 ---
 
 # `blood/fixtures/`
 
-**Does:** Golden JSON fixtures for Blood-vs-Python-reference parity. Each `*.input.json` has a matching `*.expected.json`; `99-malformed.input.txt` expects a nonzero exit with empty stdout. The `56*` fixtures cover JSON/NDJSON record atomization; the `57*` fixtures cover extractive synthesis, citation metadata, graph chain, and `who_knows` helpers; the `58*`–`60*` fixtures cover markdown context coordinates, excerpts, and budgeted merging; the `61*` fixtures cover MCP source diversification; the `62*` fixtures cover the adapted BloodDB vector cosine kernel; the `63*` fixtures cover soft-label normalization.
+**Does:** Golden JSON fixtures for Blood-vs-Python-reference parity. Each `*.input.json` has a matching `*.expected.json`; `99-malformed.input.txt` expects a nonzero exit with empty stdout. The `56*` fixtures cover JSON/NDJSON record atomization; the `57*` fixtures cover extractive synthesis, citation metadata, graph chain, and `who_knows` helpers; the `58*`–`60*` fixtures cover markdown context coordinates, excerpts, and budgeted merging; the `61*` fixtures cover MCP source diversification; the `62*` fixtures cover the adapted BloodDB vector cosine kernel; the `63*` fixtures cover soft-label normalization; the `64*` fixtures cover agent atom view excerpt derivation.
 
 **Up:** [`../INDEX.md`](../INDEX.md)
 
@@ -281,6 +281,24 @@ version: 6
 | `63d-normalize-soft-labels-boundaries.input.json` | parity fixture | — | — | 2026-12-28 | 1 | soft-label normalization |
 | `63e-normalize-soft-labels-empty.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | soft-label normalization |
 | `63e-normalize-soft-labels-empty.input.json` | parity fixture | — | — | 2026-12-28 | 1 | soft-label normalization |
+| `64-agent-view-excerpt-basic.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | agent atom view excerpt |
+| `64-agent-view-excerpt-basic.input.json` | parity fixture | — | — | 2026-12-28 | 1 | agent atom view excerpt |
+| `64b-agent-view-excerpt-summary-exceeds-cap.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | agent atom view excerpt |
+| `64b-agent-view-excerpt-summary-exceeds-cap.input.json` | parity fixture | — | — | 2026-12-28 | 1 | agent atom view excerpt |
+| `64c-agent-view-excerpt-summary-equal-cap.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | agent atom view excerpt |
+| `64c-agent-view-excerpt-summary-equal-cap.input.json` | parity fixture | — | — | 2026-12-28 | 1 | agent atom view excerpt |
+| `64d-agent-view-excerpt-cap-zero.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | agent atom view excerpt |
+| `64d-agent-view-excerpt-cap-zero.input.json` | parity fixture | — | — | 2026-12-28 | 1 | agent atom view excerpt |
+| `64e-agent-view-excerpt-unicode-summary-bytes.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | agent atom view excerpt |
+| `64e-agent-view-excerpt-unicode-summary-bytes.input.json` | parity fixture | — | — | 2026-12-28 | 1 | agent atom view excerpt |
+| `64f-agent-view-excerpt-unicode-summary-cap.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | agent atom view excerpt |
+| `64f-agent-view-excerpt-unicode-summary-cap.input.json` | parity fixture | — | — | 2026-12-28 | 1 | agent atom view excerpt |
+| `64g-agent-view-excerpt-content-unicode.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | agent atom view excerpt |
+| `64g-agent-view-excerpt-content-unicode.input.json` | parity fixture | — | — | 2026-12-28 | 1 | agent atom view excerpt |
+| `64h-agent-view-excerpt-default-cap.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | agent atom view excerpt |
+| `64h-agent-view-excerpt-default-cap.input.json` | parity fixture | — | — | 2026-12-28 | 1 | agent atom view excerpt |
+| `64i-agent-view-excerpt-empty.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | agent atom view excerpt |
+| `64i-agent-view-excerpt-empty.input.json` | parity fixture | — | — | 2026-12-28 | 1 | agent atom view excerpt |
 | `99-malformed.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | initial fixture set |
 | `99-malformed.input.txt` | parity fixture | — | — | 2026-12-28 | 1 | initial fixture set |
 
@@ -293,3 +311,4 @@ version: 6
 - 2026-12-28 — add 7 source diversification cap, overflow, limit-edge, and Unicode cases (124 parity fixtures total).
 - 2026-12-28 — add 5 BloodDB vector cosine cases (129 parity fixtures total).
 - 2026-12-28 — add 5 soft-label normalization cases (134 parity fixtures total).
+- 2026-12-28 — add 9 agent atom view excerpt cases (143 parity fixtures total).
