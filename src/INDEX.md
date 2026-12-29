@@ -3,7 +3,7 @@ index: kurultai/v1
 folder: src
 parent: INDEX.md
 updated: 2026-12-28
-version: 40
+version: 42
 ---
 
 # `src`
@@ -70,6 +70,7 @@ version: 40
 
 ## Recent
 
+- 2026-12-28 — perf recovery U5: persisted scan cursors, processor-scope invalidation, changed-only pipeline/store writes, scoped near-dupe
 - 2026-12-28 — CLI commands scope index runtime: reads/status avoid connectors; daemon starts serving before lazy ingest init
 - 2026-12-28 — `main.rs`: daemon serve uses lazy reader bootstrap; CLI commands remain writer-only
 - 2026-12-28 — `mcp/brain.rs`, `store/`: exact search limits with noisy sources excluded before truncation

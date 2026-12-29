@@ -858,6 +858,7 @@ class Harness:
 
     def phase_one_file_incremental(self) -> None:
         runs: dict[str, list[dict]] = {s.tag: [] for s in self.sessions}
+        expected = expected_note_atoms(self.args.paragraphs, self.args.words, 1)
         for rep in range(self.args.incremental_runs):
             for session in self.ordered_sessions(rep):
                 doc = session.corpus / "notes" / f"bench-doc-{rep + 10:04d}.md"
@@ -882,8 +883,8 @@ class Harness:
                         "internal_ms": parsed["internal_ms"],
                         "ok": (
                             run["rc"] == 0
-                            and parsed["fetched"] == 1
-                            and parsed["indexed"] >= 1
+                            and parsed["fetched"] == expected
+                            and parsed["indexed"] == expected
                         ),
                     }
                 )

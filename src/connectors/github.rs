@@ -403,6 +403,7 @@ fn collect_atoms(
     Ok(Scan {
         atoms: by_source_id.into_values().collect(),
         manifest: Some(manifest),
+        cursor: None,
     })
 }
 

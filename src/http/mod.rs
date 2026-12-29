@@ -2197,7 +2197,7 @@ mod tests {
             brain.store().as_ref(),
             &crate::types::OntologyConfig::default(),
             None,
-            crate::ontology::classify::candidates(&[atom]),
+            crate::ontology::classify::candidates(&[&atom]),
         )
         .await
         .unwrap();

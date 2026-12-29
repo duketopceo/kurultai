@@ -3,7 +3,7 @@ index: kurultai/v1
 folder: scripts
 parent: INDEX.md
 updated: 2026-12-28
-version: 10
+version: 11
 ---
 
 # `scripts`
@@ -34,6 +34,7 @@ version: 10
 
 ## Recent
 
+- 2026-12-28 — `bench/perf-smoke.py`: one-file correctness expects all atoms from the changed note
 - 2026-12-28 — `bench/perf-smoke.py`: generated-store benchmark with exact limit checks, interleaved baseline, high-load skipping
 - 2026-12-25 — `build-ui.sh` clears stale fonts
 - 2026-11-08 — `bake-cortex.mjs`: bake the brain v2 cortex (decimated mesh + lobes) from brain.glb

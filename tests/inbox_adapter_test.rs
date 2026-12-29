@@ -242,3 +242,77 @@ async fn ae7_inbox_trusted_to_processed_and_format_parity() {
         .any(|a| a.source_id == "note.md" || a.source_id.starts_with("note.md")));
     assert!(atoms.iter().any(|a| a.source_id.ends_with("/0")));
 }
+
+#[tokio::test]
+async fn inbox_incremental_polls_new_drops_and_retries_finalize_failure() {
+    let dir = tempfile::tempdir().unwrap();
+    let inbox = dir.path().join("tray");
+    fs::create_dir_all(&inbox).unwrap();
+    let body = |marker: &str| {
+        format!(
+            "---\ntags: [ops]\n---\n\n{marker} inbox dump covering migration verification \
+             and rollback notes for operators.\n"
+        )
+    };
+    fs::write(inbox.join("first.md"), body("first")).unwrap();
+
+    let store = Arc::new(SqliteVecStore::open(dir.path().join("store.db"), 4).unwrap());
+    let pipe = pipeline(Arc::clone(&store));
+    let mut connector = InboxConnector::new();
+    connector
+        .init(&source("tray", SourceKind::Inbox, &inbox))
+        .await
+        .unwrap();
+    let initial = pipe
+        .index_connector("tray", &connector, true)
+        .await
+        .unwrap();
+    assert_eq!(initial.atoms_fetched, 1);
+    let noop = pipe
+        .index_connector("tray", &connector, false)
+        .await
+        .unwrap();
+    assert_eq!(noop.atoms_fetched, 0);
+
+    fs::write(inbox.join("second.md"), body("second")).unwrap();
+    let incremental = pipe
+        .index_connector("tray", &connector, false)
+        .await
+        .unwrap();
+    assert_eq!(incremental.atoms_fetched, 1);
+    assert_eq!(incremental.atoms_indexed, 1);
+    assert!(!inbox.join("second.md").exists());
+    assert!(inbox.join("processed").join("second.md").exists());
+    let cursor_before = store.scan_cursor("tray").await.unwrap().unwrap();
+
+    fs::remove_dir_all(inbox.join("processed")).unwrap();
+    fs::write(inbox.join("processed"), "blocked").unwrap();
+    fs::write(inbox.join("third.md"), body("third")).unwrap();
+    let blocked = pipe
+        .index_connector("tray", &connector, false)
+        .await
+        .unwrap();
+    assert_eq!(blocked.atoms_fetched, 1);
+    assert_eq!(blocked.atoms_indexed, 1);
+    assert!(inbox.join("third.md").exists());
+    assert_eq!(
+        store.scan_cursor("tray").await.unwrap().as_deref(),
+        Some(cursor_before.as_str()),
+        "finalize failure must keep the previous cursor"
+    );
+
+    fs::remove_file(inbox.join("processed")).unwrap();
+    fs::create_dir_all(inbox.join("processed")).unwrap();
+    let retry = pipe
+        .index_connector("tray", &connector, false)
+        .await
+        .unwrap();
+    assert_eq!(retry.atoms_fetched, 1);
+    assert_eq!(retry.atoms_indexed, 1);
+    assert!(!inbox.join("third.md").exists());
+    assert!(inbox.join("processed").join("third.md").exists());
+    assert_ne!(
+        store.scan_cursor("tray").await.unwrap().as_deref(),
+        Some(cursor_before.as_str())
+    );
+}

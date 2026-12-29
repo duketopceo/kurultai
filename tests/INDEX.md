@@ -3,7 +3,7 @@ index: kurultai/v1
 folder: tests
 parent: INDEX.md
 updated: 2026-12-28
-version: 24
+version: 26
 ---
 
 # `tests`
@@ -19,7 +19,7 @@ version: 24
 
 | File | Does | Needs | Touches | Stamp | Ver | Changelog |
 |------|------|-------|---------|-------|-----|-----------|
-| [`reconcile.rs`](reconcile.rs) | Deleted-file reconcile: caps, purge timing, archive restore, renames and duplicates | `src/pipeline` · `src/store` | — | 2026-12-28 | 5 | 2026-12-28 no-write-lock and stale input hash cases (#607) · 2026-12-28 batch chunking and unchanged-atom cases (#607) · 2026-12-28 poll return and drop-restored release cases (#607) |
+| [`reconcile.rs`](reconcile.rs) | Deleted-file reconcile: caps, purge timing, archive restore, renames and duplicates | `src/pipeline` · `src/store` | — | 2026-12-28 | 6 | 2026-12-28 `upsert_changed` written IDs · 2026-12-28 no-write-lock and stale input hash cases (#607) · 2026-12-28 batch chunking and unchanged-atom cases (#607) |
 | [`bench_reconcile.rs`](bench_reconcile.rs) | Ignored timing run of full index over a large synthetic source | `src/pipeline` · `src/store` | — | 2026-12-28 | 1 | 2026-12-28 add (#607) |
 | [`scan_manifest.rs`](scan_manifest.rs) | Folder scan manifests and root identity, on SQLite and Postgres | `src/connectors` · `src/pipeline` · `src/store` | — | 2026-12-27 | 1 | 2026-12-27 add (#607) |
 | [`acceptance_mcp_oauth.rs`](acceptance_mcp_oauth.rs) | Acceptance tests: MCP OAuth discovery, registration, consent, tokens and `/mcp` bearer validation | `src/http/oauth` · `src/store/oauth.rs` | — | 2026-12-22 | 1 | 2026-12-22 indexed |
@@ -29,7 +29,7 @@ version: 24
 | [`acceptance_ingest.rs`](acceptance_ingest.rs) | Acceptance tests — ingest surface (KHAN-251). | — | — | 2026-08-14 | 1 | 2026-08-16 indexed (v1 seed) |
 | [`acceptance_mcp.rs`](acceptance_mcp.rs) | Acceptance tests — MCP tool surface (KHAN-251). | — | — | 2026-12-22 | 5 | 2026-09-11 `ontology_proposals` in read-only surface list (#118) · 2026-09-04 include hey_* tools in read-only surface list · 2026-08-14 indexed (v1 seed) · 2026-12-22 read-only list adds `collection_list`/`collection_query` |
 | [`full_index_replace.rs`](full_index_replace.rs) | Full index swaps a source atomically, on SQLite and Postgres | `src/pipeline` · `src/store` · `src/connectors` | — | 2026-12-25 | 4 | 2026-12-25 per-vector provenance cases (#622) · 2026-12-25 embedder calls only for changed atoms (#622) · 2026-12-25 unchanged rows, concurrent writes, non-blocking touch (#622) |
-| [`ontology_auto_classify.rs`](ontology_auto_classify.rs) | Classification at index time: proposals only, caps, blocklist, no entities from code, upgrade cleanup, overhead measurement | `src/ontology` · `src/pipeline` | — | 2026-12-25 | 3 | 2026-12-25 removals keep the source non-empty (#622) · 2026-12-25 provenance, concurrency, privacy and rename cases · 2026-12-25 add |
+| [`ontology_auto_classify.rs`](ontology_auto_classify.rs) | Classification at index time: proposals only, caps, blocklist, no entities from code, upgrade cleanup, overhead measurement | `src/ontology` · `src/pipeline` | — | 2026-12-28 | 5 | 2026-12-28 multi-chunk incremental candidate and anchor tests · 2026-12-28 concurrency test passes borrowed atoms · 2026-12-25 removals keep the source non-empty (#622) |
 | [`acceptance_ontology.rs`](acceptance_ontology.rs) | Acceptance tests — ontology O1+O3 (KHAN-251, #118). | — | — | 2026-12-27 | 12 | 2026-12-27 schema 28 expectation (#607) · 2026-12-27 expects schema 27 · 2026-12-25 schema version 26 (#622) · 2026-09-06 sync schema version assertion to v14 |
 | [`acceptance_search.rs`](acceptance_search.rs) | Acceptance tests — search surface (KHAN-251). | — | — | 2026-08-14 | 1 | 2026-08-16 indexed (v1 seed) |
 | [`acceptance_visibility.rs`](acceptance_visibility.rs) | Acceptance tests — visibility / tiered access (KHAN-251). | — | — | 2026-09-01 | 2 | 2026-09-01 HUB-5 default_visibility_scope source + pipeline tests · 2026-08-16 indexed (v1 seed) |
@@ -39,7 +39,7 @@ version: 24
 | [`keep_receipts.rs`](keep_receipts.rs) | Keep Receipts receiving side: import idempotence, privacy guard rejections, ensure-collection | `kurultai::receipts` · `kurultai::collections` · `kurultai::store` | — | 2026-12-27 | 1 | 2026-12-27 added |
 | [`chaos.rs`](chaos.rs) | Chaos tests — SIGKILL mid-write WAL recovery, cold-start bound, disk pressure (ignored) — hermetic scratch DBs | spawned daemon subprocess | tmp dirs | 2026-09-30 | 1 | plan 2026-09-30-001 U4 |
 | [`cli_smoke.rs`](cli_smoke.rs) | Phase 1 CLI smoke (#5 / #23) — binary against fixture vault. | — | — | 2026-12-28 | 4 | 2026-12-28 unknown reconcile source names (#607) · 2026-12-27 dry run and reconcile commands (#607) · 2026-08-29 unset ambient hub flag in bin() |
-| [`inbox_adapter_test.rs`](inbox_adapter_test.rs) | Inbox tray + dump format parity + gate heuristics (AE1–AE7). | — | — | 2026-08-14 | 1 | 2026-08-16 indexed (v1 seed) |
+| [`inbox_adapter_test.rs`](inbox_adapter_test.rs) | Inbox tray + dump format parity + gate heuristics (AE1–AE7), incremental cursor and finalize retry. | — | — | 2026-12-28 | 2 | 2026-12-28 incremental drop and finalize-failure retry coverage · 2026-08-16 indexed (v1 seed) |
 | [`install_script_test.rs`](install_script_test.rs) | Personal installer script smoke (#72) — bash syntax + dry-run / help. | — | — | 2026-07-25 | 1 | 2026-08-16 indexed (v1 seed) |
 | [`json_ingestion_test.rs`](json_ingestion_test.rs) | Integration tests for U1.1–U1.3: schema migration v006, ingestion_jobs store | — | — | 2026-12-25 | 2 | 2026-12-25 `ontology` field · 2026-08-16 indexed (v1 seed) |
 | [`phase3_ask_test.rs`](phase3_ask_test.rs) | Phase 3 integration: extractive ask + who_knows on fixture vault. | — | — | 2026-07-23 | 1 | 2026-08-16 indexed (v1 seed) |
@@ -53,6 +53,8 @@ version: 24
 
 ## Recent
 
+- 2026-12-28 — `ontology_auto_classify.rs`: incremental multi-chunk candidate/anchor tests; `inbox_adapter_test.rs`: incremental cursor and finalize retry
+- 2026-12-28 — `reconcile.rs`: `upsert_changed` written-ID coverage; `ontology_auto_classify.rs`: borrowed atoms
 - 2026-12-28 — review fixes for batched reconcile steps: lock strength, no idle write lock, stale input hash (#607 U4)
 - 2026-12-28 — batched duplicate and pending steps, unchanged atoms unwritten on full index (#607 U4)
 - 2026-12-27 — `keep_receipts.rs`: receipt import + privacy guard coverage

@@ -747,8 +747,13 @@ pub trait Store: Send + Sync {
     }
 
     /// [`Self::upsert_batch`], leaving rows it would not change unwritten.
-    async fn upsert_changed(&self, atoms: &[KnowledgeAtom]) -> Result<()> {
-        self.upsert_batch(atoms).await
+    /// Returns the IDs actually written.
+    async fn upsert_changed(&self, atoms: &[KnowledgeAtom]) -> Result<Vec<String>> {
+        self.upsert_batch(atoms).await?;
+        Ok(last_per_id(atoms)
+            .into_iter()
+            .map(|atom| atom.id.clone())
+            .collect())
     }
 
     /// Replace an atom's late-interaction token vectors (multi-vector lane).
@@ -1076,6 +1081,39 @@ pub trait Store: Send + Sync {
         let _ = (source, identity);
         Err(KurultaiError::Store(
             "record_scan_root is not supported on this store".into(),
+        ))
+    }
+
+    /// Persisted incremental cursor for a folder source.
+    async fn scan_cursor(&self, source: &str) -> Result<Option<String>> {
+        let _ = source;
+        Err(KurultaiError::Store(
+            "scan_cursor is not supported on this store".into(),
+        ))
+    }
+
+    /// Persist an incremental cursor after a successful index.
+    async fn record_scan_cursor(&self, source: &str, cursor: &str) -> Result<()> {
+        let _ = (source, cursor);
+        Err(KurultaiError::Store(
+            "record_scan_cursor is not supported on this store".into(),
+        ))
+    }
+
+    /// Processor identity (embedders and ontology settings) the cursor was
+    /// recorded with. A change forces a full scan so vectors and classes catch up.
+    async fn scan_processor_scope(&self, source: &str) -> Result<Option<String>> {
+        let _ = source;
+        Err(KurultaiError::Store(
+            "scan_processor_scope is not supported on this store".into(),
+        ))
+    }
+
+    /// Persist the processor identity that matches the stored cursor.
+    async fn record_scan_processor_scope(&self, source: &str, scope: &str) -> Result<()> {
+        let _ = (source, scope);
+        Err(KurultaiError::Store(
+            "record_scan_processor_scope is not supported on this store".into(),
         ))
     }
 
@@ -2054,7 +2092,6 @@ fn replacement_is_noop(
         && atom.question == stored.question
         && atom.resolution == stored.resolution
         && atom.tags == stored.tags
-        && atom.source_updated_at == stored.source_updated_at
         && atom.metadata == stored.metadata
         && atom.trust_lane == stored.trust_lane
         && atom.quarantine_reason == stored.quarantine_reason
@@ -2794,7 +2831,7 @@ impl SqliteVecStore {
         changed: &[&KnowledgeAtom],
         replacement: &Replacement<'_>,
         embed_dim: usize,
-    ) -> Result<usize> {
+    ) -> Result<(usize, usize)> {
         use std::collections::{HashMap, HashSet};
         let fail = |e: rusqlite::Error| KurultaiError::Store(format!("replace_source: {e}"));
         let incoming: HashSet<&str> = atoms.iter().map(|a| a.id.as_str()).collect();
@@ -2977,17 +3014,19 @@ impl SqliteVecStore {
                 .map_err(fail)?;
         }
 
+        let mut meta_touched = 0usize;
         // A kept mark can outlive its maker; read again, the row must show.
         if replacement.retain.is_some() {
             for atom in atoms {
-                conn.prepare_cached(
-                    "UPDATE knowledge_atoms SET superseded_at = NULL, superseded_by = NULL
-                     WHERE id = ?1 AND superseded_by IS NOT NULL
-                       AND superseded_by NOT IN (SELECT id FROM knowledge_atoms)",
-                )
-                .map_err(fail)?
-                .execute([&atom.id])
-                .map_err(fail)?;
+                meta_touched += conn
+                    .prepare_cached(
+                        "UPDATE knowledge_atoms SET superseded_at = NULL, superseded_by = NULL
+                         WHERE id = ?1 AND superseded_by IS NOT NULL
+                           AND superseded_by NOT IN (SELECT id FROM knowledge_atoms)",
+                    )
+                    .map_err(fail)?
+                    .execute([&atom.id])
+                    .map_err(fail)?;
             }
         }
 
@@ -3000,15 +3039,16 @@ impl SqliteVecStore {
                 .get(target)
                 .filter(|(_, was)| was == by)
                 .map_or(now.as_str(), |(at, _)| at.as_str());
-            conn.prepare_cached(
-                "UPDATE knowledge_atoms SET superseded_at = ?1, superseded_by = ?2
-                 WHERE id = ?3 AND superseded_at IS NULL",
-            )
-            .map_err(fail)?
-            .execute(params![since, by, target])
-            .map_err(fail)?;
+            meta_touched += conn
+                .prepare_cached(
+                    "UPDATE knowledge_atoms SET superseded_at = ?1, superseded_by = ?2
+                     WHERE id = ?3 AND superseded_at IS NULL",
+                )
+                .map_err(fail)?
+                .execute(params![since, by, target])
+                .map_err(fail)?;
         }
-        Ok(changed.len() + removed.len())
+        Ok((changed.len() + removed.len(), meta_touched))
     }
 
     /// `fts_cleared` says the caller already removed this atom's FTS row.
@@ -3282,6 +3322,15 @@ pub(crate) fn scan_root_key(source: &str) -> String {
     format!("scan_root:{source}")
 }
 
+/// Meta key of a folder source's incremental scan cursor.
+pub(crate) fn scan_cursor_key(source: &str) -> String {
+    format!("scan_cursor:{source}")
+}
+
+pub(crate) fn scan_processor_scope_key(source: &str) -> String {
+    format!("scan_processor_scope:{source}")
+}
+
 #[async_trait::async_trait]
 impl Store for SqliteVecStore {
     async fn upsert(&self, atom: &KnowledgeAtom) -> Result<()> {
@@ -3315,7 +3364,7 @@ impl Store for SqliteVecStore {
         }
     }
 
-    async fn upsert_changed(&self, atoms: &[KnowledgeAtom]) -> Result<()> {
+    async fn upsert_changed(&self, atoms: &[KnowledgeAtom]) -> Result<Vec<String>> {
         let atoms = last_per_id(atoms);
         let fail = |e: rusqlite::Error| KurultaiError::Store(format!("upsert_changed: {e}"));
         let conn = self.lock()?;
@@ -3328,21 +3377,14 @@ impl Store for SqliteVecStore {
             .into_iter()
             .map(|a| a.id.as_str())
             .collect();
-        {
+        let mut need_search_row: Vec<&KnowledgeAtom> = Vec::new();
+        if changed.len() < atoms.len() {
             let mut stored = tx
                 .prepare_cached(
                     "SELECT embed_input_hash, content_hash FROM knowledge_atoms WHERE id = ?1",
                 )
                 .map_err(fail)?;
-            // Read once: looking one id up scans the whole FTS table.
-            let searchable: HashSet<String> = tx
-                .prepare_cached("SELECT id FROM atoms_fts")
-                .map_err(fail)?
-                .query_map([], |r| r.get(0))
-                .map_err(fail)?
-                .collect::<std::result::Result<_, _>>()
-                .map_err(fail)?;
-            for atom in &atoms {
+            for atom in atoms.iter().copied() {
                 if changed.contains(atom.id.as_str()) {
                     continue;
                 }
@@ -3353,21 +3395,43 @@ impl Store for SqliteVecStore {
                 // atom is quarantined, whether or not a vector is stored.
                 let clears = !upsert_keeps_vector(atom, made_from.as_deref())
                     || (atom.trust_lane == TrustLane::Quarantine && made_from.is_some());
-                // A missing hash or search row is repaired by the upsert.
-                if clears || hash != sha256_hex(&atom.content) || !searchable.contains(&atom.id) {
+                if clears || hash != sha256_hex(&atom.content) {
+                    changed.insert(atom.id.as_str());
+                } else {
+                    need_search_row.push(atom);
+                }
+            }
+        }
+        if !need_search_row.is_empty() {
+            // Read once: looking one id up scans the whole FTS table.
+            let searchable: HashSet<String> = tx
+                .prepare_cached("SELECT id FROM atoms_fts")
+                .map_err(fail)?
+                .query_map([], |r| r.get(0))
+                .map_err(fail)?
+                .collect::<std::result::Result<_, _>>()
+                .map_err(fail)?;
+            for atom in need_search_row {
+                if !searchable.contains(&atom.id) {
                     changed.insert(atom.id.as_str());
                 }
             }
         }
         if changed.is_empty() {
-            return Ok(());
+            return Ok(Vec::new());
         }
-        for atom in atoms.iter().filter(|a| changed.contains(a.id.as_str())) {
+        let to_write: Vec<&KnowledgeAtom> = atoms
+            .iter()
+            .copied()
+            .filter(|a| changed.contains(a.id.as_str()))
+            .collect();
+        let written: Vec<String> = to_write.iter().map(|a| a.id.clone()).collect();
+        for atom in to_write {
             Self::upsert_sync(&tx, atom, self.embed_dim, false)?;
         }
         tx.commit().map_err(fail)?;
         self.bump_atom_epoch();
-        Ok(())
+        Ok(written)
     }
 
     async fn demote_duplicates(&self, absent: &HashSet<String>) -> Result<()> {
@@ -3746,15 +3810,18 @@ impl Store for SqliteVecStore {
         let tx =
             rusqlite::Transaction::new_unchecked(&conn, rusqlite::TransactionBehavior::Immediate)
                 .map_err(|e| KurultaiError::Store(format!("begin replace_source: {e}")))?;
-        let written =
+        let (written, meta_touched) =
             Self::replace_source_in_tx(&tx, source, &atoms, &changed, replacement, self.embed_dim)?;
         tx.commit()
             .map_err(|e| KurultaiError::Store(format!("commit replace_source: {e}")))?;
-        self.bump_atom_epoch();
+        if written > 0 || meta_touched > 0 {
+            self.bump_atom_epoch();
+        }
         tracing::debug!(
             source,
             atoms = atoms.len(),
             written,
+            meta_touched,
             locked_ms = locked.elapsed().as_millis() as u64,
             "source replaced"
         );
@@ -5065,6 +5132,26 @@ impl Store for SqliteVecStore {
         )
         .map_err(|e| KurultaiError::Store(format!("record_scan_root: {e}")))?;
         Ok(())
+    }
+
+    async fn scan_cursor(&self, source: &str) -> Result<Option<String>> {
+        let conn = self.read()?;
+        migrations::meta_get(&conn, &scan_cursor_key(source))
+    }
+
+    async fn record_scan_cursor(&self, source: &str, cursor: &str) -> Result<()> {
+        let conn = self.lock()?;
+        migrations::meta_set(&conn, &scan_cursor_key(source), cursor)
+    }
+
+    async fn scan_processor_scope(&self, source: &str) -> Result<Option<String>> {
+        let conn = self.read()?;
+        migrations::meta_get(&conn, &scan_processor_scope_key(source))
+    }
+
+    async fn record_scan_processor_scope(&self, source: &str, scope: &str) -> Result<()> {
+        let conn = self.lock()?;
+        migrations::meta_set(&conn, &scan_processor_scope_key(source), scope)
     }
 
     async fn count_atoms_by_source(&self, source: &str) -> Result<usize> {

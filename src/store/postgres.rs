@@ -1163,7 +1163,7 @@ impl Store for PostgresStore {
             .map_err(|e| KurultaiError::Store(format!("commit batch: {e}")))
     }
 
-    async fn upsert_changed(&self, atoms: &[KnowledgeAtom]) -> Result<()> {
+    async fn upsert_changed(&self, atoms: &[KnowledgeAtom]) -> Result<Vec<String>> {
         let atoms = last_per_id(atoms);
         let fail = |e: sqlx::Error| KurultaiError::Store(format!("upsert_changed: {e}"));
         let mut tx = self.pool.begin().await.map_err(fail)?;
@@ -1194,6 +1194,7 @@ impl Store for PostgresStore {
         .into_iter()
         .collect();
         let vectors = stored_vectors(&mut tx, &ids).await.map_err(fail)?;
+        let mut written = Vec::new();
         for atom in atoms {
             let vector = vectors.get(&atom.id);
             let unchanged = stored.get(&atom.id).is_some_and(|old| {
@@ -1203,9 +1204,11 @@ impl Store for PostgresStore {
             });
             if !unchanged {
                 Self::upsert_in_tx(&mut tx, atom, self.embed_dim, None).await?;
+                written.push(atom.id.clone());
             }
         }
-        tx.commit().await.map_err(fail)
+        tx.commit().await.map_err(fail)?;
+        Ok(written)
     }
 
     async fn demote_duplicates(&self, absent: &HashSet<String>) -> Result<()> {
@@ -2257,6 +2260,48 @@ impl Store for PostgresStore {
         .execute(&self.pool)
         .await
         .map_err(|e| KurultaiError::Store(format!("record_scan_root: {e}")))?;
+        Ok(())
+    }
+
+    async fn scan_cursor(&self, source: &str) -> Result<Option<String>> {
+        sqlx::query_scalar("SELECT value FROM store_meta WHERE key = $1")
+            .bind(crate::store::scan_cursor_key(source))
+            .fetch_optional(&self.pool)
+            .await
+            .map_err(|e| KurultaiError::Store(format!("scan_cursor: {e}")))
+    }
+
+    async fn record_scan_cursor(&self, source: &str, cursor: &str) -> Result<()> {
+        sqlx::query(
+            "INSERT INTO store_meta (key, value) VALUES ($1, $2) \
+             ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+        )
+        .bind(crate::store::scan_cursor_key(source))
+        .bind(cursor)
+        .execute(&self.pool)
+        .await
+        .map_err(|e| KurultaiError::Store(format!("record_scan_cursor: {e}")))?;
+        Ok(())
+    }
+
+    async fn scan_processor_scope(&self, source: &str) -> Result<Option<String>> {
+        sqlx::query_scalar("SELECT value FROM store_meta WHERE key = $1")
+            .bind(crate::store::scan_processor_scope_key(source))
+            .fetch_optional(&self.pool)
+            .await
+            .map_err(|e| KurultaiError::Store(format!("scan_processor_scope: {e}")))
+    }
+
+    async fn record_scan_processor_scope(&self, source: &str, scope: &str) -> Result<()> {
+        sqlx::query(
+            "INSERT INTO store_meta (key, value) VALUES ($1, $2) \
+             ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+        )
+        .bind(crate::store::scan_processor_scope_key(source))
+        .bind(scope)
+        .execute(&self.pool)
+        .await
+        .map_err(|e| KurultaiError::Store(format!("record_scan_processor_scope: {e}")))?;
         Ok(())
     }
 
@@ -3565,16 +3610,18 @@ mod tests {
         let first = version().await;
         let mut same = atom.clone();
         same.embedding = None;
-        store
+        let written = store
             .upsert_changed(std::slice::from_ref(&same))
             .await
             .unwrap();
+        assert!(written.is_empty());
         assert_eq!(version().await, first);
         same.tags.push("more".into());
-        store
+        let written = store
             .upsert_changed(std::slice::from_ref(&same))
             .await
             .unwrap();
+        assert_eq!(written, vec![atom.id.clone()]);
         assert_ne!(version().await, first);
         assert!(store.get(&atom.id).await.unwrap().unwrap().tags.len() == atom.tags.len() + 1);
 
@@ -3587,10 +3634,11 @@ mod tests {
             .unwrap();
         let mut same = atom.clone();
         same.embedding = None;
-        store
+        let written = store
             .upsert_changed(std::slice::from_ref(&same))
             .await
             .unwrap();
+        assert_eq!(written, vec![atom.id.clone()]);
         let (vectors,): (i64,) =
             sqlx::query_as("SELECT COUNT(*) FROM atoms_vec WHERE atom_id = $1")
                 .bind(&atom.id)
@@ -3605,10 +3653,11 @@ mod tests {
             .execute(&store.pool)
             .await
             .unwrap();
-        store
+        let written = store
             .upsert_changed(std::slice::from_ref(&same))
             .await
             .unwrap();
+        assert_eq!(written, vec![atom.id.clone()]);
         let (hash,): (String,) =
             sqlx::query_as("SELECT content_hash FROM knowledge_atoms WHERE id = $1")
                 .bind(&atom.id)
@@ -3617,6 +3666,43 @@ mod tests {
                 .unwrap();
         assert_eq!(hash, sha256_hex(&atom.content));
         store.delete_source(&src).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn scan_cursor_round_trips() {
+        let Some(store) = test_store().await else {
+            return;
+        };
+        let source = format!("cursor-{}", uuid::Uuid::new_v4());
+        assert_eq!(store.scan_cursor(&source).await.unwrap(), None);
+        store.record_scan_cursor(&source, "one").await.unwrap();
+        assert_eq!(
+            store.scan_cursor(&source).await.unwrap().as_deref(),
+            Some("one")
+        );
+        store.record_scan_cursor(&source, "two").await.unwrap();
+        assert_eq!(
+            store.scan_cursor(&source).await.unwrap().as_deref(),
+            Some("two")
+        );
+        assert_eq!(store.scan_processor_scope(&source).await.unwrap(), None);
+        store
+            .record_scan_processor_scope(&source, "dense@4")
+            .await
+            .unwrap();
+        assert_eq!(
+            store
+                .scan_processor_scope(&source)
+                .await
+                .unwrap()
+                .as_deref(),
+            Some("dense@4")
+        );
+        sqlx::query("DELETE FROM store_meta WHERE key = $1")
+            .bind(crate::store::scan_cursor_key(&source))
+            .execute(&store.pool)
+            .await
+            .unwrap();
     }
 
     #[tokio::test]

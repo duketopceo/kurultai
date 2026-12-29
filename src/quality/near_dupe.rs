@@ -19,7 +19,11 @@ const SCAN_CAP: usize = 500;
 pub async fn run_near_dupe_pass(
     store: &dyn Store,
     _embedder: &Arc<dyn Embedder>,
+    focus: Option<&HashSet<String>>,
 ) -> Result<(usize, usize)> {
+    if focus.is_some_and(HashSet::is_empty) {
+        return Ok((0, 0));
+    }
     let mut candidates = store.list_near_dupe_candidates(SCAN_CAP).await?;
     if candidates.is_empty() {
         return Ok((0, 0));
@@ -48,6 +52,9 @@ pub async fn run_near_dupe_pass(
             let a = &candidates[i];
             let b = &candidates[j];
             if removed.contains(&a.id) || removed.contains(&b.id) {
+                continue;
+            }
+            if focus.is_some_and(|ids| !ids.contains(&a.id) && !ids.contains(&b.id)) {
                 continue;
             }
             // Never pair across project namespaces (#184): two sessions recording
@@ -170,7 +177,7 @@ mod tests {
     async fn empty_store_noop() {
         let store = temp_store();
         let emb: Arc<dyn Embedder> = Arc::new(NullEmbedder::new(4));
-        let (m, p) = run_near_dupe_pass(store.as_ref() as &dyn Store, &emb)
+        let (m, p) = run_near_dupe_pass(store.as_ref() as &dyn Store, &emb, None)
             .await
             .unwrap();
         assert_eq!((m, p), (0, 0));
@@ -185,7 +192,7 @@ mod tests {
         store.upsert(&t).await.unwrap();
         store.upsert(&q).await.unwrap();
 
-        let (m, _) = run_near_dupe_pass(store.as_ref() as &dyn Store, &emb)
+        let (m, _) = run_near_dupe_pass(store.as_ref() as &dyn Store, &emb, None)
             .await
             .unwrap();
         assert!(m >= 1);
@@ -209,7 +216,7 @@ mod tests {
         store.upsert(&b).await.unwrap();
         store.upsert(&c).await.unwrap();
 
-        let (m, pending) = run_near_dupe_pass(store.as_ref() as &dyn Store, &emb)
+        let (m, pending) = run_near_dupe_pass(store.as_ref() as &dyn Store, &emb, None)
             .await
             .unwrap();
         // Two quarantine copies merge into trusted; no pending for stale pairs.
@@ -222,6 +229,68 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn focus_limits_comparisons_to_written_atoms() {
+        let store = temp_store();
+        let emb: Arc<dyn Embedder> = Arc::new(NullEmbedder::new(4));
+        let a = atom(
+            "u1",
+            "Same",
+            "unchanged duplicate pair body",
+            TrustLane::Trusted,
+        );
+        let b = atom(
+            "u2",
+            "Same",
+            "unchanged duplicate pair body",
+            TrustLane::Trusted,
+        );
+        let written = atom(
+            "n1",
+            "Other",
+            "distinct changed atom body",
+            TrustLane::Trusted,
+        );
+        for atom in [&a, &b, &written] {
+            store.upsert(atom).await.unwrap();
+        }
+
+        let focus = HashSet::from(["n1".to_string()]);
+        let (merges, _) = run_near_dupe_pass(store.as_ref() as &dyn Store, &emb, Some(&focus))
+            .await
+            .unwrap();
+        assert_eq!(merges, 0);
+        assert!(store.get("u1").await.unwrap().is_some());
+        assert!(store.get("u2").await.unwrap().is_some());
+    }
+
+    #[tokio::test]
+    async fn focus_member_still_pairs_with_unwritten_copy() {
+        let store = temp_store();
+        let emb: Arc<dyn Embedder> = Arc::new(NullEmbedder::new(4));
+        let a = atom(
+            "u1",
+            "Same",
+            "unchanged duplicate pair body",
+            TrustLane::Trusted,
+        );
+        let b = atom(
+            "u2",
+            "Same",
+            "unchanged duplicate pair body",
+            TrustLane::Trusted,
+        );
+        store.upsert(&a).await.unwrap();
+        store.upsert(&b).await.unwrap();
+
+        let focus = HashSet::from(["u1".to_string()]);
+        let (merges, _) = run_near_dupe_pass(store.as_ref() as &dyn Store, &emb, Some(&focus))
+            .await
+            .unwrap();
+        assert_eq!(merges, 1);
+        assert_eq!(store.count().await.unwrap(), 1);
+    }
+
+    #[tokio::test]
     async fn conflicting_titles_create_candidate() {
         let store = temp_store();
         let emb: Arc<dyn Embedder> = Arc::new(NullEmbedder::new(4));
@@ -230,7 +299,7 @@ mod tests {
         store.upsert(&a).await.unwrap();
         store.upsert(&b).await.unwrap();
 
-        let (_, pending) = run_near_dupe_pass(store.as_ref() as &dyn Store, &emb)
+        let (_, pending) = run_near_dupe_pass(store.as_ref() as &dyn Store, &emb, None)
             .await
             .unwrap();
         assert!(pending >= 1);

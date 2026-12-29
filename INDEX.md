@@ -2,7 +2,7 @@
 index: kurultai/v1
 folder: .
 updated: 2026-12-28
-version: 55
+version: 57
 ---
 
 # `.`
@@ -75,6 +75,7 @@ Live product queue: [`docs/plans/phase-6-next-work-orders.md`](docs/plans/phase-
 
 ## Recent
 
+- 2026-12-28 — perf recovery U5: persisted incremental scan cursors and processor scope; no-op index returns before gate, changed-only writes and maintenance
 - 2026-12-28 — perf recovery U4: read/status commands build no index runtime or connectors; daemon serves health before lazy ingest init
 - 2026-12-28 — perf recovery U3: default SQLite store opens zero readers; HTTP serve uses a lazy capped reader pool
 - 2026-12-28 — `scripts/bench/`: reproducible local perf harness with temp fixture, limit checks, RSS, and JSON summary
