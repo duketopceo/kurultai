@@ -1141,6 +1141,234 @@ pub fn atomize_plain(source: str, rel_path: str, text: str) -> Vec<Atom> {
     out
 }
 
+// ── JSON / NDJSON dump atomizer (src/ingest/dump.rs) ─────────────────────────
+
+fn normalize_json_number(text: str) -> std.json.Value {
+    let t = text.clone()
+    let is_float_token = t.contains(".") || t.contains("e") || t.contains("E") || t == "-0"
+    if !is_float_token {
+        if t.starts_with("-") {
+            let r: Option<i64> = try std.num.parse_i64(t.clone())
+            match r {
+                Option.Some(n) => return std.json.Value.from_i64(n),
+                Option.None => {},
+            }
+        } else {
+            let r: Option<u64> = try std.num.parse_u64(t.clone())
+            match r {
+                Option.Some(n) => return std.json.Value.from_u64(n),
+                Option.None => {},
+            }
+        }
+    }
+    let f = std.num.parse_f64(t.clone()) ?? 0.0
+    std.json.Value.from_f64(f)
+}
+
+// Match serde_json::Value serialization for fallback record content:
+// objects are deduplicated last-key-wins and emitted with sorted keys, and
+// numbers are normalized the way serde_json::Number stores them.
+fn normalize_json_value(v: std.json.Value) -> std.json.Value {
+    match v {
+        .Object { keys, values } => {
+            let m: Map<str, std.json.Value> = Map.new<str, std.json.Value>()
+            for i in 0..keys.len() {
+                m.insert(keys[i].clone(), normalize_json_value(values[i].clone()))
+            }
+            let ks: Vec<str> = []
+            for k in m.keys_view() {
+                ks.push(k.clone())
+            }
+            ks.sort()
+            let o = std.json.object()
+            for k in ks {
+                let val = m.get(k.clone()) ?? std.json.Value.Null
+                o.push(k.clone(), val.clone())
+            }
+            o.finish()
+        },
+        .List { items } => {
+            let vals: Vec<std.json.Value> = []
+            for i in 0..items.len() {
+                vals.push(normalize_json_value(items[i].clone()))
+            }
+            std.json.Value.List { items: vals.items }
+        },
+        .Number { value } => normalize_json_number(value.text.clone()),
+        .Null => std.json.Value.Null,
+        .Bool { value } => std.json.Value.Bool { value: value },
+        .Str { value } => std.json.Value.Str { value: value.clone() },
+    }
+}
+
+fn parse_json_value(text: str) -> std.json.Value fails { BadInput } {
+    let r: Option<std.json.Value> = try std.json.Value.parse(text)
+    match r {
+        Option.Some(v) => v.clone(),
+        Option.None => fail .Bad,
+    }
+}
+
+fn json_obj_get(keys: buf<str>, values: buf<std.json.Value>, key: str) -> Option<std.json.Value> {
+    for i in 0..keys.len() {
+        if keys[i] == key {
+            return Option.Some(values[i].clone())
+        }
+    }
+    Option.None
+}
+
+fn json_has_key(keys: buf<str>, key: str) -> bool {
+    for i in 0..keys.len() {
+        if keys[i] == key {
+            return true
+        }
+    }
+    false
+}
+
+fn json_extract_tags(keys: buf<str>, values: buf<std.json.Value>) -> Vec<str> {
+    let out: Vec<str> = []
+    match json_obj_get(keys, values, "tags".clone()) {
+        Option.None => return out,
+        Option.Some(raw) => {
+            match raw {
+                .List { items } => {
+                    for i in 0..items.len() {
+                        match items[i].clone() {
+                            .Str { value } => {
+                                if !value.is_empty() {
+                                    out.push(value.clone())
+                                }
+                            },
+                            _ => {},
+                        }
+                    }
+                },
+                .Str { value } => {
+                    for part in value.split(",") {
+                        let t = part.trim().clone()
+                        if !t.is_empty() {
+                            out.push(t.clone())
+                        }
+                    }
+                },
+                _ => {},
+            }
+        },
+    }
+    out
+}
+
+fn records_to_atoms(source: str, rel_path: str, records: Vec<std.json.Value>) -> Vec<Atom> {
+    let out: Vec<Atom> = []
+    let i: u64 = 0
+    for record in records {
+        match record {
+            .Object { keys, values } => {
+                let source_id = "${rel_path}/${i}"
+                let title_key = if json_has_key(keys.clone(), "title".clone()) {
+                    "title".clone()
+                } else if json_has_key(keys.clone(), "name".clone()) {
+                    "name".clone()
+                } else {
+                    "".clone()
+                }
+                let title = if title_key.is_empty() {
+                    title_from_path(rel_path.clone())
+                } else {
+                    match json_obj_get(keys.clone(), values.clone(), title_key) {
+                        Option.Some(tv) => match tv {
+                            .Str { value } => value.clone(),
+                            _ => title_from_path(rel_path.clone()),
+                        },
+                        Option.None => title_from_path(rel_path.clone()),
+                    }
+                }
+                let content_key = if json_has_key(keys.clone(), "content".clone()) {
+                    "content".clone()
+                } else if json_has_key(keys.clone(), "body".clone()) {
+                    "body".clone()
+                } else if json_has_key(keys.clone(), "text".clone()) {
+                    "text".clone()
+                } else {
+                    "".clone()
+                }
+                let content = if content_key.is_empty() {
+                    std.json.Value.encode(std.json.Value.Object { keys: keys.clone(), values: values.clone() })
+                } else {
+                    match json_obj_get(keys.clone(), values.clone(), content_key) {
+                        Option.Some(cv) => match cv {
+                            .Str { value } => value.clone(),
+                            _ => std.json.Value.encode(std.json.Value.Object { keys: keys.clone(), values: values.clone() }),
+                        },
+                        Option.None => std.json.Value.encode(std.json.Value.Object { keys: keys.clone(), values: values.clone() }),
+                    }
+                }
+                let tags = json_extract_tags(keys.clone(), values.clone())
+                let meta: Map<str, str> = Map.new<str, str>()
+                for j in 0..keys.len() {
+                    let k = keys[j].clone()
+                    let excluded = k == "title" || k == "name" || k == "content" || k == "body" || k == "text" || k == "tags"
+                    if !excluded {
+                        match values[j].clone() {
+                            .Str { value } => meta.insert(k.clone(), value.clone()),
+                            _ => {},
+                        }
+                    }
+                }
+                meta.insert("rel_path".clone(), rel_path.clone())
+                meta.insert("record_index".clone(), "${i}")
+                match json_obj_get(keys.clone(), values.clone(), "id".clone()) {
+                    Option.Some(iv) => match iv {
+                        .Str { value } => meta.insert("external_id".clone(), value.clone()),
+                        _ => {},
+                    },
+                    Option.None => {},
+                }
+                out.push(finish_atom(source.clone(), source_id.clone(), title.clone(), content.clone(), tags.clone(), meta))
+            },
+            _ => {},
+        }
+        i = i + 1
+    }
+    out
+}
+
+pub fn atomize_json(source: str, rel_path: str, text: str) -> Vec<Atom> fails { BadInput } {
+    let v = normalize_json_value(parse_json_value(text)?)
+    let records: Vec<std.json.Value> = []
+    match v {
+        .List { items } => {
+            for i in 0..items.len() {
+                match items[i].clone() {
+                    .Object { .. } => records.push(items[i].clone()),
+                    _ => fail .Bad,
+                }
+            }
+        },
+        .Object { .. } => records.push(v.clone()),
+        _ => fail .Bad,
+    }
+    records_to_atoms(source, rel_path, records)
+}
+
+pub fn atomize_ndjson(source: str, rel_path: str, text: str) -> Vec<Atom> fails { BadInput } {
+    let records: Vec<std.json.Value> = []
+    for line in text.lines() {
+        let trimmed = line.trim().clone()
+        if trimmed.is_empty() || trimmed.starts_with("//") {
+            continue
+        }
+        let v = normalize_json_value(parse_json_value(trimmed.clone())?)
+        match v {
+            .Object { .. } => records.push(v.clone()),
+            _ => fail .Bad,
+        }
+    }
+    records_to_atoms(source, rel_path, records)
+}
+
 // ── JSON CLI (parity harness surface) ───────────────────────────────────────
 
 pub enum BadInput { Bad }
@@ -1610,6 +1838,32 @@ pub fn run_op(root: std.json.Value) -> std.json.Value fails { BadInput } {
         let rel = as_str(field(root.clone(), "rel_path")?)? 
         let text = as_str(field(root, "text")?)? 
         let atoms = atomize_plain(source, rel, text)
+        let vals: Vec<std.json.Value> = []
+        for a in atoms {
+            vals.push(atom_json(a))
+        }
+        let o = std.json.object()
+        o.push("atoms", std.json.Value.List { items: vals.items })
+        return o.finish()
+    }
+    if op == "atomize_json" {
+        let source = str_field_or(root.clone(), "source", "")?
+        let rel = as_str(field(root.clone(), "rel_path")?)?
+        let text = as_str(field(root, "text")?)?
+        let atoms = atomize_json(source, rel, text)?
+        let vals: Vec<std.json.Value> = []
+        for a in atoms {
+            vals.push(atom_json(a))
+        }
+        let o = std.json.object()
+        o.push("atoms", std.json.Value.List { items: vals.items })
+        return o.finish()
+    }
+    if op == "atomize_ndjson" {
+        let source = str_field_or(root.clone(), "source", "")?
+        let rel = as_str(field(root.clone(), "rel_path")?)?
+        let text = as_str(field(root, "text")?)?
+        let atoms = atomize_ndjson(source, rel, text)?
         let vals: Vec<std.json.Value> = []
         for a in atoms {
             vals.push(atom_json(a))
@@ -2397,6 +2651,74 @@ test "atomize markdown and plain" {
     assert tagged_atoms[0].tags[0] == "alpha"
     assert tagged_atoms[0].source_id == "tags.md"
     assert tagged_atoms[0].title == "tags"
+}
+
+test "atomize json and ndjson record normalization" {
+    let doc = "[{\"z\":1,\"a\":1e2,\"neg\":-0,\"small\":1e-6,\"frac\":1.50,\"unicode\":\"café\",\"ctrl\":\"line\\nnext\",\"id\":\"ext-1\",\"tags\":[\"ops\",1,\"\",\"deploy\"]}]"
+    let atoms = atomize_json("notes".clone(), "dump/records.json".clone(), doc.clone())?
+    assert atoms.len() == 1
+    assert atoms[0].source_id == "dump/records.json/0"
+    assert atoms[0].title == "records"
+    assert atoms[0].content.starts_with("{\"a\":100.0,\"ctrl\":")
+    assert atoms[0].content.contains("\"frac\":1.5")
+    assert atoms[0].content.contains("\"id\":\"ext-1\"")
+    assert atoms[0].content.contains("\"neg\":-0.0")
+    assert atoms[0].content.contains("\"small\":1e-6")
+    assert atoms[0].content.contains("\"unicode\":\"café\"")
+    assert atoms[0].content.ends_with("\"z\":1}")
+    assert atoms[0].tags.len() == 2
+    assert atoms[0].tags[0] == "ops"
+    assert atoms[0].tags[1] == "deploy"
+    assert (atoms[0].metadata.get("external_id".clone()) ?? "") == "ext-1"
+    assert (atoms[0].metadata.get("record_index".clone()) ?? "") == "0"
+    assert (atoms[0].metadata.get("rel_path".clone()) ?? "") == "dump/records.json"
+    assert atoms[0].summary.len() <= 280
+
+    let precedence = "[{\"title\":7,\"name\":\"Name\",\"content\":false,\"body\":\"Body\",\"tags\":\" a, ,b \",\"id\":\"x\",\"k\":\"v\",\"n\":9},{\"name\":\"OnlyName\",\"text\":\"T\"}]"
+    let pair = atomize_json("notes".clone(), "dump/precedence.json".clone(), precedence.clone())?
+    assert pair.len() == 2
+    assert pair[0].title == "precedence"
+    assert pair[0].content.contains("\"body\":\"Body\"")
+    assert pair[0].content.contains("\"content\":false")
+    assert pair[0].tags.len() == 2
+    assert pair[0].tags[0] == "a"
+    assert pair[0].tags[1] == "b"
+    assert (pair[0].metadata.get("k".clone()) ?? "") == "v"
+    assert !pair[0].metadata.contains("title".clone())
+    assert !pair[0].metadata.contains("name".clone())
+    assert !pair[0].metadata.contains("content".clone())
+    assert !pair[0].metadata.contains("body".clone())
+    assert !pair[0].metadata.contains("tags".clone())
+    assert pair[1].title == "OnlyName"
+    assert pair[1].content == "T"
+    assert pair[1].source_id == "dump/precedence.json/1"
+
+    let nd = "// comment\n\n{\"title\":\"One\",\"text\":\"First\"}\r\n  \n{\"name\":\"Two\",\"body\":\"Second\",\"tags\":\"x, y\"}\n{\"content\":\"Third\"}\n"
+    let rows = atomize_ndjson("notes".clone(), "dump/log.ndjson".clone(), nd.clone())?
+    assert rows.len() == 3
+    assert rows[0].source_id == "dump/log.ndjson/0"
+    assert rows[0].title == "One"
+    assert rows[1].title == "Two"
+    assert rows[1].tags.len() == 2
+    assert rows[1].tags[1] == "y"
+    assert rows[2].title == "log"
+    assert rows[2].source_id == "dump/log.ndjson/2"
+
+    let empty_rows = atomize_ndjson("notes".clone(), "dump/empty.ndjson".clone(), "// comment\n\n".clone())?
+    assert empty_rows.len() == 0
+}
+
+test "atomize json and ndjson reject malformed records" {
+    let malformed: Option<Vec<Atom>> = try atomize_json("notes".clone(), "x.json".clone(), "{\"a\":".clone())
+    assert malformed.is_none()
+    let scalar: Option<Vec<Atom>> = try atomize_json("notes".clone(), "x.json".clone(), "42".clone())
+    assert scalar.is_none()
+    let non_object: Option<Vec<Atom>> = try atomize_json("notes".clone(), "x.json".clone(), "[{\"a\":\"x\"},2]".clone())
+    assert non_object.is_none()
+    let malformed_line: Option<Vec<Atom>> = try atomize_ndjson("notes".clone(), "x.ndjson".clone(), "{\"a\":1}\n{oops}\n".clone())
+    assert malformed_line.is_none()
+    let non_object_line: Option<Vec<Atom>> = try atomize_ndjson("notes".clone(), "x.ndjson".clone(), "{\"a\":1}\n42\n".clone())
+    assert non_object_line.is_none()
 }
 
 test "json cli smoke and malformed input" {

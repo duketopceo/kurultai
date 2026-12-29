@@ -1,0 +1,6 @@
+{
+  "op": "atomize_ndjson",
+  "rel_path": "dumps/empty.ndjson",
+  "source": "notes",
+  "text": "// comment only\n\n   \n"
+}

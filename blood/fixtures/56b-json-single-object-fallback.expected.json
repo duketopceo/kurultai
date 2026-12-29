@@ -1,0 +1,30 @@
+{
+  "atoms": [
+    {
+      "content": "{\"a\":100.0,\"ctrl\":\"line\\nnext\",\"frac\":1.5,\"id\":\"ext-1\",\"meta\":\"v\",\"neg\":-0.0,\"nested\":{\"a\":[1.0,-0.0,true,null],\"b\":2},\"small\":1e-6,\"tags\":[\"ops\",2,\"\",\"deploy\"],\"tiny\":1e-7,\"uni\":\"café\",\"z\":1}",
+      "id": "5d88bfee178e1280ad6c2e1b3302b181fdf2f3e5b304ef6adb08fa65672f63a5",
+      "indexed_at": "",
+      "metadata": {
+        "content_hash": "4cfb5dba9edd9703d4eeb78bad614416e0ea09f46cd1458ae5e6e88c83919289",
+        "ctrl": "line\nnext",
+        "external_id": "ext-1",
+        "id": "ext-1",
+        "meta": "v",
+        "quality_score": "0.3238",
+        "record_index": "0",
+        "rel_path": "dumps/fallback.json",
+        "uni": "café"
+      },
+      "resolution": null,
+      "source": "notes",
+      "source_id": "dumps/fallback.json/0",
+      "summary": "{\"a\":100.0,\"ctrl\":\"line\\nnext\",\"frac\":1.5,\"id\":\"ext-1\",\"meta\":\"v\",\"neg\":-0.0,\"nested\":{\"a\":[1.0,-0.0,true,null],\"b\":2},\"small\":1e-6,\"tags\":[\"ops\",2,\"\",\"deploy\"],\"tiny\":1e-7,\"uni\":\"café\",\"z\":1}",
+      "tags": [
+        "ops",
+        "deploy"
+      ],
+      "title": "fallback",
+      "trust_lane": "trusted"
+    }
+  ]
+}

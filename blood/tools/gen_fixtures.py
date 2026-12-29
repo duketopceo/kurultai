@@ -205,6 +205,33 @@ def main():
     write_case("29b-atomize-plain-empty", {
         "op": "atomize_plain", "source": "notes", "rel_path": "empty.txt", "text": " \n ",
     })
+    write_case("56-json-array-basic", {
+        "op": "atomize_json", "source": "notes", "rel_path": "dumps/records.json",
+        "text": '[{"title":"First","content":"Alpha body","tags":["ops",""],"project":"alpha","n":1,"id":"a-1"},{"name":"Second","body":"Beta body","tags":" x, y ,, ","project":"beta"}]',
+    })
+    write_case("56b-json-single-object-fallback", {
+        "op": "atomize_json", "source": "notes", "rel_path": "dumps/fallback.json",
+        "text": '{"z":1,"a":1e2,"neg":-0,"small":1e-6,"tiny":1e-7,"frac":1.50,"uni":"café","ctrl":"line\\nnext","id":"ext-1","meta":"v","tags":["ops",2,"","deploy"],"nested":{"b":2,"a":[1.0,-0.0,true,null]}}',
+    })
+    write_case("56c-json-array-title-precedence", {
+        "op": "atomize_json", "source": "notes", "rel_path": "dumps/precedence.json",
+        "text": '[{"title":7,"name":"Name","content":false,"body":"Body","text":"Text","tags":" a, ,b ","id":"x","k":"v","n":9},{"name":"OnlyName","text":"T","tags":["solo",null,3]},{"title":"Named","content":"C","tags":42}]',
+    })
+    write_case("56d-json-empty-array", {
+        "op": "atomize_json", "source": "notes", "rel_path": "dumps/empty.json", "text": "[]",
+    })
+    write_case("56e-ndjson-mixed", {
+        "op": "atomize_ndjson", "source": "notes", "rel_path": "dumps/log.ndjson",
+        "text": '// header\r\n{"title":"One","text":"First","tags":"x,y"}\r\n\r\n  // indented\n{"name":"Two","body":"Second","tags":["a","","b"],"id":"rec2"}\n\n{"content":"Third","meta":"m"}\n',
+    })
+    write_case("56f-ndjson-empty", {
+        "op": "atomize_ndjson", "source": "notes", "rel_path": "dumps/empty.ndjson",
+        "text": "// comment only\n\n   \n",
+    })
+    write_case("56g-json-duplicate-keys", {
+        "op": "atomize_json", "source": "notes", "rel_path": "dumps/dupe.json",
+        "text": '{"note":"body","dup":"first","z":1,"dup":"second","nested":{"b":1,"a":2,"b":3},"tags":"t1,t2"}',
+    })
     write_case("30-project-normalize", {"op": "project_normalize", "project": "  Team-Alpha  "})
     write_case("30b-project-normalize-long", {
         "op": "project_normalize", "project": "A" * 70 + "tail",

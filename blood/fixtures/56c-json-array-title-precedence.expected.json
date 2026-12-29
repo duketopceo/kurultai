@@ -1,0 +1,66 @@
+{
+  "atoms": [
+    {
+      "content": "{\"body\":\"Body\",\"content\":false,\"id\":\"x\",\"k\":\"v\",\"n\":9,\"name\":\"Name\",\"tags\":\" a, ,b \",\"text\":\"Text\",\"title\":7}",
+      "id": "c747623133a7bf28adab5216f4203a788f0ccd9155f5eb37062f2d0593bc5859",
+      "indexed_at": "",
+      "metadata": {
+        "content_hash": "8177f824b3c523313442097e6defdb989bda0edc96cbd5f612187dc19dea9d5d",
+        "external_id": "x",
+        "id": "x",
+        "k": "v",
+        "quality_score": "0.2831",
+        "record_index": "0",
+        "rel_path": "dumps/precedence.json"
+      },
+      "resolution": null,
+      "source": "notes",
+      "source_id": "dumps/precedence.json/0",
+      "summary": "{\"body\":\"Body\",\"content\":false,\"id\":\"x\",\"k\":\"v\",\"n\":9,\"name\":\"Name\",\"tags\":\" a, ,b \",\"text\":\"Text\",\"title\":7}",
+      "tags": [
+        "a",
+        "b"
+      ],
+      "title": "precedence",
+      "trust_lane": "trusted"
+    },
+    {
+      "content": "T",
+      "id": "b0eded82f6737154dcb3486154535b72577fa7b535c8f11d8e91c006d3494963",
+      "indexed_at": "",
+      "metadata": {
+        "content_hash": "e632b7095b0bf32c260fa4c539e9fd7b852d0de454e9be26f24d0d6f91d069d3",
+        "quality_score": "0.2044",
+        "record_index": "1",
+        "rel_path": "dumps/precedence.json"
+      },
+      "resolution": null,
+      "source": "notes",
+      "source_id": "dumps/precedence.json/1",
+      "summary": "T",
+      "tags": [
+        "solo"
+      ],
+      "title": "OnlyName",
+      "trust_lane": "trusted"
+    },
+    {
+      "content": "C",
+      "id": "7e99a430ac0c680aca4f39f7c327d772190fd64cafe494afdec6571cdd2ae8dd",
+      "indexed_at": "",
+      "metadata": {
+        "content_hash": "6b23c0d5f35d1b11f9b683f0b0a617355deb11277d91ae091d399c655b87940d",
+        "quality_score": "0.2044",
+        "record_index": "2",
+        "rel_path": "dumps/precedence.json"
+      },
+      "resolution": null,
+      "source": "notes",
+      "source_id": "dumps/precedence.json/2",
+      "summary": "C",
+      "tags": [],
+      "title": "Named",
+      "trust_lane": "trusted"
+    }
+  ]
+}

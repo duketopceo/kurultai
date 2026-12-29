@@ -1,0 +1,6 @@
+{
+  "op": "atomize_ndjson",
+  "rel_path": "dumps/log.ndjson",
+  "source": "notes",
+  "text": "// header\r\n{\"title\":\"One\",\"text\":\"First\",\"tags\":\"x,y\"}\r\n\r\n  // indented\n{\"name\":\"Two\",\"body\":\"Second\",\"tags\":[\"a\",\"\",\"b\"],\"id\":\"rec2\"}\n\n{\"content\":\"Third\",\"meta\":\"m\"}\n"
+}

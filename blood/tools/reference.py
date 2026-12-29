@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import struct
 import sys
 from typing import Any
@@ -612,6 +613,151 @@ def atomize_plain(source: str, rel_path: str, text: str) -> list[dict[str, Any]]
     return [finish_atom(source, rel_path, title_from_path(rel_path), content, [], {"rel_path": rel_path})]
 
 
+# ── JSON / NDJSON dump atomization ──────────────────────────────────────────
+
+def _json_parse_int(s: str) -> int | float:
+    if s == "-0":
+        return -0.0
+    n = int(s)
+    if -2**63 <= n <= 2**64 - 1:
+        return n
+    return float(s)
+
+
+def _json_parse_float(s: str) -> float:
+    return float(s)
+
+
+def _json_reject_constant(s: str) -> Any:
+    raise ValueError(f"invalid JSON constant: {s}")
+
+
+def _serde_float_text(x: float) -> str:
+    if x == 0.0:
+        return "-0.0" if math.copysign(1.0, x) < 0 else "0.0"
+    text = repr(x)
+    if "e" not in text and "E" not in text:
+        return text
+    mantissa, exponent = text.lower().split("e", 1)
+    sign = ""
+    if exponent[:1] in ("+", "-"):
+        sign = exponent[0]
+        exponent = exponent[1:]
+    digits = exponent.lstrip("0") or "0"
+    return f"{mantissa}e{sign}{digits}"
+
+
+def _json_compact(value: Any) -> str:
+    if value is None:
+        return "null"
+    if value is True:
+        return "true"
+    if value is False:
+        return "false"
+    if isinstance(value, int):
+        return str(value)
+    if isinstance(value, float):
+        return _serde_float_text(value)
+    if isinstance(value, str):
+        return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
+    if isinstance(value, list):
+        return "[" + ",".join(_json_compact(item) for item in value) + "]"
+    if isinstance(value, dict):
+        parts = []
+        for key in sorted(value):
+            parts.append(json.dumps(key, ensure_ascii=False) + ":" + _json_compact(value[key]))
+        return "{" + ",".join(parts) + "}"
+    raise TypeError(f"unsupported JSON value: {type(value).__name__}")
+
+
+def parse_json_like_serde(text: str) -> Any:
+    return json.loads(
+        text,
+        parse_int=_json_parse_int,
+        parse_float=_json_parse_float,
+        parse_constant=_json_reject_constant,
+        object_pairs_hook=lambda pairs: {k: v for k, v in pairs},
+    )
+
+
+def extract_json_tags(obj: dict[str, Any]) -> list[str]:
+    if "tags" not in obj:
+        return []
+    raw = obj["tags"]
+    if isinstance(raw, list):
+        return [v for v in raw if isinstance(v, str) and v != ""]
+    if isinstance(raw, str):
+        return [part.strip() for part in raw.split(",") if part.strip()]
+    return []
+
+
+def json_records_to_atoms(source: str, rel_path: str, records: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    out: list[dict[str, Any]] = []
+    for i, obj in enumerate(records):
+        source_id = f"{rel_path}/{i}"
+        if "title" in obj:
+            title_raw = obj["title"]
+        elif "name" in obj:
+            title_raw = obj["name"]
+        else:
+            title_raw = None
+        title = title_raw if isinstance(title_raw, str) else title_from_path(rel_path)
+
+        if "content" in obj:
+            content_raw = obj["content"]
+        elif "body" in obj:
+            content_raw = obj["body"]
+        elif "text" in obj:
+            content_raw = obj["text"]
+        else:
+            content_raw = None
+        content = content_raw if isinstance(content_raw, str) else _json_compact(obj)
+        tags = extract_json_tags(obj)
+
+        metadata: dict[str, str] = {}
+        for key, val in obj.items():
+            if key in ("title", "name", "content", "body", "text", "tags"):
+                continue
+            if isinstance(val, str):
+                metadata[key] = val
+        metadata["rel_path"] = rel_path
+        metadata["record_index"] = str(i)
+        if isinstance(obj.get("id"), str):
+            metadata["external_id"] = obj["id"]
+        out.append(finish_atom(source, source_id, title, content, tags, metadata))
+    return out
+
+
+def atomize_json(source: str, rel_path: str, text: str) -> list[dict[str, Any]]:
+    value = parse_json_like_serde(text)
+    if isinstance(value, list):
+        if any(not isinstance(item, dict) for item in value):
+            raise ValueError("JSON array element is not an object")
+        records = value
+    elif isinstance(value, dict):
+        records = [value]
+    else:
+        raise ValueError("expected a JSON array or object at top level")
+    return json_records_to_atoms(source, rel_path, records)
+
+
+def atomize_ndjson(source: str, rel_path: str, text: str) -> list[dict[str, Any]]:
+    lines = text.split("\n")
+    if text.endswith("\n"):
+        lines.pop()
+    records: list[dict[str, Any]] = []
+    for raw in lines:
+        line = raw[:-1] if raw.endswith("\r") else raw
+        line = line.strip()
+        if not line or line.startswith("//"):
+            continue
+        value = parse_json_like_serde(line)
+        if not isinstance(value, dict):
+            raise ValueError("NDJSON line is not an object")
+        records.append(value)
+    return json_records_to_atoms(source, rel_path, records)
+
+
 # ── BloodQL reference parser/planner ─────────────────────────────────────────
 
 def tokenize_bloodql(text: str) -> list[str] | None:
@@ -816,6 +962,12 @@ def run(inp: dict[str, Any]) -> dict[str, Any]:
         return {"atoms": [atom_out(a) for a in atoms]}
     if op == "atomize_plain":
         atoms = atomize_plain(str(inp.get("source", "")), str(inp["rel_path"]), str(inp["text"]))
+        return {"atoms": [atom_out(a) for a in atoms]}
+    if op == "atomize_json":
+        atoms = atomize_json(str(inp.get("source", "")), str(inp["rel_path"]), str(inp["text"]))
+        return {"atoms": [atom_out(a) for a in atoms]}
+    if op == "atomize_ndjson":
+        atoms = atomize_ndjson(str(inp.get("source", "")), str(inp["rel_path"]), str(inp["text"]))
         return {"atoms": [atom_out(a) for a in atoms]}
     if op == "project_normalize":
         return {"project": normalize_project(str(inp["project"]))}

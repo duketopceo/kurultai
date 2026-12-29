@@ -4,7 +4,7 @@
 //! Rust implementation and the compiled Blood binary, comparing JSON values.
 //! BloodQL fixtures validate the typed sidecar plan against the raw sidecar result.
 
-use crate::blood_core::{BloodCore, BloodQlError, BloodQlPlan, BloodQlResult};
+use crate::blood_core::{BloodCore, BloodCoreError, BloodQlError, BloodQlPlan, BloodQlResult};
 use crate::ingest::dump;
 use crate::memory::{classify, TierPolicy};
 use crate::project::{normalize_project, resolve_project_from};
@@ -398,6 +398,21 @@ async fn rust_oracle(input: &Value) -> Value {
                 .collect();
             json!({"atoms": atoms})
         }
+        "atomize_json" | "atomize_ndjson" => {
+            let source = opt_str_field(input, "source").unwrap_or("");
+            let rel_path = str_field(input, "rel_path");
+            let text = str_field(input, "text");
+            let epoch = timestamp_from_secs(0);
+            let format = if op == "atomize_json" {
+                dump::DumpFormat::Json
+            } else {
+                dump::DumpFormat::Ndjson
+            };
+            let atoms = dump::atomize_bytes(source, rel_path, text.as_bytes(), format, epoch)
+                .unwrap_or_else(|e| panic!("{op} failed in Rust oracle: {e}"));
+            let atoms: Vec<Value> = atoms.iter().map(|atom| wire_atom(atom, Some(""))).collect();
+            json!({"atoms": atoms})
+        }
         "project_normalize" => json!({"project": normalize_project(str_field(input, "project"))}),
         "resolve_project" => {
             let explicit = opt_str_field(input, "explicit");
@@ -524,7 +539,7 @@ async fn blood_core_matches_rust_oracle_on_all_fixtures() {
         })
         .collect();
     paths.sort();
-    assert_eq!(paths.len(), 91, "unexpected Blood fixture count");
+    assert_eq!(paths.len(), 98, "unexpected Blood fixture count");
 
     let mut bloodql_count = 0usize;
     let mut oracle_count = 0usize;
@@ -592,5 +607,43 @@ async fn blood_core_matches_rust_oracle_on_all_fixtures() {
         }
     }
     assert_eq!(bloodql_count, 23, "BloodQL fixture count");
-    assert_eq!(oracle_count, 68, "Rust differential fixture count");
+    assert_eq!(oracle_count, 75, "Rust differential fixture count");
+}
+
+#[tokio::test]
+async fn blood_core_rejects_malformed_json_dumps_like_rust() {
+    let core = test_core();
+    let epoch = timestamp_from_secs(0);
+    let cases = [
+        ("atomize_json", "x.json", "{\"a\":"),
+        ("atomize_json", "x.json", "42"),
+        ("atomize_json", "x.json", "[{\"a\":\"x\"},2]"),
+        ("atomize_json", "x.json", "[{\"a\":1},]"),
+        ("atomize_ndjson", "x.ndjson", "{\"a\":1}\n{oops}\n"),
+        ("atomize_ndjson", "x.ndjson", "{\"a\":1}\n42\n"),
+        ("atomize_ndjson", "x.ndjson", "[{\"a\":1}]\n"),
+    ];
+    for (op, rel_path, text) in cases {
+        let format = if op == "atomize_json" {
+            dump::DumpFormat::Json
+        } else {
+            dump::DumpFormat::Ndjson
+        };
+        let rust = dump::atomize_bytes("notes", rel_path, text.as_bytes(), format, epoch);
+        assert!(
+            rust.is_err(),
+            "Rust oracle unexpectedly accepted {op} {text:?}"
+        );
+        let request = json!({
+            "op": op,
+            "source": "notes",
+            "rel_path": rel_path,
+            "text": text,
+        });
+        let blood = core.run_op(&request).await;
+        assert!(
+            matches!(blood, Err(BloodCoreError::SidecarFailed { .. })),
+            "Blood sidecar unexpectedly accepted {op} {text:?}: {blood:?}"
+        );
+    }
 }

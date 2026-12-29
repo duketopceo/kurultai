@@ -2,12 +2,12 @@
 index: kurultai/v1
 folder: blood/fixtures
 updated: 2026-12-28
-version: 1
+version: 2
 ---
 
 # `blood/fixtures/`
 
-**Does:** Golden JSON fixtures for Blood-vs-Python-reference parity. Each `*.input.json` has a matching `*.expected.json`; `99-malformed.input.txt` expects a nonzero exit with empty stdout.
+**Does:** Golden JSON fixtures for Blood-vs-Python-reference parity. Each `*.input.json` has a matching `*.expected.json`; `99-malformed.input.txt` expects a nonzero exit with empty stdout. The `56*` fixtures cover JSON/NDJSON record atomization.
 
 **Up:** [`../INDEX.md`](../INDEX.md)
 
@@ -197,9 +197,24 @@ version: 1
 | `36q-bloodql-missing-limit.input.json` | parity fixture | — | — | 2026-12-28 | 1 | initial fixture set |
 | `37-ping.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | initial fixture set |
 | `37-ping.input.json` | parity fixture | — | — | 2026-12-28 | 1 | initial fixture set |
+| `56-json-array-basic.expected.json` | parity fixture | — | — | 2026-12-28 | 2 | JSON/NDJSON atomization |
+| `56-json-array-basic.input.json` | parity fixture | — | — | 2026-12-28 | 2 | JSON/NDJSON atomization |
+| `56b-json-single-object-fallback.expected.json` | parity fixture | — | — | 2026-12-28 | 2 | JSON/NDJSON atomization |
+| `56b-json-single-object-fallback.input.json` | parity fixture | — | — | 2026-12-28 | 2 | JSON/NDJSON atomization |
+| `56c-json-array-title-precedence.expected.json` | parity fixture | — | — | 2026-12-28 | 2 | JSON/NDJSON atomization |
+| `56c-json-array-title-precedence.input.json` | parity fixture | — | — | 2026-12-28 | 2 | JSON/NDJSON atomization |
+| `56d-json-empty-array.expected.json` | parity fixture | — | — | 2026-12-28 | 2 | JSON/NDJSON atomization |
+| `56d-json-empty-array.input.json` | parity fixture | — | — | 2026-12-28 | 2 | JSON/NDJSON atomization |
+| `56e-ndjson-mixed.expected.json` | parity fixture | — | — | 2026-12-28 | 2 | JSON/NDJSON atomization |
+| `56e-ndjson-mixed.input.json` | parity fixture | — | — | 2026-12-28 | 2 | JSON/NDJSON atomization |
+| `56f-ndjson-empty.expected.json` | parity fixture | — | — | 2026-12-28 | 2 | JSON/NDJSON atomization |
+| `56f-ndjson-empty.input.json` | parity fixture | — | — | 2026-12-28 | 2 | JSON/NDJSON atomization |
+| `56g-json-duplicate-keys.expected.json` | parity fixture | — | — | 2026-12-28 | 2 | JSON/NDJSON atomization |
+| `56g-json-duplicate-keys.input.json` | parity fixture | — | — | 2026-12-28 | 2 | JSON/NDJSON atomization |
 | `99-malformed.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | initial fixture set |
 | `99-malformed.input.txt` | parity fixture | — | — | 2026-12-28 | 1 | initial fixture set |
 
 ## Recent
 
 - 2026-12-28 — initial 92-case parity fixture set.
+- 2026-12-28 — add 7 JSON/NDJSON atomization cases (99 parity fixtures total).

@@ -1,0 +1,6 @@
+{
+  "op": "atomize_json",
+  "rel_path": "dumps/fallback.json",
+  "source": "notes",
+  "text": "{\"z\":1,\"a\":1e2,\"neg\":-0,\"small\":1e-6,\"tiny\":1e-7,\"frac\":1.50,\"uni\":\"café\",\"ctrl\":\"line\\nnext\",\"id\":\"ext-1\",\"meta\":\"v\",\"tags\":[\"ops\",2,\"\",\"deploy\"],\"nested\":{\"b\":2,\"a\":[1.0,-0.0,true,null]}}"
+}

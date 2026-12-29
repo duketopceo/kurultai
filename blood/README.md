@@ -16,11 +16,11 @@ Phase 1/2 wiring adds an optional Blood sidecar behind Cargo feature `blood-core
 | `tools/parity.py` | Runs `kurultai-core` against fixtures and compares to expected JSON |
 | `tools/gen_fixtures.py` | Generates golden fixtures from `reference.py` |
 | `tools/selftest_reference.py` | Hard-coded assertions for the reference implementation |
-| `fixtures/` | 92 golden input/expected pairs, including malformed-input exit case |
+| `fixtures/` | 98 golden JSON input/expected pairs plus one malformed-input exit case (99 parity fixtures total) |
 | `PARITY-STATUS.md` | Claim boundary: verified, unverified, caveats, known limits |
 | `RESEARCH.md` | Repo/architecture research, rewrite blockers, BloodQL assessment, phased plan |
 | `../src/blood_core.rs` | Rust host boundary: strict sidecar client, typed BloodQL plan, host plan encoder, store-backed gate bridge |
-| `../src/blood_core_tests.rs` | Rust differential oracle over 68 non-BloodQL fixtures plus 23 typed BloodQL checks |
+| `../src/blood_core_tests.rs` | Rust differential oracle over 75 non-BloodQL fixtures plus 23 typed BloodQL checks and malformed-dump rejection parity |
 | `../tests/blood_sidecar.rs` | Feature-gated integration tests: typed plan, real SQLite store gate parity, missing binary, default-off flag |
 | `../tests/blood_hook.rs` | Runtime flag test: gate dispatches to fake sidecar, then falls back to Rust when flag is off or binary is missing |
 | `../tests/blood_reads_mcp.rs` | MCP read-path tests: feature off/on dispatch, exact plan validation, trust/project/source/cite/who_knows parity, auth gate, and fail-closed fallbacks |
@@ -33,13 +33,13 @@ Phase 1/2 wiring adds an optional Blood sidecar behind Cargo feature `blood-core
 - Merge: Unicode-aware body normalization, Jaccard similarity, field/resolution conflicts, exact-hash similarity, survivor selection, additive merge.
 - Retrieval ranking: candidate limit (`limit*4` clamped `20..100`, saturating), RRF fusion with `k=60`, matched-by normalization, soft-label boost (`0.5`), quality-score boost (`0.15`, trusted only, clamp `0..1`), rerank order with last-duplicate-wins semantics, deterministic tie-breaks.
 - FTS query sanitizer, project normalization/precedence, write-policy containment/actor/transport/promote decisions, memory tier classification.
-- Dump atomizer: BOM stripping, simple YAML frontmatter, tag and hashtag parsing, Markdown heading chunks, 400-word chunks, quality score, title-from-path, Markdown/plain atom construction, content-addressed IDs.
+- Dump atomizer: BOM stripping, simple YAML frontmatter, tag and hashtag parsing, Markdown heading chunks, 400-word chunks, quality score, title-from-path, Markdown/plain atom construction, JSON/NDJSON record atomization (array/single-object/NDJSON parsing, title/content precedence, tags, metadata, canonical sorted/deduplicated fallback JSON with serde_json-compatible number and escaping behavior), content-addressed IDs.
 - BloodQL prototype: typed parser/validator producing a query plan for `search`, `recall`, `cite`, `who_knows`.
 
 ## What is not ported
 
 - Storage and query execution: SQLite schema/migrations, FTS5, `sqlite-vec`, Postgres/pgvector.
-- Ingestion adapters: Markdown/json/NDJSON/inbox/Dayflow/Pond/GitHub connectors, pipeline orchestration, near-dupe passes, inbox finalize. JSON/NDJSON record atomization is not ported.
+- Ingestion adapters: Markdown/json/NDJSON/inbox/Dayflow/Pond/GitHub connector wiring, pipeline orchestration, near-dupe passes, inbox finalize. JSON/NDJSON record atomization is ported as a pure Blood operation but is not wired into ingestion adapters.
 - Network and services: HTTP transport/routing/auth middleware, MCP server/transport, embeddings, LLM synthesis/rerank calls, daemon polling/watching, export/import, admin keys.
 - Rust-embedded Brain UI and packaging/install scripts.
 - SQL execution of BloodQL plans (Blood validates typed read plans; the Rust host compiles and executes the existing store calls for MCP, CLI, and HTTP read paths).
@@ -87,13 +87,13 @@ cargo test --locked --features blood-core --test blood_reads_cli
 cargo test --locked --features blood-core --test blood_reads_http
 ```
 
-Current branch results: Rust baseline `242 passed`; feature lib tests `10 passed` for Blood core unit checks (including 68 Rust-vs-Blood fixtures plus 23 typed BloodQL checks) and full feature lib `252 passed`; sidecar integration `4 passed` including a real temporary SQLite store gate parity check; runtime hook `1 passed`; MCP read integration `1 passed`; CLI read integration `1 passed`; HTTP read integration `1 passed`; full `cargo test --locked --features blood-core --tests` passed.
+Current branch results: Blood inline tests `22 passed`; parity `99/99`; Rust baseline `242 passed`; feature lib blood-core checks `11 passed` (9 unit checks plus 2 differential tests covering 75 valid fixtures, 23 typed BloodQL checks, and 7 malformed JSON/NDJSON rejection cases); full feature lib `253 passed`; sidecar integration `4 passed` including a real temporary SQLite store gate parity check; runtime hook `1 passed`; MCP read integration `1 passed`; CLI read integration `1 passed`; HTTP read integration `1 passed`; full `cargo test --locked --features blood-core --tests` passed.
 
 ## JSON CLI operations
 
 `<binary> <file.json>` runs one of:
 
-`ping`, `fts_sanitize`, `gate`, `normalize_body`, `jaccard`, `merge_conflict`, `bodies_similar`, `survivor`, `merge_additive`, `candidate_limit`, `rrf`, `soft_label_boost`, `quality_boost`, `rerank_order`, `quality_score`, `frontmatter`, `parse_tags`, `hashtag_tags`, `chunk_markdown`, `atomize_markdown`, `atomize_plain`, `project_normalize`, `resolve_project`, `write_policy`, `actor_transport`, `tier_classify`, `bloodql`.
+`ping`, `fts_sanitize`, `gate`, `normalize_body`, `jaccard`, `merge_conflict`, `bodies_similar`, `survivor`, `merge_additive`, `candidate_limit`, `rrf`, `soft_label_boost`, `quality_boost`, `rerank_order`, `quality_score`, `frontmatter`, `parse_tags`, `hashtag_tags`, `chunk_markdown`, `atomize_markdown`, `atomize_plain`, `atomize_json`, `atomize_ndjson`, `project_normalize`, `resolve_project`, `write_policy`, `actor_transport`, `tier_classify`, `bloodql`.
 
 ## BloodQL prototype
 
@@ -114,4 +114,5 @@ BloodQL is a typed front-end plan layer. It does not execute SQL and does not re
 
 - Blood `std.crypto` is early pre-alpha and unaudited. This branch uses `sha256` only for content-addressed atom IDs and parity fixtures, never for authentication, password storage, or signatures.
 - The Blood core is deterministic and side-effect-free apart from stdout/stderr. Storage, network, filesystem watching, embedding/LLM calls, and MCP/HTTP transport remain host-owned. The gate hook and MCP/CLI/HTTP read-plan adapters are off unless the `blood-core` feature is compiled and `KURULTAI_FEATURE_BLOOD_CORE=1` is set.
+- JSON/NDJSON atomization rejects malformed or non-object records with a generic sidecar `BadInput` error; rejection behavior matches Rust, but exact serde_json diagnostic text is not reproduced. Fallback canonical JSON serialization is fixture-verified; exotic float boundaries outside the fixture set are not exhaustively tested.
 - Do not treat this branch as a deployable service or a finished rewrite. See `RESEARCH.md` and `PARITY-STATUS.md`.

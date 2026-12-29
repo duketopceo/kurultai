@@ -1,0 +1,27 @@
+{
+  "atoms": [
+    {
+      "content": "{\"dup\":\"second\",\"nested\":{\"a\":2,\"b\":3},\"note\":\"body\",\"tags\":\"t1,t2\",\"z\":1}",
+      "id": "898397aae4253959c714a92d86f4186a9fd04ce84936235245554adcd9161c6e",
+      "indexed_at": "",
+      "metadata": {
+        "content_hash": "f2c5c581c6b21494a6906e1cdab26bba0675b58169209770bbe904857320973f",
+        "dup": "second",
+        "note": "body",
+        "quality_score": "0.2500",
+        "record_index": "0",
+        "rel_path": "dumps/dupe.json"
+      },
+      "resolution": null,
+      "source": "notes",
+      "source_id": "dumps/dupe.json/0",
+      "summary": "{\"dup\":\"second\",\"nested\":{\"a\":2,\"b\":3},\"note\":\"body\",\"tags\":\"t1,t2\",\"z\":1}",
+      "tags": [
+        "t1",
+        "t2"
+      ],
+      "title": "dupe",
+      "trust_lane": "trusted"
+    }
+  ]
+}

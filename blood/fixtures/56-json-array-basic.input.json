@@ -1,0 +1,6 @@
+{
+  "op": "atomize_json",
+  "rel_path": "dumps/records.json",
+  "source": "notes",
+  "text": "[{\"title\":\"First\",\"content\":\"Alpha body\",\"tags\":[\"ops\",\"\"],\"project\":\"alpha\",\"n\":1,\"id\":\"a-1\"},{\"name\":\"Second\",\"body\":\"Beta body\",\"tags\":\" x, y ,, \",\"project\":\"beta\"}]"
+}

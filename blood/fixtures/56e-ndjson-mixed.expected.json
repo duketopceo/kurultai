@@ -1,0 +1,67 @@
+{
+  "atoms": [
+    {
+      "content": "First",
+      "id": "f7c271296d78a1b1b404a78e3ecf6685731b2fd989608722ead1d8af808c4d8d",
+      "indexed_at": "",
+      "metadata": {
+        "content_hash": "a151ceb1711aad529a7704248f03333990022ebbfa07a7f04c004d70c167919f",
+        "quality_score": "0.2069",
+        "record_index": "0",
+        "rel_path": "dumps/log.ndjson"
+      },
+      "resolution": null,
+      "source": "notes",
+      "source_id": "dumps/log.ndjson/0",
+      "summary": "First",
+      "tags": [
+        "x",
+        "y"
+      ],
+      "title": "One",
+      "trust_lane": "trusted"
+    },
+    {
+      "content": "Second",
+      "id": "ce62cba55bc053b2da3fdb107f4dc688b6749b745f5ce97c3bb26e14f8a07701",
+      "indexed_at": "",
+      "metadata": {
+        "content_hash": "8b88a85089561b7978c4e52c3150112912125f3d34ec59b6ff1450fc1079979c",
+        "external_id": "rec2",
+        "id": "rec2",
+        "quality_score": "0.2075",
+        "record_index": "1",
+        "rel_path": "dumps/log.ndjson"
+      },
+      "resolution": null,
+      "source": "notes",
+      "source_id": "dumps/log.ndjson/1",
+      "summary": "Second",
+      "tags": [
+        "a",
+        "b"
+      ],
+      "title": "Two",
+      "trust_lane": "trusted"
+    },
+    {
+      "content": "Third",
+      "id": "f96530b076adf5a485fa1987afb354fc1372bbbf7702eb36234b3a46b85ad3c2",
+      "indexed_at": "",
+      "metadata": {
+        "content_hash": "5e7425d72f32c5c80a5f7a131585657b80723ae22e01fd69776828feb19e3bd5",
+        "meta": "m",
+        "quality_score": "0.2069",
+        "record_index": "2",
+        "rel_path": "dumps/log.ndjson"
+      },
+      "resolution": null,
+      "source": "notes",
+      "source_id": "dumps/log.ndjson/2",
+      "summary": "Third",
+      "tags": [],
+      "title": "log",
+      "trust_lane": "trusted"
+    }
+  ]
+}

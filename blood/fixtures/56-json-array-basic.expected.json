@@ -1,0 +1,49 @@
+{
+  "atoms": [
+    {
+      "content": "Alpha body",
+      "id": "96b054bd36e3f43353cfcccc8087d1f62cf39dfbfaf0cc0358f9d176f6c2c3fe",
+      "indexed_at": "",
+      "metadata": {
+        "content_hash": "cd7caab615b4653f551b36f9e13c5fe5e0d5caa0b2622ff34c4549982f47b077",
+        "external_id": "a-1",
+        "id": "a-1",
+        "project": "alpha",
+        "quality_score": "0.2138",
+        "record_index": "0",
+        "rel_path": "dumps/records.json"
+      },
+      "resolution": null,
+      "source": "notes",
+      "source_id": "dumps/records.json/0",
+      "summary": "Alpha body",
+      "tags": [
+        "ops"
+      ],
+      "title": "First",
+      "trust_lane": "trusted"
+    },
+    {
+      "content": "Beta body",
+      "id": "bac38de9a679bdb2d1a5c5a4b4d0790ff072f1cfb807f33ac33c61f47d2572ad",
+      "indexed_at": "",
+      "metadata": {
+        "content_hash": "d053694953b7f16c118e0f8c919f9c7c571a4cbbde9b4f10813eea97a930cf09",
+        "project": "beta",
+        "quality_score": "0.2131",
+        "record_index": "1",
+        "rel_path": "dumps/records.json"
+      },
+      "resolution": null,
+      "source": "notes",
+      "source_id": "dumps/records.json/1",
+      "summary": "Beta body",
+      "tags": [
+        "x",
+        "y"
+      ],
+      "title": "Second",
+      "trust_lane": "trusted"
+    }
+  ]
+}
