@@ -25,8 +25,13 @@ def diff(path: str, expected, actual) -> list[str]:
             return [f"{path}: expected object, got {type(actual).__name__}"]
         errs = []
         if expected.get("ok") is False and actual.get("ok") is False:
-            ec = (expected.get("error") or {}).get("code")
-            ac = (actual.get("error") or {}).get("code")
+            ee, ae = expected.get("error"), actual.get("error")
+            if isinstance(ee, str) or isinstance(ae, str):
+                if ee != ae:
+                    errs.append(f"{path}.error: expected {ee!r}, got {ae!r}")
+                return errs
+            ec = (ee or {}).get("code")
+            ac = (ae or {}).get("code")
             if ec != ac:
                 errs.append(f"{path}.error.code: expected {ec!r}, got {ac!r}")
             return errs

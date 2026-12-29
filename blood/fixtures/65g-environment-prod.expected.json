@@ -1,0 +1,8 @@
+{
+  "cli_log_filter": "error",
+  "default_log_filter": "kurultai=warn,error",
+  "environment": "prod",
+  "ok": true,
+  "requires_embed_api_key": true,
+  "storage_relative": ".local/share/kurultai/store.db"
+}

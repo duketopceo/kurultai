@@ -107,6 +107,36 @@ def main() -> int:
     assert ref.normalize_project("   ") == "default"
     assert ref.resolve_project("  ", "Env-Proj") == "env-proj"
     assert ref.resolve_project(None, None) == "default"
+
+    # Deployment environment profiles.
+    dev = ref.environment_profile("LoCaL")
+    assert dev == {
+        "ok": True,
+        "environment": "dev",
+        "storage_relative": ".local/share/kurultai/dev/store.db",
+        "default_log_filter": "kurultai=debug,info",
+        "cli_log_filter": "warn",
+        "requires_embed_api_key": False,
+    }
+    staging = ref.environment_profile("STG")
+    assert staging["environment"] == "staging"
+    assert staging["storage_relative"] == ".local/share/kurultai/staging/store.db"
+    assert staging["default_log_filter"] == "kurultai=info,warn"
+    assert staging["cli_log_filter"] == "error"
+    assert staging["requires_embed_api_key"] is True
+    prod = ref.environment_profile("Production")
+    assert prod["environment"] == "prod"
+    assert prod["storage_relative"] == ".local/share/kurultai/store.db"
+    assert prod["default_log_filter"] == "kurultai=warn,error"
+    assert prod["cli_log_filter"] == "error"
+    assert prod["requires_embed_api_key"] is True
+    assert ref.environment_profile("QA") == {
+        "ok": False,
+        "error": "configuration error: invalid environment 'qa' — expected dev, staging, or prod",
+    }
+    assert ref.environment_profile("Stäging")["error"] == (
+        "configuration error: invalid environment 'stäging' — expected dev, staging, or prod"
+    )
     wp = ref.write_policy({"mode": "shared_closed", "transport": "mcp", "agent_id": "cursor",
                            "namespace": "team-a", "metadata": {"write_transport": "spoof"}})
     assert wp["contains_writes"] is True and wp["promote_allowed"] is False

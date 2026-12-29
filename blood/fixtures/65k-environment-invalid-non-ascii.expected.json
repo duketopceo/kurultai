@@ -1,0 +1,4 @@
+{
+  "error": "configuration error: invalid environment 'stäging' — expected dev, staging, or prod",
+  "ok": false
+}

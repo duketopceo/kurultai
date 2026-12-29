@@ -2,8 +2,9 @@
 // Semantics mirror Rust sources at kurultai@82d77bc (2026-12-28):
 //   src/quality/gate.rs, src/quality/merge.rs, src/query/rrf.rs, src/types.rs,
 //   src/query/hybrid.rs, src/rerank/mod.rs, src/store/mod.rs (FTS query),
-//   src/ingest/dump.rs, src/project.rs, src/write_policy.rs, src/memory/tier.rs,
-//   src/brain/mod.rs (AgentAtomView excerpt), src/mcp/brain.rs (source diversification).
+//   src/ingest/dump.rs, src/project.rs, src/environment.rs, src/write_policy.rs,
+//   src/memory/tier.rs, src/brain/mod.rs (AgentAtomView excerpt),
+//   src/mcp/brain.rs (source diversification).
 // Storage (SQLite/sqlite-vec), embeddings, LLMs, HTTP/TLS, OS watch and MCP
 // transport stay in the Rust host. This package owns pure decisions only.
 
@@ -665,6 +666,65 @@ pub fn resolve_project(explicit: Option<str>, env_value: Option<str>) -> str {
         },
         Option.None => DEFAULT_PROJECT.clone(),
     }
+}
+
+// ── Deployment environment (src/environment.rs) ─────────────────────────────
+
+@derive(Eq)
+pub enum EnvironmentKind { Dev, Staging, Prod }
+
+pub fn parse_environment(raw: str) -> Option<EnvironmentKind> {
+    let lc = std.text.ascii_lower_str(raw)
+    if lc == "dev" || lc == "development" || lc == "local" {
+        Option.Some(EnvironmentKind.Dev)
+    } else if lc == "staging" || lc == "stage" || lc == "stg" {
+        Option.Some(EnvironmentKind.Staging)
+    } else if lc == "prod" || lc == "production" {
+        Option.Some(EnvironmentKind.Prod)
+    } else {
+        Option.None
+    }
+}
+
+pub fn environment_error(raw: str) -> str {
+    let lc = std.text.ascii_lower_str(raw)
+    "configuration error: invalid environment '${lc}' — expected dev, staging, or prod"
+}
+
+pub fn environment_as_str(env: EnvironmentKind) -> str {
+    match env {
+        EnvironmentKind.Dev => "dev".clone(),
+        EnvironmentKind.Staging => "staging".clone(),
+        EnvironmentKind.Prod => "prod".clone(),
+    }
+}
+
+pub fn environment_storage_relative(env: EnvironmentKind) -> str {
+    match env {
+        EnvironmentKind.Dev => ".local/share/kurultai/dev/store.db".clone(),
+        EnvironmentKind.Staging => ".local/share/kurultai/staging/store.db".clone(),
+        EnvironmentKind.Prod => ".local/share/kurultai/store.db".clone(),
+    }
+}
+
+pub fn environment_default_log_filter(env: EnvironmentKind) -> str {
+    match env {
+        EnvironmentKind.Dev => "kurultai=debug,info".clone(),
+        EnvironmentKind.Staging => "kurultai=info,warn".clone(),
+        EnvironmentKind.Prod => "kurultai=warn,error".clone(),
+    }
+}
+
+pub fn environment_cli_log_filter(env: EnvironmentKind) -> str {
+    match env {
+        EnvironmentKind.Dev => "warn".clone(),
+        EnvironmentKind.Staging => "error".clone(),
+        EnvironmentKind.Prod => "error".clone(),
+    }
+}
+
+pub fn environment_requires_embed_api_key(env: EnvironmentKind) -> bool {
+    env != EnvironmentKind.Dev
 }
 
 // ── Write policy (src/write_policy.rs) ──────────────────────────────────────
@@ -2574,6 +2634,25 @@ pub fn run_op(root: std.json.Value) -> std.json.Value fails { BadInput } {
         o.push("project", std.json.Value.Str { value: resolve_project(explicit, envv) })
         return o.finish()
     }
+    if op == "environment_profile" {
+        let raw = as_str(field(root, "raw")?)?
+        let o = std.json.object()
+        match parse_environment(raw.clone()) {
+            Option.Some(env) => {
+                o.push("ok", std.json.Value.Bool { value: true })
+                o.push("environment", std.json.Value.Str { value: environment_as_str(env) })
+                o.push("storage_relative", std.json.Value.Str { value: environment_storage_relative(env) })
+                o.push("default_log_filter", std.json.Value.Str { value: environment_default_log_filter(env) })
+                o.push("cli_log_filter", std.json.Value.Str { value: environment_cli_log_filter(env) })
+                o.push("requires_embed_api_key", std.json.Value.Bool { value: environment_requires_embed_api_key(env) })
+            },
+            Option.None => {
+                o.push("ok", std.json.Value.Bool { value: false })
+                o.push("error", std.json.Value.Str { value: environment_error(raw) })
+            },
+        }
+        return o.finish()
+    }
     if op == "write_policy" {
         let mode_s = str_field_or(root.clone(), "mode", "solo")? 
         let mode = if mode_s == "shared_closed" { WriteMode.SharedClosed } else { WriteMode.Solo }
@@ -3806,6 +3885,48 @@ test "bloodql tokenization and escapes" {
         },
         Option.None => assert false,
     }
+}
+
+test "deployment environment profiles" {
+    match parse_environment("LoCaL".clone()) {
+        Option.Some(env) => {
+            assert env == EnvironmentKind.Dev
+            assert environment_as_str(env) == "dev"
+            assert environment_storage_relative(env) == ".local/share/kurultai/dev/store.db"
+            assert environment_default_log_filter(env) == "kurultai=debug,info"
+            assert environment_cli_log_filter(env) == "warn"
+            assert !environment_requires_embed_api_key(env)
+        },
+        Option.None => assert false,
+    }
+    match parse_environment("STG".clone()) {
+        Option.Some(env) => {
+            assert env == EnvironmentKind.Staging
+            assert environment_as_str(env) == "staging"
+            assert environment_storage_relative(env) == ".local/share/kurultai/staging/store.db"
+            assert environment_default_log_filter(env) == "kurultai=info,warn"
+            assert environment_cli_log_filter(env) == "error"
+            assert environment_requires_embed_api_key(env)
+        },
+        Option.None => assert false,
+    }
+    match parse_environment("Production".clone()) {
+        Option.Some(env) => {
+            assert env == EnvironmentKind.Prod
+            assert environment_as_str(env) == "prod"
+            assert environment_storage_relative(env) == ".local/share/kurultai/store.db"
+            assert environment_default_log_filter(env) == "kurultai=warn,error"
+            assert environment_cli_log_filter(env) == "error"
+            assert environment_requires_embed_api_key(env)
+        },
+        Option.None => assert false,
+    }
+    match parse_environment("QA".clone()) {
+        Option.None => {},
+        Option.Some(_) => assert false,
+    }
+    assert environment_error("Stäging".clone()) == "configuration error: invalid environment 'stäging' — expected dev, staging, or prod"
+    assert environment_error("".clone()) == "configuration error: invalid environment '' — expected dev, staging, or prod"
 }
 
 fn assert_ql_error(input: str, expected_code: str) {

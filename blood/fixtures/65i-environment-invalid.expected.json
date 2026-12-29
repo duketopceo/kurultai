@@ -1,0 +1,4 @@
+{
+  "error": "configuration error: invalid environment 'qa' — expected dev, staging, or prod",
+  "ok": false
+}

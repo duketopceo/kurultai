@@ -2,12 +2,12 @@
 index: kurultai/v1
 folder: blood/fixtures
 updated: 2026-12-28
-version: 7
+version: 8
 ---
 
 # `blood/fixtures/`
 
-**Does:** Golden JSON fixtures for Blood-vs-Python-reference parity. Each `*.input.json` has a matching `*.expected.json`; `99-malformed.input.txt` expects a nonzero exit with empty stdout. The `56*` fixtures cover JSON/NDJSON record atomization; the `57*` fixtures cover extractive synthesis, citation metadata, graph chain, and `who_knows` helpers; the `58*`–`60*` fixtures cover markdown context coordinates, excerpts, and budgeted merging; the `61*` fixtures cover MCP source diversification; the `62*` fixtures cover the adapted BloodDB vector cosine kernel; the `63*` fixtures cover soft-label normalization; the `64*` fixtures cover agent atom view excerpt derivation.
+**Does:** Golden JSON fixtures for Blood-vs-Python-reference parity. Each `*.input.json` has a matching `*.expected.json`; `99-malformed.input.txt` expects a nonzero exit with empty stdout. The `56*` fixtures cover JSON/NDJSON record atomization; the `57*` fixtures cover extractive synthesis, citation metadata, graph chain, and `who_knows` helpers; the `58*`–`60*` fixtures cover markdown context coordinates, excerpts, and budgeted merging; the `61*` fixtures cover MCP source diversification; the `62*` fixtures cover the adapted BloodDB vector cosine kernel; the `63*` fixtures cover soft-label normalization; the `64*` fixtures cover agent atom view excerpt derivation; the `65*` fixtures cover deployment environment profile parsing and defaults.
 
 **Up:** [`../INDEX.md`](../INDEX.md)
 
@@ -299,6 +299,28 @@ version: 7
 | `64h-agent-view-excerpt-default-cap.input.json` | parity fixture | — | — | 2026-12-28 | 1 | agent atom view excerpt |
 | `64i-agent-view-excerpt-empty.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | agent atom view excerpt |
 | `64i-agent-view-excerpt-empty.input.json` | parity fixture | — | — | 2026-12-28 | 1 | agent atom view excerpt |
+| `65-environment-dev.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | environment profile defaults |
+| `65-environment-dev.input.json` | parity fixture | — | — | 2026-12-28 | 1 | environment profile defaults |
+| `65b-environment-development-alias.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | environment profile defaults |
+| `65b-environment-development-alias.input.json` | parity fixture | — | — | 2026-12-28 | 1 | environment profile defaults |
+| `65c-environment-local-mixed-case.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | environment profile defaults |
+| `65c-environment-local-mixed-case.input.json` | parity fixture | — | — | 2026-12-28 | 1 | environment profile defaults |
+| `65d-environment-staging-upper.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | environment profile defaults |
+| `65d-environment-staging-upper.input.json` | parity fixture | — | — | 2026-12-28 | 1 | environment profile defaults |
+| `65e-environment-stage-alias.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | environment profile defaults |
+| `65e-environment-stage-alias.input.json` | parity fixture | — | — | 2026-12-28 | 1 | environment profile defaults |
+| `65f-environment-stg-alias.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | environment profile defaults |
+| `65f-environment-stg-alias.input.json` | parity fixture | — | — | 2026-12-28 | 1 | environment profile defaults |
+| `65g-environment-prod.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | environment profile defaults |
+| `65g-environment-prod.input.json` | parity fixture | — | — | 2026-12-28 | 1 | environment profile defaults |
+| `65h-environment-production-alias.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | environment profile defaults |
+| `65h-environment-production-alias.input.json` | parity fixture | — | — | 2026-12-28 | 1 | environment profile defaults |
+| `65i-environment-invalid.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | environment profile defaults |
+| `65i-environment-invalid.input.json` | parity fixture | — | — | 2026-12-28 | 1 | environment profile defaults |
+| `65j-environment-invalid-empty.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | environment profile defaults |
+| `65j-environment-invalid-empty.input.json` | parity fixture | — | — | 2026-12-28 | 1 | environment profile defaults |
+| `65k-environment-invalid-non-ascii.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | environment profile defaults |
+| `65k-environment-invalid-non-ascii.input.json` | parity fixture | — | — | 2026-12-28 | 1 | environment profile defaults |
 | `99-malformed.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | initial fixture set |
 | `99-malformed.input.txt` | parity fixture | — | — | 2026-12-28 | 1 | initial fixture set |
 
@@ -312,3 +334,4 @@ version: 7
 - 2026-12-28 — add 5 BloodDB vector cosine cases (129 parity fixtures total).
 - 2026-12-28 — add 5 soft-label normalization cases (134 parity fixtures total).
 - 2026-12-28 — add 9 agent atom view excerpt cases (143 parity fixtures total).
+- 2026-12-28 — add 11 deployment environment profile cases (154 parity fixtures total).

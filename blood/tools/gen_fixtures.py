@@ -528,6 +528,20 @@ def main():
     write_case("64i-agent-view-excerpt-empty", {
         "op": "agent_view_excerpt", "summary": "", "content": "", "excerpt_cap": 10,
     })
+    for name, raw in [
+        ("65-environment-dev", "dev"),
+        ("65b-environment-development-alias", "development"),
+        ("65c-environment-local-mixed-case", "LoCaL"),
+        ("65d-environment-staging-upper", "STAGING"),
+        ("65e-environment-stage-alias", "Stage"),
+        ("65f-environment-stg-alias", "stg"),
+        ("65g-environment-prod", "prod"),
+        ("65h-environment-production-alias", "Production"),
+        ("65i-environment-invalid", "QA"),
+        ("65j-environment-invalid-empty", ""),
+        ("65k-environment-invalid-non-ascii", "Stäging"),
+    ]:
+        write_case(name, {"op": "environment_profile", "raw": raw})
 
     write_case("30-project-normalize", {"op": "project_normalize", "project": "  Team-Alpha  "})
     write_case("30b-project-normalize-long", {

@@ -4,7 +4,7 @@
 Transcribed from Rust source at kurultai@82d77bc (read-only checkout):
   src/quality/gate.rs, src/quality/merge.rs, src/query/rrf.rs,
   src/query/hybrid.rs, src/rerank/mod.rs, src/store/mod.rs (FTS query),
-  src/ingest/dump.rs, src/project.rs, src/write_policy.rs,
+  src/ingest/dump.rs, src/project.rs, src/environment.rs, src/write_policy.rs,
   src/memory/tier.rs, src/synthesize/mod.rs, src/types.rs (Citation, SoftLabel),
   src/query/context.rs, src/brain/mod.rs (AgentAtomView excerpt),
   src/mcp/brain.rs (diversify_by_source).
@@ -369,6 +369,44 @@ def resolve_project(explicit: str | None, env_value: str | None) -> str:
     if env_value is not None and env_value.strip():
         return normalize_project(env_value)
     return DEFAULT_PROJECT
+
+
+# ── Deployment environment ───────────────────────────────────────────────────
+
+ENVIRONMENT_ALIASES = {
+    "dev": "dev", "development": "dev", "local": "dev",
+    "staging": "staging", "stage": "staging", "stg": "staging",
+    "prod": "prod", "production": "prod",
+}
+ENVIRONMENT_STORAGE = {
+    "dev": ".local/share/kurultai/dev/store.db",
+    "staging": ".local/share/kurultai/staging/store.db",
+    "prod": ".local/share/kurultai/store.db",
+}
+ENVIRONMENT_DEFAULT_LOG = {
+    "dev": "kurultai=debug,info",
+    "staging": "kurultai=info,warn",
+    "prod": "kurultai=warn,error",
+}
+ENVIRONMENT_CLI_LOG = {"dev": "warn", "staging": "error", "prod": "error"}
+
+
+def environment_profile(raw: str) -> dict[str, Any]:
+    lowered = ascii_lower(raw)
+    env = ENVIRONMENT_ALIASES.get(lowered)
+    if env is None:
+        return {
+            "ok": False,
+            "error": f"configuration error: invalid environment '{lowered}' — expected dev, staging, or prod",
+        }
+    return {
+        "ok": True,
+        "environment": env,
+        "storage_relative": ENVIRONMENT_STORAGE[env],
+        "default_log_filter": ENVIRONMENT_DEFAULT_LOG[env],
+        "cli_log_filter": ENVIRONMENT_CLI_LOG[env],
+        "requires_embed_api_key": env != "dev",
+    }
 
 
 # ── Write policy ─────────────────────────────────────────────────────────────
@@ -1292,6 +1330,8 @@ def run(inp: dict[str, Any]) -> dict[str, Any]:
         return {"project": normalize_project(str(inp["project"]))}
     if op == "resolve_project":
         return {"project": resolve_project(inp.get("explicit"), inp.get("env"))}
+    if op == "environment_profile":
+        return environment_profile(str(inp["raw"]))
     if op == "write_policy":
         return write_policy(inp)
     if op == "actor_transport":
