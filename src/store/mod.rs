@@ -275,8 +275,10 @@ pub struct SearchFilter {
     pub hub_team_id: Option<String>,
     /// Exact `knowledge_atoms.source` match (graph / connector slices).
     pub source: Option<String>,
-    /// Exact `knowledge_atoms.source` exclusion (e.g. keep `repos` off the cortex).
-    pub exclude_source: Option<String>,
+    /// Exact `knowledge_atoms.source` exclusions (e.g. noisy sources, or
+    /// keeping `repos` off the cortex). Applied before SQL LIMIT where the
+    /// store supports it; Rust readers also enforce it.
+    pub exclude_sources: Vec<String>,
     /// Bi-temporal-lite (U4): return only atoms valid at this timestamp —
     /// `indexed_at <= t` and not superseded at `t`. Overrides
     /// `include_superseded`.
@@ -295,7 +297,7 @@ impl Default for SearchFilter {
             project: None,
             hub_team_id: None,
             source: None,
-            exclude_source: None,
+            exclude_sources: Vec::new(),
             as_of: None,
             include_superseded: false,
             provenance_scope: None,
@@ -305,10 +307,10 @@ impl Default for SearchFilter {
 
 pub use crate::project::{normalize_project, DEFAULT_PROJECT};
 
-/// vec0 KNN takes no WHERE predicates, so project scoping is applied in Rust.
-/// Widen `k` when scoped so other sessions' atoms cannot crowd out our own.
+/// vec0 KNN takes no WHERE predicates, so project/team/source filters are
+/// applied in Rust. Over-fetch first, then widen until the result is full or
+/// the index is exhausted — a cap would silently underfill exact limits.
 const VECTOR_PROJECT_OVERFETCH: usize = 8;
-const VECTOR_K_CAP: usize = 2_000;
 
 impl SearchFilter {
     /// Trust-lane-only filter (no project scoping) — the historical constructor.
@@ -318,7 +320,7 @@ impl SearchFilter {
             project: None,
             hub_team_id: None,
             source: None,
-            exclude_source: None,
+            exclude_sources: Vec::new(),
             as_of: None,
             include_superseded: false,
             provenance_scope: None,
@@ -370,6 +372,7 @@ impl SearchFilter {
     /// Hub lane ([`Self::admits`]) and provenance scope together.
     pub fn atom_visible(&self, atom: &KnowledgeAtom) -> bool {
         self.admits(atom)
+            && !self.source_excluded(&atom.source)
             && match &self.provenance_scope {
                 Some(scope) => crate::provenance::atom_matches_scope(atom, scope),
                 None => true,
@@ -385,13 +388,33 @@ impl SearchFilter {
         self
     }
 
-    /// Exclude one source from graph results (Brain cortex vs Repos strip).
+    /// Replace excluded sources with one source (graph / legacy callers).
     pub fn with_exclude_source(mut self, source: Option<&str>) -> Self {
-        self.exclude_source = source
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(str::to_string);
+        self.exclude_sources.clear();
+        if let Some(source) = source.map(str::trim).filter(|s| !s.is_empty()) {
+            self.exclude_sources.push(source.to_string());
+        }
         self
+    }
+
+    /// Add sources excluded from search results (deduplicated).
+    pub fn with_excluded_sources<I, S>(mut self, sources: I) -> Self
+    where
+        I: IntoIterator<Item = S>,
+        S: AsRef<str>,
+    {
+        for source in sources {
+            let source = source.as_ref().trim();
+            if !source.is_empty() && !self.source_excluded(source) {
+                self.exclude_sources.push(source.to_string());
+            }
+        }
+        self
+    }
+
+    /// True when `source` is explicitly excluded by this filter.
+    pub fn source_excluded(&self, source: &str) -> bool {
+        self.exclude_sources.iter().any(|s| s == source)
     }
 
     /// Scope to a project namespace. Empty / whitespace input clears the scope.
@@ -3311,29 +3334,48 @@ impl Store for SqliteVecStore {
         }
 
         let conn = self.read()?;
-        // Predicates live in SQL so project scoping happens BEFORE LIMIT — an
-        // in-memory retain() after truncation silently drops matching atoms once
-        // several sessions share one store.
+        // Predicates live in SQL so project/source scoping happens BEFORE LIMIT —
+        // an in-memory retain() after truncation silently underfills shared stores.
         let mut predicates = String::new();
+        let mut pvals: Vec<Box<dyn rusqlite::ToSql>> =
+            vec![Box::new(fts_query), Box::new(limit as i64)];
+        let mut pnum = 3usize;
         if filter.trusted_only {
             predicates.push_str(" AND a.trust_lane = 'trusted'");
         }
-        let project = filter.project_scope();
-        if project.is_some() {
+        if let Some(p) = filter.project_scope() {
             predicates.push_str(&format!(
-                " AND COALESCE(json_extract(a.metadata_json, '$.project_id'), '{DEFAULT_PROJECT}') = ?3"
+                " AND COALESCE(json_extract(a.metadata_json, '$.project_id'), '{DEFAULT_PROJECT}') = ?{pnum}"
             ));
+            pvals.push(Box::new(p.to_string()));
+            pnum += 1;
         }
-        let (sup_pred, sup_ts) = filter.supersede_predicate(if project.is_some() { 4 } else { 3 });
+        let (sup_pred, sup_ts) = filter.supersede_predicate(pnum);
         predicates.push_str(&sup_pred);
-        let team = filter.hub_team_scope();
-        if team.is_some() {
-            let n = 3 + usize::from(project.is_some()) + usize::from(sup_ts.is_some());
+        if let Some(ts) = sup_ts {
+            pvals.push(Box::new(ts));
+            pnum += 1;
+        }
+        if let Some(team) = filter.hub_team_scope() {
             predicates.push_str(&format!(
                 " AND (a.visibility = 'company' OR (a.visibility = 'team' \
                  AND CASE WHEN json_valid(a.metadata_json) \
-                 THEN json_extract(a.metadata_json, '$.team_id') END = ?{n}))"
+                 THEN json_extract(a.metadata_json, '$.team_id') END = ?{pnum}))"
             ));
+            pvals.push(Box::new(team.to_string()));
+            pnum += 1;
+        }
+        if !filter.exclude_sources.is_empty() {
+            let placeholders: Vec<String> = (0..filter.exclude_sources.len())
+                .map(|i| format!("?{}", pnum + i))
+                .collect();
+            predicates.push_str(&format!(
+                " AND a.source NOT IN ({})",
+                placeholders.join(", ")
+            ));
+            for source in &filter.exclude_sources {
+                pvals.push(Box::new(source.clone()));
+            }
         }
         let sql = format!(
             r#"
@@ -3350,17 +3392,6 @@ impl Store for SqliteVecStore {
             .map_err(|e| KurultaiError::Store(format!("fts_search_ids prepare: {e}")))?;
 
         let row_map = |r: &rusqlite::Row<'_>| Ok((r.get::<_, String>(0)?, r.get::<_, f64>(1)?));
-        let mut pvals: Vec<Box<dyn rusqlite::ToSql>> =
-            vec![Box::new(fts_query), Box::new(limit as i64)];
-        if let Some(p) = project {
-            pvals.push(Box::new(p));
-        }
-        if let Some(ts) = sup_ts {
-            pvals.push(Box::new(ts));
-        }
-        if let Some(t) = team {
-            pvals.push(Box::new(t));
-        }
         let rows = stmt
             .query_map(rusqlite::params_from_iter(pvals.iter()), row_map)
             .map_err(|e| KurultaiError::Store(format!("fts_search_ids query: {e}")))?;
@@ -3395,23 +3426,21 @@ impl Store for SqliteVecStore {
             return Ok(vec![]);
         }
 
-        // Over-fetch when filtering trusted so k-nearest still fills after lane filter.
-        // vec0 KNN cannot take arbitrary WHERE predicates, so lane and project are
-        // applied in Rust — over-fetch harder when project-scoped so a session's own
-        // atoms are not crowded out of the k window by other sessions on the box.
-        // Superseded rows are filtered post-KNN like trust lane — over-fetch
-        // so excluded rows don't starve the result window.
+        // vec0 KNN cannot take arbitrary WHERE predicates, so lane, project, team,
+        // and source exclusions are applied in Rust. Over-fetch first; the loop
+        // below widens until full or exhausted so exact limits cannot be starved.
+        let project = filter.project_scope();
+        let team = filter.hub_team_scope();
+        let excluded = !filter.exclude_sources.is_empty();
         let needs_post_filter =
-            filter.trusted_only || filter.as_of.is_some() || !filter.include_superseded;
+            filter.trusted_only || filter.as_of.is_some() || !filter.include_superseded || excluded;
         let mut k = if needs_post_filter {
             (limit.saturating_mul(3)).max(limit)
         } else {
             limit
         };
-        let project = filter.project_scope();
-        let team = filter.hub_team_scope();
-        if project.is_some() || team.is_some() {
-            k = k.saturating_mul(VECTOR_PROJECT_OVERFETCH).min(VECTOR_K_CAP);
+        if project.is_some() || team.is_some() || excluded {
+            k = k.saturating_mul(VECTOR_PROJECT_OVERFETCH);
         }
 
         let conn = self.read()?;
@@ -3422,7 +3451,8 @@ impl Store for SqliteVecStore {
                        COALESCE(json_extract(a.metadata_json, '$.project_id'), 'default'),
                        a.indexed_at, a.superseded_at, a.visibility,
                        CASE WHEN json_valid(a.metadata_json)
-                            THEN json_extract(a.metadata_json, '$.team_id') END
+                            THEN json_extract(a.metadata_json, '$.team_id') END,
+                       a.source
                 FROM atoms_vec v
                 JOIN knowledge_atoms a ON a.rowid = v.rowid
                 WHERE v.embedding MATCH ?1 AND k = ?2
@@ -3431,11 +3461,12 @@ impl Store for SqliteVecStore {
             )
             .map_err(|e| KurultaiError::Store(format!("vector_search_ids prepare: {e}")))?;
 
-        // A team lane can hide most of a neighbourhood, so a short result widens
-        // the window, up to the cap, until the index has no more neighbours.
+        // Post-filtered rows can hide most of a neighbourhood; widen until the
+        // requested limit is filled or the index returns fewer than k rows.
         loop {
+            let k_query = i64::try_from(k).unwrap_or(i64::MAX);
             let rows = stmt
-                .query_map(params![query_embed.as_bytes(), k as i64], |r| {
+                .query_map(params![query_embed.as_bytes(), k_query], |r| {
                     Ok((
                         r.get::<_, String>(0)?,
                         r.get::<_, f64>(1)?,
@@ -3446,12 +3477,13 @@ impl Store for SqliteVecStore {
                         r.get::<_, String>(6)?,
                         // A non-string `team_id` matches no team.
                         r.get::<_, String>(7).ok(),
+                        r.get::<_, String>(8)?,
                     ))
                 })
                 .map_err(|e| KurultaiError::Store(format!("vector_search_ids query: {e}")))?;
 
             let mut out = Vec::new();
-            let mut seen = 0;
+            let mut seen: usize = 0;
             for row in rows {
                 seen += 1;
                 let (
@@ -3463,7 +3495,11 @@ impl Store for SqliteVecStore {
                     superseded_raw,
                     visibility,
                     atom_team,
+                    atom_source,
                 ) = row.map_err(|e| KurultaiError::Store(format!("vector_search_ids row: {e}")))?;
+                if filter.source_excluded(&atom_source) {
+                    continue;
+                }
                 if let Some(t) = team {
                     let admitted = visibility == "company"
                         || (visibility == "team" && atom_team.as_deref() == Some(t));
@@ -3493,11 +3529,10 @@ impl Store for SqliteVecStore {
                     break;
                 }
             }
-            let done = team.is_none() || out.len() >= limit || seen < k || k >= VECTOR_K_CAP;
-            if done {
+            if out.len() >= limit || seen < k || k >= (i64::MAX as usize) {
                 return Ok(out);
             }
-            k = k.saturating_mul(2).min(VECTOR_K_CAP);
+            k = k.saturating_mul(2);
         }
     }
 
@@ -4692,15 +4727,16 @@ impl Store for SqliteVecStore {
         policy: TierPolicy,
     ) -> Result<Vec<GraphNode>> {
         let conn = self.read()?;
-        let mut conditions: Vec<&str> = Vec::new();
+        let mut conditions: Vec<String> = Vec::new();
         if filter.trusted_only {
-            conditions.push("trust_lane = 'trusted'");
+            conditions.push("trust_lane = 'trusted'".into());
         }
         if filter.source.is_some() {
-            conditions.push("source = ?");
+            conditions.push("source = ?".into());
         }
-        if filter.exclude_source.is_some() {
-            conditions.push("source != ?");
+        if !filter.exclude_sources.is_empty() {
+            let placeholders = vec!["?"; filter.exclude_sources.len()].join(", ");
+            conditions.push(format!("source NOT IN ({placeholders})"));
         }
         let where_sql = if conditions.is_empty() {
             String::new()
@@ -4725,7 +4761,7 @@ impl Store for SqliteVecStore {
         if let Some(ref s) = filter.source {
             binds.push(rusqlite::types::Value::Text(s.clone()));
         }
-        if let Some(ref s) = filter.exclude_source {
+        for s in &filter.exclude_sources {
             binds.push(rusqlite::types::Value::Text(s.clone()));
         }
         binds.push(rusqlite::types::Value::Integer(fetch_cap as i64));
@@ -7906,6 +7942,32 @@ mod tests {
             .unwrap();
         let ids: Vec<&str> = hits.iter().map(|(id, _)| id.as_str()).collect();
         assert_eq!(ids, ["eng-far"]);
+    }
+
+    #[tokio::test]
+    async fn vector_search_excluded_source_widens_to_exhaustion() {
+        let store = temp_store(4);
+        for i in 0..200 {
+            let near = 0.9 - i as f32 * 0.0005;
+            let mut atom = sample_atom(&format!("pond-{i}"), "Pond", "noise", Some(vec![near; 4]));
+            atom.source = "pond".into();
+            store.upsert(&atom).await.unwrap();
+        }
+        for i in 0..5 {
+            let mut atom = sample_atom(&format!("note-{i}"), "Note", "visible", Some(vec![0.2; 4]));
+            atom.source = "notes".into();
+            store.upsert(&atom).await.unwrap();
+        }
+
+        let filter = SearchFilter::default().with_excluded_sources(["pond"]);
+        for limit in 1..=5 {
+            let hits = store
+                .vector_search_ids(&[0.9; 4], limit, filter.clone())
+                .await
+                .unwrap();
+            assert_eq!(hits.len(), limit, "limit {limit}");
+            assert!(hits.iter().all(|(id, _)| id.starts_with("note-")));
+        }
     }
 
     #[tokio::test]

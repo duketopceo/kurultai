@@ -3,7 +3,7 @@ index: kurultai/v1
 folder: src
 parent: INDEX.md
 updated: 2026-12-28
-version: 37
+version: 38
 ---
 
 # `src`
@@ -70,6 +70,7 @@ version: 37
 
 ## Recent
 
+- 2026-12-28 — `mcp/brain.rs`, `store/`: exact search limits with noisy sources excluded before truncation
 - 2026-12-28 — review fixes for batched reconcile steps: lock strength, no idle write lock, stale input hash (#607 U4)
 - 2026-12-28 — batched duplicate and pending steps, unchanged atoms unwritten on full index (#607 U4)
 - 2026-12-27 — `receipts.rs` added: Keep Receipts tombstone receipt sync into `context_tombstone` collection

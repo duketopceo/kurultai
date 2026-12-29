@@ -1288,8 +1288,16 @@ impl Store for PostgresStore {
                 " AND indexed_at <= ${bind_idx} AND (superseded_at IS NULL OR superseded_at > ${bind_idx})"
             ));
             extra_binds.push(t.to_rfc3339());
+            bind_idx += 1;
         } else if !filter.include_superseded {
             predicates.push_str(" AND superseded_at IS NULL");
+        }
+        if !filter.exclude_sources.is_empty() {
+            let placeholders: Vec<String> = (0..filter.exclude_sources.len())
+                .map(|i| format!("${}", bind_idx + i))
+                .collect();
+            predicates.push_str(&format!(" AND source NOT IN ({})", placeholders.join(", ")));
+            extra_binds.extend(filter.exclude_sources.iter().cloned());
         }
         let sql = format!(
             "SELECT id, ts_rank(search_tsv, plainto_tsquery('english', $1))::float8 AS score
@@ -1347,6 +1355,9 @@ impl Store for PostgresStore {
         let mut extra_binds: Vec<String> = Vec::new();
         let mut bind_idx = 3usize;
         let mut where_parts = Vec::new();
+        if filter.trusted_only {
+            where_parts.push("a.trust_lane = 'trusted'".to_string());
+        }
         if let Some(p) = filter.project_scope() {
             where_parts.push(project_sql(bind_idx));
             extra_binds.push(p.to_string());
@@ -1363,8 +1374,16 @@ impl Store for PostgresStore {
                 "a.indexed_at <= ${bind_idx} AND (a.superseded_at IS NULL OR a.superseded_at > ${bind_idx})"
             ));
             extra_binds.push(t.to_rfc3339());
+            bind_idx += 1;
         } else if !filter.include_superseded {
             where_parts.push("a.superseded_at IS NULL".to_string());
+        }
+        if !filter.exclude_sources.is_empty() {
+            let placeholders: Vec<String> = (0..filter.exclude_sources.len())
+                .map(|i| format!("${}", bind_idx + i))
+                .collect();
+            where_parts.push(format!("a.source NOT IN ({})", placeholders.join(", ")));
+            extra_binds.extend(filter.exclude_sources.iter().cloned());
         }
         let project_pred = if where_parts.is_empty() {
             String::new()
@@ -2603,20 +2622,20 @@ impl Store for PostgresStore {
         filter: SearchFilter,
         policy: TierPolicy,
     ) -> Result<Vec<GraphNode>> {
-        let mut conditions: Vec<&str> = Vec::new();
+        let mut conditions: Vec<String> = Vec::new();
+        let mut bind_idx = 2usize;
         if filter.trusted_only {
-            conditions.push("trust_lane = 'trusted'");
+            conditions.push("trust_lane = 'trusted'".into());
         }
         if filter.source.is_some() {
-            conditions.push("source = $2");
+            conditions.push(format!("source = ${bind_idx}"));
+            bind_idx += 1;
         }
-        if filter.exclude_source.is_some() {
-            // $2 when no source match; $3 when both present — bind order below.
-            conditions.push(if filter.source.is_some() {
-                "source != $3"
-            } else {
-                "source != $2"
-            });
+        if !filter.exclude_sources.is_empty() {
+            let placeholders: Vec<String> = (0..filter.exclude_sources.len())
+                .map(|i| format!("${}", bind_idx + i))
+                .collect();
+            conditions.push(format!("source NOT IN ({})", placeholders.join(", ")));
         }
         let where_sql = if conditions.is_empty() {
             String::new()
@@ -2636,7 +2655,7 @@ impl Store for PostgresStore {
         if let Some(ref s) = filter.source {
             q = q.bind(s);
         }
-        if let Some(ref s) = filter.exclude_source {
+        for s in &filter.exclude_sources {
             q = q.bind(s);
         }
         let rows = q
