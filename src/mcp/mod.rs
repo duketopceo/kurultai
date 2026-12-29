@@ -27,7 +27,7 @@ pub mod server;
 pub use brain::BrainService;
 pub use init::{
     ensure_default_config, ensure_default_config_at, init_walkthrough, provision_docs, wire_agent,
-    AgentTarget, DocsProvision,
+    wire_agent_remote, AgentTarget, DocsProvision,
 };
 pub use interface::{AgentRead, AgentWrite};
 pub use server::{handle_message, handle_message_with, run_stdio_with, ToolSurface};

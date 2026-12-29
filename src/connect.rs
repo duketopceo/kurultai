@@ -3,8 +3,9 @@
 //! One browser login replaces manual `agent add` key minting: the CLI requests a
 //! device code, the human approves at `/connect`, the daemon mints a seat key
 //! for `(codename, instance_id)`, and the CLI stores it via `omaseal` (or a 0600
-//! key file under `~/.config/kurultai/agent-keys/`) and wires MCP — the same
-//! `wire_agent` path `init` uses. Keys never land in `config.toml` or stdout.
+//! key file under `~/.config/kurultai/agent-keys/`) and wires MCP agents to the
+//! connected instance through the stdio relay. Configs carry the saved key name,
+//! not the key itself; keys never land in `config.toml` or stdout.
 
 use crate::error::KurultaiError;
 use crate::mcp::AgentTarget;
@@ -23,7 +24,7 @@ pub struct ConnectOptions {
     pub codename: Option<String>,
     /// Seat id distinguishing concurrent machines under one codename.
     pub instance_id: Option<String>,
-    /// MCP clients to wire after the key lands (`wire_agent`, same as `init`).
+    /// MCP clients to wire to the connected instance after the key lands.
     pub agent: AgentTarget,
     /// Never open a browser.
     pub no_open: bool,
@@ -265,7 +266,12 @@ pub async fn run(opts: ConnectOptions) -> Result<()> {
                     token.codename, token.instance_id
                 );
                 println!("Agent key stored in {where_stored}.");
-                let wired = crate::mcp::wire_agent(opts.agent)?;
+                let wired = crate::mcp::wire_agent_remote(
+                    opts.agent,
+                    &base,
+                    &name,
+                    Some(&token.instance_id),
+                )?;
                 for p in &wired {
                     println!("MCP wired: {}", p.display());
                 }
