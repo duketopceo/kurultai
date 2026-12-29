@@ -22,6 +22,29 @@ impl fmt::Debug for SecretString {
     }
 }
 
+/// Comparison whose duration does not depend on where the inputs differ.
+pub(crate) fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let diff = a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y));
+    std::hint::black_box(diff) == 0
+}
+
+pub(crate) fn secrets_equal(a: &str, b: &str) -> bool {
+    constant_time_eq(a.as_bytes(), b.as_bytes())
+}
+
+/// Whether a helper binary (for example `omaseal`) is installed on PATH.
+pub(crate) fn binary_available(name: &str) -> bool {
+    std::process::Command::new(name)
+        .arg("--version")
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .is_ok()
+}
+
 /// Optional API key — returns None if unset (for offline/dev modes).
 pub fn api_key_from_env_optional(var: &str) -> Option<SecretString> {
     std::env::var(var)
@@ -158,13 +181,7 @@ pub fn write_agent_key_file(name: &str, key: &str) -> Result<std::path::PathBuf>
 /// Never logs the value. Returns None when no store has it.
 pub fn read_agent_key(name: &str) -> Option<SecretString> {
     use std::process::{Command, Stdio};
-    if Command::new("omaseal")
-        .arg("--version")
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .is_ok()
-    {
+    if binary_available("omaseal") {
         let out = Command::new("omaseal")
             .args(["get", "kurultai", name])
             .stdout(Stdio::piped())

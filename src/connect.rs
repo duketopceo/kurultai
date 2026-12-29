@@ -8,6 +8,7 @@
 
 use crate::error::KurultaiError;
 use crate::mcp::AgentTarget;
+use crate::security::binary_available;
 use crate::Result;
 use serde::Deserialize;
 use std::io::{IsTerminal, Write};
@@ -120,15 +121,6 @@ pub(crate) fn seat_slug(instance_id: &str) -> String {
         .collect::<String>()
         .trim_matches('-')
         .to_string()
-}
-
-fn binary_available(name: &str) -> bool {
-    Command::new(name)
-        .arg("--version")
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .spawn()
-        .is_ok()
 }
 
 /// True for a Cloudflare Access login URL (team domain or `/cdn-cgi/access/login`).

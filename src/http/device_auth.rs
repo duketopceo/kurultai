@@ -5,6 +5,7 @@
 //! `user_code`, and clicks approve. Once approved, the CLI receives a long-lived
 //! agent token that is stored in the local platform keyring / `omaseal`.
 
+use super::device::{html_escape, json_error};
 use crate::hashutil::sha256_hex;
 use crate::http::AppState;
 use crate::store::DeviceFlow;
@@ -50,9 +51,6 @@ struct DeviceCodeResponse {
 struct DeviceTokenRequest {
     grant_type: String,
     device_code: String,
-    #[serde(default)]
-    #[allow(dead_code)]
-    client_id: String,
 }
 
 #[derive(Debug, Serialize)]
@@ -426,22 +424,4 @@ p {{ color: #a3a3a3; }}
         html_escape(user_code),
         html_escape(approver)
     )
-}
-
-fn html_escape(s: &str) -> String {
-    s.replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
-        .replace('"', "&quot;")
-}
-
-fn json_error(status: StatusCode, message: &str) -> Response {
-    (
-        status,
-        Json(serde_json::json!({
-            "ok": false,
-            "error": message,
-        })),
-    )
-        .into_response()
 }

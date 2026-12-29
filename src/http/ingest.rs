@@ -14,10 +14,13 @@
 //! ingested atoms are forced to quarantine and stamped with the caller's
 //! claimed provenance.
 
+use super::auth::extract_bearer;
 use crate::embed::Embedder;
 use crate::hashutil::sha256_hex;
 use crate::ingest::dump::{self, DumpFormat};
+use crate::provenance::header_str;
 use crate::quality::{apply_gate, evaluate};
+use crate::security::secrets_equal;
 use crate::store::Store;
 use crate::types::TrustLane;
 use crate::write_policy::{WriteContext, WriteMode, WriteTransport};
@@ -46,16 +49,6 @@ pub fn resolve_ingest_remote() -> bool {
     crate::features::enabled("remote_ingest")
 }
 
-fn secrets_equal(a: &str, b: &str) -> bool {
-    if a.len() != b.len() {
-        return false;
-    }
-    a.bytes()
-        .zip(b.bytes())
-        .fold(0u8, |acc, (x, y)| acc | (x ^ y))
-        == 0
-}
-
 fn is_loopback(addr: &SocketAddr) -> bool {
     match addr.ip() {
         std::net::IpAddr::V4(v4) => v4.is_loopback(),
@@ -70,17 +63,7 @@ fn extract_secret(headers: &HeaderMap) -> Option<String> {
             return Some(s.to_string());
         }
     }
-    if let Some(v) = headers.get(axum::http::header::AUTHORIZATION) {
-        let value = v.to_str().ok()?;
-        let lower = value.to_ascii_lowercase();
-        if lower.starts_with("bearer ") {
-            let token = value["bearer ".len()..].trim();
-            if !token.is_empty() {
-                return Some(token.to_string());
-            }
-        }
-    }
-    None
+    extract_bearer(headers)
 }
 
 #[derive(Clone)]
@@ -108,16 +91,6 @@ pub struct IngestQuery {
     pub conversation_id: Option<String>,
     /// App-native message id (wins over `x-kurultai-message-id` header).
     pub message_id: Option<String>,
-}
-
-/// Header fallbacks for the query params, so callers can keep provenance out of URLs.
-fn header_str(headers: &HeaderMap, name: &str) -> Option<String> {
-    headers
-        .get(name)
-        .and_then(|v| v.to_str().ok())
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_string)
 }
 
 fn parse_format(raw: Option<&str>, content_type: Option<&str>) -> DumpFormat {
