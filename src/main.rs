@@ -209,6 +209,15 @@ enum Commands {
         /// KURULTAI_SESSION_KEY). Required with --broker.
         #[arg(long)]
         session_key: Option<String>,
+        /// Relay to a Kurultai instance `/mcp` instead of a local store.
+        #[arg(long, value_name = "URL", conflicts_with = "broker")]
+        remote: Option<String>,
+        /// Saved agent-key name used with --remote (OmaSeal or agent-keys/*.key).
+        #[arg(long, value_name = "NAME", requires = "remote")]
+        key_name: Option<String>,
+        /// Seat/chat id sent as X-Kurultai-Chat with --remote.
+        #[arg(long, value_name = "ID", requires = "remote")]
+        chat: Option<String>,
     },
     /// Manage multi-agent message board codenames (solo)
     Agent {
@@ -310,7 +319,8 @@ enum Commands {
     /// Connect this machine to a Kurultai instance — browser-approved device
     /// authorization (RFC 8628) that mints + stores an agent key and wires MCP
     Connect {
-        /// Instance URL, e.g. https://knowledge.shippedit.dev or http://127.0.0.1:8421.
+        /// Instance API URL, e.g. https://api-knowledge.shippedit.dev or http://127.0.0.1:8421.
+        /// The host must not sit behind Cloudflare Access; `connect` uses the API host.
         /// The literal `openrouter` runs the OpenRouter OAuth PKCE flow instead
         url: String,
         /// Codename for this agent (product family, e.g. cursor, claude, devin)
@@ -573,7 +583,18 @@ async fn main() -> Result<()> {
             ref namespace,
             broker,
             ref session_key,
+            ref remote,
+            ref key_name,
+            ref chat,
         } => {
+            if let Some(url) = remote {
+                // Remote relay: stdio → instance `/mcp`, no local store needed.
+                let name = key_name.as_deref().ok_or_else(|| {
+                    kurultai::KurultaiError::config("`kurultai mcp --remote` requires `--key-name`")
+                })?;
+                return kurultai::mcp::broker_stdio::run_remote_stdio(url, name, chat.as_deref())
+                    .await;
+            }
             if broker {
                 // Broker lane: stdio → device broker, no local store needed.
                 let url = std::env::var("KURULTAI_BROKER_URL")
