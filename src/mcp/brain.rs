@@ -24,9 +24,8 @@ use std::sync::Arc;
 
 static REMEMBER_SEQ: AtomicU64 = AtomicU64::new(1);
 
-fn hybrid_fetch_cap(limit: usize) -> usize {
-    limit.saturating_mul(4).min(40)
-}
+/// `hybrid_search_outcome` clamps its fetch window to this value.
+const HYBRID_MAX_FETCH: usize = 50;
 
 /// Default connector names sequestered from unscoped hot retrieval (pond session noise).
 pub const DEFAULT_NOISY_SOURCES: &[&str] = &["pond"];
@@ -272,6 +271,44 @@ impl BrainService {
         results
     }
 
+    /// Push the noisy-source policy into the store predicates for unpinned reads.
+    fn with_policy_exclusions(&self, filter: SearchFilter, source: Option<&str>) -> SearchFilter {
+        if source.is_some() || filter.source.is_some() {
+            return filter;
+        }
+        filter.with_excluded_sources(self.noisy_sources.iter().map(String::as_str))
+    }
+
+    /// Run hybrid retrieval with the noisy-source policy pushed down, widening
+    /// only while the policy leaves the requested limit underfilled.
+    async fn hybrid_hits_with_policy(
+        &self,
+        query: &str,
+        limit: usize,
+        source: Option<&str>,
+        filter: SearchFilter,
+    ) -> Result<(Vec<SearchResult>, Vec<String>)> {
+        let limit = limit.max(1);
+        let filter = self.with_policy_exclusions(filter, source);
+        let initial = if source.is_some() {
+            limit.saturating_mul(8).min(80)
+        } else {
+            limit.saturating_mul(4).min(40)
+        };
+        let mut fetch = initial.max(limit).min(HYBRID_MAX_FETCH);
+        loop {
+            let (results, degraded) = self
+                .hybrid_hits_outcome(query, fetch, filter.clone())
+                .await?;
+            let raw_len = results.len();
+            let policy = self.apply_retrieval_policy(results, limit, source);
+            if policy.len() >= limit || raw_len < fetch || fetch >= HYBRID_MAX_FETCH {
+                return Ok((policy, degraded));
+            }
+            fetch = fetch.saturating_mul(2).min(HYBRID_MAX_FETCH);
+        }
+    }
+
     async fn touch_non_noisy(&self, results: &[SearchResult]) {
         let ids: Vec<String> = results
             .iter()
@@ -309,11 +346,11 @@ impl BrainService {
         )
         .await?;
         let degraded = outcome.degraded;
-        let mut results = outcome.results;
+        let mut results =
+            expand_markdown_context_scoped(&self.store, outcome.results, &hub_filter).await?;
         // Hub RBAC (#115): enforce the caller's lane in Rust as well as in the
-        // store's SQL. No-op without a hub team scope.
-        results.retain(|r| hub_filter.admits(&r.atom));
-        let mut results = expand_markdown_context_scoped(&self.store, results, &hub_filter).await?;
+        // store's SQL. No-op without a hub team scope. Summary merges leave the
+        // scope fields unchanged, so one pass after expansion is sufficient.
         results.retain(|r| hub_filter.admits(&r.atom));
         stamp_degraded(&mut results, &degraded);
         Ok((results, degraded))
@@ -519,13 +556,9 @@ impl BrainService {
             .with_hub_team(hub_team_id)
             .with_provenance_caller(None, caller_ctx);
         let src = source.map(str::trim).filter(|s| !s.is_empty());
-        let fetch = if src.is_some() {
-            (limit.max(1) * 8).min(80)
-        } else {
-            (limit.max(1) * 4).min(40)
-        };
-        let (mut results, degraded) = self.hybrid_hits_outcome(query, fetch, filter).await?;
-        results = self.apply_retrieval_policy(results, limit, src);
+        let (results, degraded) = self
+            .hybrid_hits_with_policy(query, limit, src, filter)
+            .await?;
         let ids: Vec<String> = results.iter().map(|r| r.atom.id.clone()).collect();
         self.touch_non_noisy(&results).await;
         self.activity.record("search", query, ids, None);
@@ -539,9 +572,9 @@ impl BrainService {
         limit: usize,
         filter: SearchFilter,
     ) -> Result<Vec<SearchResult>> {
-        let fetch = (limit.max(1) * 4).min(40);
-        let mut results = self.hybrid_hits_filtered(query, fetch, filter).await?;
-        results = self.apply_retrieval_policy(results, limit, None);
+        let (results, _) = self
+            .hybrid_hits_with_policy(query, limit, None, filter)
+            .await?;
         let ids: Vec<String> = results.iter().map(|r| r.atom.id.clone()).collect();
         self.touch_non_noisy(&results).await;
         self.activity.record("search", query, ids, None);
@@ -555,6 +588,7 @@ impl BrainService {
 
     /// Ask with an explicit filter (temporal flags from CLI, tests).
     pub async fn ask_with_filter(&self, question: &str, filter: SearchFilter) -> Result<Answer> {
+        let filter = self.with_policy_exclusions(filter, None);
         let primary = self
             .hybrid_hits_filtered(question, 16, filter.clone())
             .await?;
@@ -606,6 +640,7 @@ impl BrainService {
         filter: SearchFilter,
         min_local_hits: usize,
     ) -> Result<Answer> {
+        let filter = self.with_policy_exclusions(filter, None);
         let primary = self
             .hybrid_hits_filtered(question, 16, filter.clone())
             .await?;
@@ -741,10 +776,9 @@ impl BrainService {
     ) -> Result<Vec<WhoKnowsEntry>> {
         let filter = Self::caller_read_filter(hub_team_id, caller_ctx);
         let limit = limit.max(1);
-        let mut hits = self
-            .hybrid_hits_filtered(topic, hybrid_fetch_cap(limit), filter)
+        let (hits, _) = self
+            .hybrid_hits_with_policy(topic, limit, None, filter)
             .await?;
-        hits = self.apply_retrieval_policy(hits, limit, None);
         let ids: Vec<String> = hits.iter().map(|r| r.atom.id.clone()).collect();
         self.touch_non_noisy(&hits).await;
         self.activity.record("who_knows", topic, ids, None);
@@ -797,10 +831,9 @@ impl BrainService {
     ) -> Result<Vec<WhoKnowsEntry>> {
         let filter = SearchFilter::default().with_hub_team(hub_team_id);
         let limit = limit.max(1);
-        let mut hits = self
-            .hybrid_hits_filtered(topic, hybrid_fetch_cap(limit), filter)
+        let (hits, _) = self
+            .hybrid_hits_with_policy(topic, limit, None, filter)
             .await?;
-        hits = self.apply_retrieval_policy(hits, limit, None);
         let ids: Vec<String> = hits.iter().map(|r| r.atom.id.clone()).collect();
         self.touch_non_noisy(&hits).await;
         self.activity.record("who_knows", topic, ids, None);
@@ -860,11 +893,10 @@ impl BrainService {
             .with_provenance_caller(None, caller_ctx);
         let limit = limit.max(1);
         let (mut results, degraded) = self
-            .hybrid_hits_outcome(query, hybrid_fetch_cap(limit), filter)
+            .hybrid_hits_with_policy(query, limit, None, filter)
             .await?;
         // Belt and braces: SQL already scoped, this catches any store impl that ignores it.
         results.retain(|r| r.atom.project_id() == project);
-        results = self.apply_retrieval_policy(results, limit, None);
         let ids: Vec<String> = results.iter().map(|r| r.atom.id.clone()).collect();
         self.touch_non_noisy(&results).await;
         self.activity
@@ -1780,5 +1812,54 @@ mod tests {
             pinned.iter().any(|h| h.atom.source == "pond"),
             "source=pond pin must still return pond"
         );
+    }
+
+    #[tokio::test]
+    async fn unpinned_search_returns_requested_notes_beyond_pond_noise() {
+        let brain = brain_with_fixture().await;
+        let store = brain.store();
+        for i in 0..30 {
+            let mut atom = crate::types::KnowledgeAtom {
+                id: format!("pond-noise-{i}"),
+                source: "pond".into(),
+                source_id: format!("p{i}"),
+                title: format!("NOISYTOKEN pond {i}"),
+                content: "NOISYTOKEN".into(),
+                summary: "noise".into(),
+                tags: vec!["pond".into()],
+                ..Default::default()
+            };
+            atom.trust_lane = crate::types::TrustLane::Trusted;
+            store.upsert(&atom).await.unwrap();
+        }
+        for i in 0..10 {
+            let mut atom = crate::types::KnowledgeAtom {
+                id: format!("visible-note-{i}"),
+                source: "notes".into(),
+                source_id: format!("n{i}"),
+                title: format!("Visible note {i}"),
+                content: format!("{} NOISYTOKEN", "filler ".repeat(120)),
+                summary: "visible".into(),
+                tags: vec!["notes".into()],
+                ..Default::default()
+            };
+            atom.trust_lane = crate::types::TrustLane::Trusted;
+            store.upsert(&atom).await.unwrap();
+        }
+
+        for limit in 1..=12 {
+            let hits = brain
+                .search_scoped("NOISYTOKEN", limit, false, None)
+                .await
+                .unwrap();
+            assert_eq!(hits.len(), limit.min(10), "limit {limit}");
+            assert!(hits.iter().all(|h| h.atom.source == "notes"));
+        }
+        let pinned = brain
+            .search_scoped("NOISYTOKEN", 3, false, Some("pond"))
+            .await
+            .unwrap();
+        assert_eq!(pinned.len(), 3);
+        assert!(pinned.iter().all(|h| h.atom.source == "pond"));
     }
 }

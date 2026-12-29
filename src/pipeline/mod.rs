@@ -200,7 +200,9 @@ impl IndexPipeline {
         connector: &dyn crate::connectors::Connector,
     ) -> Result<Preview> {
         let scan_started = chrono::Utc::now();
-        let Scan { atoms, manifest } = connector
+        let Scan {
+            atoms, manifest, ..
+        } = connector
             .scan()
             .await
             .map_err(|e| KurultaiError::connector(source_name, format!("full_sync failed: {e}")))?;
@@ -330,12 +332,18 @@ impl IndexPipeline {
         let mut report = IndexReport::default();
 
         let mut documents = Vec::new();
+        let mut any_changed = false;
+        let mut changed_ids: HashSet<String> = HashSet::new();
         for (name, connector) in registry.iter() {
             match self
                 .index_source(name, connector, full, &mut documents)
                 .await
             {
-                Ok(stats) => report.stats.push(stats),
+                Ok((stats, changed, written)) => {
+                    any_changed |= changed;
+                    changed_ids.extend(written);
+                    report.stats.push(stats);
+                }
                 Err(e) => {
                     tracing::warn!(source = %name, error = %e, "source index failed");
                     report.failures.push(e);
@@ -343,20 +351,29 @@ impl IndexPipeline {
             }
         }
         // One pass for the whole run: the cap and class ordering span sources.
-        self.classify(documents).await;
+        self.classify(documents, any_changed).await;
 
         // Near-dupe off the write hot path — fire-and-forget after the batch.
-        let store = Arc::clone(&self.store);
-        let embedder = Arc::clone(&self.embedder);
-        tokio::spawn(async move {
-            match crate::quality::near_dupe::run_near_dupe_pass(store.as_ref(), &embedder).await {
-                Ok((merges, pending)) if merges > 0 || pending > 0 => {
-                    tracing::info!(merges, pending, "near-dupe pass complete");
+        if any_changed {
+            let store = Arc::clone(&self.store);
+            let embedder = Arc::clone(&self.embedder);
+            let focus = if full { None } else { Some(changed_ids) };
+            tokio::spawn(async move {
+                match crate::quality::near_dupe::run_near_dupe_pass(
+                    store.as_ref(),
+                    &embedder,
+                    focus.as_ref(),
+                )
+                .await
+                {
+                    Ok((merges, pending)) if merges > 0 || pending > 0 => {
+                        tracing::info!(merges, pending, "near-dupe pass complete");
+                    }
+                    Ok(_) => {}
+                    Err(e) => tracing::warn!(error = %e, "near-dupe pass failed"),
                 }
-                Ok(_) => {}
-                Err(e) => tracing::warn!(error = %e, "near-dupe pass failed"),
-            }
-        });
+            });
+        }
 
         report
     }
@@ -369,18 +386,23 @@ impl IndexPipeline {
         full: bool,
     ) -> Result<IndexStats> {
         let mut documents = Vec::new();
-        let stats = self
+        let (stats, changed, _) = self
             .index_source(source_name, connector, full, &mut documents)
             .await?;
-        self.classify(documents).await;
+        self.classify(documents, changed).await;
         Ok(stats)
     }
 
-    /// Queue class proposals. A failure never fails the index run.
-    async fn classify(&self, documents: Vec<Candidate>) {
+    /// Queue class proposals. A failure never fails the index run. An
+    /// unchanged run skips this; a changed one still expires proposals for
+    /// documents that are gone even when nothing new is left to classify.
+    async fn classify(&self, documents: Vec<Candidate>, changed: bool) {
         let Some(config) = &self.ontology else {
             return;
         };
+        if documents.is_empty() && !changed {
+            return;
+        }
         match propose_classes(
             self.store.as_ref(),
             config,
@@ -399,10 +421,11 @@ impl IndexPipeline {
     /// each document instance at its current first chunk.
     async fn maintain_instances<'a>(
         &self,
-        atoms: &'a [KnowledgeAtom],
-    ) -> HashMap<String, &'a KnowledgeAtom> {
+        atoms: &[&'a KnowledgeAtom],
+        incremental: bool,
+    ) -> (HashMap<String, &'a KnowledgeAtom>, bool) {
         let mut anchors: HashMap<String, &KnowledgeAtom> = HashMap::new();
-        for atom in atoms {
+        for &atom in atoms {
             let anchor = anchors.entry(atom_entity_id(atom)).or_insert(atom);
             if chunk_order(atom) < chunk_order(anchor) {
                 *anchor = atom;
@@ -412,20 +435,29 @@ impl IndexPipeline {
         let upkeep = async {
             crate::ontology::drop_chunk_instances(store, atoms).await?;
             for anchor in anchors.values() {
+                // An unchanged earlier chunk remains the document anchor.
+                if incremental && chunk_order(anchor).0 > 0 {
+                    continue;
+                }
                 crate::ontology::repoint_instance(store, anchor).await?;
             }
             Result::Ok(())
         };
-        if let Err(e) = upkeep.await {
-            tracing::warn!(error = %e, "ontology instance upkeep failed");
-        }
-        anchors
+        let ok = match upkeep.await {
+            Ok(()) => true,
+            Err(e) => {
+                tracing::warn!(error = %e, "ontology instance upkeep failed");
+                false
+            }
+        };
+        (anchors, ok)
     }
 
     /// Bi-temporal-lite (U4): frontmatter `supersedes:` marks the older atoms
     /// invalid from now; exclusion is enforced at query time.
-    async fn apply_supersedes(&self, source_name: &str, atoms: &[KnowledgeAtom]) {
+    async fn apply_supersedes(&self, source_name: &str, atoms: &[&KnowledgeAtom]) -> bool {
         let mut superseded_total = 0u64;
+        let mut ok = true;
         for atom in atoms {
             match crate::ontology::resolve_supersede_targets(self.store.as_ref(), atom, source_name)
                 .await
@@ -438,12 +470,14 @@ impl IndexPipeline {
                     {
                         Ok(n) => superseded_total += n,
                         Err(e) => {
-                            tracing::warn!(atom = %atom.id, error = %e, "mark_superseded failed")
+                            tracing::warn!(atom = %atom.id, error = %e, "mark_superseded failed");
+                            ok = false;
                         }
                     }
                 }
                 Err(e) => {
-                    tracing::warn!(atom = %atom.id, error = %e, "supersede resolution failed")
+                    tracing::warn!(atom = %atom.id, error = %e, "supersede resolution failed");
+                    ok = false;
                 }
                 _ => {}
             }
@@ -455,6 +489,7 @@ impl IndexPipeline {
                 "applied supersede marks"
             );
         }
+        ok
     }
 
     /// Why `manifest` must not be used to remove anything, if it must not. The
@@ -643,32 +678,131 @@ impl IndexPipeline {
         Ok(())
     }
 
+    /// What the incremental cursor was built for. Embedder or ontology changes
+    /// invalidate the cursor so the next poll rewrites vectors and classes.
+    fn processor_scope(&self) -> String {
+        let dense = if self.embedder.is_live() {
+            embed_model_id(self.embedder.as_ref())
+        } else {
+            "none".into()
+        };
+        let late = if self.late_embedder.is_live() {
+            format!(
+                "{}@{}",
+                self.late_embedder.name(),
+                self.late_embedder.token_dim()
+            )
+        } else {
+            "none".into()
+        };
+        let ontology = self
+            .ontology
+            .as_ref()
+            .and_then(|config| serde_json::to_string(config).ok())
+            .unwrap_or_else(|| "none".into());
+        format!("v1|{dense}|{late}|{ontology}")
+    }
+
+    async fn record_cursor(
+        &self,
+        source_name: &str,
+        stored: Option<&str>,
+        cursor: Option<&str>,
+        processor_scope: &str,
+    ) {
+        let Some(cursor) = cursor else {
+            return;
+        };
+        let scope_changed = match self.store.scan_processor_scope(source_name).await {
+            Ok(stored) => stored.as_deref() != Some(processor_scope),
+            Err(_) => false,
+        };
+        if stored == Some(cursor) && !scope_changed {
+            return;
+        }
+        if let Err(e) = self.store.record_scan_cursor(source_name, cursor).await {
+            tracing::debug!(
+                source = %source_name,
+                error = %e,
+                "scan cursor not recorded; next poll scans all files"
+            );
+            return;
+        }
+        if scope_changed {
+            if let Err(e) = self
+                .store
+                .record_scan_processor_scope(source_name, processor_scope)
+                .await
+            {
+                tracing::debug!(
+                    source = %source_name,
+                    error = %e,
+                    "processor scope not recorded; next poll scans all files"
+                );
+            }
+        }
+    }
+
     async fn index_source(
         &self,
         source_name: &str,
         connector: &dyn crate::connectors::Connector,
         full: bool,
         documents: &mut Vec<Candidate>,
-    ) -> Result<IndexStats> {
+    ) -> Result<(IndexStats, bool, HashSet<String>)> {
         let started = Instant::now();
         tracing::info!(source = %source_name, full, "index started");
 
         let scan_started = chrono::Utc::now();
+        let processor_scope = self.processor_scope();
+        let mut stored_cursor = None;
         let Scan {
             mut atoms,
             manifest,
+            cursor: next_cursor,
         } = if full {
             connector.scan().await.map_err(|e| {
                 KurultaiError::connector(source_name, format!("full_sync failed: {e}"))
             })?
         } else {
-            let atoms = connector
-                .poll()
+            let scope_matches = match self.store.scan_processor_scope(source_name).await {
+                Ok(stored) => stored.as_deref() == Some(processor_scope.as_str()),
+                Err(e) => {
+                    tracing::debug!(
+                        source = %source_name,
+                        error = %e,
+                        "processor scope unavailable; using stored cursor"
+                    );
+                    true
+                }
+            };
+            stored_cursor = if scope_matches {
+                match self.store.scan_cursor(source_name).await {
+                    Ok(cursor) => cursor,
+                    Err(e) => {
+                        tracing::debug!(
+                            source = %source_name,
+                            error = %e,
+                            "scan cursor unavailable; scanning all files"
+                        );
+                        None
+                    }
+                }
+            } else {
+                tracing::info!(
+                    source = %source_name,
+                    "processor settings changed; scanning all files"
+                );
+                None
+            };
+            let polled = connector
+                .poll_with_cursor(stored_cursor.as_deref())
                 .await
                 .map_err(|e| KurultaiError::connector(source_name, format!("poll failed: {e}")))?;
             Scan {
-                atoms,
+                atoms: polled.atoms,
                 manifest: None,
+                cursor: polled.cursor,
             }
         };
 
@@ -689,6 +823,38 @@ impl IndexPipeline {
                     ),
                 ));
             }
+        }
+        if !full && atoms.is_empty() {
+            if let Some(manifest) = &manifest {
+                let _ = self.deletion_block(source_name, manifest).await;
+            }
+            self.record_cursor(
+                source_name,
+                stored_cursor.as_deref(),
+                next_cursor.as_deref(),
+                &processor_scope,
+            )
+            .await;
+            let duration_ms = started.elapsed().as_millis();
+            tracing::info!(
+                source = %source_name,
+                fetched,
+                indexed = 0,
+                duration_ms,
+                "index complete"
+            );
+            return Ok((
+                IndexStats {
+                    source: source_name.to_string(),
+                    atoms_fetched: fetched,
+                    atoms_indexed: 0,
+                    duration_ms,
+                    full_sync: full,
+                    reconcile: None,
+                },
+                false,
+                HashSet::new(),
+            ));
         }
         // Recorded only after the empty-scan refusal, so a rejected scan never
         // becomes the root baseline.
@@ -974,6 +1140,10 @@ impl IndexPipeline {
             self.store.record_reconcile_kept(source_name, &json).await?;
         }
 
+        let mut changed_work = full;
+        let mut cursor_safe = true;
+        let mut written_ids: HashSet<String> = HashSet::new();
+        let mut active: Vec<&KnowledgeAtom> = Vec::new();
         if !enriched.is_empty() {
             if replace {
                 let replacement = Replacement {
@@ -993,17 +1163,22 @@ impl IndexPipeline {
                     .replace_source(source_name, &replacement)
                     .await
                     .map_err(|e| KurultaiError::Store(format!("replace_source failed: {e}")))?;
-            } else if full {
-                self.store
+            } else {
+                let written = self
+                    .store
                     .upsert_changed(&enriched)
                     .await
                     .map_err(|e| KurultaiError::Store(format!("upsert_changed failed: {e}")))?;
-            } else {
-                self.store
-                    .upsert_batch(&enriched)
-                    .await
-                    .map_err(|e| KurultaiError::Store(format!("upsert_batch failed: {e}")))?;
+                written_ids.extend(written);
+                if !full {
+                    changed_work = !written_ids.is_empty();
+                }
             }
+
+            // Maintenance covers every atom the scan returned, not only rows
+            // written this run: a retry after a post-commit failure has no
+            // written ids but still needs upkeep.
+            active = enriched.iter().collect();
 
             // A replacement applies these inside its own transaction.
             if !replace {
@@ -1019,14 +1194,17 @@ impl IndexPipeline {
                 if mode == ReconcileMode::Apply {
                     self.store.clear_dangling_marks(&seen).await?;
                 }
-                self.apply_supersedes(source_name, &enriched).await;
+                if !self.apply_supersedes(source_name, &active).await {
+                    cursor_safe = false;
+                }
             }
 
             if self.late_embedder.is_live() {
                 // Late-interaction lane: per-token vectors for trusted atoms only.
                 // Best-effort — failures log and skip, never fail the index.
-                let trusted: Vec<&crate::types::KnowledgeAtom> = enriched
+                let trusted: Vec<&crate::types::KnowledgeAtom> = active
                     .iter()
+                    .copied()
                     .filter(|a| a.trust_lane == crate::types::TrustLane::Trusted)
                     .collect();
                 let mut mv = 0usize;
@@ -1040,6 +1218,7 @@ impl IndexPipeline {
                         Ok(b) => b,
                         Err(e) => {
                             tracing::warn!(error = %e, "late embed batch failed");
+                            cursor_safe = false;
                             continue;
                         }
                     };
@@ -1049,6 +1228,7 @@ impl IndexPipeline {
                         }
                         if let Err(e) = self.store.upsert_multivecs(&atom.id, &vecs).await {
                             tracing::warn!(atom = %atom.id, error = %e, "multivec upsert failed");
+                            cursor_safe = false;
                         } else {
                             mv += 1;
                         }
@@ -1062,10 +1242,13 @@ impl IndexPipeline {
             // Zero-LLM graph edges: [[wiki-links]], @mentions, frontmatter
             // rels → references links (competitive-sweep U3). Extraction
             // failure must not fail the index.
-            let anchors = self.maintain_instances(&enriched).await;
+            let (anchors, instances_ok) = self.maintain_instances(&active, !full && !replace).await;
+            if !instances_ok {
+                cursor_safe = false;
+            }
             let mut edge_atoms = 0usize;
             let mut edge_links = 0usize;
-            for atom in &enriched {
+            for &atom in &active {
                 let anchor = anchors.get(&atom_entity_id(atom)).copied().unwrap_or(atom);
                 match crate::ontology::apply_extracted_edges(
                     self.store.as_ref(),
@@ -1082,7 +1265,8 @@ impl IndexPipeline {
                         }
                     }
                     Err(e) => {
-                        tracing::warn!(atom = %atom.id, error = %e, "edge extraction failed")
+                        tracing::warn!(atom = %atom.id, error = %e, "edge extraction failed");
+                        cursor_safe = false;
                     }
                 }
             }
@@ -1133,12 +1317,22 @@ impl IndexPipeline {
             }
         }
         if self.ontology.is_some() {
-            documents.extend(candidates(&enriched));
+            documents.extend(candidates(&active));
         }
 
         // Inbox tray finalization (trusted → processed/, quarantine → failed/).
         if let Err(e) = crate::connectors::inbox::finalize_inbox_batch(&enriched) {
             tracing::warn!(source = %source_name, error = %e, "inbox tray finalize failed");
+            cursor_safe = false;
+        }
+        if cursor_safe {
+            self.record_cursor(
+                source_name,
+                stored_cursor.as_deref(),
+                next_cursor.as_deref(),
+                &processor_scope,
+            )
+            .await;
         }
 
         let duration_ms = started.elapsed().as_millis();
@@ -1150,14 +1344,18 @@ impl IndexPipeline {
             "index complete"
         );
 
-        Ok(IndexStats {
-            source: source_name.to_string(),
-            atoms_fetched: fetched,
-            atoms_indexed: enriched.len(),
-            duration_ms,
-            full_sync: full,
-            reconcile: report,
-        })
+        Ok((
+            IndexStats {
+                source: source_name.to_string(),
+                atoms_fetched: fetched,
+                atoms_indexed: enriched.len(),
+                duration_ms,
+                full_sync: full,
+                reconcile: report,
+            },
+            changed_work,
+            written_ids,
+        ))
     }
 }
 
@@ -1171,8 +1369,41 @@ mod tests {
     use crate::types::{SourceConfig, SourceKind, VisibilityScope};
     use chrono::Utc;
     use std::collections::HashMap;
-    use std::path::PathBuf;
+    use std::path::{Path, PathBuf};
     use std::sync::Arc;
+    use std::time::Duration;
+
+    fn notes_config(name: &str, root: &Path) -> SourceConfig {
+        SourceConfig {
+            name: name.into(),
+            kind: SourceKind::Markdown,
+            enabled: true,
+            poll_interval_secs: 60,
+            extra: HashMap::from([("root_path".into(), root.to_string_lossy().into_owned())]),
+        }
+    }
+
+    async fn notes_connector(config: &SourceConfig) -> MarkdownConnector {
+        let mut connector = MarkdownConnector::new();
+        connector.init(config).await.unwrap();
+        connector
+    }
+
+    fn note_body(marker: &str) -> String {
+        format!(
+            "---\ntags: [ops]\n---\n\n{marker} operational notes about deployments, \
+             migrations, rollbacks and checksum verification for the cluster.\n"
+        )
+    }
+
+    fn notes_pipeline(store: &Arc<SqliteVecStore>, config: &SourceConfig) -> IndexPipeline {
+        let mut pipeline = IndexPipeline::new(
+            Arc::clone(store) as Arc<dyn Store>,
+            Arc::new(NullEmbedder::new(4)),
+        );
+        pipeline.register_sources(std::slice::from_ref(config));
+        pipeline
+    }
 
     struct Stub(Option<&'static str>);
 
@@ -1451,5 +1682,526 @@ mod tests {
             !hits.is_empty(),
             "live embedder must write searchable atoms_vec rows"
         );
+    }
+
+    struct Cursorless(crate::types::KnowledgeAtom);
+
+    #[async_trait::async_trait]
+    impl Connector for Cursorless {
+        fn name(&self) -> &str {
+            "cursorless"
+        }
+        async fn init(&mut self, _config: &SourceConfig) -> Result<()> {
+            Ok(())
+        }
+        async fn poll(&self) -> Result<Vec<crate::types::KnowledgeAtom>> {
+            Ok(vec![self.0.clone()])
+        }
+        async fn full_sync(&self) -> Result<Vec<crate::types::KnowledgeAtom>> {
+            self.poll().await
+        }
+    }
+
+    #[tokio::test]
+    async fn incremental_cursor_noop_and_touch_write_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("notes");
+        std::fs::create_dir_all(&root).unwrap();
+        let body = note_body("alpha");
+        std::fs::write(root.join("a.md"), &body).unwrap();
+
+        let config = notes_config("notes", &root);
+        let connector = notes_connector(&config).await;
+        let store = Arc::new(SqliteVecStore::open(dir.path().join("store.db"), 4).unwrap());
+        let pipeline = notes_pipeline(&store, &config);
+
+        let first = pipeline
+            .index_connector("notes", &connector, true)
+            .await
+            .unwrap();
+        assert_eq!(first.atoms_fetched, 1);
+        assert_eq!(first.atoms_indexed, 1);
+        let before = store.source_rows("notes").await.unwrap();
+        assert_eq!(before.len(), 1);
+        let source_updated_at = store
+            .get(&before[0].id)
+            .await
+            .unwrap()
+            .unwrap()
+            .source_updated_at;
+        assert!(store.scan_cursor("notes").await.unwrap().is_some());
+        let epoch = store.atom_epoch();
+
+        let noop = pipeline
+            .index_connector("notes", &connector, false)
+            .await
+            .unwrap();
+        assert_eq!(noop.atoms_fetched, 0);
+        assert_eq!(noop.atoms_indexed, 0);
+        assert_eq!(store.atom_epoch(), epoch);
+
+        // Same-size touch with a visible mtime change: the scan catches it, but
+        // content did not change, so the row and its source timestamp stay put.
+        let path = root.join("a.md");
+        let touched_file = std::fs::File::options().write(true).open(&path).unwrap();
+        touched_file
+            .set_modified(std::time::SystemTime::now() + Duration::from_secs(2))
+            .unwrap();
+        drop(touched_file);
+        let touched = pipeline
+            .index_connector("notes", &connector, false)
+            .await
+            .unwrap();
+        assert_eq!(touched.atoms_fetched, 1);
+        assert_eq!(touched.atoms_indexed, 1);
+        assert_eq!(store.atom_epoch(), epoch);
+        let after = store.source_rows("notes").await.unwrap();
+        assert_eq!(after.len(), 1);
+        assert_eq!(after[0].indexed_at, before[0].indexed_at);
+        assert_eq!(
+            store
+                .get(&before[0].id)
+                .await
+                .unwrap()
+                .unwrap()
+                .source_updated_at,
+            source_updated_at
+        );
+
+        let full_file = std::fs::File::options().write(true).open(&path).unwrap();
+        full_file
+            .set_modified(std::time::SystemTime::now() + Duration::from_secs(4))
+            .unwrap();
+        drop(full_file);
+        pipeline
+            .index_connector("notes", &connector, true)
+            .await
+            .unwrap();
+        assert_eq!(store.atom_epoch(), epoch);
+        let after_full = store.source_rows("notes").await.unwrap();
+        assert_eq!(after_full[0].indexed_at, before[0].indexed_at);
+        assert_eq!(
+            store
+                .get(&before[0].id)
+                .await
+                .unwrap()
+                .unwrap()
+                .source_updated_at,
+            source_updated_at
+        );
+    }
+
+    #[tokio::test]
+    async fn incremental_cursor_updates_only_the_changed_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("notes");
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("a.md"), note_body("alpha")).unwrap();
+        std::fs::write(root.join("b.md"), note_body("bravo")).unwrap();
+
+        let config = notes_config("notes", &root);
+        let connector = notes_connector(&config).await;
+        let store = Arc::new(SqliteVecStore::open(dir.path().join("store.db"), 4).unwrap());
+        let pipeline = notes_pipeline(&store, &config);
+        let first = pipeline
+            .index_connector("notes", &connector, true)
+            .await
+            .unwrap();
+        assert_eq!(first.atoms_fetched, 2);
+        let before = store.source_rows("notes").await.unwrap();
+        let epoch = store.atom_epoch();
+
+        std::thread::sleep(Duration::from_millis(20));
+        std::fs::write(root.join("a.md"), note_body("alpha revised")).unwrap();
+        let changed = pipeline
+            .index_connector("notes", &connector, false)
+            .await
+            .unwrap();
+        assert_eq!(changed.atoms_fetched, 1);
+        assert_eq!(changed.atoms_indexed, 1);
+        assert!(store.atom_epoch() > epoch);
+
+        let after = store.source_rows("notes").await.unwrap();
+        assert_eq!(after.len(), before.len() + 1);
+        for old in &before {
+            let kept = after.iter().find(|row| row.id == old.id).unwrap();
+            assert_eq!(
+                kept.indexed_at, old.indexed_at,
+                "unrelated or old row {} was restamped",
+                old.id
+            );
+        }
+        let added = after
+            .iter()
+            .find(|row| !before.iter().any(|old| old.id == row.id))
+            .unwrap();
+        assert_eq!(added.rel_path.as_deref(), Some("a.md"));
+        let atom = store.get(&added.id).await.unwrap().unwrap();
+        assert!(atom.content.contains("alpha revised"));
+    }
+
+    #[tokio::test]
+    async fn deleted_file_is_ignored_incrementally_and_removed_by_full_index() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("notes");
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("a.md"), note_body("alpha")).unwrap();
+        std::fs::write(root.join("b.md"), note_body("bravo")).unwrap();
+
+        let config = notes_config("notes", &root);
+        let connector = notes_connector(&config).await;
+        let store = Arc::new(SqliteVecStore::open(dir.path().join("store.db"), 4).unwrap());
+        let pipeline = notes_pipeline(&store, &config);
+        pipeline
+            .index_connector("notes", &connector, true)
+            .await
+            .unwrap();
+        let epoch = store.atom_epoch();
+
+        std::fs::remove_file(root.join("b.md")).unwrap();
+        let incremental = pipeline
+            .index_connector("notes", &connector, false)
+            .await
+            .unwrap();
+        assert_eq!(incremental.atoms_fetched, 0);
+        assert_eq!(store.atom_epoch(), epoch);
+        assert_eq!(store.source_rows("notes").await.unwrap().len(), 2);
+
+        let full = pipeline
+            .index_connector("notes", &connector, true)
+            .await
+            .unwrap();
+        assert_eq!(full.atoms_fetched, 1);
+        let rows = store.source_rows("notes").await.unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].rel_path.as_deref(), Some("a.md"));
+    }
+
+    #[tokio::test]
+    async fn failed_incremental_write_keeps_cursor_for_retry() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("notes");
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("a.md"), note_body("alpha")).unwrap();
+
+        let config = notes_config("notes", &root);
+        let connector = notes_connector(&config).await;
+        let db_path = dir.path().join("store.db");
+        let store = Arc::new(SqliteVecStore::open(db_path.clone(), 4).unwrap());
+        let pipeline = notes_pipeline(&store, &config);
+        pipeline
+            .index_connector("notes", &connector, true)
+            .await
+            .unwrap();
+        let cursor_before = store.scan_cursor("notes").await.unwrap().unwrap();
+
+        std::thread::sleep(Duration::from_millis(20));
+        std::fs::write(root.join("a.md"), note_body("alpha revised")).unwrap();
+        let db = rusqlite::Connection::open(&db_path).unwrap();
+        db.execute_batch(
+            "CREATE TRIGGER fail_atom_writes BEFORE INSERT ON knowledge_atoms
+             BEGIN SELECT RAISE(ABORT, 'forced write failure'); END;",
+        )
+        .unwrap();
+        let err = pipeline
+            .index_connector("notes", &connector, false)
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("forced write failure"), "{err}");
+        assert_eq!(
+            store.scan_cursor("notes").await.unwrap().as_deref(),
+            Some(cursor_before.as_str())
+        );
+
+        db.execute_batch("DROP TRIGGER fail_atom_writes").unwrap();
+        let retry = pipeline
+            .index_connector("notes", &connector, false)
+            .await
+            .unwrap();
+        assert_eq!(retry.atoms_fetched, 1);
+        assert_eq!(retry.atoms_indexed, 1);
+        assert_ne!(
+            store.scan_cursor("notes").await.unwrap().as_deref(),
+            Some(cursor_before.as_str())
+        );
+        let rows = store.source_rows("notes").await.unwrap();
+        let mut found = false;
+        for row in rows {
+            let atom = store.get(&row.id).await.unwrap().unwrap();
+            found |= atom.content.contains("alpha revised");
+        }
+        assert!(found);
+    }
+
+    #[tokio::test]
+    async fn post_commit_maintenance_failure_retries_on_next_poll() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("notes");
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("a.md"), note_body("alpha")).unwrap();
+
+        let config = notes_config("notes", &root);
+        let connector = notes_connector(&config).await;
+        let db_path = dir.path().join("store.db");
+        let store = Arc::new(SqliteVecStore::open(db_path.clone(), 4).unwrap());
+        let pipeline = notes_pipeline(&store, &config);
+        pipeline
+            .index_connector("notes", &connector, true)
+            .await
+            .unwrap();
+        let cursor_before = store.scan_cursor("notes").await.unwrap().unwrap();
+
+        std::thread::sleep(Duration::from_millis(20));
+        let linked = format!("{} See [[Deploy Runbook]].", note_body("alpha linked"));
+        std::fs::write(root.join("a.md"), linked).unwrap();
+        let db = rusqlite::Connection::open(&db_path).unwrap();
+        db.execute_batch(
+            "CREATE TRIGGER fail_edge_writes BEFORE INSERT ON ontology_entities
+             BEGIN SELECT RAISE(ABORT, 'forced edge failure'); END;",
+        )
+        .unwrap();
+        let first = pipeline
+            .index_connector("notes", &connector, false)
+            .await
+            .unwrap();
+        assert_eq!(first.atoms_fetched, 1);
+        assert!(store
+            .get_ontology_entity("ent:deploy-runbook")
+            .await
+            .unwrap()
+            .is_none());
+        assert_eq!(
+            store.scan_cursor("notes").await.unwrap().as_deref(),
+            Some(cursor_before.as_str()),
+            "failed upkeep must hold the cursor"
+        );
+
+        db.execute_batch("DROP TRIGGER fail_edge_writes").unwrap();
+        let epoch = store.atom_epoch();
+        let retry = pipeline
+            .index_connector("notes", &connector, false)
+            .await
+            .unwrap();
+        assert_eq!(retry.atoms_fetched, 1);
+        assert_eq!(retry.atoms_indexed, 1);
+        assert_eq!(store.atom_epoch(), epoch, "retry must not rewrite atoms");
+        assert!(
+            store
+                .get_ontology_entity("ent:deploy-runbook")
+                .await
+                .unwrap()
+                .is_some(),
+            "retry replays edge extraction for already-written atoms"
+        );
+        assert_ne!(
+            store.scan_cursor("notes").await.unwrap().as_deref(),
+            Some(cursor_before.as_str())
+        );
+    }
+
+    #[tokio::test]
+    async fn full_empty_index_still_runs_ontology_tail() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("notes");
+        std::fs::create_dir_all(&root).unwrap();
+        let config = notes_config("notes", &root);
+        let connector = notes_connector(&config).await;
+        let store = Arc::new(SqliteVecStore::open(dir.path().join("store.db"), 4).unwrap());
+        store
+            .upsert_ontology_entity(&crate::types::OntologyEntity {
+                id: "ent:orphan".into(),
+                kind: "instance".into(),
+                name: "Orphan".into(),
+                atom_id: None,
+                attributes: serde_json::json!({"auto": "extract"}),
+            })
+            .await
+            .unwrap();
+        let pipeline = notes_pipeline(&store, &config);
+        let stats = pipeline
+            .index_connector("notes", &connector, true)
+            .await
+            .unwrap();
+        assert_eq!(stats.atoms_fetched, 0);
+        assert!(
+            store
+                .get_ontology_entity("ent:orphan")
+                .await
+                .unwrap()
+                .is_none(),
+            "full empty scan still prunes stubs"
+        );
+    }
+
+    #[tokio::test]
+    async fn embedder_or_ontology_change_invalidates_cursor() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("notes");
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("a.md"), note_body("alpha")).unwrap();
+        let config = notes_config("notes", &root);
+        let connector = notes_connector(&config).await;
+        let store = Arc::new(SqliteVecStore::open(dir.path().join("store.db"), 4).unwrap());
+
+        let mut off = IndexPipeline::new(
+            Arc::clone(&store) as Arc<dyn Store>,
+            Arc::new(NullEmbedder::new(4)),
+        );
+        off.register_sources(std::slice::from_ref(&config));
+        off.index_connector("notes", &connector, true)
+            .await
+            .unwrap();
+
+        let counting = Arc::new(CountingEmbedder::new(4));
+        let mut on = IndexPipeline::new(
+            Arc::clone(&store) as Arc<dyn Store>,
+            Arc::clone(&counting) as Arc<dyn Embedder>,
+        );
+        on.register_sources(std::slice::from_ref(&config));
+        let changed = on
+            .index_connector("notes", &connector, false)
+            .await
+            .unwrap();
+        assert_eq!(changed.atoms_fetched, 1);
+        assert_eq!(changed.atoms_indexed, 1);
+        assert!(counting.calls() >= 1);
+        let embedded = store.embedded_inputs("notes").await.unwrap();
+        assert!(embedded.values().any(|(_, model)| model == "counting@4"));
+
+        let calls = counting.calls();
+        let noop = on
+            .index_connector("notes", &connector, false)
+            .await
+            .unwrap();
+        assert_eq!((noop.atoms_fetched, counting.calls()), (0, calls));
+
+        let mut classified = IndexPipeline::new(
+            Arc::clone(&store) as Arc<dyn Store>,
+            Arc::clone(&counting) as Arc<dyn Embedder>,
+        );
+        classified.register_sources(std::slice::from_ref(&config));
+        classified.with_classification(crate::types::OntologyConfig::default(), None);
+        let scanned = classified
+            .index_connector("notes", &connector, false)
+            .await
+            .unwrap();
+        assert_eq!(scanned.atoms_fetched, 1);
+        assert_eq!(
+            store
+                .list_ontology_proposals(Some("pending"), 10)
+                .await
+                .unwrap()
+                .len(),
+            1
+        );
+    }
+
+    #[tokio::test]
+    async fn corrupt_cursor_falls_back_to_full_scan_without_writes() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("notes");
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("a.md"), note_body("alpha")).unwrap();
+        std::fs::write(root.join("b.md"), note_body("bravo")).unwrap();
+
+        let config = notes_config("notes", &root);
+        let connector = notes_connector(&config).await;
+        let store = Arc::new(SqliteVecStore::open(dir.path().join("store.db"), 4).unwrap());
+        let pipeline = notes_pipeline(&store, &config);
+        pipeline
+            .index_connector("notes", &connector, true)
+            .await
+            .unwrap();
+        store
+            .record_scan_cursor("notes", "{not json")
+            .await
+            .unwrap();
+        let epoch = store.atom_epoch();
+
+        let fallback = pipeline
+            .index_connector("notes", &connector, false)
+            .await
+            .unwrap();
+        assert_eq!(fallback.atoms_fetched, 2);
+        assert_eq!(fallback.atoms_indexed, 2);
+        assert_eq!(store.atom_epoch(), epoch);
+        assert_eq!(store.source_rows("notes").await.unwrap().len(), 2);
+        let repaired = store.scan_cursor("notes").await.unwrap().unwrap();
+        assert_ne!(repaired, "{not json");
+    }
+
+    #[tokio::test]
+    async fn changed_root_invalidates_cursor() {
+        let dir = tempfile::tempdir().unwrap();
+        let root_a = dir.path().join("notes-a");
+        let root_b = dir.path().join("notes-b");
+        std::fs::create_dir_all(&root_a).unwrap();
+        std::fs::create_dir_all(&root_b).unwrap();
+        std::fs::write(root_a.join("a.md"), note_body("alpha")).unwrap();
+        std::fs::write(root_b.join("b.md"), note_body("bravo")).unwrap();
+
+        let config_a = notes_config("notes", &root_a);
+        let connector_a = notes_connector(&config_a).await;
+        let store = Arc::new(SqliteVecStore::open(dir.path().join("store.db"), 4).unwrap());
+        notes_pipeline(&store, &config_a)
+            .index_connector("notes", &connector_a, true)
+            .await
+            .unwrap();
+        let cursor_a = store.scan_cursor("notes").await.unwrap().unwrap();
+
+        let config_b = notes_config("notes", &root_b);
+        let connector_b = notes_connector(&config_b).await;
+        let moved = notes_pipeline(&store, &config_b)
+            .index_connector("notes", &connector_b, false)
+            .await
+            .unwrap();
+        assert_eq!(moved.atoms_fetched, 1);
+        assert_eq!(moved.atoms_indexed, 1);
+        let rows = store.source_rows("notes").await.unwrap();
+        assert!(rows
+            .iter()
+            .any(|row| row.rel_path.as_deref() == Some("b.md")));
+        assert_ne!(
+            store.scan_cursor("notes").await.unwrap().as_deref(),
+            Some(cursor_a.as_str())
+        );
+    }
+
+    #[tokio::test]
+    async fn cursorless_connector_still_uses_upsert_changed() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Arc::new(SqliteVecStore::open(dir.path().join("store.db"), 4).unwrap());
+        let pipeline = IndexPipeline::new(
+            Arc::clone(&store) as Arc<dyn Store>,
+            Arc::new(NullEmbedder::new(4)),
+        );
+        let atom = crate::types::KnowledgeAtom {
+            id: "cursorless-static".into(),
+            source: "cursorless".into(),
+            source_id: "static".into(),
+            title: "Static".into(),
+            content: "static operational notes about deployments, migrations, \
+                      rollbacks and checksum verification for the cluster."
+                .into(),
+            ..Default::default()
+        };
+        let connector = Cursorless(atom);
+
+        let first = pipeline
+            .index_connector("cursorless", &connector, true)
+            .await
+            .unwrap();
+        assert_eq!(first.atoms_fetched, 1);
+        assert_eq!(first.atoms_indexed, 1);
+        let epoch = store.atom_epoch();
+
+        let second = pipeline
+            .index_connector("cursorless", &connector, false)
+            .await
+            .unwrap();
+        assert_eq!(second.atoms_fetched, 1);
+        assert_eq!(second.atoms_indexed, 1);
+        assert_eq!(store.atom_epoch(), epoch);
+        assert_eq!(store.source_rows("cursorless").await.unwrap().len(), 1);
     }
 }

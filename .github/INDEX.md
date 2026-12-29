@@ -2,8 +2,8 @@
 index: kurultai/v1
 folder: .github
 parent: INDEX.md
-updated: 2026-12-25
-version: 4
+updated: 2026-12-29
+version: 5
 ---
 
 # `.github`
@@ -26,6 +26,7 @@ version: 4
 
 ## Recent
 
+- 2026-12-29 — `workflows/ci.yml`: locked clippy and Blood oracle checks; one coverage test pass; no timing or size gates
 - 2026-12-25 — `workflows/argus-reviewer.yml`: bind reviews to the checked-out PR head
 - 2026-12-24 — grouped Dependabot updates and `workflows/dependabot-automerge.yml`
 - 2026-09-18 — `workflows/argus-reviewer.yml` new: Argus review-only PR lane (needs `OPENROUTER_API_KEY` secret)

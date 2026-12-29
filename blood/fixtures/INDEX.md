@@ -363,8 +363,8 @@ version: 13
 | `67f-config-valid-markdown-vault-fallback.input.json` | parity fixture | — | — | 2026-12-28 | 1 | configuration validation |
 | `67g-config-valid-markdown-disabled-missing-root.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | configuration validation |
 | `67g-config-valid-markdown-disabled-missing-root.input.json` | parity fixture | — | — | 2026-12-28 | 1 | configuration validation |
-| `67h-config-valid-nonmarkdown-missing-root.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | configuration validation |
-| `67h-config-valid-nonmarkdown-missing-root.input.json` | parity fixture | — | — | 2026-12-28 | 1 | configuration validation |
+| `67h-config-valid-nonmarkdown-root.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | configuration validation |
+| `67h-config-valid-nonmarkdown-root.input.json` | parity fixture | — | — | 2026-12-28 | 1 | configuration validation |
 | `67i-config-valid-case-sensitive-names.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | configuration validation |
 | `67i-config-valid-case-sensitive-names.input.json` | parity fixture | — | — | 2026-12-28 | 1 | configuration validation |
 | `67j-config-invalid-storage-whitespace.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | configuration validation |

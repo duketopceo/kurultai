@@ -1,5 +1,6 @@
 //! Long-running daemon: HTTP brain API + optional background poll / notify watch.
 
+use crate::app::{IndexRuntime, LazyIndexRuntime};
 use crate::connectors::ConnectorRegistry;
 use crate::error::Result;
 use crate::http;
@@ -13,7 +14,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::sync::Mutex;
-use tokio::task::JoinHandle;
+use tokio::task::{JoinError, JoinHandle};
 
 /// Debounce window before a notify burst triggers one incremental index.
 pub const WATCH_DEBOUNCE: Duration = Duration::from_millis(300);
@@ -221,6 +222,45 @@ impl Drop for AbortOnDrop {
     }
 }
 
+struct AbortTaskOnDrop(tokio::task::AbortHandle);
+
+impl Drop for AbortTaskOnDrop {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
+
+#[derive(Clone)]
+pub(crate) enum RuntimeHandle {
+    Ready(Arc<IndexRuntime>),
+    Lazy(Arc<LazyIndexRuntime>),
+}
+
+impl RuntimeHandle {
+    #[cfg(test)]
+    fn ready(pipeline: Arc<IndexPipeline>, connectors: Arc<ConnectorRegistry>) -> Self {
+        Self::Ready(Arc::new(IndexRuntime::from_arcs(pipeline, connectors)))
+    }
+
+    async fn get(&self) -> Result<Arc<IndexRuntime>> {
+        match self {
+            Self::Ready(runtime) => Ok(Arc::clone(runtime)),
+            Self::Lazy(runtime) => runtime.get().await,
+        }
+    }
+
+    fn existing(&self) -> Option<Arc<IndexRuntime>> {
+        match self {
+            Self::Ready(runtime) => Some(Arc::clone(runtime)),
+            Self::Lazy(runtime) => runtime.get_if_ready(),
+        }
+    }
+}
+
+fn join_error(context: &str, error: JoinError) -> crate::KurultaiError {
+    crate::KurultaiError::Other(anyhow::anyhow!("{context}: {error}"))
+}
+
 /// Serve the brain HTTP API with optional incremental poll and notify watch loops.
 ///
 /// When `opts.poll` is true, spawns a background task that calls [`poll_once`]
@@ -235,12 +275,48 @@ pub async fn run(
     connectors: ConnectorRegistry,
     opts: DaemonOptions,
 ) -> Result<()> {
+    let runtime = Arc::new(IndexRuntime::new(pipeline, connectors));
+    let modes = runtime
+        .pipeline
+        .reconcile_modes(runtime.connectors.as_ref());
+    let sweep_store = runtime.pipeline.store();
+    serve_runtime(
+        brain,
+        RuntimeHandle::Ready(runtime),
+        modes,
+        sweep_store,
+        opts,
+    )
+    .await
+}
+
+/// Serve with index/connector setup deferred until the first ingest cycle.
+pub async fn run_lazy(
+    brain: BrainService,
+    runtime: Arc<LazyIndexRuntime>,
+    modes: Vec<(String, ReconcileMode)>,
+    opts: DaemonOptions,
+) -> Result<()> {
+    let sweep_store = runtime.store();
+    serve_runtime(
+        brain,
+        RuntimeHandle::Lazy(runtime),
+        modes,
+        sweep_store,
+        opts,
+    )
+    .await
+}
+
+async fn serve_runtime(
+    brain: BrainService,
+    runtime: RuntimeHandle,
+    modes: Vec<(String, ReconcileMode)>,
+    sweep_store: Arc<dyn crate::store::Store>,
+    opts: DaemonOptions,
+) -> Result<()> {
     let interval = Duration::from_secs(normalize_poll_interval_secs(opts.poll_interval_secs));
-    let pipeline = Arc::new(pipeline);
-    let connectors = Arc::new(connectors);
     let flight = Arc::new(Mutex::new(()));
-    let mut bg = AbortOnDrop(Vec::new());
-    // Indexed source roots, kept for `GET /api/open` containment.
     let open_roots = opts.watch_roots.clone();
 
     let status = Arc::new(DaemonStatus::default());
@@ -254,23 +330,44 @@ pub async fn run(
         );
         status.touch_client_activity();
         status.set_inbox_roots(opts.inbox_roots.clone());
-        if let Ok(mut modes) = status.reconcile_modes.lock() {
-            *modes = pipeline.reconcile_modes(&connectors);
+        if let Ok(mut stored) = status.reconcile_modes.lock() {
+            *stored = modes;
         }
     }
 
+    let serve_opts = http::ServeOptions {
+        port: opts.port,
+        mcp_http_secret: opts.mcp_http_secret,
+        bind_all: http::resolve_bind_all_from_env(),
+        bind: opts.bind,
+        hub: http::resolve_hub_gate_from_env(),
+        open_roots,
+    };
+    let (ready_tx, ready_rx) = tokio::sync::oneshot::channel();
+    let server_status = Arc::clone(&status);
+    let server = tokio::spawn(async move {
+        http::serve_with_ready(brain, server_status, serve_opts, Some(ready_tx)).await
+    });
+    let _abort_server = AbortTaskOnDrop(server.abort_handle());
+    if ready_rx.await.is_err() {
+        return match server.await {
+            Ok(result) => result,
+            Err(error) => Err(join_error("http server task", error)),
+        };
+    }
+
+    let mut bg = AbortOnDrop(Vec::new());
     if opts.poll {
         tracing::info!(
             secs = interval.as_secs(),
             "daemon poll loop enabled (incremental index)"
         );
-        let pipeline = Arc::clone(&pipeline);
-        let connectors = Arc::clone(&connectors);
+        let runtime = runtime.clone();
         let flight = Arc::clone(&flight);
         let status = Arc::clone(&status);
         let idle_hours = opts.inactivity_threshold_hours;
         bg.0.push(tokio::spawn(async move {
-            poll_loop(pipeline, connectors, interval, flight, status, idle_hours).await;
+            poll_loop(runtime, interval, flight, status, idle_hours).await;
         }));
     } else {
         tracing::info!("daemon poll loop disabled (--no-poll)");
@@ -284,13 +381,12 @@ pub async fn run(
                 roots = opts.watch_roots.len(),
                 "daemon notify watch enabled (debounced incremental index)"
             );
-            let pipeline = Arc::clone(&pipeline);
-            let connectors = Arc::clone(&connectors);
+            let runtime = runtime.clone();
             let flight = Arc::clone(&flight);
             let status = Arc::clone(&status);
             let watch_roots = opts.watch_roots;
             bg.0.push(tokio::spawn(async move {
-                watch_loop(pipeline, connectors, watch_roots, flight, status).await;
+                watch_loop(runtime, watch_roots, flight, status).await;
             }));
         }
     } else {
@@ -300,40 +396,19 @@ pub async fn run(
     if let Some(hour) = opts.nightly_full_sync_hour {
         if hour <= 23 {
             tracing::info!(hour, "daemon nightly full sync enabled");
-            let pipeline = Arc::clone(&pipeline);
-            let connectors = Arc::clone(&connectors);
             let flight = Arc::clone(&flight);
             let status = Arc::clone(&status);
-            let sweep_store = pipeline.store();
             let tier_policy = opts.tier_policy.clone();
             bg.0.push(tokio::spawn(async move {
-                nightly_full_loop(
-                    pipeline,
-                    connectors,
-                    flight,
-                    status,
-                    hour,
-                    sweep_store,
-                    tier_policy,
-                )
-                .await;
+                nightly_full_loop(runtime, flight, status, hour, sweep_store, tier_policy).await;
             }));
         }
     }
 
-    let serve_result = http::serve_with(
-        brain,
-        Arc::clone(&status),
-        http::ServeOptions {
-            port: opts.port,
-            mcp_http_secret: opts.mcp_http_secret,
-            bind_all: http::resolve_bind_all_from_env(),
-            bind: opts.bind,
-            hub: http::resolve_hub_gate_from_env(),
-            open_roots,
-        },
-    )
-    .await;
+    let serve_result = match server.await {
+        Ok(result) => result,
+        Err(error) => Err(join_error("http server task", error)),
+    };
 
     for handle in bg.0.drain(..) {
         handle.abort();
@@ -344,18 +419,28 @@ pub async fn run(
 }
 
 async fn run_poll_cycle(
-    pipeline: &IndexPipeline,
-    connectors: &ConnectorRegistry,
+    runtime: &RuntimeHandle,
     flight: &Mutex<()>,
     status: &DaemonStatus,
     label: &'static str,
     full: bool,
 ) {
     let _guard = flight.lock().await;
+    let runtime = match runtime.get().await {
+        Ok(runtime) => runtime,
+        Err(e) => {
+            tracing::warn!(error = %e, label, "index runtime initialization failed; will retry");
+            return;
+        }
+    };
     match if full {
-        pipeline.index_all(connectors, true).await.map(|s| s.len())
+        runtime
+            .pipeline
+            .index_all(runtime.connectors.as_ref(), true)
+            .await
+            .map(|s| s.len())
     } else {
-        poll_once(pipeline, connectors).await
+        poll_once(runtime.pipeline.as_ref(), runtime.connectors.as_ref()).await
     } {
         Ok(n) => {
             if full {
@@ -390,8 +475,7 @@ fn idle_skip(status: &DaemonStatus, inactivity_threshold_hours: Option<u64>) -> 
 
 /// Immediate first poll, then sleep `interval` between cycles. Soft-fails on errors.
 pub(crate) async fn poll_loop(
-    pipeline: Arc<IndexPipeline>,
-    connectors: Arc<ConnectorRegistry>,
+    runtime: RuntimeHandle,
     interval: Duration,
     flight: Arc<Mutex<()>>,
     status: Arc<DaemonStatus>,
@@ -402,8 +486,7 @@ pub(crate) async fn poll_loop(
             tracing::debug!("daemon poll skipped (idle threshold)");
         } else {
             run_poll_cycle(
-                pipeline.as_ref(),
-                connectors.as_ref(),
+                &runtime,
                 flight.as_ref(),
                 status.as_ref(),
                 "daemon poll",
@@ -411,8 +494,10 @@ pub(crate) async fn poll_loop(
             )
             .await;
         }
-        if let Err(e) = pipeline.store().checkpoint_wal().await {
-            tracing::warn!(error = %e, "wal checkpoint failed");
+        if let Some(runtime) = runtime.existing() {
+            if let Err(e) = runtime.pipeline.store().checkpoint_wal().await {
+                tracing::warn!(error = %e, "wal checkpoint failed");
+            }
         }
         tokio::time::sleep(interval).await;
     }
@@ -420,8 +505,7 @@ pub(crate) async fn poll_loop(
 
 #[allow(clippy::too_many_arguments)]
 async fn nightly_full_loop(
-    pipeline: Arc<IndexPipeline>,
-    connectors: Arc<ConnectorRegistry>,
+    runtime: RuntimeHandle,
     flight: Arc<Mutex<()>>,
     status: Arc<DaemonStatus>,
     hour: u8,
@@ -435,8 +519,7 @@ async fn nightly_full_loop(
         // Catch up after sleep: run once per local day once the target hour is reached.
         if now.hour() as u8 >= hour && day != last_run_day {
             run_poll_cycle(
-                pipeline.as_ref(),
-                connectors.as_ref(),
+                &runtime,
                 flight.as_ref(),
                 status.as_ref(),
                 "daemon nightly full",
@@ -460,16 +543,14 @@ async fn nightly_full_loop(
 /// Re-arms after watcher setup failures or channel close so a deleted/recreated
 /// root (or transient inotify limit) does not permanently disable freshness.
 pub(crate) async fn watch_loop(
-    pipeline: Arc<IndexPipeline>,
-    connectors: Arc<ConnectorRegistry>,
+    runtime: RuntimeHandle,
     roots: Vec<PathBuf>,
     flight: Arc<Mutex<()>>,
     status: Arc<DaemonStatus>,
 ) {
     loop {
         watch_session(
-            Arc::clone(&pipeline),
-            Arc::clone(&connectors),
+            runtime.clone(),
             &roots,
             Arc::clone(&flight),
             Arc::clone(&status),
@@ -484,8 +565,7 @@ pub(crate) async fn watch_loop(
 }
 
 async fn watch_session(
-    pipeline: Arc<IndexPipeline>,
-    connectors: Arc<ConnectorRegistry>,
+    runtime: RuntimeHandle,
     roots: &[PathBuf],
     flight: Arc<Mutex<()>>,
     status: Arc<DaemonStatus>,
@@ -561,8 +641,7 @@ async fn watch_session(
         while rx.try_recv().is_ok() {}
 
         run_poll_cycle(
-            pipeline.as_ref(),
-            connectors.as_ref(),
+            &runtime,
             flight.as_ref(),
             status.as_ref(),
             "daemon watch",
@@ -586,6 +665,7 @@ pub async fn poll_once(pipeline: &IndexPipeline, connectors: &ConnectorRegistry)
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::app::App;
     use crate::connectors::markdown::MarkdownConnector;
     use crate::connectors::Connector;
     use crate::embed::{Embedder, NullEmbedder};
@@ -757,6 +837,87 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn lazy_daemon_answers_health_before_initializing_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/vault");
+        let cfg = dir.path().join("config.toml");
+        fs::write(
+            &cfg,
+            format!(
+                r#"
+environment = "dev"
+[storage]
+path = "{}"
+[embed]
+model = "openai/text-embedding-3-large"
+dimension = 4
+[sources.notes]
+kind = "markdown"
+enabled = true
+root_path = "{}"
+"#,
+                dir.path().join("store.db").display(),
+                root.display()
+            ),
+        )
+        .unwrap();
+        let _env = crate::testutil::EnvGuard::apply(&[
+            ("OPENROUTER_API_KEY", None),
+            ("KURULTAI_API_KEY", None),
+            ("KURULTAI_FEATURE_HUB", Some("0")),
+            ("DATABASE_URL", None),
+            ("KURULTAI_DATABASE_URL", None),
+        ]);
+        let app = App::bootstrap_from(&cfg, Some("dev")).await.unwrap();
+        let modes = app.configured_reconcile_modes().unwrap();
+        let lazy = Arc::new(app.lazy_index_runtime());
+        lazy.set_build_delay(Duration::from_secs(4));
+        let brain = BrainService::new(
+            Arc::clone(&app.store),
+            Arc::clone(&app.embedder),
+            Arc::clone(&app.reranker),
+            Arc::clone(&app.synthesizer),
+        );
+        let port = free_port();
+        let handle = tokio::spawn(run_lazy(
+            brain,
+            Arc::clone(&lazy),
+            modes,
+            DaemonOptions {
+                port,
+                poll: true,
+                poll_interval_secs: 60,
+                watch: false,
+                watch_roots: Vec::new(),
+                inbox_roots: Vec::new(),
+                nightly_full_sync_hour: None,
+                inactivity_threshold_hours: None,
+                mcp_http_secret: None,
+                bind: Some("127.0.0.1".into()),
+                tier_policy: None,
+            },
+        ));
+
+        wait_healthy(port).await;
+        assert_eq!(lazy.build_attempts(), 0);
+        let deadline = Instant::now() + Duration::from_secs(8);
+        while Instant::now() < deadline && lazy.build_attempts() == 0 {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        assert!(lazy.build_attempts() >= 1, "runtime never initialized");
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while Instant::now() < deadline && app.atom_count().await.unwrap() == 0 {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        assert_eq!(lazy.build_attempts(), 1);
+        assert_eq!(app.runtime_builds(), 1);
+        assert_eq!(app.connectors_built(), 1);
+        assert!(app.atom_count().await.unwrap() > 0);
+        handle.abort();
+        let _ = handle.await;
+    }
+
+    #[tokio::test]
     async fn poll_loop_runs_immediate_first_cycle() {
         let polls = Arc::new(AtomicUsize::new(0));
         let mut registry = ConnectorRegistry::new();
@@ -777,8 +938,7 @@ mod tests {
         let flight = Arc::new(Mutex::new(()));
 
         let handle = tokio::spawn(poll_loop(
-            pipeline,
-            connectors,
+            RuntimeHandle::ready(pipeline, connectors),
             Duration::from_secs(1),
             flight,
             Arc::new(DaemonStatus::default()),

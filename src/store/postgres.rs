@@ -4,10 +4,11 @@
 
 use super::{
     demotions, last_per_id, reconcile_kept_key, reconcile_status_key, replacement_is_noop,
-    replacement_set, restorations, restored_lane, upsert_keeps_vector, ArchivedAtom, DueRemoval,
-    GateStanding, IngestionJob, LaneRow, Replacement, SearchFilter, SourceRow, Store,
-    DEFAULT_PROJECT, DUPLICATE_QUARANTINED, GATE_STANDING_COLUMNS, IN_CHUNK, MIN_EMBEDDING_NORM,
-    PURGE_MIN_AGE_HOURS, PURGE_MIN_SCANS, RESTORED_KEY, TRUSTED_HOLDER,
+    replacement_set, restorations, restored_lane, upsert_keeps_vector, ArchivedAtom,
+    ChunkNeighborDirection, ChunkNeighborRequest, DueRemoval, GateStanding, IngestionJob, LaneRow,
+    Replacement, SearchFilter, SourceRow, Store, DEFAULT_PROJECT, DUPLICATE_QUARANTINED,
+    GATE_STANDING_COLUMNS, IN_CHUNK, MIN_EMBEDDING_NORM, PURGE_MIN_AGE_HOURS, PURGE_MIN_SCANS,
+    RESTORED_KEY, TRUSTED_HOLDER,
 };
 use crate::error::{KurultaiError, Result};
 use crate::hashutil::sha256_hex;
@@ -1163,7 +1164,7 @@ impl Store for PostgresStore {
             .map_err(|e| KurultaiError::Store(format!("commit batch: {e}")))
     }
 
-    async fn upsert_changed(&self, atoms: &[KnowledgeAtom]) -> Result<()> {
+    async fn upsert_changed(&self, atoms: &[KnowledgeAtom]) -> Result<Vec<String>> {
         let atoms = last_per_id(atoms);
         let fail = |e: sqlx::Error| KurultaiError::Store(format!("upsert_changed: {e}"));
         let mut tx = self.pool.begin().await.map_err(fail)?;
@@ -1194,6 +1195,7 @@ impl Store for PostgresStore {
         .into_iter()
         .collect();
         let vectors = stored_vectors(&mut tx, &ids).await.map_err(fail)?;
+        let mut written = Vec::new();
         for atom in atoms {
             let vector = vectors.get(&atom.id);
             let unchanged = stored.get(&atom.id).is_some_and(|old| {
@@ -1203,9 +1205,11 @@ impl Store for PostgresStore {
             });
             if !unchanged {
                 Self::upsert_in_tx(&mut tx, atom, self.embed_dim, None).await?;
+                written.push(atom.id.clone());
             }
         }
-        tx.commit().await.map_err(fail)
+        tx.commit().await.map_err(fail)?;
+        Ok(written)
     }
 
     async fn demote_duplicates(&self, absent: &HashSet<String>) -> Result<()> {
@@ -1288,8 +1292,16 @@ impl Store for PostgresStore {
                 " AND indexed_at <= ${bind_idx} AND (superseded_at IS NULL OR superseded_at > ${bind_idx})"
             ));
             extra_binds.push(t.to_rfc3339());
+            bind_idx += 1;
         } else if !filter.include_superseded {
             predicates.push_str(" AND superseded_at IS NULL");
+        }
+        if !filter.exclude_sources.is_empty() {
+            let placeholders: Vec<String> = (0..filter.exclude_sources.len())
+                .map(|i| format!("${}", bind_idx + i))
+                .collect();
+            predicates.push_str(&format!(" AND source NOT IN ({})", placeholders.join(", ")));
+            extra_binds.extend(filter.exclude_sources.iter().cloned());
         }
         let sql = format!(
             "SELECT id, ts_rank(search_tsv, plainto_tsquery('english', $1))::float8 AS score
@@ -1347,6 +1359,9 @@ impl Store for PostgresStore {
         let mut extra_binds: Vec<String> = Vec::new();
         let mut bind_idx = 3usize;
         let mut where_parts = Vec::new();
+        if filter.trusted_only {
+            where_parts.push("a.trust_lane = 'trusted'".to_string());
+        }
         if let Some(p) = filter.project_scope() {
             where_parts.push(project_sql(bind_idx));
             extra_binds.push(p.to_string());
@@ -1363,8 +1378,16 @@ impl Store for PostgresStore {
                 "a.indexed_at <= ${bind_idx} AND (a.superseded_at IS NULL OR a.superseded_at > ${bind_idx})"
             ));
             extra_binds.push(t.to_rfc3339());
+            bind_idx += 1;
         } else if !filter.include_superseded {
             where_parts.push("a.superseded_at IS NULL".to_string());
+        }
+        if !filter.exclude_sources.is_empty() {
+            let placeholders: Vec<String> = (0..filter.exclude_sources.len())
+                .map(|i| format!("${}", bind_idx + i))
+                .collect();
+            where_parts.push(format!("a.source NOT IN ({})", placeholders.join(", ")));
+            extra_binds.extend(filter.exclude_sources.iter().cloned());
         }
         let project_pred = if where_parts.is_empty() {
             String::new()
@@ -2241,6 +2264,48 @@ impl Store for PostgresStore {
         Ok(())
     }
 
+    async fn scan_cursor(&self, source: &str) -> Result<Option<String>> {
+        sqlx::query_scalar("SELECT value FROM store_meta WHERE key = $1")
+            .bind(crate::store::scan_cursor_key(source))
+            .fetch_optional(&self.pool)
+            .await
+            .map_err(|e| KurultaiError::Store(format!("scan_cursor: {e}")))
+    }
+
+    async fn record_scan_cursor(&self, source: &str, cursor: &str) -> Result<()> {
+        sqlx::query(
+            "INSERT INTO store_meta (key, value) VALUES ($1, $2) \
+             ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+        )
+        .bind(crate::store::scan_cursor_key(source))
+        .bind(cursor)
+        .execute(&self.pool)
+        .await
+        .map_err(|e| KurultaiError::Store(format!("record_scan_cursor: {e}")))?;
+        Ok(())
+    }
+
+    async fn scan_processor_scope(&self, source: &str) -> Result<Option<String>> {
+        sqlx::query_scalar("SELECT value FROM store_meta WHERE key = $1")
+            .bind(crate::store::scan_processor_scope_key(source))
+            .fetch_optional(&self.pool)
+            .await
+            .map_err(|e| KurultaiError::Store(format!("scan_processor_scope: {e}")))
+    }
+
+    async fn record_scan_processor_scope(&self, source: &str, scope: &str) -> Result<()> {
+        sqlx::query(
+            "INSERT INTO store_meta (key, value) VALUES ($1, $2) \
+             ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+        )
+        .bind(crate::store::scan_processor_scope_key(source))
+        .bind(scope)
+        .execute(&self.pool)
+        .await
+        .map_err(|e| KurultaiError::Store(format!("record_scan_processor_scope: {e}")))?;
+        Ok(())
+    }
+
     async fn count_atoms_by_source(&self, source: &str) -> Result<usize> {
         let (n,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM knowledge_atoms WHERE source = $1")
             .bind(source)
@@ -2336,6 +2401,72 @@ impl Store for PostgresStore {
             .await
             .map_err(|e| KurultaiError::Store(format!("get_by_chunk_meta: {e}")))?;
         row.map(|r| Self::atom_from_row(&r)).transpose()
+    }
+
+    async fn get_chunk_neighbors(
+        &self,
+        requests: &[ChunkNeighborRequest],
+        filter: &SearchFilter,
+    ) -> Result<HashMap<(String, ChunkNeighborDirection), KnowledgeAtom>> {
+        if requests.is_empty() {
+            return Ok(HashMap::new());
+        }
+        let atom_ids: Vec<&str> = requests.iter().map(|req| req.atom_id.as_str()).collect();
+        let sources: Vec<&str> = requests.iter().map(|req| req.source.as_str()).collect();
+        let rel_paths: Vec<&str> = requests.iter().map(|req| req.rel_path.as_str()).collect();
+        let indices: Vec<i32> = requests.iter().map(|req| req.chunk_index as i32).collect();
+        let directions: Vec<&str> = requests
+            .iter()
+            .map(|req| match req.direction {
+                ChunkNeighborDirection::Prev => "prev",
+                ChunkNeighborDirection::Next => "next",
+            })
+            .collect();
+        let (vis_sql, vis_binds, _) = Self::hub_visibility_sql(filter, 6);
+        let sql = format!(
+            "SELECT {ATOM_SELECT}, r.request_atom_id AS neighbor_atom_id,
+                    r.direction AS neighbor_direction
+             FROM UNNEST($1::text[], $2::text[], $3::text[], $4::int[], $5::text[])
+               AS r(request_atom_id, req_source, req_rel_path, req_chunk_index, direction)
+             JOIN knowledge_atoms ON knowledge_atoms.source = r.req_source
+               AND ({METADATA_JSONB}->>'rel_path') = r.req_rel_path
+               AND ({METADATA_JSONB}->>'chunk_index')::int = r.req_chunk_index
+             WHERE TRUE{vis_sql}"
+        );
+        let mut query = sqlx::query(&sql)
+            .bind(&atom_ids)
+            .bind(&sources)
+            .bind(&rel_paths)
+            .bind(&indices)
+            .bind(&directions);
+        for bind in &vis_binds {
+            query = query.bind(bind);
+        }
+        let rows = query
+            .fetch_all(&self.pool)
+            .await
+            .map_err(|e| KurultaiError::Store(format!("get_chunk_neighbors: {e}")))?;
+        let mut out = HashMap::new();
+        for row in &rows {
+            let atom = Self::atom_from_row(row)?;
+            let atom_id: String = row
+                .try_get("neighbor_atom_id")
+                .map_err(|e| KurultaiError::Store(format!("neighbor_atom_id: {e}")))?;
+            let direction_raw: String = row
+                .try_get("neighbor_direction")
+                .map_err(|e| KurultaiError::Store(format!("neighbor_direction: {e}")))?;
+            let direction = match direction_raw.as_str() {
+                "prev" => ChunkNeighborDirection::Prev,
+                "next" => ChunkNeighborDirection::Next,
+                other => {
+                    return Err(KurultaiError::Store(format!(
+                        "get_chunk_neighbors: unknown direction {other}"
+                    )))
+                }
+            };
+            out.entry((atom_id, direction)).or_insert(atom);
+        }
+        Ok(out)
     }
 
     async fn has_fresh_embedding(
@@ -2603,20 +2734,20 @@ impl Store for PostgresStore {
         filter: SearchFilter,
         policy: TierPolicy,
     ) -> Result<Vec<GraphNode>> {
-        let mut conditions: Vec<&str> = Vec::new();
+        let mut conditions: Vec<String> = Vec::new();
+        let mut bind_idx = 2usize;
         if filter.trusted_only {
-            conditions.push("trust_lane = 'trusted'");
+            conditions.push("trust_lane = 'trusted'".into());
         }
         if filter.source.is_some() {
-            conditions.push("source = $2");
+            conditions.push(format!("source = ${bind_idx}"));
+            bind_idx += 1;
         }
-        if filter.exclude_source.is_some() {
-            // $2 when no source match; $3 when both present — bind order below.
-            conditions.push(if filter.source.is_some() {
-                "source != $3"
-            } else {
-                "source != $2"
-            });
+        if !filter.exclude_sources.is_empty() {
+            let placeholders: Vec<String> = (0..filter.exclude_sources.len())
+                .map(|i| format!("${}", bind_idx + i))
+                .collect();
+            conditions.push(format!("source NOT IN ({})", placeholders.join(", ")));
         }
         let where_sql = if conditions.is_empty() {
             String::new()
@@ -2636,7 +2767,7 @@ impl Store for PostgresStore {
         if let Some(ref s) = filter.source {
             q = q.bind(s);
         }
-        if let Some(ref s) = filter.exclude_source {
+        for s in &filter.exclude_sources {
             q = q.bind(s);
         }
         let rows = q
@@ -3546,16 +3677,18 @@ mod tests {
         let first = version().await;
         let mut same = atom.clone();
         same.embedding = None;
-        store
+        let written = store
             .upsert_changed(std::slice::from_ref(&same))
             .await
             .unwrap();
+        assert!(written.is_empty());
         assert_eq!(version().await, first);
         same.tags.push("more".into());
-        store
+        let written = store
             .upsert_changed(std::slice::from_ref(&same))
             .await
             .unwrap();
+        assert_eq!(written, vec![atom.id.clone()]);
         assert_ne!(version().await, first);
         assert!(store.get(&atom.id).await.unwrap().unwrap().tags.len() == atom.tags.len() + 1);
 
@@ -3568,10 +3701,11 @@ mod tests {
             .unwrap();
         let mut same = atom.clone();
         same.embedding = None;
-        store
+        let written = store
             .upsert_changed(std::slice::from_ref(&same))
             .await
             .unwrap();
+        assert_eq!(written, vec![atom.id.clone()]);
         let (vectors,): (i64,) =
             sqlx::query_as("SELECT COUNT(*) FROM atoms_vec WHERE atom_id = $1")
                 .bind(&atom.id)
@@ -3586,10 +3720,11 @@ mod tests {
             .execute(&store.pool)
             .await
             .unwrap();
-        store
+        let written = store
             .upsert_changed(std::slice::from_ref(&same))
             .await
             .unwrap();
+        assert_eq!(written, vec![atom.id.clone()]);
         let (hash,): (String,) =
             sqlx::query_as("SELECT content_hash FROM knowledge_atoms WHERE id = $1")
                 .bind(&atom.id)
@@ -3598,6 +3733,43 @@ mod tests {
                 .unwrap();
         assert_eq!(hash, sha256_hex(&atom.content));
         store.delete_source(&src).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn scan_cursor_round_trips() {
+        let Some(store) = test_store().await else {
+            return;
+        };
+        let source = format!("cursor-{}", uuid::Uuid::new_v4());
+        assert_eq!(store.scan_cursor(&source).await.unwrap(), None);
+        store.record_scan_cursor(&source, "one").await.unwrap();
+        assert_eq!(
+            store.scan_cursor(&source).await.unwrap().as_deref(),
+            Some("one")
+        );
+        store.record_scan_cursor(&source, "two").await.unwrap();
+        assert_eq!(
+            store.scan_cursor(&source).await.unwrap().as_deref(),
+            Some("two")
+        );
+        assert_eq!(store.scan_processor_scope(&source).await.unwrap(), None);
+        store
+            .record_scan_processor_scope(&source, "dense@4")
+            .await
+            .unwrap();
+        assert_eq!(
+            store
+                .scan_processor_scope(&source)
+                .await
+                .unwrap()
+                .as_deref(),
+            Some("dense@4")
+        );
+        sqlx::query("DELETE FROM store_meta WHERE key = $1")
+            .bind(crate::store::scan_cursor_key(&source))
+            .execute(&store.pool)
+            .await
+            .unwrap();
     }
 
     #[tokio::test]
@@ -3842,6 +4014,68 @@ mod tests {
         }
         for team in ["eng", "sales"] {
             store.delete_atom(&format!("{team}-{run}")).await.unwrap();
+        }
+    }
+
+    #[tokio::test]
+    async fn chunk_neighbors_respect_team_scope_when_teams_share_keys() {
+        let Some(store) = test_store().await else {
+            return;
+        };
+        let run = uuid::Uuid::new_v4();
+        let shared = format!("shared-{run}/README.md");
+        for team in ["sales", "eng"] {
+            for chunk_index in 0..=2 {
+                let id = format!("{team}-{run}-{chunk_index}");
+                let mut atom = sample_scoped(&id, "chunk", VisibilityScope::Team, Some(team));
+                atom.metadata.insert("rel_path".into(), shared.clone());
+                atom.metadata
+                    .insert("chunk_index".into(), chunk_index.to_string());
+                store.upsert(&atom).await.unwrap();
+            }
+        }
+        let filter = SearchFilter::default().with_hub_team(Some("eng"));
+        let requests = [
+            ChunkNeighborRequest {
+                atom_id: "hit-1".into(),
+                source: "markdown".into(),
+                rel_path: shared.clone(),
+                chunk_index: 0,
+                direction: ChunkNeighborDirection::Prev,
+            },
+            ChunkNeighborRequest {
+                atom_id: "hit-1".into(),
+                source: "markdown".into(),
+                rel_path: shared.clone(),
+                chunk_index: 2,
+                direction: ChunkNeighborDirection::Next,
+            },
+        ];
+        let got = store.get_chunk_neighbors(&requests, &filter).await.unwrap();
+        assert_eq!(got.len(), 2);
+        let prev = got
+            .get(&("hit-1".into(), ChunkNeighborDirection::Prev))
+            .expect("eng prev neighbor");
+        assert_eq!(prev.id, format!("eng-{run}-0"));
+        let next = got
+            .get(&("hit-1".into(), ChunkNeighborDirection::Next))
+            .expect("eng next neighbor");
+        assert_eq!(next.id, format!("eng-{run}-2"));
+        assert!(!got
+            .values()
+            .any(|atom| atom.id.starts_with(&format!("sales-{run}"))));
+        assert!(store
+            .get_chunk_neighbors(&[], &filter)
+            .await
+            .unwrap()
+            .is_empty());
+        for team in ["eng", "sales"] {
+            for chunk_index in 0..=2 {
+                store
+                    .delete_atom(&format!("{team}-{run}-{chunk_index}"))
+                    .await
+                    .unwrap();
+            }
         }
     }
 

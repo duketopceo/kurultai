@@ -9,7 +9,7 @@
       {
         "enabled": true,
         "extra": {
-          "root_path": "/tmp/a"
+          "root_path": "/tmp"
         },
         "kind": "Markdown",
         "name": "Notes",
@@ -18,7 +18,7 @@
       {
         "enabled": true,
         "extra": {
-          "root_path": "/tmp/b"
+          "root_path": "/tmp"
         },
         "kind": "Markdown",
         "name": "notes",

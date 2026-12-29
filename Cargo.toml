@@ -85,6 +85,7 @@ postgres = ["dep:sqlx", "dep:pgvector"]
 blood-core = []
 
 [profile.release]
-# Lean runtime: thin LTO + strip symbols. Debug builds are untouched; use `strip = false` for crash debugging.
+# Lean runtime: thin LTO, one codegen unit, strip symbols. Debug builds are untouched; use `strip = false` for crash debugging.
 lto = "thin"
+codegen-units = 1
 strip = true

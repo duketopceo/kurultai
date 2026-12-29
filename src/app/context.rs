@@ -3,16 +3,16 @@ use crate::connectors::ConnectorRegistry;
 use crate::embed::{Embedder, OpenRouterEmbedder};
 use crate::environment::Environment;
 use crate::error::{KurultaiError, Result};
-use crate::pipeline::IndexPipeline;
+use crate::pipeline::{IndexPipeline, ReconcileMode};
 use crate::rerank::Reranker;
 use crate::security::api_key_from_env_optional;
-use crate::store::{migrations, SqliteVecStore, Store};
+use crate::store::{migrations, ReaderPoolMode, SqliteVecStore, Store};
 use crate::synthesize::{synthesizer_with_holder, Synthesizer};
 use crate::types::Config;
 use std::path::Path;
 use std::sync::Arc;
 
-/// Top-level application context. Single wiring point for all subsystems.
+/// Top-level application context. Single wiring point for read-side subsystems.
 pub struct App {
     pub config: Config,
     pub environment: Environment,
@@ -20,8 +20,132 @@ pub struct App {
     pub embedder: Arc<dyn Embedder>,
     pub reranker: Arc<dyn Reranker>,
     pub synthesizer: Arc<dyn Synthesizer>,
-    pub connectors: ConnectorRegistry,
-    pub pipeline: IndexPipeline,
+    late_embedder: Arc<dyn crate::embed::MultiVectorEmbedder>,
+    #[cfg(test)]
+    runtime_builds: Arc<std::sync::atomic::AtomicU64>,
+    #[cfg(test)]
+    connectors_built: Arc<std::sync::atomic::AtomicU64>,
+}
+
+/// Connectors and indexing pipeline, constructed only by write-side commands.
+pub struct IndexRuntime {
+    pub pipeline: Arc<IndexPipeline>,
+    pub connectors: Arc<ConnectorRegistry>,
+}
+
+impl IndexRuntime {
+    pub fn new(pipeline: IndexPipeline, connectors: ConnectorRegistry) -> Self {
+        Self {
+            pipeline: Arc::new(pipeline),
+            connectors: Arc::new(connectors),
+        }
+    }
+
+    pub fn from_arcs(pipeline: Arc<IndexPipeline>, connectors: Arc<ConnectorRegistry>) -> Self {
+        Self {
+            pipeline,
+            connectors,
+        }
+    }
+}
+
+#[derive(Clone)]
+struct RuntimeParts {
+    config: Config,
+    store: Arc<dyn Store>,
+    embedder: Arc<dyn Embedder>,
+    late_embedder: Arc<dyn crate::embed::MultiVectorEmbedder>,
+    #[cfg(test)]
+    runtime_builds: Arc<std::sync::atomic::AtomicU64>,
+    #[cfg(test)]
+    connectors_built: Arc<std::sync::atomic::AtomicU64>,
+}
+
+impl RuntimeParts {
+    async fn build(&self) -> Result<IndexRuntime> {
+        let key = crate::security::KeyHolder::global();
+        let class_picker = self.config.ontology.llm.then(|| {
+            let model = self
+                .config
+                .ontology
+                .llm_model
+                .clone()
+                .unwrap_or_else(|| crate::synthesize::DEFAULT_SYNTHESIS_MODEL.into());
+            Arc::new(crate::ontology::classify::OpenRouterClassPicker::new(
+                key, model,
+            )) as Arc<dyn crate::ontology::classify::ClassPicker>
+        });
+        let connectors = ConnectorRegistry::from_config(&self.config).await?;
+        let mut pipeline = IndexPipeline::new(Arc::clone(&self.store), Arc::clone(&self.embedder));
+        pipeline.with_late_embedder(Arc::clone(&self.late_embedder));
+        pipeline.register_sources(&self.config.sources);
+        pipeline.configure_reconcile(&self.config.sources, crate::features::enabled("hub"))?;
+        pipeline.warn_retained().await;
+        pipeline.with_classification(self.config.ontology.clone(), class_picker);
+        #[cfg(test)]
+        {
+            self.runtime_builds
+                .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            self.connectors_built
+                .fetch_add(connectors.len() as u64, std::sync::atomic::Ordering::SeqCst);
+        }
+        tracing::info!(sources = connectors.len(), "index runtime initialized");
+        Ok(IndexRuntime::new(pipeline, connectors))
+    }
+}
+
+/// Retry-safe, single-flight lazy holder for the indexing runtime.
+pub struct LazyIndexRuntime {
+    parts: RuntimeParts,
+    cell: tokio::sync::OnceCell<Arc<IndexRuntime>>,
+    init_lock: tokio::sync::Mutex<()>,
+    #[cfg(test)]
+    build_attempts: std::sync::atomic::AtomicU64,
+    #[cfg(test)]
+    build_delay: std::sync::Mutex<Option<std::time::Duration>>,
+}
+
+impl LazyIndexRuntime {
+    pub async fn get(&self) -> Result<Arc<IndexRuntime>> {
+        if let Some(runtime) = self.cell.get() {
+            return Ok(Arc::clone(runtime));
+        }
+        let _guard = self.init_lock.lock().await;
+        if let Some(runtime) = self.cell.get() {
+            return Ok(Arc::clone(runtime));
+        }
+        #[cfg(test)]
+        {
+            let delay = *self.build_delay.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(delay) = delay {
+                tokio::time::sleep(delay).await;
+            }
+            self.build_attempts
+                .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        }
+        let runtime = Arc::new(self.parts.build().await?);
+        let _ = self.cell.set(Arc::clone(&runtime));
+        Ok(Arc::clone(self.cell.get().unwrap_or(&runtime)))
+    }
+
+    pub fn get_if_ready(&self) -> Option<Arc<IndexRuntime>> {
+        self.cell.get().cloned()
+    }
+
+    pub fn store(&self) -> Arc<dyn Store> {
+        Arc::clone(&self.parts.store)
+    }
+
+    #[cfg(test)]
+    pub fn set_build_delay(&self, delay: std::time::Duration) {
+        *self.build_delay.lock().unwrap_or_else(|e| e.into_inner()) = Some(delay);
+    }
+
+    #[cfg(test)]
+    pub fn build_attempts(&self) -> u64 {
+        self.build_attempts
+            .load(std::sync::atomic::Ordering::SeqCst)
+    }
 }
 
 impl App {
@@ -37,8 +161,28 @@ impl App {
         Self::from_config(config).await
     }
 
+    /// Bootstrap the long-lived HTTP daemon from default config.
+    pub async fn bootstrap_serve(env_override: Option<&str>) -> Result<Self> {
+        let config = load_config_with_env(None, env_override)?;
+        Self::from_config_with_reader_pool(config, ReaderPoolMode::Lazy).await
+    }
+
+    /// Bootstrap the long-lived HTTP daemon from an explicit config file.
+    pub async fn bootstrap_from_serve(path: &Path, env_override: Option<&str>) -> Result<Self> {
+        let config = load_config_with_env(Some(path), env_override)?;
+        Self::from_config_with_reader_pool(config, ReaderPoolMode::Lazy).await
+    }
+
     async fn from_config(config: Config) -> Result<Self> {
+        Self::from_config_with_reader_pool(config, ReaderPoolMode::WriterOnly).await
+    }
+
+    async fn from_config_with_reader_pool(
+        config: Config,
+        reader_pool_mode: ReaderPoolMode,
+    ) -> Result<Self> {
         let environment = config.environment;
+        let mut lazy_reader_store: Option<Arc<SqliteVecStore>> = None;
 
         let store: Arc<dyn Store> = if crate::features::enabled("hub") {
             let url = crate::store::database_url_from_env().ok_or_else(|| {
@@ -59,7 +203,11 @@ impl App {
                 embed_dim = config.embed_dim,
                 "initializing store"
             );
-            Arc::new(SqliteVecStore::open(storage_path, config.embed_dim)?)
+            let sqlite = Arc::new(SqliteVecStore::open(storage_path, config.embed_dim)?);
+            if reader_pool_mode == ReaderPoolMode::Lazy {
+                lazy_reader_store = Some(Arc::clone(&sqlite));
+            }
+            sqlite
         };
 
         let overrides = crate::settings::Overrides::global();
@@ -85,29 +233,12 @@ impl App {
                 overrides,
             )) as Arc<dyn Reranker>
         };
-        let class_picker = config.ontology.llm.then(|| {
-            let model = config
-                .ontology
-                .llm_model
-                .clone()
-                .unwrap_or_else(|| crate::synthesize::DEFAULT_SYNTHESIS_MODEL.into());
-            Arc::new(crate::ontology::classify::OpenRouterClassPicker::new(
-                key.clone(),
-                model,
-            )) as Arc<dyn crate::ontology::classify::ClassPicker>
-        });
         let synthesizer = synthesizer_with_holder(None, key);
-        let connectors = ConnectorRegistry::from_config(&config).await?;
-        let mut pipeline = IndexPipeline::new(Arc::clone(&store), Arc::clone(&embedder));
-        pipeline.with_late_embedder(Arc::clone(&late_embedder));
-        pipeline.register_sources(&config.sources);
-        pipeline.configure_reconcile(&config.sources, crate::features::enabled("hub"))?;
-        pipeline.warn_retained().await;
-        pipeline.with_classification(config.ontology.clone(), class_picker);
+        let enabled_sources = config.sources.iter().filter(|s| s.enabled).count();
 
         tracing::info!(
             env = %environment,
-            sources = connectors.len(),
+            sources = enabled_sources,
             embedder = embedder.name(),
             reranker = reranker.name(),
             synthesizer = synthesizer.name(),
@@ -115,16 +246,89 @@ impl App {
             "app initialized"
         );
 
-        Ok(Self {
+        let app = Self {
             config,
             environment,
             store,
             embedder,
             reranker,
             synthesizer,
-            connectors,
-            pipeline,
-        })
+            late_embedder,
+            #[cfg(test)]
+            runtime_builds: Arc::new(std::sync::atomic::AtomicU64::new(0)),
+            #[cfg(test)]
+            connectors_built: Arc::new(std::sync::atomic::AtomicU64::new(0)),
+        };
+        if let Some(sqlite) = lazy_reader_store {
+            sqlite.enable_lazy_reader_pool();
+        }
+        Ok(app)
+    }
+
+    fn runtime_parts(&self) -> RuntimeParts {
+        RuntimeParts {
+            config: self.config.clone(),
+            store: Arc::clone(&self.store),
+            embedder: Arc::clone(&self.embedder),
+            late_embedder: Arc::clone(&self.late_embedder),
+            #[cfg(test)]
+            runtime_builds: Arc::clone(&self.runtime_builds),
+            #[cfg(test)]
+            connectors_built: Arc::clone(&self.connectors_built),
+        }
+    }
+
+    pub async fn index_runtime(&self) -> Result<IndexRuntime> {
+        self.runtime_parts().build().await
+    }
+
+    pub fn lazy_index_runtime(&self) -> LazyIndexRuntime {
+        LazyIndexRuntime {
+            parts: self.runtime_parts(),
+            cell: tokio::sync::OnceCell::new(),
+            init_lock: tokio::sync::Mutex::new(()),
+            #[cfg(test)]
+            build_attempts: std::sync::atomic::AtomicU64::new(0),
+            #[cfg(test)]
+            build_delay: std::sync::Mutex::new(None),
+        }
+    }
+
+    /// Enabled source names in deterministic order, without constructing connectors.
+    pub fn configured_source_names(&self) -> Vec<String> {
+        let mut names: Vec<String> = self
+            .config
+            .sources
+            .iter()
+            .filter(|s| s.enabled)
+            .map(|s| s.name.clone())
+            .collect();
+        names.sort();
+        names
+    }
+
+    /// Reconcile modes derived from validated config, without constructing connectors.
+    pub fn configured_reconcile_modes(&self) -> Result<Vec<(String, ReconcileMode)>> {
+        let shared = crate::features::enabled("hub");
+        let mut modes = Vec::new();
+        for source in self.config.sources.iter().filter(|s| s.enabled) {
+            let mode = ReconcileMode::for_source(source, shared)?;
+            modes.push((source.name.clone(), mode));
+        }
+        modes.sort_by(|a, b| a.0.cmp(&b.0));
+        Ok(modes)
+    }
+
+    #[cfg(test)]
+    pub fn runtime_builds(&self) -> u64 {
+        self.runtime_builds
+            .load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    #[cfg(test)]
+    pub fn connectors_built(&self) -> u64 {
+        self.connectors_built
+            .load(std::sync::atomic::Ordering::SeqCst)
     }
 
     pub async fn atom_count(&self) -> Result<u64> {
@@ -278,6 +482,7 @@ mod tests {
     use super::*;
     use crate::embed::NullEmbedder;
     use crate::types::Config;
+    use std::path::PathBuf;
 
     fn sample_config(backend: Option<&str>) -> Config {
         Config {
@@ -329,6 +534,204 @@ mod tests {
         assert!(!wants_local_embed(&cfg));
         let e = NullEmbedder::new(cfg.embed_dim);
         assert!(!e.is_live());
+    }
+
+    #[tokio::test]
+    async fn status_and_mcp_search_do_not_build_index_runtime() {
+        let _env = crate::testutil::EnvGuard::apply(&[
+            ("OPENROUTER_API_KEY", None),
+            ("KURULTAI_API_KEY", None),
+            ("KURULTAI_FEATURE_HUB", Some("0")),
+            ("DATABASE_URL", None),
+            ("KURULTAI_DATABASE_URL", None),
+        ]);
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/vault");
+        std::fs::write(
+            &path,
+            format!(
+                r#"
+environment = "dev"
+[storage]
+path = "{}"
+[embed]
+model = "openai/text-embedding-3-large"
+dimension = 4
+[sources.notes]
+kind = "markdown"
+enabled = true
+root_path = "{}"
+"#,
+                dir.path().join("store.db").display(),
+                root.display()
+            ),
+        )
+        .unwrap();
+        let app = App::bootstrap_from(&path, Some("dev")).await.unwrap();
+
+        assert_eq!(app.configured_source_names(), vec!["notes"]);
+        assert_eq!(app.configured_reconcile_modes().unwrap().len(), 1);
+        assert_eq!(app.atom_count().await.unwrap(), 0);
+
+        let brain = crate::mcp::BrainService::new(
+            Arc::clone(&app.store),
+            Arc::clone(&app.embedder),
+            Arc::clone(&app.reranker),
+            Arc::clone(&app.synthesizer),
+        );
+        let list = crate::mcp::handle_message(
+            &brain,
+            serde_json::json!({"jsonrpc":"2.0","id":1,"method":"tools/list"}),
+            crate::mcp::ToolSurface::Full,
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        let names: Vec<&str> = list["result"]["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|tool| tool["name"].as_str().unwrap())
+            .collect();
+        assert_eq!(
+            names,
+            vec![
+                "search",
+                "recall",
+                "cite",
+                "remember",
+                "ask",
+                "who_knows",
+                "promote",
+                "ontology_get",
+                "ontology_promote",
+                "ontology_propose",
+                "propose_category",
+                "propose_memory_link",
+                "ontology_proposals",
+                "hey_threads",
+                "hey_read",
+                "hey_post",
+                "hey_react",
+                "hey_poll",
+                "collection_list",
+                "collection_query",
+                "row_upsert",
+            ]
+        );
+        let search = crate::mcp::handle_message(
+            &brain,
+            serde_json::json!({
+                "jsonrpc":"2.0","id":2,"method":"tools/call",
+                "params":{"name":"search","arguments":{"query":"missing term"}}
+            }),
+            crate::mcp::ToolSurface::Full,
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        assert!(search.get("result").is_some());
+        assert_eq!(app.runtime_builds(), 0);
+        assert_eq!(app.connectors_built(), 0);
+    }
+
+    #[tokio::test]
+    async fn index_runtime_registers_sources_and_indexes_atoms() {
+        let _env = crate::testutil::EnvGuard::apply(&[
+            ("OPENROUTER_API_KEY", None),
+            ("KURULTAI_API_KEY", None),
+            ("KURULTAI_FEATURE_HUB", Some("0")),
+            ("DATABASE_URL", None),
+            ("KURULTAI_DATABASE_URL", None),
+        ]);
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/vault");
+        std::fs::write(
+            &path,
+            format!(
+                r#"
+environment = "dev"
+[storage]
+path = "{}"
+[embed]
+model = "openai/text-embedding-3-large"
+dimension = 4
+[sources.notes]
+kind = "markdown"
+enabled = true
+root_path = "{}"
+"#,
+                dir.path().join("store.db").display(),
+                root.display()
+            ),
+        )
+        .unwrap();
+        let app = App::bootstrap_from(&path, Some("dev")).await.unwrap();
+        let runtime = app.index_runtime().await.unwrap();
+        assert_eq!(app.runtime_builds(), 1);
+        assert_eq!(app.connectors_built(), 1);
+        assert!(runtime.connectors.get("notes").is_some());
+        let report = runtime
+            .pipeline
+            .index_each(runtime.connectors.as_ref(), true)
+            .await;
+        let indexed: usize = report.stats.iter().map(|s| s.atoms_indexed).sum();
+        report.into_result().unwrap();
+        assert!(indexed > 0);
+        assert!(app.atom_count().await.unwrap() > 0);
+    }
+
+    #[tokio::test]
+    async fn lazy_runtime_retries_failed_init_and_initializes_once() {
+        let _env = crate::testutil::EnvGuard::apply(&[
+            ("OPENROUTER_API_KEY", None),
+            ("KURULTAI_API_KEY", None),
+            ("KURULTAI_FEATURE_HUB", Some("0")),
+            ("DATABASE_URL", None),
+            ("KURULTAI_DATABASE_URL", None),
+        ]);
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("notes");
+        std::fs::create_dir_all(&root).unwrap();
+        let path = dir.path().join("config.toml");
+        std::fs::write(
+            &path,
+            format!(
+                r#"
+environment = "dev"
+[storage]
+path = "{}"
+[embed]
+model = "openai/text-embedding-3-large"
+dimension = 4
+[sources.notes]
+kind = "markdown"
+enabled = true
+root_path = "{}"
+"#,
+                dir.path().join("store.db").display(),
+                root.display()
+            ),
+        )
+        .unwrap();
+        let app = App::bootstrap_from(&path, Some("dev")).await.unwrap();
+        let lazy = app.lazy_index_runtime();
+        let moved = dir.path().join("notes-moved");
+        std::fs::rename(&root, &moved).unwrap();
+        assert!(lazy.get().await.is_err());
+        assert_eq!(lazy.build_attempts(), 1);
+        assert_eq!(app.runtime_builds(), 0);
+        assert_eq!(app.connectors_built(), 0);
+
+        std::fs::rename(&moved, &root).unwrap();
+        let first = lazy.get().await.unwrap();
+        let second = lazy.get().await.unwrap();
+        assert!(Arc::ptr_eq(&first, &second));
+        assert_eq!(lazy.build_attempts(), 2);
+        assert_eq!(app.runtime_builds(), 1);
+        assert_eq!(app.connectors_built(), 1);
     }
 
     #[tokio::test]

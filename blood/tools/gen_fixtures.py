@@ -600,25 +600,25 @@ def main():
     })
     write_case("67e-config-valid-markdown-root", {
         "op": "config_validate",
-        "config": config(sources=[source("notes", extra={"root_path": "/tmp/notes"})]),
+        "config": config(sources=[source("notes", extra={"root_path": "/tmp"})]),
     })
     write_case("67f-config-valid-markdown-vault-fallback", {
         "op": "config_validate",
-        "config": config(sources=[source("notes", extra={"vault_path": "/tmp/vault"})]),
+        "config": config(sources=[source("notes", extra={"vault_path": "/tmp"})]),
     })
     write_case("67g-config-valid-markdown-disabled-missing-root", {
         "op": "config_validate",
         "config": config(sources=[source("notes", enabled=False)]),
     })
-    write_case("67h-config-valid-nonmarkdown-missing-root", {
+    write_case("67h-config-valid-nonmarkdown-root", {
         "op": "config_validate",
-        "config": config(sources=[source("gh", kind="GitHub", extra={})]),
+        "config": config(sources=[source("gh", kind="GitHub", extra={"root_path": "/tmp"})]),
     })
     write_case("67i-config-valid-case-sensitive-names", {
         "op": "config_validate",
         "config": config(sources=[
-            source("Notes", extra={"root_path": "/tmp/a"}),
-            source("notes", extra={"root_path": "/tmp/b"}),
+            source("Notes", extra={"root_path": "/tmp"}),
+            source("notes", extra={"root_path": "/tmp"}),
         ]),
     })
     write_case("67j-config-invalid-storage-whitespace", {

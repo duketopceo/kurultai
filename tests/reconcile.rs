@@ -1217,19 +1217,22 @@ async fn upsert_changed_writes_what_an_upsert_would_change() {
     // Unchanged, with no new vector: the stored one stays.
     let mut same = first.clone();
     same.embedding = None;
-    store
+    let written = store
         .upsert_changed(std::slice::from_ref(&same))
         .await
         .unwrap();
+    assert!(written.is_empty());
     assert_eq!(vectors().await, 1);
 
     // The last of two atoms with one id wins, though it equals the stored row.
     let mut other = same.clone();
     other.title = "other".into();
-    store
-        .upsert_changed(&[other, same.clone(), atom(&run.source, "b", "second text")])
+    let second = atom(&run.source, "b", "second text");
+    let written = store
+        .upsert_changed(&[other, same.clone(), second.clone()])
         .await
         .unwrap();
+    assert_eq!(written, vec![second.id.clone()]);
     assert_eq!(store.get(&first.id).await.unwrap().unwrap().title, "a");
     assert_eq!(vectors().await, 1);
     assert_eq!(store.source_rows(&run.source).await.unwrap().len(), 2);
@@ -1241,10 +1244,11 @@ async fn upsert_changed_writes_what_an_upsert_would_change() {
         [&first.id],
     )
     .unwrap();
-    store
+    let written = store
         .upsert_changed(std::slice::from_ref(&same))
         .await
         .unwrap();
+    assert_eq!(written, vec![first.id.clone()]);
     assert_eq!(vectors().await, 0);
 
     // With no vector left, a stale input hash is still cleared.
@@ -1253,10 +1257,11 @@ async fn upsert_changed_writes_what_an_upsert_would_change() {
         [&first.id],
     )
     .unwrap();
-    store
+    let written = store
         .upsert_changed(std::slice::from_ref(&same))
         .await
         .unwrap();
+    assert_eq!(written, vec![first.id.clone()]);
     let made_from: Option<String> = db
         .query_row(
             "SELECT embed_input_hash FROM knowledge_atoms WHERE id = ?1",
@@ -1272,10 +1277,11 @@ async fn upsert_changed_writes_what_an_upsert_would_change() {
         "DELETE FROM atoms_fts WHERE id = ?1",
     ] {
         db.execute(damage, [&first.id]).unwrap();
-        store
+        let written = store
             .upsert_changed(std::slice::from_ref(&same))
             .await
             .unwrap();
+        assert_eq!(written, vec![first.id.clone()], "{damage}");
         let sound: bool = db
             .query_row(
                 "SELECT content_hash != '' AND EXISTS (SELECT 1 FROM atoms_fts WHERE id = ?1)

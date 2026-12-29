@@ -7,7 +7,7 @@ pub mod markdown;
 pub mod pond;
 pub mod registry;
 
-pub use manifest::{DeletionBlock, Manifest, RootIdentity, Scan};
+pub use manifest::{DeletionBlock, Manifest, PollResult, RootIdentity, Scan};
 pub use registry::ConnectorRegistry;
 
 use crate::error::Result;
@@ -34,9 +34,19 @@ pub trait Connector: Send + Sync {
     /// Initialize the connector with its config.
     async fn init(&mut self, config: &SourceConfig) -> Result<()>;
 
-    /// Fetch all atoms since the last index timestamp.
-    /// Returns new/changed atoms. Empty if nothing changed.
+    /// Fetch the full atom batch. Incremental indexing calls
+    /// [`Connector::poll_with_cursor`] instead; cursor-backed connectors may
+    /// return only changed files there.
     async fn poll(&self) -> Result<Vec<KnowledgeAtom>>;
+
+    /// Cursor-aware poll used by incremental indexing. Connectors without
+    /// cursor support delegate to [`Connector::poll`] and return no next cursor.
+    async fn poll_with_cursor(&self, _cursor: Option<&str>) -> Result<PollResult> {
+        Ok(PollResult {
+            atoms: self.poll().await?,
+            cursor: None,
+        })
+    }
 
     /// Full re-index: fetch everything this source has.
     async fn full_sync(&self) -> Result<Vec<KnowledgeAtom>>;
@@ -47,6 +57,7 @@ pub trait Connector: Send + Sync {
         Ok(Scan {
             atoms: self.full_sync().await?,
             manifest: None,
+            cursor: None,
         })
     }
 

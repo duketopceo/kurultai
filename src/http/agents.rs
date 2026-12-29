@@ -10,6 +10,7 @@
 
 use super::approver::{approver_gate, is_direct_loopback, ApproverGate};
 use super::auth::{extract_bearer, token_accepted, WriteAuthConfig};
+use super::device::json_error;
 use super::AppState;
 use crate::store::{Agent, AgentAccess, AgentSeatInfo};
 use axum::extract::{ConnectInfo, State};
@@ -42,14 +43,6 @@ struct RevokeRequest {
     instance_id: Option<String>,
     #[serde(default)]
     all_seats: bool,
-}
-
-fn json_error(status: StatusCode, msg: &str) -> Response {
-    (
-        status,
-        Json(serde_json::json!({ "ok": false, "error": msg })),
-    )
-        .into_response()
 }
 
 pub(crate) fn validate_codename(raw: &str) -> Result<String, &'static str> {

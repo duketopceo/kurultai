@@ -2,8 +2,8 @@
 index: kurultai/v1
 folder: plugin
 parent: INDEX.md
-updated: 2026-12-25
-version: 1
+updated: 2026-12-29
+version: 2
 ---
 
 # `plugin`
@@ -31,5 +31,6 @@ version: 1
 
 ## Recent
 
+- 2026-12-29 — helpers/config.py disables CLI banner art for plugin machine consumers
 - 2026-12-25 — fixed broken relative links in plugin indexes
 - 2026-08-27 — indexed (v1 seed)

@@ -9,7 +9,7 @@
       {
         "enabled": true,
         "extra": {
-          "vault_path": "/tmp/vault"
+          "vault_path": "/tmp"
         },
         "kind": "Markdown",
         "name": "notes",

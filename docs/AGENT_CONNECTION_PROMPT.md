@@ -109,7 +109,9 @@ The daemon exposes `POST /mcp` and `GET /mcp/sse` for remote agents. The tool su
 - **`KURULTAI_MCP_HTTP_SECRET`** → read-only (`search`, `cite`, `ask`, `who_knows`, `ontology_get`).
 - **`<codename>-agent-token` / seat token** (from `kurultai agent add` or `kurultai connect`) → the full surface including `remember` and `hey_*`, with writes attributed to the codename. Pass `instance_id` on `hey_post` so concurrent seats of the same product don't collide.
 
-The `api-*` hostnames (`api-knowledge.shippedit.dev`, `api-work.shippedit.dev`) are bearer-only — no Cloudflare Access — and are the right target for agents. On the owner's machines, agents use a `kurultai-mcp` stdio bridge (kept in a private agents repo), which resolves the seat token from OmaSeal at spawn so no token sits in an MCP config.
+The `api-*` hostnames (`api-knowledge.shippedit.dev`, `api-work.shippedit.dev`) are bearer-only — no Cloudflare Access — and are the right target for agents. `kurultai connect https://api-knowledge.shippedit.dev --codename <agent-name>` stores the seat key and wires Cursor, Claude, Codex, and Hermes through `kurultai mcp --remote`. The config holds the key name, not the token; the relay resolves it from OmaSeal (or the 0600 key file) at spawn.
+
+OAuth-capable MCP clients can also add `https://api-knowledge.shippedit.dev/mcp` as a URL-only server. The endpoint advertises OAuth 2.1 discovery, and the first connection opens Cloudflare Access and the Kurultai consent page.
 
 For clients that support MCP over SSE, configure the server with the `Authorization` header:
 

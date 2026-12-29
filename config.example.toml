@@ -140,4 +140,6 @@ reranker_model = "openai/gpt-4o-mini"
 # --- CLI presentation -------------------------------------------------------
 
 [cli]
-# banner = "auto"   # true | false | "auto" (TTY only); suppressed by --plain / NO_COLOR / KURULTAI_PLAIN
+# banner = "auto"   # true | false | "auto" (TTY only, width-gated)
+# NO_COLOR keeps Unicode art monochrome; --plain / KURULTAI_PLAIN select ASCII.
+# KURULTAI_BANNER=off overrides this setting for machine consumers.

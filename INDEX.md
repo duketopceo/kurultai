@@ -2,7 +2,7 @@
 index: kurultai/v1
 folder: .
 updated: 2026-12-29
-version: 52
+version: 63
 ---
 
 # `.`
@@ -25,7 +25,7 @@ Live product queue: [`docs/plans/phase-6-next-work-orders.md`](docs/plans/phase-
 - [`blood/`](blood/INDEX.md) — Blood rewrite core, parity fixtures, research notes
 - [`.compound-engineering/`](.compound-engineering/INDEX.md) — Compound Engineering per-checkout local configuration
 - [`.devcontainer/`](.devcontainer/INDEX.md) — Local dev-container dogfood definitions (Debian + Ubuntu)
-- [`assets/`](assets/INDEX.md) — Brand assets (logo proposal)
+- [`assets/`](assets/INDEX.md) — Brand assets (owner-selected Tono Ring)
 - [`design-lab/`](design-lab/INDEX.md) — UI batch-design scratch: committed prompts, gitignored generated variants
 - [`docs/`](docs/INDEX.md) — Product + agent docs
 - [`evals/`](evals/INDEX.md) — Retrieval eval golden set + labeling guide
@@ -33,7 +33,7 @@ Live product queue: [`docs/plans/phase-6-next-work-orders.md`](docs/plans/phase-
 - [`launch/`](launch/INDEX.md) — Remotion launch film project ("One brain. Every agent." — 1080p + square + readme loop)
 - [`plans/`](plans/INDEX.md) — Legacy root-level plans (prefer docs/plans/)
 - [`plugin/`](plugin/INDEX.md) — Agent Zero plugin (tools, daemon proxy, embedded Brain UI)
-- [`scripts/`](scripts/INDEX.md) — Install, UI build, closeout, index audit
+- [`scripts/`](scripts/INDEX.md) — Install, UI build, closeout, index audit, local perf harness
 - [`skills/`](skills/INDEX.md) — Repo-shipped agent skills
 - [`src/`](src/INDEX.md) — Rust CLI + daemon (main product)
 - [`tests/`](tests/INDEX.md) — Rust integration + acceptance tests
@@ -47,26 +47,26 @@ Live product queue: [`docs/plans/phase-6-next-work-orders.md`](docs/plans/phase-
 |------|------|-------|---------|-------|-----|-----------|
 | [`.coderabbit.yaml`](.coderabbit.yaml) | CodeRabbit: auto-review off | — | — | 2026-08-01 | 1 | 2026-08-16 indexed (v1 seed) |
 | [`.dockerignore`](.dockerignore) | Docker build context excludes for the hub image | — | — | 2026-08-29 | 1 | 2026-08-29 HUB-3 hub image context |
-| [`.env.example`](.env.example) | Example env vars (API keys, hub bind, eval/web) | — | — | 2026-09-17 | 3 | 2026-09-17 eval/web block (`PERPLEXITY_API_KEY`, `KURULTAI_FEATURE_WEB_SEARCH`) · 2026-08-29 hub env block (HUB-3) · 2026-08-16 indexed (v1 seed) |
+| [`.env.example`](.env.example) | Example env vars (API keys, hub bind, eval/web, CLI banner) | — | — | 2026-12-29 | 4 | 2026-12-29 Tono Ring banner env policy · 2026-09-17 eval/web block (`PERPLEXITY_API_KEY`, `KURULTAI_FEATURE_WEB_SEARCH`) · 2026-08-29 hub env block (HUB-3) |
 | [`.gitignore`](.gitignore) | Ignored build, env, agent workspace, eval report, design-lab output, worktree paths | — | — | 2026-10-19 | 8 | 2026-10-19 `.worktrees/` (salvaged from docs/tighten-agent-facing-docs) · 2026-09-26 `design-lab/out/` (batch variants are scratch) · 2026-09-18 root `node_modules/` (Argus tooling shim) · 2026-09-17 `evals/reports/` · 2026-09-01 unignore .devcontainer for dogfood · 2026-09-01 add .devcontainer ignore · 2026-08-16 ignore Python __pycache__ · 2026-08-16 indexed (v1 seed) |
 | [`.nvmrc`](.nvmrc) | Node 22 pin for website/ui build | — | — | 2026-08-12 | 1 | 2026-08-16 indexed (v1 seed) |
 | [`AGENTS.md`](AGENTS.md) | Agent start-here: preferences, daemon/UI facts, MCP wiring | `INDEX.md` · `docs/agent-index.md` | — | 2026-10-19 | 4 | 2026-10-19 ui rebuilds require node 22 (hash parity w/ CI) · 2026-09-05 hosted brain + ontology promote notes · 2026-08-16 point agents at INDEX.md · 2026-08-16 indexed (v1 seed) |
 | [`CHANGELOG.md`](CHANGELOG.md) | Shipped crate versions and unreleased hub notes | — | — | 2026-12-28 | 14 | 2026-12-28 Blood extract filter note · 2026-12-28 reconcile locking note (#607) · 2026-12-28 reconcile performance entry (#607) |
 | [`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md) | Contributor covenant | — | — | 2026-07-22 | 1 | 2026-08-16 indexed (v1 seed) |
-| [`CONCEPTS.md`](CONCEPTS.md) | Shared domain vocabulary (atoms, hub, FTS-first, ontology, golden set, judge, web augmentation) | — | — | 2026-09-17 | 3 | 2026-09-17 golden set / judge / web augmentation terms · 2026-08-29 Hub paragraph points at railway-hub.md · 2026-08-16 indexed (v1 seed) |
+| [`CONCEPTS.md`](CONCEPTS.md) | Shared domain vocabulary (atoms, hub, FTS-first, ontology, golden set, judge, web augmentation) | — | — | 2026-12-29 | 4 | 2026-12-29 Tono Ring vocabulary and banner policy · 2026-09-17 golden set / judge / web augmentation terms · 2026-08-29 Hub paragraph points at railway-hub.md |
 | [`CONTRIBUTING.md`](CONTRIBUTING.md) | Dev setup, tests, PR and architecture guidelines | `INDEX.md` · `docs/agent-index.md` | — | 2026-09-15 | 4 | 2026-09-15 FEATURE_MATRIX sync-contract note (#329) |
 | [`Cargo.lock`](Cargo.lock) | Locked Rust dependency graph for reproducible CI | — | — | 2026-08-13 | 1 | 2026-08-16 indexed (v1 seed) |
-| [`Cargo.toml`](Cargo.toml) | Rust crate manifest (v0.7.0) and optional features | — | — | 2026-12-25 | 7 | 2026-12-25 drop duplicate `tempfile` dev-dependency · 2026-10-06 bump to v0.7.0 (#415) · 2026-09-11 bump to v0.6.0 |
+| [`Cargo.toml`](Cargo.toml) | Rust crate manifest (v0.7.0) and optional features | — | — | 2026-12-29 | 8 | 2026-12-29 release codegen-units = 1 for binary size · 2026-12-25 drop duplicate `tempfile` dev-dependency · 2026-10-06 bump to v0.7.0 (#415) |
 | [`Dockerfile`](Dockerfile) | Multi-stage hub image (`--features postgres`) | `docs/deploy/railway-hub.md` | `docker-compose.hub.yml` | 2026-08-29 | 1 | 2026-08-29 HUB-3 Railway/compose image |
 | [`FEATURE_MATRIX.md`](FEATURE_MATRIX.md) | Kurultai Feature Matrix (KHAN-251) | — | — | 2026-09-15 | 2 | 2026-09-15 ported from kurultai-private + sync-contract note (#329) |
 | [`INSTALL_GUIDE.md`](INSTALL_GUIDE.md) | Kurultai Install Guide (macOS) | — | — | 2026-10-19 | 2 | 2026-10-19 version refs v0.4.1 → v0.7.0 (stale 2 releases) · 2026-08-16 indexed (v1 seed) |
 | [`LICENSE`](LICENSE) | AGPL-3.0-only license | — | — | 2026-10-15 | 2 | 2026-10-15 MIT → AGPL-3.0-only (#443) · 2026-08-16 indexed (v1 seed) |
 | [`DESIGN.md`](DESIGN.md) | Design direction proposal "Council Ring": tokens, glyphs, motion, surfaces | docs/design/bases/linear.DESIGN.md | website/src/next tokens | 2026-10-10 | 1 | 2026-10-10 created (repo program) |
-| [`README.md`](README.md) | Recruiter-clean product README: what/why/run/architecture/status | — | — | 2026-09-12 | 5 | 2026-09-12 link ROADMAP.md in Status · 2026-09-11 v0.6.0 release stack facts · 2026-09-01 v0.5.0 release stack facts |
+| [`README.md`](README.md) | Recruiter-clean product README: what/why/run/architecture/status | — | — | 2026-12-29 | 7 | 2026-12-29 document Tono Ring, banner env override, width fallback · 2026-09-12 link ROADMAP.md in Status · 2026-09-11 v0.6.0 release stack facts |
 | [`ROADMAP.md`](ROADMAP.md) | Living audience roadmap: solo → team → company stages, exit criteria, non-goals | `docs/plans/2026-10-05-001-docs-program-roadmap-plan.md` · `docs/plans/phase-6-next-work-orders.md` · `docs/plans/YEAR-1-MILESTONES.md` | `README.md` | 2026-10-05 | 2 | 2026-10-05 lists program roadmap plan first · 2026-09-12 created — issue #122 |
 | [`SECURITY.md`](SECURITY.md) | Vulnerability reporting | — | — | 2026-07-22 | 1 | 2026-08-16 indexed (v1 seed) |
 | [`argus-reviewer.config.ts`](argus-reviewer.config.ts) | Argus reviewer config — code-review-only (`run: 'false'`), OpenRouter BYOK, Jev secrets adjudication on | `.github/workflows/argus-reviewer.yml` · `package.json` | — | 2026-09-18 | 1 | 2026-09-18 Argus PR review wiring |
-| [`config.example.toml`](config.example.toml) | Example config.toml for sources and apps | — | — | 2026-12-27 | 5 | 2026-12-27 source `reconcile` key (#607) · 2026-12-25 `[ontology]` · 2026-09-18 [judge] section docs |
+| [`config.example.toml`](config.example.toml) | Example config.toml for sources and apps | — | — | 2026-12-29 | 7 | 2026-12-29 KURULTAI_BANNER override comment · 2026-12-27 source `reconcile` key (#607) · 2026-12-25 `[ontology]` |
 | [`docker-compose.yml`](docker-compose.yml) | Self-host quick start: `docker compose up -d`, zero keys | `ghcr.io/duketopceo/kurultai` | `docs/self-host.md` | 2026-11-07 | 1 | 2026-11-07 added |
 | [`docker-compose.local-embed.yml`](docker-compose.local-embed.yml) | Override: build with on-device ONNX embeddings | `deploy/server-001/Dockerfile.solo` | — | 2026-11-07 | 1 | 2026-11-07 added |
 | [`docker-compose.hub.yml`](docker-compose.hub.yml) | Local pgvector + hub daemon proof of Railway recipe | `Dockerfile` · `docs/deploy/railway-hub.md` | — | 2026-08-29 | 1 | 2026-08-29 HUB-3 compose proof |
@@ -78,6 +78,17 @@ Live product queue: [`docs/plans/phase-6-next-work-orders.md`](docs/plans/phase-
 
 - 2026-12-29 — sync `origin/main` into `feat/blood-core-rewrite`; Blood runtime dispatch preserves main retrieval degradation, scoping, and temporal filters
 - 2026-12-28 — Blood FTS sanitizer runtime wiring, Unicode whitespace fix, and read-test/index coverage.
+- 2026-12-29 — perf recovery U7 review fixes: KURULTAI_BANNER env override disables plugin art, unknown TTY width falls back to compact, MCP help guard skips global value flags, docs/indexes updated
+- 2026-12-29 — perf recovery U7: owner-selected Tono Ring CLI banner (compact/wide, Unicode/ASCII), width/TTY policy, docs and CLI smoke tests
+- 2026-12-29 — perf recovery U8 review: `--size` stops cargo-bloat process tree on timeout before restore; Windows uses `kurultai.exe`
+- 2026-12-29 — perf recovery U8 simplify: `--size` follows `CARGO_TARGET_DIR`, rejects non-workspace `--binary`, restores stripped release binary atomically; shared result helpers
+- 2026-12-29 — perf recovery U8: locked clippy/Blood checks, one coverage test pass, local `--size` report; release `codegen-units = 1` cuts binary to 18,512,480 bytes (17.65 MiB)
+- 2026-12-29 — perf recovery U6: batched markdown neighbor expansion with one post-expansion hub lane filter; required batch method and Postgres team-scope test
+- 2026-12-28 — perf recovery U5: persisted incremental scan cursors and processor scope; no-op index returns before gate, changed-only writes and maintenance
+- 2026-12-28 — perf recovery U4: read/status commands build no index runtime or connectors; daemon serves health before lazy ingest init
+- 2026-12-28 — perf recovery U3: default SQLite store opens zero readers; HTTP serve uses a lazy capped reader pool
+- 2026-12-28 — `scripts/bench/`: reproducible local perf harness with temp fixture, limit checks, RSS, and JSON summary
+- 2026-12-28 — Kurultai search: noisy sources excluded before limits; SQLite KNN widens to exhaustion
 - 2026-12-28 — stale code removed from `website/`, `ui/` rebuilt, stale doc references fixed
 - 2026-12-28 — `experiments/blood/`: Blood `extract` skips code-like `@` tokens as Rust does; new oracle cases
 - 2026-12-27 — `docs/plans/2026-12-27-001`: hot cache and search/recall hard abstain plan

@@ -8,7 +8,9 @@
     "sources": [
       {
         "enabled": true,
-        "extra": {},
+        "extra": {
+          "root_path": "/tmp"
+        },
         "kind": "GitHub",
         "name": "gh",
         "poll_interval_secs": 300

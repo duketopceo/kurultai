@@ -15,7 +15,7 @@
 
 Kurultai indexes your notes, chats, JSON dumps, Dayflow, Pond and local code checkouts into one local SQLite store, then gives agents and people cited search and answers over CLI, HTTP and MCP, with excerpts and sources instead of whole-vault dumps.
 
-> Logo and wordmark are a proposal awaiting owner sign-off (`assets/brand/`, `DESIGN.md`).
+> Brand direction: Tono Ring, selected by the owner on 2026-12-29 (`assets/brand/`, `DESIGN.md`).
 > TODO: add a Brain UI screenshot captured from `kurultai daemon` (`/ui/`).
 
 | | |
@@ -76,6 +76,12 @@ Windows: `irm …/scripts/install.ps1 | iex`. Longer setup notes: [`docs/mac-dev
 **Tag gate:** markdown atoms need ≥1 tag (YAML `tags:` or a dedicated hashtag line like `#vpn #notes`). Untagged writes land in quarantine; promote after fixing: `kurultai promote <atom_id>`.
 
 **Pack / restore:** `kurultai export -o brain.kurultai` · `kurultai import brain.kurultai [--combine]`
+
+## CLI banner
+
+`init` and `status` use the compact Tono Ring banner; human `--help` uses the wide one. Wide art needs 80 columns, compact needs 40, and narrower terminals show none. Default `[cli] banner = "auto"` prints art only on an interactive stdout TTY; pipes and non-TTY output stay art-free. `mcp` never prints art.
+
+`NO_COLOR` keeps the monochrome Unicode art. `--plain` or `KURULTAI_PLAIN=1` selects the ASCII fallback. Set `[cli] banner = true` to opt into art on non-TTY output when width allows, or `false` to disable it. `KURULTAI_BANNER=off` overrides the config for machine consumers; unknown TTY width falls back to compact art.
 
 ## Architecture
 

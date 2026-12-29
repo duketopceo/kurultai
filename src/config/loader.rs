@@ -337,8 +337,11 @@ mod tests {
     #[test]
     fn loads_markdown_source_map() {
         let dir = tempfile_dir("cfg-src");
+        let root = dir.join("notes");
+        std::fs::create_dir_all(&root).unwrap();
         let path = dir.join("config.toml");
-        let toml = r#"
+        let toml = format!(
+            r#"
 environment = "dev"
 [storage]
 path = "/tmp/kurultai-loader-test.db"
@@ -348,8 +351,10 @@ dimension = 4
 [sources.notes]
 kind = "markdown"
 enabled = true
-root_path = "/tmp/notes"
-"#;
+root_path = "{}"
+"#,
+            root.display()
+        );
         std::fs::write(&path, toml).unwrap();
         let cfg = load_config_from(&path).unwrap();
         assert_eq!(cfg.sources.len(), 1);
@@ -357,15 +362,18 @@ root_path = "/tmp/notes"
         assert_eq!(cfg.sources[0].kind, SourceKind::Markdown);
         assert_eq!(
             cfg.sources[0].extra.get("root_path").map(String::as_str),
-            Some("/tmp/notes")
+            Some(root.to_string_lossy().as_ref())
         );
     }
 
     #[test]
     fn loads_json_source_kind() {
         let dir = tempfile_dir("cfg-json");
+        let root = dir.join("data");
+        std::fs::create_dir_all(&root).unwrap();
         let path = dir.join("config.toml");
-        let toml = r#"
+        let toml = format!(
+            r#"
 environment = "dev"
 [storage]
 path = "/tmp/kurultai-loader-json.db"
@@ -375,8 +383,10 @@ dimension = 4
 [sources.data]
 kind = "json"
 enabled = true
-root_path = "/tmp/data"
-"#;
+root_path = "{}"
+"#,
+            root.display()
+        );
         std::fs::write(&path, toml).unwrap();
         let cfg = load_config_from(&path).unwrap();
         assert_eq!(cfg.sources.len(), 1);

@@ -11,6 +11,7 @@
 //! backing atom later (`ent:{atom_id}`) uses a different id, so stubs never
 //! collide with real entities. All writes are upserts — re-index is safe.
 
+use super::slugify;
 use crate::error::Result;
 use crate::ontology::classify::CLASSIFIER_ACTOR;
 use crate::ontology::document::{
@@ -89,18 +90,6 @@ struct Mention {
     name: String,
     /// True for `@name` mentions — target gets `instance_of class:person`.
     is_person: bool,
-}
-
-fn slugify(name: &str) -> String {
-    let mut out = String::with_capacity(name.len());
-    for ch in name.chars() {
-        if ch.is_ascii_alphanumeric() {
-            out.push(ch.to_ascii_lowercase());
-        } else if !out.ends_with('-') && !out.is_empty() {
-            out.push('-');
-        }
-    }
-    out.trim_matches('-').to_string()
 }
 
 /// `@types/node`, `@pytest.fixture`, `@Component(`, `@media`: code, not a person.
@@ -539,7 +528,7 @@ async fn held_ids(store: &dyn Store) -> Result<std::collections::HashSet<String>
 
 /// Delete the per-chunk `ent:<atom_id>` instances earlier extraction created,
 /// when nothing but the extractor's own outgoing links touch them.
-pub async fn drop_chunk_instances(store: &dyn Store, atoms: &[KnowledgeAtom]) -> Result<usize> {
+pub async fn drop_chunk_instances(store: &dyn Store, atoms: &[&KnowledgeAtom]) -> Result<usize> {
     let mut found = Vec::new();
     for atom in atoms {
         let id = format!("ent:{}", atom.id);

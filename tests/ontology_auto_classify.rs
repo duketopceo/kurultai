@@ -5,6 +5,7 @@ use kurultai::connectors::github::GitHubConnector;
 use kurultai::connectors::markdown::MarkdownConnector;
 use kurultai::connectors::Connector;
 use kurultai::embed::{Embedder, NullEmbedder};
+use kurultai::hashutil::sha256_hex;
 use kurultai::ontology::classify::{candidates, propose_classes, ClassPicker};
 use kurultai::ontology::document::document_entity_id;
 use kurultai::pipeline::IndexPipeline;
@@ -75,6 +76,42 @@ impl Fixture {
             .await;
     }
 
+    async fn index_incremental(&self) {
+        let embedder: Arc<dyn Embedder> = Arc::new(NullEmbedder::new(4));
+        let mut pipeline = IndexPipeline::new(Arc::clone(&self.store), embedder);
+        pipeline.with_classification(OntologyConfig::default(), None);
+        let root = self.dir.path().join("src");
+        let mut connector = MarkdownConnector::new();
+        connector
+            .init(&source("notes", SourceKind::Markdown, &root))
+            .await
+            .unwrap();
+        pipeline
+            .index_connector("notes", &connector, false)
+            .await
+            .unwrap();
+    }
+
+    async fn fresh_markdown_atoms(&self) -> Vec<KnowledgeAtom> {
+        let mut connector = MarkdownConnector::new();
+        let root = self.dir.path().join("src");
+        connector
+            .init(&source("notes", SourceKind::Markdown, &root))
+            .await
+            .unwrap();
+        connector.poll().await.unwrap()
+    }
+
+    async fn rows(&self, source: &str) -> Vec<KnowledgeAtom> {
+        let mut atoms = Vec::new();
+        for row in self.store.source_rows(source).await.unwrap() {
+            if let Some(atom) = self.store.get(&row.id).await.unwrap() {
+                atoms.push(atom);
+            }
+        }
+        atoms
+    }
+
     async fn proposals(&self, status: Option<&str>) -> Vec<OntologyProposal> {
         self.store
             .list_ontology_proposals(status, 1000)
@@ -108,6 +145,20 @@ fn source(name: &str, kind: SourceKind, root: &Path) -> SourceConfig {
 
 fn note(title: &str, body: &str) -> String {
     format!("---\ntags: [ops]\n---\n# {title}\n\n{body} This note has enough operational detail about the service, its owner, and how to run it safely to pass the quality gate.\n")
+}
+
+fn multi_section_note(verify: &str) -> String {
+    format!(
+        "{}\n## Rollback\n\nRestore the previous image and verify health.\n\n## Verify\n\n{verify}\n",
+        note("Deploy Runbook", "Ship it.")
+    )
+}
+
+fn first_chunk(rows: &[KnowledgeAtom]) -> KnowledgeAtom {
+    rows.iter()
+        .find(|row| row.metadata.get("chunk_index").map(String::as_str) == Some("0"))
+        .expect("document has a first chunk")
+        .clone()
 }
 
 fn payload_str<'a>(p: &'a OntologyProposal, key: &str) -> &'a str {
@@ -163,6 +214,78 @@ async fn indexing_queues_one_named_proposal_per_document_and_writes_no_class_lin
     let instance = f.instances().await.remove(0);
     let atom_id = instance.atom_id.expect("full sync keeps the source link");
     assert!(f.store.get(&atom_id).await.unwrap().is_some());
+}
+
+#[tokio::test]
+async fn incremental_later_chunk_edit_keeps_full_document_candidate() {
+    let f = Fixture::new(&[(
+        "runbooks/deploy.md",
+        &multi_section_note("Check the dashboard and service logs for errors after rollback."),
+    )]);
+    f.index().await;
+    let pending = f.proposals(Some("pending")).await;
+    assert_eq!(pending.len(), 1);
+    f.decide(&pending[0].id, "approved").await;
+    f.store
+        .delete_ontology_marker(&document_entity_id("notes", "runbooks/deploy.md"))
+        .await
+        .unwrap();
+    let before = f.rows("notes").await;
+    assert!(before.len() > 1);
+    let chunk0 = first_chunk(&before);
+
+    f.write(
+        "runbooks/deploy.md",
+        &multi_section_note(
+            "Check the dashboard and service logs for errors after rollback. Also inspect logs.",
+        ),
+    );
+    f.index_incremental().await;
+
+    let fresh = f.fresh_markdown_atoms().await;
+    let refs: Vec<&KnowledgeAtom> = fresh.iter().collect();
+    assert_eq!(candidates(&refs).len(), 1);
+    let mut ordered = fresh;
+    ordered.sort_by_key(|a| {
+        a.metadata
+            .get("chunk_index")
+            .and_then(|v| v.parse::<u32>().ok())
+    });
+    let hashes: String = ordered.iter().map(|a| sha256_hex(&a.content)).collect();
+    let expected_hash = sha256_hex(&hashes);
+    let id = document_entity_id("notes", "runbooks/deploy.md");
+    let mut markers = f.store.ontology_markers().await.unwrap();
+    let marker = markers.remove(&id).expect("document marker");
+    assert_eq!(marker.atom_id, chunk0.id);
+    assert_eq!(marker.content_hash, expected_hash);
+}
+
+#[tokio::test]
+async fn incremental_later_chunk_link_anchors_new_instance_to_first_chunk() {
+    let f = Fixture::new(&[(
+        "runbooks/deploy.md",
+        &multi_section_note("Check the dashboard and service logs for errors after rollback."),
+    )]);
+    f.index().await;
+    let id = document_entity_id("notes", "runbooks/deploy.md");
+    assert!(f.store.get_ontology_entity(&id).await.unwrap().is_none());
+    let chunk0 = first_chunk(&f.rows("notes").await);
+
+    f.write(
+        "runbooks/deploy.md",
+        &multi_section_note(
+            "Check [[Runbook Link]] and the dashboard and service logs for errors after rollback.",
+        ),
+    );
+    f.index_incremental().await;
+
+    let entity = f
+        .store
+        .get_ontology_entity(&id)
+        .await
+        .unwrap()
+        .expect("link extraction creates the document instance");
+    assert_eq!(entity.atom_id.as_deref(), Some(chunk0.id.as_str()));
 }
 
 #[tokio::test]
@@ -700,8 +823,8 @@ async fn concurrent_runs_respect_the_cap_without_duplicates() {
     };
     let runs: Vec<_> = (0..4)
         .map(|_| {
-            let (store, config, documents) =
-                (Arc::clone(&f.store), config.clone(), candidates(&atoms));
+            let documents = candidates(&atoms.iter().collect::<Vec<_>>());
+            let (store, config, documents) = (Arc::clone(&f.store), config.clone(), documents);
             tokio::spawn(async move {
                 propose_classes(store.as_ref(), &config, Some(&SlowPicker), documents)
                     .await

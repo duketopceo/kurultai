@@ -325,36 +325,110 @@ fn find_toml_table_range(src: &str, name: &str) -> Option<std::ops::Range<usize>
     None
 }
 
-/// Write/merge MCP server entry for the given agent. Returns every path written.
+/// Arguments for the `kurultai mcp` child process written into agent configs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct McpLaunch {
+    args: Vec<String>,
+}
+
+impl McpLaunch {
+    fn local() -> Self {
+        Self {
+            args: vec!["mcp".into()],
+        }
+    }
+
+    /// Remote stdio relay. The key name — never the key — is stored in configs;
+    /// the child resolves it from OmaSeal (or the 0600 key file) at spawn.
+    fn remote(instance_url: &str, key_name: &str, chat: Option<&str>) -> Self {
+        let mut args = vec![
+            "mcp".into(),
+            "--remote".into(),
+            instance_url.into(),
+            "--key-name".into(),
+            key_name.into(),
+        ];
+        if let Some(chat) = chat.map(str::trim).filter(|c| !c.is_empty()) {
+            args.extend(["--chat".into(), chat.into()]);
+        }
+        Self { args }
+    }
+}
+
+/// Write/merge local stdio MCP entry for the given agent. Returns every path written.
 pub fn wire_agent(agent: AgentTarget) -> Result<Vec<PathBuf>> {
     if agent == AgentTarget::None {
         return Ok(Vec::new());
     }
     let home = home_dir()?;
     let bin = resolve_kurultai_bin()?;
+    wire_agent_at(&home, &bin, agent, &McpLaunch::local())
+}
+
+/// Wire agents to a connected instance through the stdio relay. The saved key
+/// name and seat id go in the config; the credential itself stays in the store.
+pub fn wire_agent_remote(
+    agent: AgentTarget,
+    instance_url: &str,
+    key_name: &str,
+    chat: Option<&str>,
+) -> Result<Vec<PathBuf>> {
+    if agent == AgentTarget::None {
+        return Ok(Vec::new());
+    }
+    let base = instance_url.trim().trim_end_matches('/');
+    if !(base.starts_with("https://") || base.starts_with("http://")) {
+        return Err(KurultaiError::config(format!(
+            "remote instance URL must start with http:// or https:// (got '{base}')"
+        )));
+    }
+    let key_name = key_name.trim();
+    if key_name.is_empty() {
+        return Err(KurultaiError::config(
+            "remote MCP wiring requires a key name",
+        ));
+    }
+    let home = home_dir()?;
+    let bin = resolve_kurultai_bin()?;
+    wire_agent_at(&home, &bin, agent, &McpLaunch::remote(base, key_name, chat))
+}
+
+fn wire_agent_at(
+    home: &Path,
+    bin: &str,
+    agent: AgentTarget,
+    launch: &McpLaunch,
+) -> Result<Vec<PathBuf>> {
     match agent {
         AgentTarget::Cursor => Ok(vec![wire_json_mcp_at(
             &home.join(".cursor/mcp.json"),
-            &bin,
+            bin,
             false,
+            launch,
         )?]),
         AgentTarget::Claude => Ok(vec![wire_json_mcp_at(
             &home.join(".claude.json"),
-            &bin,
+            bin,
             true,
+            launch,
         )?]),
-        AgentTarget::Codex => Ok(vec![wire_codex_at(&home.join(".codex/config.toml"), &bin)?]),
+        AgentTarget::Codex => Ok(vec![wire_codex_at(
+            &home.join(".codex/config.toml"),
+            bin,
+            launch,
+        )?]),
         AgentTarget::Hermes => Ok(vec![wire_hermes_at(
             &home.join(".hermes/config.yaml"),
-            &bin,
+            bin,
+            launch,
         )?]),
         AgentTarget::All => Ok(vec![
-            wire_json_mcp_at(&home.join(".cursor/mcp.json"), &bin, false)?,
-            wire_json_mcp_at(&home.join(".claude.json"), &bin, true)?,
-            wire_codex_at(&home.join(".codex/config.toml"), &bin)?,
-            wire_hermes_at(&home.join(".hermes/config.yaml"), &bin)?,
+            wire_json_mcp_at(&home.join(".cursor/mcp.json"), bin, false, launch)?,
+            wire_json_mcp_at(&home.join(".claude.json"), bin, true, launch)?,
+            wire_codex_at(&home.join(".codex/config.toml"), bin, launch)?,
+            wire_hermes_at(&home.join(".hermes/config.yaml"), bin, launch)?,
         ]),
-        AgentTarget::None => unreachable!("None returns before home lookup"),
+        AgentTarget::None => Ok(Vec::new()),
     }
 }
 
@@ -370,12 +444,17 @@ fn ensure_parent_dir(path: &Path) -> Result<()> {
 }
 
 /// Merge `mcpServers.kurultai` into a Cursor/Claude-style JSON MCP config.
-fn wire_json_mcp_at(path: &Path, kurultai_bin: &str, include_stdio_type: bool) -> Result<PathBuf> {
+fn wire_json_mcp_at(
+    path: &Path,
+    kurultai_bin: &str,
+    include_stdio_type: bool,
+    launch: &McpLaunch,
+) -> Result<PathBuf> {
     ensure_parent_dir(path)?;
 
     let mut entry = json!({
         "command": kurultai_bin,
-        "args": ["mcp"],
+        "args": launch.args,
     });
     if include_stdio_type {
         let obj = entry.as_object_mut().ok_or_else(|| {
@@ -417,7 +496,7 @@ fn wire_json_mcp_at(path: &Path, kurultai_bin: &str, include_stdio_type: bool) -
 }
 
 /// Merge `[mcp_servers.kurultai]` into a Codex `config.toml`.
-fn wire_codex_at(path: &Path, kurultai_bin: &str) -> Result<PathBuf> {
+fn wire_codex_at(path: &Path, kurultai_bin: &str, launch: &McpLaunch) -> Result<PathBuf> {
     ensure_parent_dir(path)?;
 
     let mut root: toml::Value = match fs::read_to_string(path) {
@@ -452,7 +531,13 @@ fn wire_codex_at(path: &Path, kurultai_bin: &str) -> Result<PathBuf> {
     );
     kurultai.insert(
         "args".into(),
-        toml::Value::Array(vec![toml::Value::String("mcp".into())]),
+        toml::Value::Array(
+            launch
+                .args
+                .iter()
+                .map(|a| toml::Value::String(a.clone()))
+                .collect(),
+        ),
     );
     servers.insert("kurultai".into(), toml::Value::Table(kurultai));
 
@@ -467,7 +552,7 @@ fn wire_codex_at(path: &Path, kurultai_bin: &str) -> Result<PathBuf> {
 /// Hermes reads MCP servers from `~/.hermes/config.yaml` under `mcp_servers`
 /// (see https://hermes-agent.nousresearch.com/docs/user-guide/features/mcp).
 /// Stdio shape: `command` + `args`. Tools register as `mcp_kurultai_<tool>`.
-fn wire_hermes_at(path: &Path, kurultai_bin: &str) -> Result<PathBuf> {
+fn wire_hermes_at(path: &Path, kurultai_bin: &str, launch: &McpLaunch) -> Result<PathBuf> {
     ensure_parent_dir(path)?;
 
     let mut root: serde_yaml::Value = match fs::read_to_string(path) {
@@ -507,7 +592,13 @@ fn wire_hermes_at(path: &Path, kurultai_bin: &str) -> Result<PathBuf> {
     );
     kurultai.insert(
         serde_yaml::Value::String("args".into()),
-        serde_yaml::Value::Sequence(vec![serde_yaml::Value::String("mcp".into())]),
+        serde_yaml::Value::Sequence(
+            launch
+                .args
+                .iter()
+                .map(|a| serde_yaml::Value::String(a.clone()))
+                .collect(),
+        ),
     );
     servers.insert(
         serde_yaml::Value::String("kurultai".into()),
@@ -728,14 +819,14 @@ custom = "keep-me"
         )
         .unwrap();
 
-        wire_json_mcp_at(&path, "/bin/kurultai", false).unwrap();
+        wire_json_mcp_at(&path, "/bin/kurultai", false, &McpLaunch::local()).unwrap();
         let root: JsonValue = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
         assert_eq!(root["mcpServers"]["other"]["command"], "x");
         assert_eq!(root["mcpServers"]["kurultai"]["command"], "/bin/kurultai");
         assert_eq!(root["mcpServers"]["kurultai"]["args"][0], "mcp");
         assert!(root["mcpServers"]["kurultai"].get("type").is_none());
 
-        wire_json_mcp_at(&path, "/opt/kurultai", true).unwrap();
+        wire_json_mcp_at(&path, "/opt/kurultai", true, &McpLaunch::local()).unwrap();
         let root: JsonValue = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
         assert_eq!(root["mcpServers"]["kurultai"]["command"], "/opt/kurultai");
         assert_eq!(root["mcpServers"]["kurultai"]["type"], "stdio");
@@ -758,7 +849,7 @@ custom = "keep-me"
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("mcp.json");
         fs::write(&path, "NOT JSON {{{").unwrap();
-        let err = wire_json_mcp_at(&path, "/bin/kurultai", false).unwrap_err();
+        let err = wire_json_mcp_at(&path, "/bin/kurultai", false, &McpLaunch::local()).unwrap_err();
         assert!(err.to_string().contains("not valid JSON"));
         assert_eq!(fs::read_to_string(&path).unwrap(), "NOT JSON {{{");
     }
@@ -773,7 +864,7 @@ custom = "keep-me"
         )
         .unwrap();
 
-        wire_codex_at(&path, "/bin/kurultai").unwrap();
+        wire_codex_at(&path, "/bin/kurultai", &McpLaunch::local()).unwrap();
         let raw = fs::read_to_string(&path).unwrap();
         let root: toml::Value = toml::from_str(&raw).unwrap();
         assert_eq!(root["model"].as_str(), Some("gpt-5"));
@@ -785,7 +876,7 @@ custom = "keep-me"
         let args = root["mcp_servers"]["kurultai"]["args"].as_array().unwrap();
         assert_eq!(args[0].as_str(), Some("mcp"));
 
-        wire_codex_at(&path, "/opt/kurultai").unwrap();
+        wire_codex_at(&path, "/opt/kurultai", &McpLaunch::local()).unwrap();
         let root: toml::Value = toml::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
         assert_eq!(
             root["mcp_servers"]["kurultai"]["command"].as_str(),
@@ -799,7 +890,7 @@ custom = "keep-me"
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("config.toml");
         fs::write(&path, "[[[broken").unwrap();
-        let err = wire_codex_at(&path, "/bin/kurultai").unwrap_err();
+        let err = wire_codex_at(&path, "/bin/kurultai", &McpLaunch::local()).unwrap_err();
         assert!(err.to_string().contains("not valid TOML"));
         assert_eq!(fs::read_to_string(&path).unwrap(), "[[[broken");
     }
@@ -808,7 +899,7 @@ custom = "keep-me"
     fn json_creates_when_missing() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join(".claude.json");
-        wire_json_mcp_at(&path, "kurultai", true).unwrap();
+        wire_json_mcp_at(&path, "kurultai", true, &McpLaunch::local()).unwrap();
         let root: JsonValue = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
         assert_eq!(root["mcpServers"]["kurultai"]["type"], "stdio");
     }
@@ -823,7 +914,7 @@ custom = "keep-me"
         )
         .unwrap();
 
-        wire_hermes_at(&path, "/bin/kurultai").unwrap();
+        wire_hermes_at(&path, "/bin/kurultai", &McpLaunch::local()).unwrap();
         let raw = fs::read_to_string(&path).unwrap();
         let root: serde_yaml::Value = serde_yaml::from_str(&raw).unwrap();
         assert_eq!(root["model"].as_str(), Some("gpt-5"));
@@ -838,7 +929,7 @@ custom = "keep-me"
         assert_eq!(args[0].as_str(), Some("mcp"));
 
         // Idempotent: re-run updates only kurultai, preserves other + model
-        wire_hermes_at(&path, "/opt/kurultai").unwrap();
+        wire_hermes_at(&path, "/opt/kurultai", &McpLaunch::local()).unwrap();
         let root: serde_yaml::Value =
             serde_yaml::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
         assert_eq!(root["model"].as_str(), Some("gpt-5"));
@@ -853,7 +944,7 @@ custom = "keep-me"
     fn hermes_yaml_creates_when_missing() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("config.yaml");
-        wire_hermes_at(&path, "kurultai").unwrap();
+        wire_hermes_at(&path, "kurultai", &McpLaunch::local()).unwrap();
         let root: serde_yaml::Value =
             serde_yaml::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
         assert_eq!(
@@ -871,7 +962,7 @@ custom = "keep-me"
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("config.yaml");
         fs::write(&path, "model: \"gpt-5\n  : broken yaml\n").unwrap();
-        let err = wire_hermes_at(&path, "/bin/kurultai").unwrap_err();
+        let err = wire_hermes_at(&path, "/bin/kurultai", &McpLaunch::local()).unwrap_err();
         assert!(err.to_string().contains("not valid YAML"));
         assert_eq!(
             fs::read_to_string(&path).unwrap(),
@@ -884,12 +975,91 @@ custom = "keep-me"
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("config.yaml");
         fs::write(&path, "").unwrap();
-        wire_hermes_at(&path, "/bin/kurultai").unwrap();
+        wire_hermes_at(&path, "/bin/kurultai", &McpLaunch::local()).unwrap();
         let root: serde_yaml::Value =
             serde_yaml::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
         assert_eq!(
             root["mcp_servers"]["kurultai"]["command"].as_str(),
             Some("/bin/kurultai")
         );
+    }
+
+    #[test]
+    fn remote_wiring_points_all_agents_at_instance_without_token() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path();
+        let launch = McpLaunch::remote(
+            "https://api-knowledge.shippedit.dev",
+            "dev-claude-laptop-a-agent-token",
+            Some("laptop-a"),
+        );
+        wire_agent_at(home, "/bin/kurultai", AgentTarget::All, &launch).unwrap();
+
+        let expected = vec![
+            "mcp",
+            "--remote",
+            "https://api-knowledge.shippedit.dev",
+            "--key-name",
+            "dev-claude-laptop-a-agent-token",
+            "--chat",
+            "laptop-a",
+        ];
+        let cursor: JsonValue =
+            serde_json::from_str(&fs::read_to_string(home.join(".cursor/mcp.json")).unwrap())
+                .unwrap();
+        let cursor_args: Vec<&str> = cursor["mcpServers"]["kurultai"]["args"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| v.as_str().unwrap())
+            .collect();
+        assert_eq!(cursor_args, expected);
+
+        let claude: JsonValue =
+            serde_json::from_str(&fs::read_to_string(home.join(".claude.json")).unwrap()).unwrap();
+        assert_eq!(claude["mcpServers"]["kurultai"]["type"], "stdio");
+        assert_eq!(claude["mcpServers"]["kurultai"]["args"][1], "--remote");
+
+        let codex: toml::Value =
+            toml::from_str(&fs::read_to_string(home.join(".codex/config.toml")).unwrap()).unwrap();
+        let codex_args: Vec<&str> = codex["mcp_servers"]["kurultai"]["args"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| v.as_str().unwrap())
+            .collect();
+        assert_eq!(codex_args, expected);
+
+        let hermes: serde_yaml::Value =
+            serde_yaml::from_str(&fs::read_to_string(home.join(".hermes/config.yaml")).unwrap())
+                .unwrap();
+        let hermes_args: Vec<&str> = hermes["mcp_servers"]["kurultai"]["args"]
+            .as_sequence()
+            .unwrap()
+            .iter()
+            .map(|v| v.as_str().unwrap())
+            .collect();
+        assert_eq!(hermes_args, expected);
+
+        for path in [
+            home.join(".cursor/mcp.json"),
+            home.join(".claude.json"),
+            home.join(".codex/config.toml"),
+            home.join(".hermes/config.yaml"),
+        ] {
+            let raw = fs::read_to_string(path).unwrap();
+            assert!(!raw.contains("agent_key"));
+            assert!(!raw.contains("Authorization"));
+        }
+    }
+
+    #[test]
+    fn remote_wiring_rejects_non_http_urls() {
+        let err =
+            wire_agent_remote(AgentTarget::All, "ftp://example.com", "key", None).unwrap_err();
+        assert!(err.to_string().contains("http:// or https://"));
+        let err =
+            wire_agent_remote(AgentTarget::All, "https://example.com", "  ", None).unwrap_err();
+        assert!(err.to_string().contains("key name"));
     }
 }

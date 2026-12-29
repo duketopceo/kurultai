@@ -6,7 +6,7 @@
 use crate::connectors::{Connector, Listing, Manifest, Scan};
 use crate::error::{KurultaiError, Result};
 use crate::hashutil::{atom_id_from_hash, sha256_hex};
-use crate::ingest::dump;
+use crate::ingest::dump::{self, split_by_words};
 use crate::ontology::document::record_document;
 use crate::security::validate_readable_path;
 use crate::types::{KnowledgeAtom, SourceConfig};
@@ -174,6 +174,13 @@ impl GitHubConnector {
             repos.insert(entry.to_ascii_lowercase());
         }
         Ok((!repos.is_empty()).then_some(repos))
+    }
+
+    pub(crate) fn validate_config(config: &SourceConfig) -> Result<()> {
+        let root = Self::resolve_root(config)?;
+        validate_readable_path(&root, "github root")?;
+        Self::parse_repos(&config.name, config.extra.get("repos"))?;
+        Ok(())
     }
 
     /// The stored override for this source wins over the file's `repos`.
@@ -396,6 +403,7 @@ fn collect_atoms(
     Ok(Scan {
         atoms: by_source_id.into_values().collect(),
         manifest: Some(manifest),
+        cursor: None,
     })
 }
 
@@ -535,14 +543,6 @@ fn file_to_atoms(
     // Read from the whole file: word chunking loses line breaks.
     record_document(&mut atoms, rel_path, content);
     atoms
-}
-
-fn split_by_words(text: &str, max_words: usize) -> Vec<String> {
-    let words: Vec<&str> = text.split_whitespace().collect();
-    if words.len() <= max_words {
-        return vec![text.trim().to_string()];
-    }
-    words.chunks(max_words).map(|c| c.join(" ")).collect()
 }
 
 fn make_atom(
