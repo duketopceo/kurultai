@@ -1,4 +1,4 @@
 {
   "op": "fts_sanitize",
-  "query": "  \"Kurultai\" v1.2.3 the AND foo_bar foo-bar -- ??? café 2026  "
+  "query": "  \"Kurultai\" v1.2.3 the AND foo_bar foo-bar -- ??? café 2026 database　migration kube rollout vtab\u000bcase  "
 }

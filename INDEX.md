@@ -1,7 +1,7 @@
 ---
 index: kurultai/v1
 folder: .
-updated: 2026-08-16
+updated: 2026-12-28
 version: 1
 ---
 
@@ -62,6 +62,7 @@ Live product queue: [`docs/plans/phase-6-next-work-orders.md`](docs/plans/phase-
 
 ## Recent
 
+- 2026-12-28 — Blood FTS sanitizer runtime wiring, Unicode whitespace fix, and read-test/index coverage.
 - 2026-08-16 — seeded hierarchical agent `INDEX.md` tree (v1); protocol in `docs/agent-index.md`
 - 2026-08-16 — `AGENTS.md` / `CONTRIBUTING.md` point at the map; CI job **Agent index**
 

@@ -29,6 +29,10 @@ version: 1
 | [`acceptance_write_policy.rs`](acceptance_write_policy.rs) | Acceptance tests — shared-store write containment (Track A / A2). | — | — | 2026-08-14 | 1 | 2026-08-16 indexed (v1 seed) |
 | [`blood_sidecar.rs`](blood_sidecar.rs) | Blood sidecar integration: typed BloodQL, store-backed gate parity, missing binary, feature default | `src/blood_core` · `src/store` · `src/quality` | — | 2026-12-28 | 1 | 2026-12-28 added Phase 2 tests |
 | [`blood_hook.rs`](blood_hook.rs) | Runtime flag test: gate dispatches to Blood, flag-off and missing-binary fall back to Rust | `src/blood_core` · `src/quality` · `src/store` | — | 2026-12-28 | 1 | 2026-12-28 added runtime hook test |
+| [`blood_fts_sidecar.rs`](blood_fts_sidecar.rs) | Runtime FTS sanitizer test: Blood dispatch, validated output, Unicode whitespace, fallbacks | `src/blood_core` · `src/store` | — | 2026-12-28 | 1 | 2026-12-28 added FTS sanitizer runtime test |
+| [`blood_reads_cli.rs`](blood_reads_cli.rs) | CLI BloodQL read tests: plans, FTS sanitizer log assertions, feature gate and fallback | `src/blood_core` · `src/query` | — | 2026-12-28 | 1 | 2026-12-28 added CLI read integration tests |
+| [`blood_reads_http.rs`](blood_reads_http.rs) | HTTP BloodQL read tests: plans, FTS sanitizer log assertions, auth gate and fail-closed fallback | `src/blood_core` · `src/http` · `src/query` | — | 2026-12-28 | 1 | 2026-12-28 added HTTP read integration tests |
+| [`blood_reads_mcp.rs`](blood_reads_mcp.rs) | MCP BloodQL read tests: plans, FTS sanitizer log assertions, auth gate and fail-closed fallback | `src/blood_core` · `src/mcp` · `src/query` | — | 2026-12-28 | 1 | 2026-12-28 added MCP read integration tests |
 | [`cli_smoke.rs`](cli_smoke.rs) | Phase 1 CLI smoke (#5 / #23) — binary against fixture vault. | — | — | 2026-08-14 | 1 | 2026-08-16 indexed (v1 seed) |
 | [`inbox_adapter_test.rs`](inbox_adapter_test.rs) | Inbox tray + dump format parity + gate heuristics (AE1–AE7). | — | — | 2026-08-14 | 1 | 2026-08-16 indexed (v1 seed) |
 | [`install_script_test.rs`](install_script_test.rs) | Personal installer script smoke (#72) — bash syntax + dry-run / help. | — | — | 2026-07-25 | 1 | 2026-08-16 indexed (v1 seed) |
@@ -40,6 +44,7 @@ version: 1
 
 ## Recent
 
+- 2026-12-28 — add FTS sanitizer sidecar and BloodQL read integration test rows; assert sanitizer dispatch in read suites.
 - 2026-12-28 — added Blood sidecar integration tests
 - 2026-08-16 — indexed this folder (v1 seed)
 

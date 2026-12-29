@@ -74,13 +74,14 @@ def write_case(name, inp):
 
 def main():
     FIXTURES.mkdir(parents=True, exist_ok=True)
-    for f in FIXTURES.glob("*"):
-        if f.is_file():
-            f.unlink()
+    for pattern in ("*.input.json", "*.input.txt", "*.expected.json"):
+        for f in FIXTURES.glob(pattern):
+            if f.is_file():
+                f.unlink()
 
     write_case("01-fts-sanitize", {
         "op": "fts_sanitize",
-        "query": '  "Kurultai" v1.2.3 the AND foo_bar foo-bar -- ??? café 2026  ',
+        "query": '  "Kurultai" v1.2.3 the AND foo_bar foo-bar -- ??? café 2026 database\u3000migration kube\u00a0rollout vtab\u000bcase  ',
     })
 
     write_case("02-gate-untagged", {"op": "gate", "atom": atom(tags=["   "]), "trusted": []})

@@ -64,7 +64,7 @@ exec "{real}" < "$part"
     wrapper
 }
 
-fn logged_queries(log: &Path) -> Vec<String> {
+fn logged_requests(log: &Path) -> Vec<(String, String)> {
     let raw = fs::read_to_string(log).unwrap_or_default();
     raw.lines()
         .filter(|line| !line.trim().is_empty())
@@ -72,12 +72,32 @@ fn logged_queries(log: &Path) -> Vec<String> {
             let req: Value = serde_json::from_str(line).unwrap_or_else(|e| {
                 panic!("logged request JSON: {e}: {line}");
             });
-            assert_eq!(req["op"], "bloodql", "unexpected sidecar request: {req}");
-            req["query"]
+            let op = req["op"].as_str();
+            assert!(
+                matches!(op, Some("bloodql" | "fts_sanitize")),
+                "unexpected sidecar request: {req}"
+            );
+            let query = req["query"]
                 .as_str()
-                .unwrap_or_else(|| panic!("missing query in logged request: {req}"))
-                .to_string()
+                .unwrap_or_else(|| panic!("missing query in logged request: {req}"));
+            (op.expect("op checked above").to_string(), query.to_string())
         })
+        .collect()
+}
+
+fn logged_queries(log: &Path) -> Vec<String> {
+    logged_requests(log)
+        .into_iter()
+        .filter(|(op, _)| op == "bloodql")
+        .map(|(_, query)| query)
+        .collect()
+}
+
+fn logged_fts_queries(log: &Path) -> Vec<String> {
+    logged_requests(log)
+        .into_iter()
+        .filter(|(op, _)| op == "fts_sanitize")
+        .map(|(_, query)| query)
         .collect()
 }
 
@@ -158,4 +178,13 @@ fn cli_search_and_who_knows_use_bloodql_plan_with_feature_gate_fallback() {
             "missing BloodQL plan request {expected:?}; got {queries:?}"
         );
     }
+    let fts_queries = logged_fts_queries(&log);
+    assert!(
+        !fts_queries.is_empty(),
+        "feature-on CLI reads must dispatch fts_sanitize"
+    );
+    assert!(
+        fts_queries.iter().all(|q| q == PHRASE),
+        "unexpected fts_sanitize requests: {fts_queries:?}"
+    );
 }

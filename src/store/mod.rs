@@ -840,7 +840,7 @@ impl Store for SqliteVecStore {
             return Ok(vec![]);
         }
 
-        let fts_query = sanitize_fts_query(query);
+        let fts_query = effective_fts_query(query).await;
         if fts_query.is_empty() {
             return Ok(vec![]);
         }
@@ -1688,6 +1688,24 @@ fn parse_ontology_link(raw: OntologyLinkRaw) -> Option<OntologyLink> {
         status: raw.status,
         actor: raw.actor,
     })
+}
+
+async fn effective_fts_query(query: &str) -> String {
+    #[cfg(feature = "blood-core")]
+    if crate::blood_core::runtime_enabled() {
+        match crate::blood_core::BloodCore::from_env() {
+            Ok(core) => match core.fts_sanitize(query).await {
+                Ok(sanitized) => return sanitized,
+                Err(err) => {
+                    tracing::warn!(error = %err, "Blood FTS sanitizer failed; using Rust sanitizer")
+                }
+            },
+            Err(err) => {
+                tracing::warn!(error = %err, "Blood FTS sanitizer unavailable; using Rust sanitizer")
+            }
+        }
+    }
+    sanitize_fts_query(query)
 }
 
 /// Build a safe FTS5 MATCH query from free text (AND of quoted tokens).

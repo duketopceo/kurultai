@@ -402,6 +402,42 @@ impl BloodCore {
         let response = self.run_op(&request).await?;
         parse_gate_response(&response)
     }
+
+    /// Sanitize an FTS query through the sidecar.
+    pub async fn fts_sanitize(&self, query: &str) -> Result<String, BloodCoreError> {
+        let response = self
+            .run_op(&json!({"op": "fts_sanitize", "query": query}))
+            .await?;
+        let sanitized = response
+            .get("query")
+            .and_then(Value::as_str)
+            .map(str::to_owned)
+            .ok_or_else(|| BloodCoreError::InvalidOutput("missing string query".into()))?;
+        if !valid_fts_sanitized_query(&sanitized) {
+            return Err(BloodCoreError::InvalidOutput(
+                "invalid sanitized FTS query".into(),
+            ));
+        }
+        Ok(sanitized)
+    }
+}
+
+/// Accept only the quoted-token syntax produced by the FTS sanitizer.
+fn valid_fts_sanitized_query(query: &str) -> bool {
+    if query.is_empty() {
+        return true;
+    }
+    query.split(' ').all(
+        |token| match token.strip_prefix('"').and_then(|t| t.strip_suffix('"')) {
+            Some(inner) => {
+                !inner.is_empty()
+                    && inner
+                        .chars()
+                        .all(|c| c.is_alphanumeric() || c == '_' || c == '-')
+            }
+            None => false,
+        },
+    )
 }
 
 /// Evaluate the gate through Blood while preserving the Rust store as source of truth.
@@ -675,6 +711,19 @@ fn validate_plan(plan: &BloodQlPlan) -> Result<(), BloodCoreError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn validates_sanitized_fts_output() {
+        assert!(valid_fts_sanitized_query(""));
+        assert!(valid_fts_sanitized_query(
+            "\"alpha\" \"kube-prometheus\" \"foo_bar\""
+        ));
+        assert!(!valid_fts_sanitized_query("\"unterminated"));
+        assert!(!valid_fts_sanitized_query("OR"));
+        assert!(!valid_fts_sanitized_query("\"alpha\"  \"beta\""));
+        assert!(!valid_fts_sanitized_query("\"\""));
+        assert!(!valid_fts_sanitized_query("\"alpha\" \"beta OR gamma\""));
+    }
 
     #[test]
     fn accepts_valid_plan() {

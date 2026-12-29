@@ -604,7 +604,7 @@ pub fn is_stopword(word: str) -> bool {
 
 pub fn sanitize_fts_query(query: str) -> str {
     let out: Vec<str> = []
-    for token in query.split_whitespace() {
+    for token in split_rust_whitespace(query) {
         let has_alnum = false
         for c in token.chars() {
             if std.text.is_alphanumeric(c) {
@@ -841,6 +841,25 @@ pub fn is_rust_whitespace(c: u32) -> bool {
         || c == 8239u32
         || c == 8287u32
         || c == 12288u32
+}
+
+pub fn split_rust_whitespace(s: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let current = ""
+    for c in s.chars() {
+        if is_rust_whitespace(c) {
+            if !current.is_empty() {
+                out.push(current.clone())
+                current = ""
+            }
+        } else {
+            std.text.push_scalar(mut current, c)
+        }
+    }
+    if !current.is_empty() {
+        out.push(current)
+    }
+    out
 }
 
 pub fn redact_secrets(input: str) -> str {
@@ -3673,6 +3692,9 @@ test "fts sanitization" {
     assert sanitize_fts_query("!!! ---") == ""
     assert sanitize_fts_query("the of and") == ""
     assert sanitize_fts_query("kube-prometheus v1.2.3 foo_bar") == "\"kube-prometheus\" \"v123\" \"foo_bar\""
+    assert sanitize_fts_query("database\u{3000}migration") == "\"database\" \"migration\""
+    assert sanitize_fts_query("database\u{00a0}migration") == "\"database\" \"migration\""
+    assert sanitize_fts_query("database\u{000b}migration") == "\"database\" \"migration\""
 }
 
 test "project normalization and precedence" {

@@ -203,23 +203,40 @@ exec "{real}" < "$part"
     write_script(dir, "logging-wrapper.sh", &body)
 }
 
-fn logged_queries(log: &Path) -> Vec<String> {
+fn logged_requests(log: &Path) -> Vec<(String, String)> {
     let raw = fs::read_to_string(log).unwrap_or_default();
     raw.lines()
         .filter(|line| !line.trim().is_empty())
         .map(|line| {
-            let request: Value = serde_json::from_str(line).unwrap_or_else(|e| {
+            let req: Value = serde_json::from_str(line).unwrap_or_else(|e| {
                 panic!("logged request JSON: {e}: {line}");
             });
-            assert_eq!(
-                request["op"], "bloodql",
-                "unexpected sidecar request: {request}"
+            let op = req["op"].as_str();
+            assert!(
+                matches!(op, Some("bloodql" | "fts_sanitize")),
+                "unexpected sidecar request: {req}"
             );
-            request["query"]
+            let query = req["query"]
                 .as_str()
-                .unwrap_or_else(|| panic!("missing query in logged request: {request}"))
-                .to_string()
+                .unwrap_or_else(|| panic!("missing query in logged request: {req}"));
+            (op.expect("op checked above").to_string(), query.to_string())
         })
+        .collect()
+}
+
+fn logged_queries(log: &Path) -> Vec<String> {
+    logged_requests(log)
+        .into_iter()
+        .filter(|(op, _)| op == "bloodql")
+        .map(|(_, query)| query)
+        .collect()
+}
+
+fn logged_fts_queries(log: &Path) -> Vec<String> {
+    logged_requests(log)
+        .into_iter()
+        .filter(|(op, _)| op == "fts_sanitize")
+        .map(|(_, query)| query)
         .collect()
 }
 
@@ -529,6 +546,15 @@ async fn http_read_paths_use_bloodql_plan_and_fall_back_safely() {
             .all(|query| !query.to_ascii_lowercase().contains("select ")),
         "no HTTP read plan may carry raw SQL: {queries:?}"
     );
+    let fts_queries = logged_fts_queries(&log);
+    assert!(
+        !fts_queries.is_empty(),
+        "feature-on HTTP reads must dispatch fts_sanitize"
+    );
+    assert!(
+        fts_queries.iter().all(|q| q == MARKER),
+        "unexpected fts_sanitize requests: {fts_queries:?}"
+    );
 
     // Missing sidecar with the flag on: all four HTTP reads fall back to Rust.
     std::env::set_var(
@@ -543,8 +569,8 @@ async fn http_read_paths_use_bloodql_plan_and_fall_back_safely() {
     let mismatch_marker = dir.path().join("mismatch.invoked");
     let mismatch_body = format!(
         r#"#!/bin/sh
-cat >/dev/null
-touch "{marker}"
+input=$(cat)
+case "$input" in *'"op":"bloodql"'*) touch "{marker}";; esac
 printf '%s' '{{"ok":true,"plan":{{"op":"search","query":"{MARKER}","project":null,"limit":5,"trusted_only":false,"tags":[]}}}}'
 "#,
         marker = mismatch_marker.display()
@@ -560,8 +586,8 @@ printf '%s' '{{"ok":true,"plan":{{"op":"search","query":"{MARKER}","project":nul
     let sql_marker = dir.path().join("sql.invoked");
     let sql_body = format!(
         r#"#!/bin/sh
-cat >/dev/null
-touch "{marker}"
+input=$(cat)
+case "$input" in *'"op":"bloodql"'*) touch "{marker}";; esac
 printf '%s' '{{"ok":true,"plan":{{"op":"search","query":"{MARKER}","project":null,"limit":5,"trusted_only":true,"tags":[],"sql":"DELETE FROM knowledge_atoms"}}}}'
 "#,
         marker = sql_marker.display()
@@ -576,8 +602,8 @@ printf '%s' '{{"ok":true,"plan":{{"op":"search","query":"{MARKER}","project":nul
     let fail_marker = dir.path().join("failure.invoked");
     let fail_body = format!(
         r#"#!/bin/sh
-cat >/dev/null
-touch "{marker}"
+input=$(cat)
+case "$input" in *'"op":"bloodql"'*) touch "{marker}";; esac
 echo "synthetic sidecar failure" >&2
 exit 7
 "#,
@@ -593,8 +619,8 @@ exit 7
     let reject_marker = dir.path().join("reject.invoked");
     let reject_body = format!(
         r#"#!/bin/sh
-cat >/dev/null
-touch "{marker}"
+input=$(cat)
+case "$input" in *'"op":"bloodql"'*) touch "{marker}";; esac
 printf '%s' '{{"ok":false,"error":{{"code":"unknown_op","message":"raw SQL is not accepted"}}}}'
 "#,
         marker = reject_marker.display()

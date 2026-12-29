@@ -2,7 +2,7 @@
 index: kurultai/v1
 folder: blood/fixtures
 updated: 2026-12-28
-version: 11
+version: 12
 ---
 
 # `blood/fixtures/`
@@ -15,8 +15,8 @@ version: 11
 
 | File | Does | Needs | Touches | Stamp | Ver | Changelog |
 |------|------|-------|---------|-------|-----|-----------|
-| `01-fts-sanitize.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | initial fixture set |
-| `01-fts-sanitize.input.json` | parity fixture | — | — | 2026-12-28 | 1 | initial fixture set |
+| `01-fts-sanitize.expected.json` | parity fixture | — | — | 2026-12-28 | 2 | cover Unicode whitespace separators |
+| `01-fts-sanitize.input.json` | parity fixture | — | — | 2026-12-28 | 2 | cover Unicode whitespace separators |
 | `02-gate-untagged.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | initial fixture set |
 | `02-gate-untagged.input.json` | parity fixture | — | — | 2026-12-28 | 1 | initial fixture set |
 | `03-gate-duplicate.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | initial fixture set |
@@ -430,6 +430,7 @@ version: 11
 
 ## Recent
 
+- 2026-12-28 — expand FTS sanitize fixture with Unicode whitespace separators.
 - 2026-12-28 — initial 92-case parity fixture set.
 - 2026-12-28 — add 7 JSON/NDJSON atomization cases (99 parity fixtures total).
 - 2026-12-28 — add 7 synthesis/citation/graph-chain/`who_knows` cases (106 parity fixtures total).
