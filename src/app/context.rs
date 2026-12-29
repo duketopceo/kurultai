@@ -541,6 +541,9 @@ mod tests {
         let _env = crate::testutil::EnvGuard::apply(&[
             ("OPENROUTER_API_KEY", None),
             ("KURULTAI_API_KEY", None),
+            ("KURULTAI_FEATURE_HUB", Some("0")),
+            ("DATABASE_URL", None),
+            ("KURULTAI_DATABASE_URL", None),
         ]);
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("config.toml");
@@ -638,6 +641,9 @@ root_path = "{}"
         let _env = crate::testutil::EnvGuard::apply(&[
             ("OPENROUTER_API_KEY", None),
             ("KURULTAI_API_KEY", None),
+            ("KURULTAI_FEATURE_HUB", Some("0")),
+            ("DATABASE_URL", None),
+            ("KURULTAI_DATABASE_URL", None),
         ]);
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("config.toml");
@@ -682,6 +688,9 @@ root_path = "{}"
         let _env = crate::testutil::EnvGuard::apply(&[
             ("OPENROUTER_API_KEY", None),
             ("KURULTAI_API_KEY", None),
+            ("KURULTAI_FEATURE_HUB", Some("0")),
+            ("DATABASE_URL", None),
+            ("KURULTAI_DATABASE_URL", None),
         ]);
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().join("notes");
