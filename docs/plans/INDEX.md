@@ -2,8 +2,8 @@
 index: kurultai/v1
 folder: docs/plans
 parent: docs/INDEX.md
-updated: 2026-12-27
-version: 22
+updated: 2026-12-29
+version: 23
 ---
 
 # `docs/plans`
@@ -119,7 +119,7 @@ _None._
 | [`phase-5-complete.md`](phase-5-complete.md) | Phase 5 complete — wrap-up | — | — | 2026-07-26 | 1 | 2026-08-16 indexed (v1 seed) |
 | [`phase-6-atlas-gaps.md`](phase-6-atlas-gaps.md) | Phase 6 — Ontology / Atlas / connector gaps | — | — | 2026-08-13 | 1 | 2026-08-16 indexed (v1 seed) |
 | [`phase-7-competitive-sweep-complete.md`](phase-7-competitive-sweep-complete.md) | Competitive sweep complete — wrap-up (U1–U5 merged) | — | — | 2026-10-04 | 1 | 2026-10-04 added |
-| [`phase-6-next-work-orders.md`](phase-6-next-work-orders.md) | Phase 6 — next work orders (post–Wave B) | — | — | 2026-09-15 | 7 | 2026-09-15 Wave H serve-path milestone (#323-#326) + board v2 shipped · 2026-09-14 Slice C renderer replaced: Flowsint 2D board (#316) · 2026-09-01 v0.5.0 released; next LFG v0.6.0+ |
+| [`phase-6-next-work-orders.md`](phase-6-next-work-orders.md) | Phase 6 — next work orders (post–Wave B) | — | 2026-12-29 | 8 | 2026-12-29 current release → v0.8.0 · 7 | 2026-09-15 Wave H serve-path milestone (#323-#326) + board v2 shipped · 2026-09-14 Slice C renderer replaced: Flowsint 2D board (#316) · 2026-09-01 v0.5.0 released; next LFG v0.6.0+ |
 | [`phase-6-work-orders.md`](phase-6-work-orders.md) | Phase 6 — work orders (post–v0.4.0) | — | — | 2026-08-12 | 1 | 2026-08-16 indexed (v1 seed) |
 | [`2026-09-28-001-feat-device-broker-agent-onboarding-plan.md`](2026-09-28-001-feat-device-broker-agent-onboarding-plan.md) | Device broker + per-chat minted agent keys (local broker holds upstream session; agents board over loopback) | — | `src/broker` · `src/http/mcp.rs` · `src/mcp` | 2026-09-30 | 1 | U1–U3 implemented 2026-09-30 (daemon + registry + relay + seat auth) |
 | [`2026-10-27-001-feat-hub-rbac-search-ask-plan.md`](2026-10-27-001-feat-hub-rbac-search-ask-plan.md) | feat: Hub RBAC on search/ask — roles + lane scoping (slice 1 of #115) | — | — | 2026-10-27 | 1 | 2026-10-27 added |
@@ -127,6 +127,7 @@ _None._
 
 ## Recent
 
+- 2026-12-29 — `phase-6-next-work-orders.md`: current release → v0.8.0
 - 2026-12-27 — hot cache and search/recall hard abstain plan
 - 2026-12-27 — `2026-12-27-004`: reconcile surface plan (#607 U5)
 - 2026-12-27 — `2026-12-27-002`: duplicate handling plan (#607 U2)

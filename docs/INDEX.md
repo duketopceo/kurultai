@@ -2,8 +2,8 @@
 index: kurultai/v1
 folder: docs
 parent: INDEX.md
-updated: 2026-12-28
-version: 25
+updated: 2026-12-29
+version: 26
 ---
 
 # `docs`
@@ -33,11 +33,11 @@ version: 25
 | [`AGENT_CONNECTION_PROMPT.md`](AGENT_CONNECTION_PROMPT.md) | Copy-paste agent prompt for reading/writing the Kurultai brain (local MCP + hosted instances) | — | — | 2026-12-28 | 4 | 2026-12-28 fix routes, body fields and `login` flags; drop a nonexistent CLI command · 2026-11-09 notes the in-app Connect an agent panel · 2026-10-06 §B corrected: seat-token bearer on /mcp grants full write surface, `api-*` hostnames bearer-only |
 | [`self-host.md`](self-host.md) | One-page self-host guide: Docker, TLS/tunnels, embeddings, backup, upgrade | `docker-compose.yml` | — | 2026-12-25 | 2 | 2026-12-25 who may approve `kurultai connect` · 2026-11-07 added |
 | [`deploy.md`](deploy.md) | Hosted deploy flow: topology, redeploy, health, backup, rollback | `deploy/server-001/` | — | 2026-12-25 | 4 | 2026-12-25 issued hub keys cannot remember (#115) · 2026-12-25 who may approve devices and who may write · 2026-12-25 who may `POST /api/remember` on shared instances |
-| [`AGENT_SETUP_PROMPT.md`](AGENT_SETUP_PROMPT.md) | Copy-paste agent setup prompt | — | — | 2026-10-19 | 2 | 2026-10-19 install tag v0.4.0 → v0.7.0 · 2026-08-16 indexed (v1 seed) |
+| [`AGENT_SETUP_PROMPT.md`](AGENT_SETUP_PROMPT.md) | Copy-paste agent setup prompt | — | 2026-12-29 | 3 | 2026-12-29 install tag v0.8.0 · 2 | 2026-10-19 install tag v0.4.0 → v0.7.0 · 2026-08-16 indexed (v1 seed) |
 | [`PROJECT_SCOPING.md`](PROJECT_SCOPING.md) | Project scoping notes | — | — | 2026-08-14 | 1 | 2026-08-16 indexed (v1 seed) |
 | [`agent-index.md`](agent-index.md) | Agent INDEX.md schema, skip list, update ritual | — | — | 2026-08-16 | 1 | 2026-08-16 indexed (v1 seed) |
 | [`crew-instance-node3.md`](crew-instance-node3.md) | Crew instance notes | — | — | 2026-12-25 | 2 | 2026-12-25 drop references to removed Rust functions · 2026-08-16 indexed (v1 seed) |
-| [`mac-dev.md`](mac-dev.md) | macOS dev setup | — | — | 2026-10-19 | 2 | 2026-10-19 install tag v0.4.1 → v0.7.0 · 2026-08-16 indexed (v1 seed) |
+| [`mac-dev.md`](mac-dev.md) | macOS dev setup | — | 2026-12-29 | 3 | 2026-12-29 install tag v0.8.0 · 2 | 2026-10-19 install tag v0.4.1 → v0.7.0 · 2026-08-16 indexed (v1 seed) |
 | [`multi-user-kurultai.md`](multi-user-kurultai.md) | Multi-user / hub product notes | — | — | 2026-12-25 | 7 | 2026-12-25 list scan cap and status allowlist (#606) · 2026-12-25 hub team read scoping (#606) · 2026-12-25 hub keys cannot remember; activity refused; MCP shared secret is operator-only (#115) |
 | [`upstream-inspiration.md`](upstream-inspiration.md) | Upstream inspiration notes | — | — | 2026-07-21 | 1 | 2026-08-16 indexed (v1 seed) |
 | [`keep-receipts.md`](keep-receipts.md) | Keep Receipts integration: tombstone receipt sync into `context_tombstone`, privacy contract, restore second hop | — | `src/receipts.rs` · `src/http/collections.rs` | 2026-12-27 | 1 | 2026-12-27 added |
@@ -46,6 +46,9 @@ version: 25
 
 ## Recent
 
+- 2026-12-29 — `archive/INSTALL_REPORT.md`: current-release pointer → v0.8.0
+- 2026-12-29 — `plans/phase-6-next-work-orders.md`: current release → v0.8.0
+- 2026-12-29 — `AGENT_SETUP_PROMPT.md` + `mac-dev.md`: cargo install tags → v0.8.0
 - 2026-12-28 — `AGENT_CONNECTION_PROMPT.md`: stale route, field and command references fixed
 - 2026-12-27 — plans/ added hot cache and search/recall hard abstain plan
 - 2026-12-27 — `keep-receipts.md` added: tombstone receipt sync + privacy contract

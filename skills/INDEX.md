@@ -2,8 +2,8 @@
 index: kurultai/v1
 folder: skills
 parent: INDEX.md
-updated: 2026-08-16
-version: 1
+updated: 2026-12-29
+version: 2
 ---
 
 # `skills`
@@ -24,5 +24,6 @@ version: 1
 
 ## Recent
 
+- 2026-12-29 — `kurultai-brain/README.md`: install tag → v0.8.0
 - 2026-08-16 — indexed this folder (v1 seed)
 

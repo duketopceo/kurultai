@@ -1,6 +1,33 @@
 # Changelog
 
-## [Unreleased]
+## [0.8.0] — 2026-12-29
+
+**Blood hybrid retrieval sidecar ([#637](https://github.com/duketopceo/kurultai/pull/637)):**
+
+- Hybrid RRF fusion and post-RRF ranking can route through the Blood sidecar behind the default-off `blood-core` feature and runtime flag.
+- Responses are strictly validated; config, binary, process, timeout, JSON, or schema failures fall back to Rust.
+- Runtime sidecar tests plus CLI, HTTP, and MCP read logging assertions cover the dispatch path.
+
+**Agent connect and remote MCP ([#638](https://github.com/duketopceo/kurultai/pull/638)):**
+
+- `kurultai connect` wires Cursor, Claude, Codex, and Hermes to the connected instance using the built-in `kurultai mcp --remote` stdio relay.
+- The relay resolves the saved key at spawn and sends bearer and chat headers to `/mcp`. Configs store only URL, key name, and chat id; the secret stays in OmaSeal or the 0600 agent-key file.
+
+**Performance and Tono Ring CLI art ([#641](https://github.com/duketopceo/kurultai/pull/641)):**
+
+- Search limits remain exact under the noisy-source policy; the reproducible local benchmark harness is in `scripts/bench/`.
+- SQLite reader pools are lazy and opt-in; read/status commands skip index runtime setup, incremental indexing skips unchanged work, and markdown neighbor expansion is batched.
+- Added compact/wide Tono Ring CLI banners with Unicode and ASCII fallbacks, gated for TTY, width, machine output, `NO_COLOR`, and `KURULTAI_BANNER=off`.
+- Connector config validation now verifies configured filesystem roots.
+
+**Keep Receipts tombstone sync ([#634](https://github.com/duketopceo/kurultai/pull/634)):**
+
+- Added `POST /api/collections/context_tombstone/receipts/import`, the `context_tombstone` collection schema, idempotent receipt ingest, and privacy guards that reject verbatim fields and secret spans.
+
+**Maintenance and CI:**
+
+- Deduplicated shared helpers across request auth, device auth, ingest, GitHub chunking, and ontology extraction ([#639](https://github.com/duketopceo/kurultai/pull/639)).
+- Refreshed the pinned Argus reviewer action for OpenRouter attribution ([#640](https://github.com/duketopceo/kurultai/pull/640)).
 
 **Stale code removal:**
 
