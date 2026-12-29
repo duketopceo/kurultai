@@ -1,0 +1,4 @@
+{
+  "ok": true,
+  "text": "Config: /tmp/config.toml\nDocs folder: /tmp/docs\n  Existing notes kept (welcome.md not overwritten)\n\nMCP wired: /tmp/a/mcp.json\nMCP wired: /tmp/b/mcp.json\nRestart the agent(s) to load the kurultai MCP server.\n\nNext: kurultai index --full\n\nWithout an API key (FTS-only — works now):\n  kurultai index --full\n  kurultai search \"welcome\"\n  kurultai daemon --port 8421\n  # Brain UI → http://127.0.0.1:8421/ui/\n\nWith embeddings / LLM ask:\n  export OPENROUTER_API_KEY=...   # or KURULTAI_API_KEY\n  kurultai index --full\n  kurultai ask \"what is in my notes?\"\n\nDrop more markdown in the docs folder (YAML tags: required). Then index again.\n"
+}

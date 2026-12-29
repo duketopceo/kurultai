@@ -277,6 +277,51 @@ def main() -> int:
         src("a", extra={"root_path": "\u00a0"})]))["error"] == (
         "configuration error: source 'a' (markdown) requires root_path")
 
+    # MCP init agent target and walkthrough.
+    for raw, expected in [
+        ("Cursor", "cursor"), ("CLAUDE", "claude"), ("codex", "codex"),
+        ("Hermes", "hermes"), ("ALL", "all"), ("none", "none"),
+    ]:
+        assert ref.agent_target(raw) == {"ok": True, "target": expected}
+    assert ref.agent_target("Bogus") == {
+        "ok": False,
+        "error": "configuration error: unsupported agent 'bogus' — supports: cursor, claude, codex, hermes, all, none",
+    }
+    assert ref.agent_target("  CLAUDEé ")["error"] == (
+        "configuration error: unsupported agent '  claudeé ' — supports: cursor, claude, codex, hermes, all, none")
+    assert ref.agent_target("")["error"] == (
+        "configuration error: unsupported agent '' — supports: cursor, claude, codex, hermes, all, none")
+    base = ref.init_walkthrough("/tmp/kurultai/config.toml", None, [], "none", False)
+    assert base["ok"] is True
+    text = base["text"]
+    assert text.startswith("Config: /tmp/kurultai/config.toml\n\nMCP: skipped (--agent none)\n\nNext: kurultai index --full\n")
+    assert '  kurultai index --full\n  kurultai search "welcome"\n' in text
+    assert "  # Brain UI → http://127.0.0.1:8421/ui/\n" in text
+    assert text.endswith("Store docs on this device:  kurultai init --docs\n")
+    wired = ref.init_walkthrough(
+        "/Users/test/My Config/config.toml",
+        {"dir": "/Users/test/Documents/kurultai", "starter_written": True},
+        ["/Users/test/.cursor/mcp.json", "/Users/test/.claude.json"],
+        "ALL", True)
+    assert wired["ok"] is True
+    wtext = wired["text"]
+    assert "Docs folder: /Users/test/Documents/kurultai\n  Starter note: welcome.md (tagged so it is searchable)\n\n" in wtext
+    assert "MCP wired: /Users/test/.cursor/mcp.json\nMCP wired: /Users/test/.claude.json\nRestart the agent(s) to load the kurultai MCP server.\n" in wtext
+    assert "Indexed sources (full).\n\nWithout an API key (FTS-only — works now):\n  kurultai search" in wtext
+    assert wtext.endswith("Drop more markdown in the docs folder (YAML tags: required). Then index again.\n")
+    existing = ref.init_walkthrough(
+        "/tmp/config.toml",
+        {"dir": "/tmp/docs", "starter_written": False},
+        ["/tmp/should-be-ignored.json"],
+        "none", False)
+    assert existing["ok"] is True
+    etext = existing["text"]
+    assert "  Existing notes kept (welcome.md not overwritten)\n" in etext
+    assert "MCP wired:" not in etext and "MCP: skipped (--agent none)\n" in etext
+    assert "  kurultai index --full\n  kurultai search" in etext
+    bad_walkthrough = ref.init_walkthrough("/tmp/c.toml", None, [], "No Such", False)
+    assert bad_walkthrough == ref.agent_target("No Such")
+
     print("reference selftest: ok")
     return 0
 

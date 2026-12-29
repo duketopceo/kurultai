@@ -5,7 +5,8 @@
 //   src/ingest/dump.rs, src/project.rs, src/environment.rs, src/write_policy.rs,
 //   src/security/redact.rs, src/config/mod.rs, src/memory/tier.rs,
 //   src/brain/mod.rs (AgentAtomView excerpt),
-//   src/mcp/brain.rs (source diversification).
+//   src/mcp/brain.rs (source diversification), src/mcp/init.rs (AgentTarget,
+//   init_walkthrough).
 // Storage (SQLite/sqlite-vec), embeddings, LLMs, HTTP/TLS, OS watch and MCP
 // transport stay in the Rust host. This package owns pure decisions only.
 
@@ -726,6 +727,104 @@ pub fn environment_cli_log_filter(env: EnvironmentKind) -> str {
 
 pub fn environment_requires_embed_api_key(env: EnvironmentKind) -> bool {
     env != EnvironmentKind.Dev
+}
+
+// ── MCP init (src/mcp/init.rs) ──────────────────────────────────────────────
+
+@derive(Eq)
+pub enum AgentTarget { Cursor, Claude, Codex, Hermes, All, NoAgent }
+
+pub struct WalkthroughDocs {
+    dir: str,
+    starter_written: bool,
+}
+
+pub fn agent_target_parse(raw: str) -> Option<AgentTarget> {
+    match std.text.ascii_lower_str(raw) {
+        "cursor" => Option.Some(AgentTarget.Cursor),
+        "claude" => Option.Some(AgentTarget.Claude),
+        "codex" => Option.Some(AgentTarget.Codex),
+        "hermes" => Option.Some(AgentTarget.Hermes),
+        "all" => Option.Some(AgentTarget.All),
+        "none" => Option.Some(AgentTarget.NoAgent),
+        _ => Option.None,
+    }
+}
+
+pub fn agent_target_as_str(target: AgentTarget) -> str {
+    match target {
+        AgentTarget.Cursor => "cursor".clone(),
+        AgentTarget.Claude => "claude".clone(),
+        AgentTarget.Codex => "codex".clone(),
+        AgentTarget.Hermes => "hermes".clone(),
+        AgentTarget.All => "all".clone(),
+        AgentTarget.NoAgent => "none".clone(),
+    }
+}
+
+pub fn agent_target_error(raw: str) -> str {
+    let other = std.text.ascii_lower_str(raw)
+    "configuration error: unsupported agent '${other}' — supports: cursor, claude, codex, hermes, all, none"
+}
+
+pub fn init_walkthrough(
+    config_path: str,
+    docs: Option<WalkthroughDocs>,
+    mcp_paths: Vec<str>,
+    agent: AgentTarget,
+    indexed: bool,
+) -> str {
+    let has_docs = match docs.clone() {
+        Option.Some(_) => true,
+        Option.None => false,
+    }
+    let out = "Config: ${config_path}\n"
+    match docs {
+        Option.Some(d) => {
+            out = "${out}Docs folder: ${d.dir}\n"
+            if d.starter_written {
+                out = "${out}  Starter note: welcome.md (tagged so it is searchable)\n"
+            } else {
+                out = "${out}  Existing notes kept (welcome.md not overwritten)\n"
+            }
+        },
+        Option.None => {},
+    }
+    out = "${out}\n"
+    if agent == AgentTarget.NoAgent {
+        out = "${out}MCP: skipped (--agent none)\n"
+    } else {
+        for path in mcp_paths {
+            out = "${out}MCP wired: ${path}\n"
+        }
+        out = "${out}Restart the agent(s) to load the kurultai MCP server.\n"
+    }
+    out = "${out}\n"
+    if indexed {
+        out = "${out}Indexed sources (full).\n"
+    } else {
+        out = "${out}Next: kurultai index --full\n"
+    }
+    out = "${out}\n"
+    out = "${out}Without an API key (FTS-only — works now):\n"
+    if !indexed {
+        out = "${out}  kurultai index --full\n"
+    }
+    out = "${out}  kurultai search \"welcome\"\n"
+    out = "${out}  kurultai daemon --port 8421\n"
+    out = "${out}  # Brain UI → http://127.0.0.1:8421/ui/\n"
+    out = "${out}\n"
+    out = "${out}With embeddings / LLM ask:\n"
+    out = "${out}  export OPENROUTER_API_KEY=...   # or KURULTAI_API_KEY\n"
+    out = "${out}  kurultai index --full\n"
+    out = "${out}  kurultai ask \"what is in my notes?\"\n"
+    out = "${out}\n"
+    if has_docs {
+        out = "${out}Drop more markdown in the docs folder (YAML tags: required). Then index again.\n"
+    } else {
+        out = "${out}Store docs on this device:  kurultai init --docs\n"
+    }
+    out
 }
 
 // ── Secret redaction (src/security/redact.rs) ──────────────────────────────
@@ -2821,6 +2920,51 @@ pub fn run_op(root: std.json.Value) -> std.json.Value fails { BadInput } {
         }
         return o.finish()
     }
+    if op == "agent_target" {
+        let raw = as_str(field(root, "raw")?)?
+        let o = std.json.object()
+        match agent_target_parse(raw.clone()) {
+            Option.Some(target) => {
+                o.push("ok", std.json.Value.Bool { value: true })
+                o.push("target", std.json.Value.Str { value: agent_target_as_str(target) })
+            },
+            Option.None => {
+                o.push("ok", std.json.Value.Bool { value: false })
+                o.push("error", std.json.Value.Str { value: agent_target_error(raw) })
+            },
+        }
+        return o.finish()
+    }
+    if op == "init_walkthrough" {
+        let config_path = as_str(field(root.clone(), "config_path")?)?
+        let docs: Option<WalkthroughDocs> = match opt_field(root.clone(), "docs") {
+            .Some(v) => match v {
+                .Null => Option.None,
+                .Object { .. } => {
+                    let dir = as_str(field(v.clone(), "dir")?)?
+                    let starter = as_bool(field(v, "starter_written")?)?
+                    Option.Some(WalkthroughDocs { dir: dir, starter_written: starter })
+                },
+                _ => fail .Bad,
+            },
+            .None => Option.None,
+        }
+        let paths = parse_str_list(field(root.clone(), "mcp_paths")?)?
+        let raw_agent = as_str(field(root.clone(), "agent")?)?
+        let indexed = as_bool(field(root, "indexed")?)?
+        let o = std.json.object()
+        match agent_target_parse(raw_agent.clone()) {
+            Option.Some(agent) => {
+                o.push("ok", std.json.Value.Bool { value: true })
+                o.push("text", std.json.Value.Str { value: init_walkthrough(config_path, docs, paths, agent, indexed) })
+            },
+            Option.None => {
+                o.push("ok", std.json.Value.Bool { value: false })
+                o.push("error", std.json.Value.Str { value: agent_target_error(raw_agent) })
+            },
+        }
+        return o.finish()
+    }
     if op == "redact_secrets" {
         let text = as_str(field(root, "text")?)?
         let o = std.json.object()
@@ -4152,6 +4296,39 @@ test "config validation" {
     assert (nbsp_backend ?? "").contains("\"ok\":true")
     let nbsp_storage: Option<str> = try run_raw("{\"op\":\"config_validate\",\"config\":{\"storage_path\":\"\u{00a0}\",\"embed_model\":\"m\",\"embed_dim\":1,\"sources\":[]}}")
     assert (nbsp_storage ?? "").contains("storage.path must not be empty")
+}
+
+test "mcp init agent target and walkthrough" {
+    match agent_target_parse("CuRsOr".clone()) {
+        Option.Some(t) => assert t == AgentTarget.Cursor,
+        Option.None => assert false,
+    }
+    match agent_target_parse("none".clone()) {
+        Option.Some(t) => assert t == AgentTarget.NoAgent,
+        Option.None => assert false,
+    }
+    match agent_target_parse("  claude ".clone()) {
+        Option.Some(_) => assert false,
+        Option.None => {},
+    }
+    assert agent_target_error("  CLAUDEé ".clone()) == "configuration error: unsupported agent '  claudeé ' — supports: cursor, claude, codex, hermes, all, none"
+    assert agent_target_error("".clone()) == "configuration error: unsupported agent '' — supports: cursor, claude, codex, hermes, all, none"
+    let base = init_walkthrough("/tmp/config.toml".clone(), Option.None, [], AgentTarget.NoAgent, false)
+    assert base.starts_with("Config: /tmp/config.toml\n\nMCP: skipped (--agent none)\n\nNext: kurultai index --full\n")
+    assert base.contains("  kurultai index --full\n  kurultai search \"welcome\"\n  kurultai daemon --port 8421\n")
+    assert base.contains("  # Brain UI → http://127.0.0.1:8421/ui/\n")
+    assert base.ends_with("Store docs on this device:  kurultai init --docs\n")
+    let docs = Option.Some(WalkthroughDocs { dir: "/tmp/docs".clone(), starter_written: true })
+    let wired = init_walkthrough("/tmp/config.toml".clone(), docs, ["/tmp/a.json".clone(), "/tmp/b.json".clone()], AgentTarget.All, true)
+    assert wired.contains("Docs folder: /tmp/docs\n  Starter note: welcome.md (tagged so it is searchable)\n\nMCP wired: /tmp/a.json\nMCP wired: /tmp/b.json\nRestart the agent(s) to load the kurultai MCP server.\n")
+    assert wired.contains("Indexed sources (full).\n\nWithout an API key (FTS-only — works now):\n  kurultai search \"welcome\"\n")
+    assert wired.ends_with("Drop more markdown in the docs folder (YAML tags: required). Then index again.\n")
+    let ok: Option<str> = try run_raw("{\"op\":\"agent_target\",\"raw\":\"Claude\"}")
+    assert (ok ?? "").contains("\"ok\":true")
+    let err: Option<str> = try run_raw("{\"op\":\"agent_target\",\"raw\":\"BAD\"}")
+    assert (err ?? "").contains("unsupported agent 'bad'")
+    let walk: Option<str> = try run_raw("{\"op\":\"init_walkthrough\",\"config_path\":\"/tmp/c.toml\",\"docs\":null,\"mcp_paths\":[],\"agent\":\"none\",\"indexed\":false}")
+    assert (walk ?? "").contains("MCP: skipped (--agent none)")
 }
 
 fn assert_ql_error(input: str, expected_code: str) {

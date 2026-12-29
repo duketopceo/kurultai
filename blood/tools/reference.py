@@ -8,7 +8,7 @@ Transcribed from Rust source at kurultai@82d77bc (read-only checkout):
   src/security/redact.rs, src/config/mod.rs,
   src/memory/tier.rs, src/synthesize/mod.rs, src/types.rs (Citation, SoftLabel),
   src/query/context.rs, src/brain/mod.rs (AgentAtomView excerpt),
-  src/mcp/brain.rs (diversify_by_source).
+  src/mcp/brain.rs (diversify_by_source), src/mcp/init.rs (AgentTarget, init_walkthrough).
 It is NOT upstream code and upstream was not executed for parity. This module
 generates golden fixtures and independently checks the Blood port.
 
@@ -408,6 +408,78 @@ def environment_profile(raw: str) -> dict[str, Any]:
         "cli_log_filter": ENVIRONMENT_CLI_LOG[env],
         "requires_embed_api_key": env != "dev",
     }
+
+
+# ── MCP init ─────────────────────────────────────────────────────────────────
+
+AGENT_TARGETS = {
+    "cursor": "cursor", "claude": "claude", "codex": "codex",
+    "hermes": "hermes", "all": "all", "none": "none",
+}
+
+
+def agent_target(raw: str) -> dict[str, Any]:
+    lowered = ascii_lower(raw)
+    target = AGENT_TARGETS.get(lowered)
+    if target is None:
+        return {
+            "ok": False,
+            "error": (
+                f"configuration error: unsupported agent '{lowered}' — "
+                "supports: cursor, claude, codex, hermes, all, none"
+            ),
+        }
+    return {"ok": True, "target": target}
+
+
+def init_walkthrough(
+    config_path: str,
+    docs: dict[str, Any] | None,
+    mcp_paths: list[str],
+    agent: str,
+    indexed: bool,
+) -> dict[str, Any]:
+    parsed = agent_target(agent)
+    if not parsed["ok"]:
+        return parsed
+    target = parsed["target"]
+    out = f"Config: {config_path}\n"
+    if docs is not None:
+        out += f"Docs folder: {docs['dir']}\n"
+        if docs["starter_written"]:
+            out += "  Starter note: welcome.md (tagged so it is searchable)\n"
+        else:
+            out += "  Existing notes kept (welcome.md not overwritten)\n"
+    out += "\n"
+    if target == "none":
+        out += "MCP: skipped (--agent none)\n"
+    else:
+        for path in mcp_paths:
+            out += f"MCP wired: {path}\n"
+        out += "Restart the agent(s) to load the kurultai MCP server.\n"
+    out += "\n"
+    if indexed:
+        out += "Indexed sources (full).\n"
+    else:
+        out += "Next: kurultai index --full\n"
+    out += "\n"
+    out += "Without an API key (FTS-only — works now):\n"
+    if not indexed:
+        out += "  kurultai index --full\n"
+    out += "  kurultai search \"welcome\"\n"
+    out += "  kurultai daemon --port 8421\n"
+    out += "  # Brain UI → http://127.0.0.1:8421/ui/\n"
+    out += "\n"
+    out += "With embeddings / LLM ask:\n"
+    out += "  export OPENROUTER_API_KEY=...   # or KURULTAI_API_KEY\n"
+    out += "  kurultai index --full\n"
+    out += "  kurultai ask \"what is in my notes?\"\n"
+    out += "\n"
+    if docs is None:
+        out += "Store docs on this device:  kurultai init --docs\n"
+    else:
+        out += "Drop more markdown in the docs folder (YAML tags: required). Then index again.\n"
+    return {"ok": True, "text": out}
 
 
 # ── Secret redaction ─────────────────────────────────────────────────────────
@@ -1456,6 +1528,16 @@ def run(inp: dict[str, Any]) -> dict[str, Any]:
         return {"redacted": redact_secrets(str(inp["text"]))}
     if op == "config_validate":
         return config_validate(inp["config"])
+    if op == "agent_target":
+        return agent_target(str(inp["raw"]))
+    if op == "init_walkthrough":
+        return init_walkthrough(
+            str(inp["config_path"]),
+            inp.get("docs"),
+            [str(x) for x in inp["mcp_paths"]],
+            str(inp["agent"]),
+            bool(inp["indexed"]),
+        )
     if op == "write_policy":
         return write_policy(inp)
     if op == "actor_transport":

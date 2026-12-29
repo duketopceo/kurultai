@@ -1,0 +1,4 @@
+{
+  "error": "configuration error: unsupported agent 'claudeé' — supports: cursor, claude, codex, hermes, all, none",
+  "ok": false
+}

@@ -674,6 +674,66 @@ def main():
         "config": config(sources=[source("notes", extra={"root_path": "\u00a0"})]),
     })
 
+    write_case("68-agent-target-cursor", {"op": "agent_target", "raw": "Cursor"})
+    write_case("68b-agent-target-claude", {"op": "agent_target", "raw": "claude"})
+    write_case("68c-agent-target-codex", {"op": "agent_target", "raw": "CODEX"})
+    write_case("68d-agent-target-hermes", {"op": "agent_target", "raw": "Hermes"})
+    write_case("68e-agent-target-all", {"op": "agent_target", "raw": "ALL"})
+    write_case("68f-agent-target-none", {"op": "agent_target", "raw": "none"})
+    write_case("68g-agent-target-invalid", {"op": "agent_target", "raw": "Bogus"})
+    write_case("68h-agent-target-invalid-whitespace", {"op": "agent_target", "raw": "  Claude "})
+    write_case("68i-agent-target-invalid-nonascii", {"op": "agent_target", "raw": "CLAUDEé"})
+    write_case("68j-agent-target-empty", {"op": "agent_target", "raw": ""})
+
+    write_case("69-init-walkthrough-basic", {
+        "op": "init_walkthrough",
+        "config_path": "/tmp/kurultai/config.toml",
+        "docs": None,
+        "mcp_paths": [],
+        "agent": "none",
+        "indexed": False,
+    })
+    write_case("69b-init-walkthrough-docs-starter", {
+        "op": "init_walkthrough",
+        "config_path": "/Users/test/My Config/config.toml",
+        "docs": {"dir": "/Users/test/Documents/kurultai", "starter_written": True},
+        "mcp_paths": ["/Users/test/.cursor/mcp.json", "/Users/test/.claude.json"],
+        "agent": "ALL",
+        "indexed": True,
+    })
+    write_case("69c-init-walkthrough-docs-existing-multi", {
+        "op": "init_walkthrough",
+        "config_path": "/tmp/config.toml",
+        "docs": {"dir": "/tmp/docs", "starter_written": False},
+        "mcp_paths": ["/tmp/a/mcp.json", "/tmp/b/mcp.json"],
+        "agent": "claude",
+        "indexed": False,
+    })
+    write_case("69d-init-walkthrough-docs-existing-skip", {
+        "op": "init_walkthrough",
+        "config_path": "/tmp/config.toml",
+        "docs": {"dir": "/tmp/docs", "starter_written": False},
+        "mcp_paths": ["/tmp/should-be-ignored.json"],
+        "agent": "NoNe",
+        "indexed": True,
+    })
+    write_case("69e-init-walkthrough-invalid-agent", {
+        "op": "init_walkthrough",
+        "config_path": "/tmp/config.toml",
+        "docs": {"dir": "/tmp/docs", "starter_written": False},
+        "mcp_paths": ["/tmp/a/mcp.json"],
+        "agent": "BAD AGENT",
+        "indexed": False,
+    })
+    write_case("69f-init-walkthrough-unicode-paths", {
+        "op": "init_walkthrough",
+        "config_path": "/tmp/kurultai config/café.toml",
+        "docs": {"dir": "/tmp/docs café", "starter_written": True},
+        "mcp_paths": ["/tmp/agent → mcp.json"],
+        "agent": "Codex",
+        "indexed": True,
+    })
+
     write_case("30-project-normalize", {"op": "project_normalize", "project": "  Team-Alpha  "})
     write_case("30b-project-normalize-long", {
         "op": "project_normalize", "project": "A" * 70 + "tail",

@@ -1,0 +1,8 @@
+{
+  "agent": "none",
+  "config_path": "/tmp/kurultai/config.toml",
+  "docs": null,
+  "indexed": false,
+  "mcp_paths": [],
+  "op": "init_walkthrough"
+}

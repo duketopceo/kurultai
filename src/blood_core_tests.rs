@@ -10,6 +10,7 @@ use crate::config::validate as rust_config_validate;
 use crate::environment::Environment;
 use crate::ingest::dump;
 use crate::mcp::brain::diversify_by_source;
+use crate::mcp::init::{init_walkthrough, AgentTarget, DocsProvision};
 use crate::memory::{classify, TierPolicy};
 use crate::project::{normalize_project, resolve_project_from};
 use crate::quality::gate::{evaluate as rust_gate, GateOutcome};
@@ -369,6 +370,67 @@ async fn rust_oracle(input: &Value) -> Value {
                 Err(err) => json!({"ok": false, "error": err.to_string()}),
             }
         }
+        "agent_target" => match AgentTarget::parse(str_field(input, "raw")) {
+            Ok(target) => {
+                let name = match target {
+                    AgentTarget::Cursor => "cursor",
+                    AgentTarget::Claude => "claude",
+                    AgentTarget::Codex => "codex",
+                    AgentTarget::Hermes => "hermes",
+                    AgentTarget::All => "all",
+                    AgentTarget::None => "none",
+                };
+                json!({"ok": true, "target": name})
+            }
+            Err(err) => json!({"ok": false, "error": err.to_string()}),
+        },
+        "init_walkthrough" => {
+            let docs = match input.get("docs") {
+                None | Some(Value::Null) => None,
+                Some(Value::Object(obj)) => Some(DocsProvision {
+                    dir: PathBuf::from(
+                        obj.get("dir")
+                            .and_then(Value::as_str)
+                            .expect("init_walkthrough docs missing dir"),
+                    ),
+                    starter_written: obj
+                        .get("starter_written")
+                        .and_then(Value::as_bool)
+                        .expect("init_walkthrough docs missing starter_written"),
+                }),
+                Some(_) => panic!("init_walkthrough docs must be object or null"),
+            };
+            let mcp_paths: Vec<PathBuf> = input
+                .get("mcp_paths")
+                .and_then(Value::as_array)
+                .expect("init_walkthrough missing mcp_paths")
+                .iter()
+                .map(|v| {
+                    PathBuf::from(
+                        v.as_str()
+                            .expect("init_walkthrough mcp_paths entry must be string"),
+                    )
+                })
+                .collect();
+            let config_path = Path::new(str_field(input, "config_path"));
+            let indexed = input
+                .get("indexed")
+                .and_then(Value::as_bool)
+                .expect("init_walkthrough missing indexed");
+            match AgentTarget::parse(str_field(input, "agent")) {
+                Ok(agent) => json!({
+                    "ok": true,
+                    "text": init_walkthrough(
+                        config_path,
+                        docs.as_ref(),
+                        &mcp_paths,
+                        agent,
+                        indexed,
+                    ),
+                }),
+                Err(err) => json!({"ok": false, "error": err.to_string()}),
+            }
+        }
         "vector_cosine" => rust_vector_cosine(input),
         "fts_sanitize" => json!({"query": sanitize_fts_query(str_field(input, "query"))}),
         "gate" => rust_gate_fixture(input).await,
@@ -721,7 +783,7 @@ async fn blood_core_matches_rust_oracle_on_all_fixtures() {
         })
         .collect();
     paths.sort();
-    assert_eq!(paths.len(), 189, "unexpected Blood fixture count");
+    assert_eq!(paths.len(), 205, "unexpected Blood fixture count");
 
     let mut bloodql_count = 0usize;
     let mut oracle_count = 0usize;
@@ -789,7 +851,7 @@ async fn blood_core_matches_rust_oracle_on_all_fixtures() {
         }
     }
     assert_eq!(bloodql_count, 23, "BloodQL fixture count");
-    assert_eq!(oracle_count, 166, "Rust differential fixture count");
+    assert_eq!(oracle_count, 182, "Rust differential fixture count");
 }
 
 #[tokio::test]

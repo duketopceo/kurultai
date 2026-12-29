@@ -2,12 +2,12 @@
 index: kurultai/v1
 folder: blood/fixtures
 updated: 2026-12-28
-version: 10
+version: 11
 ---
 
 # `blood/fixtures/`
 
-**Does:** Golden JSON fixtures for Blood-vs-Python-reference parity. Each `*.input.json` has a matching `*.expected.json`; `99-malformed.input.txt` expects a nonzero exit with empty stdout. The `56*` fixtures cover JSON/NDJSON record atomization; the `57*` fixtures cover extractive synthesis, citation metadata, graph chain, and `who_knows` helpers; the `58*`–`60*` fixtures cover markdown context coordinates, excerpts, and budgeted merging; the `61*` fixtures cover MCP source diversification; the `62*` fixtures cover the adapted BloodDB vector cosine kernel; the `63*` fixtures cover soft-label normalization; the `64*` fixtures cover agent atom view excerpt derivation; the `65*` fixtures cover deployment environment profile parsing and defaults; the `66*` fixtures cover secret redaction; the `67*` fixtures cover config validation.
+**Does:** Golden JSON fixtures for Blood-vs-Python-reference parity. Each `*.input.json` has a matching `*.expected.json`; `99-malformed.input.txt` expects a nonzero exit with empty stdout. The `56*` fixtures cover JSON/NDJSON record atomization; the `57*` fixtures cover extractive synthesis, citation metadata, graph chain, and `who_knows` helpers; the `58*`–`60*` fixtures cover markdown context coordinates, excerpts, and budgeted merging; the `61*` fixtures cover MCP source diversification; the `62*` fixtures cover the adapted BloodDB vector cosine kernel; the `63*` fixtures cover soft-label normalization; the `64*` fixtures cover agent atom view excerpt derivation; the `65*` fixtures cover deployment environment profile parsing and defaults; the `66*` fixtures cover secret redaction; the `67*` fixtures cover config validation; the `68*` fixtures cover MCP agent-target parsing and errors; the `69*` fixtures cover the init walkthrough renderer.
 
 **Up:** [`../INDEX.md`](../INDEX.md)
 
@@ -393,6 +393,38 @@ version: 10
 | `67w-config-invalid-embed-model-unicode-whitespace.input.json` | parity fixture | — | — | 2026-12-28 | 1 | configuration validation |
 | `67x-config-invalid-markdown-root-unicode-whitespace.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | configuration validation |
 | `67x-config-invalid-markdown-root-unicode-whitespace.input.json` | parity fixture | — | — | 2026-12-28 | 1 | configuration validation |
+| `68-agent-target-cursor.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | MCP init target and walkthrough |
+| `68-agent-target-cursor.input.json` | parity fixture | — | — | 2026-12-28 | 1 | MCP init target and walkthrough |
+| `68b-agent-target-claude.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | MCP init target and walkthrough |
+| `68b-agent-target-claude.input.json` | parity fixture | — | — | 2026-12-28 | 1 | MCP init target and walkthrough |
+| `68c-agent-target-codex.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | MCP init target and walkthrough |
+| `68c-agent-target-codex.input.json` | parity fixture | — | — | 2026-12-28 | 1 | MCP init target and walkthrough |
+| `68d-agent-target-hermes.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | MCP init target and walkthrough |
+| `68d-agent-target-hermes.input.json` | parity fixture | — | — | 2026-12-28 | 1 | MCP init target and walkthrough |
+| `68e-agent-target-all.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | MCP init target and walkthrough |
+| `68e-agent-target-all.input.json` | parity fixture | — | — | 2026-12-28 | 1 | MCP init target and walkthrough |
+| `68f-agent-target-none.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | MCP init target and walkthrough |
+| `68f-agent-target-none.input.json` | parity fixture | — | — | 2026-12-28 | 1 | MCP init target and walkthrough |
+| `68g-agent-target-invalid.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | MCP init target and walkthrough |
+| `68g-agent-target-invalid.input.json` | parity fixture | — | — | 2026-12-28 | 1 | MCP init target and walkthrough |
+| `68h-agent-target-invalid-whitespace.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | MCP init target and walkthrough |
+| `68h-agent-target-invalid-whitespace.input.json` | parity fixture | — | — | 2026-12-28 | 1 | MCP init target and walkthrough |
+| `68i-agent-target-invalid-nonascii.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | MCP init target and walkthrough |
+| `68i-agent-target-invalid-nonascii.input.json` | parity fixture | — | — | 2026-12-28 | 1 | MCP init target and walkthrough |
+| `68j-agent-target-empty.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | MCP init target and walkthrough |
+| `68j-agent-target-empty.input.json` | parity fixture | — | — | 2026-12-28 | 1 | MCP init target and walkthrough |
+| `69-init-walkthrough-basic.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | MCP init target and walkthrough |
+| `69-init-walkthrough-basic.input.json` | parity fixture | — | — | 2026-12-28 | 1 | MCP init target and walkthrough |
+| `69b-init-walkthrough-docs-starter.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | MCP init target and walkthrough |
+| `69b-init-walkthrough-docs-starter.input.json` | parity fixture | — | — | 2026-12-28 | 1 | MCP init target and walkthrough |
+| `69c-init-walkthrough-docs-existing-multi.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | MCP init target and walkthrough |
+| `69c-init-walkthrough-docs-existing-multi.input.json` | parity fixture | — | — | 2026-12-28 | 1 | MCP init target and walkthrough |
+| `69d-init-walkthrough-docs-existing-skip.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | MCP init target and walkthrough |
+| `69d-init-walkthrough-docs-existing-skip.input.json` | parity fixture | — | — | 2026-12-28 | 1 | MCP init target and walkthrough |
+| `69e-init-walkthrough-invalid-agent.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | MCP init target and walkthrough |
+| `69e-init-walkthrough-invalid-agent.input.json` | parity fixture | — | — | 2026-12-28 | 1 | MCP init target and walkthrough |
+| `69f-init-walkthrough-unicode-paths.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | MCP init target and walkthrough |
+| `69f-init-walkthrough-unicode-paths.input.json` | parity fixture | — | — | 2026-12-28 | 1 | MCP init target and walkthrough |
 | `99-malformed.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | initial fixture set |
 | `99-malformed.input.txt` | parity fixture | — | — | 2026-12-28 | 1 | initial fixture set |
 
@@ -409,3 +441,4 @@ version: 10
 - 2026-12-28 — add 11 deployment environment profile cases (154 parity fixtures total).
 - 2026-12-28 — add 12 secret redaction cases (166 parity fixtures total).
 - 2026-12-28 — add 24 config validation cases (190 parity fixtures total).
+- 2026-12-28 — add 16 MCP init agent-target and walkthrough cases (206 parity fixtures total).

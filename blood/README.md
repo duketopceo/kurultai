@@ -16,13 +16,13 @@ Phase 1/2 wiring adds an optional Blood sidecar behind Cargo feature `blood-core
 | `tools/parity.py` | Runs `kurultai-core` against fixtures and compares to expected JSON |
 | `tools/gen_fixtures.py` | Generates golden fixtures from `reference.py` |
 | `tools/selftest_reference.py` | Hard-coded assertions for the reference implementation |
-| `fixtures/` | 189 golden JSON input/expected pairs plus one malformed-input exit case (190 parity fixtures total) |
+| `fixtures/` | 205 golden JSON input/expected pairs plus one malformed-input exit case (206 parity fixtures total) |
 | `PARITY-STATUS.md` | Claim boundary: verified, unverified, caveats, known limits |
 | `RESEARCH.md` | Repo/architecture research, rewrite blockers, BloodQL assessment, phased plan |
 | `ECOSYSTEM.md` | BloodDB, blood-browser, wirelab, and bloodql evaluation; adoption boundary and blockers |
 | `THIRD-PARTY-NOTICES.md` | MIT attribution and full notice for the adapted BloodDB vector kernel |
 | `../src/blood_core.rs` | Rust host boundary: strict sidecar client, typed BloodQL plan, host plan encoder, store-backed gate bridge |
-| `../src/blood_core_tests.rs` | Rust differential oracle over 166 non-BloodQL fixtures plus 23 typed BloodQL checks and malformed-dump rejection parity |
+| `../src/blood_core_tests.rs` | Rust differential oracle over 182 non-BloodQL fixtures plus 23 typed BloodQL checks and malformed-dump rejection parity |
 | `../tests/blood_sidecar.rs` | Feature-gated integration tests: typed plan, real SQLite store gate parity, missing binary, default-off flag |
 | `../tests/blood_hook.rs` | Runtime flag test: gate dispatches to fake sidecar, then falls back to Rust when flag is off, binary is missing, or timeout config is invalid |
 | `../tests/blood_reads_mcp.rs` | MCP read-path tests: feature off/on dispatch, exact plan validation, trust/project/source/cite/who_knows parity, auth gate, and fail-closed fallbacks |
@@ -36,7 +36,7 @@ Phase 1/2 wiring adds an optional Blood sidecar behind Cargo feature `blood-core
 - Quality gate: tag check, exact trusted content-hash duplicate check, 80-char minimum, boilerplate/thin check; same reason strings and check order.
 - Merge: Unicode-aware body normalization, Jaccard similarity, field/resolution conflicts, exact-hash similarity, survivor selection, additive merge.
 - Retrieval ranking: candidate limit (`limit*4` clamped `20..100`, saturating), RRF fusion with `k=60`, matched-by normalization, soft-label boost (`0.5`), quality-score boost (`0.15`, trusted only, clamp `0..1`), rerank order with last-duplicate-wins semantics, deterministic tie-breaks.
-- FTS query sanitizer, project normalization/precedence, deployment environment alias parsing and profile defaults (canonical name, storage path, default/CLI log filters, embed API key requirement, exact invalid-environment error), secret redaction (first `Bearer ` token terminated by Rust Unicode whitespace, first occurrence per `sk-`/`sk_live_`/`sk_test_` prefix with `prefix.len()+4` threshold), config validation (storage/model/dimension checks, local backend normalization, source-name duplicates, markdown `root_path`/`vault_path` rules, and exact error strings), write-policy containment/actor/transport/promote decisions, memory tier classification.
+- FTS query sanitizer, project normalization/precedence, deployment environment alias parsing and profile defaults (canonical name, storage path, default/CLI log filters, embed API key requirement, exact invalid-environment error), secret redaction (first `Bearer ` token terminated by Rust Unicode whitespace, first occurrence per `sk-`/`sk_live_`/`sk_test_` prefix with `prefix.len()+4` threshold), config validation (storage/model/dimension checks, local backend normalization, source-name duplicates, markdown `root_path`/`vault_path` rules, and exact error strings), MCP init agent-target parsing (`cursor`, `claude`, `codex`, `hermes`, `all`, `none` with ASCII case folding and exact invalid-agent errors) and the exact `init_walkthrough` text renderer, write-policy containment/actor/transport/promote decisions, memory tier classification.
 - Dump atomizer: BOM stripping, simple YAML frontmatter, tag and hashtag parsing, Markdown heading chunks, 400-word chunks, quality score, title-from-path, Markdown/plain atom construction, JSON/NDJSON record atomization (array/single-object/NDJSON parsing, title/content precedence, tags, metadata, canonical sorted/deduplicated fallback JSON with serde_json-compatible number and escaping behavior), content-addressed IDs.
 - Extractive synthesis helpers: empty/extractive answer assembly, excerpt char offsets, citation metadata (`url` precedence, file path, section, title hash), graph-chain ordering/deduplication, confidence scoring, and `who_knows` aggregation with hit/citation/line caps.
 - Markdown context expansion helpers: chunk metadata coordinates with Rust-compatible `u32` parsing, hit/neighbor excerpt selection and character caps, and newline-budgeted hit-first context merging under a character cap.
@@ -62,6 +62,7 @@ Phase 1/2 wiring adds an optional Blood sidecar behind Cargo feature `blood-core
 - Runtime environment resolution: alias parsing and profile defaults are pure Blood operations, but `Environment::resolve` reads process environment variables and remains Rust-owned.
 - Runtime secret redaction: `redact_secrets` is a pure Blood operation, but logging and redaction wiring remain Rust-owned.
 - Runtime config validation: `config_validate` is a pure Blood operation, but config file loading and runtime validation remain Rust-owned.
+- Runtime MCP init wiring: `agent_target` and `init_walkthrough` are pure Blood operations, but MCP config file writes, docs provisioning, and `kurultai init` orchestration remain Rust-owned and are not wired to Blood.
 - Postgres/pgvector and local embeddings (explicitly out of this phase).
 
 See `PARITY-STATUS.md` for the exact verification boundary and `RESEARCH.md` for why these stay host-owned for now.
@@ -109,13 +110,13 @@ cargo test --locked --features blood-core --test blood_sidecar_hardening
 cargo test --locked --features blood-core --test blood_sidecar_config
 ```
 
-Current branch results: Blood inline tests `31 passed`; parity `190/190`; Rust baseline `242 passed`; feature lib blood-core checks `12 passed` (10 unit checks plus 2 differential tests covering 166 valid fixtures, 23 typed BloodQL checks, and 7 malformed JSON/NDJSON rejection cases); full feature lib `254 passed`; sidecar integration `4 passed` including a real temporary SQLite store gate parity check; runtime hook `1 passed` including invalid timeout fallback; MCP read integration `1 passed`; CLI read integration `1 passed`; HTTP read integration `1 passed`; sidecar hardening integration `6 passed`; sidecar config integration `1 passed`; full `cargo test --locked --features blood-core --tests` passed.
+Current branch results: Blood inline tests `32 passed`; parity `206/206`; Rust baseline `242 passed`; feature lib blood-core checks `12 passed` (10 unit checks plus 2 differential tests covering 182 valid fixtures, 23 typed BloodQL checks, and 7 malformed JSON/NDJSON rejection cases); full feature lib `254 passed`; sidecar integration `4 passed` including a real temporary SQLite store gate parity check; runtime hook `1 passed` including invalid timeout fallback; MCP read integration `1 passed`; CLI read integration `1 passed`; HTTP read integration `1 passed`; sidecar hardening integration `6 passed`; sidecar config integration `1 passed`; full `cargo test --locked --features blood-core --tests` passed.
 
 ## JSON CLI operations
 
 `<binary> <file.json>` runs one of:
 
-`ping`, `fts_sanitize`, `gate`, `normalize_body`, `jaccard`, `merge_conflict`, `bodies_similar`, `survivor`, `merge_additive`, `candidate_limit`, `rrf`, `soft_label_boost`, `normalize_soft_labels`, `agent_view_excerpt`, `quality_boost`, `rerank_order`, `quality_score`, `frontmatter`, `parse_tags`, `hashtag_tags`, `chunk_markdown`, `atomize_markdown`, `atomize_plain`, `atomize_json`, `atomize_ndjson`, `project_normalize`, `resolve_project`, `environment_profile`, `redact_secrets`, `config_validate`, `write_policy`, `actor_transport`, `tier_classify`, `synthesize_extractive`, `graph_chain`, `who_knows`, `diversify_by_source`, `vector_cosine`, `context_chunk_coords`, `context_excerpts`, `context_merge`, `bloodql`.
+`ping`, `fts_sanitize`, `gate`, `normalize_body`, `jaccard`, `merge_conflict`, `bodies_similar`, `survivor`, `merge_additive`, `candidate_limit`, `rrf`, `soft_label_boost`, `normalize_soft_labels`, `agent_view_excerpt`, `quality_boost`, `rerank_order`, `quality_score`, `frontmatter`, `parse_tags`, `hashtag_tags`, `chunk_markdown`, `atomize_markdown`, `atomize_plain`, `atomize_json`, `atomize_ndjson`, `project_normalize`, `resolve_project`, `environment_profile`, `redact_secrets`, `config_validate`, `agent_target`, `init_walkthrough`, `write_policy`, `actor_transport`, `tier_classify`, `synthesize_extractive`, `graph_chain`, `who_knows`, `diversify_by_source`, `vector_cosine`, `context_chunk_coords`, `context_excerpts`, `context_merge`, `bloodql`.
 
 ## BloodQL prototype
 
