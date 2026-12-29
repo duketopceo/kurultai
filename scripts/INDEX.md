@@ -2,8 +2,8 @@
 index: kurultai/v1
 folder: scripts
 parent: INDEX.md
-updated: 2026-12-28
-version: 11
+updated: 2026-12-29
+version: 14
 ---
 
 # `scripts`
@@ -34,6 +34,9 @@ version: 11
 
 ## Recent
 
+- 2026-12-29 — `bench/perf-smoke.py`: `--size` stops cargo-bloat tree on timeout before restore; Windows uses `kurultai.exe`
+- 2026-12-29 — `bench/perf-smoke.py`: `--size` follows `CARGO_TARGET_DIR`, rejects non-workspace `--binary`, restores stripped binary atomically
+- 2026-12-29 — `bench/perf-smoke.py`: `--size` reports release binary size and crate bloat; restores stripped binary after cargo bloat
 - 2026-12-28 — `bench/perf-smoke.py`: one-file correctness expects all atoms from the changed note
 - 2026-12-28 — `bench/perf-smoke.py`: generated-store benchmark with exact limit checks, interleaved baseline, high-load skipping
 - 2026-12-25 — `build-ui.sh` clears stale fonts

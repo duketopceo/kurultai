@@ -2,7 +2,7 @@
 index: kurultai/v1
 folder: .
 updated: 2026-12-29
-version: 58
+version: 61
 ---
 
 # `.`
@@ -55,7 +55,7 @@ Live product queue: [`docs/plans/phase-6-next-work-orders.md`](docs/plans/phase-
 | [`CONCEPTS.md`](CONCEPTS.md) | Shared domain vocabulary (atoms, hub, FTS-first, ontology, golden set, judge, web augmentation) | — | — | 2026-09-17 | 3 | 2026-09-17 golden set / judge / web augmentation terms · 2026-08-29 Hub paragraph points at railway-hub.md · 2026-08-16 indexed (v1 seed) |
 | [`CONTRIBUTING.md`](CONTRIBUTING.md) | Dev setup, tests, PR and architecture guidelines | `INDEX.md` · `docs/agent-index.md` | — | 2026-09-15 | 4 | 2026-09-15 FEATURE_MATRIX sync-contract note (#329) |
 | [`Cargo.lock`](Cargo.lock) | Locked Rust dependency graph for reproducible CI | — | — | 2026-08-13 | 1 | 2026-08-16 indexed (v1 seed) |
-| [`Cargo.toml`](Cargo.toml) | Rust crate manifest (v0.7.0) and optional features | — | — | 2026-12-25 | 7 | 2026-12-25 drop duplicate `tempfile` dev-dependency · 2026-10-06 bump to v0.7.0 (#415) · 2026-09-11 bump to v0.6.0 |
+| [`Cargo.toml`](Cargo.toml) | Rust crate manifest (v0.7.0) and optional features | — | — | 2026-12-29 | 8 | 2026-12-29 release codegen-units = 1 for binary size · 2026-12-25 drop duplicate `tempfile` dev-dependency · 2026-10-06 bump to v0.7.0 (#415) |
 | [`Dockerfile`](Dockerfile) | Multi-stage hub image (`--features postgres`) | `docs/deploy/railway-hub.md` | `docker-compose.hub.yml` | 2026-08-29 | 1 | 2026-08-29 HUB-3 Railway/compose image |
 | [`FEATURE_MATRIX.md`](FEATURE_MATRIX.md) | Kurultai Feature Matrix (KHAN-251) | — | — | 2026-09-15 | 2 | 2026-09-15 ported from kurultai-private + sync-contract note (#329) |
 | [`INSTALL_GUIDE.md`](INSTALL_GUIDE.md) | Kurultai Install Guide (macOS) | — | — | 2026-10-19 | 2 | 2026-10-19 version refs v0.4.1 → v0.7.0 (stale 2 releases) · 2026-08-16 indexed (v1 seed) |
@@ -75,6 +75,9 @@ Live product queue: [`docs/plans/phase-6-next-work-orders.md`](docs/plans/phase-
 
 ## Recent
 
+- 2026-12-29 — perf recovery U8 review: `--size` stops cargo-bloat process tree on timeout before restore; Windows uses `kurultai.exe`
+- 2026-12-29 — perf recovery U8 simplify: `--size` follows `CARGO_TARGET_DIR`, rejects non-workspace `--binary`, restores stripped release binary atomically; shared result helpers
+- 2026-12-29 — perf recovery U8: locked clippy/Blood checks, one coverage test pass, local `--size` report; release `codegen-units = 1` cuts binary to 18,512,480 bytes (17.65 MiB)
 - 2026-12-29 — perf recovery U6: batched markdown neighbor expansion with one post-expansion hub lane filter; required batch method and Postgres team-scope test
 - 2026-12-28 — perf recovery U5: persisted incremental scan cursors and processor scope; no-op index returns before gate, changed-only writes and maintenance
 - 2026-12-28 — perf recovery U4: read/status commands build no index runtime or connectors; daemon serves health before lazy ingest init

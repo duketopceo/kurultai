@@ -5,7 +5,7 @@ The harness always builds its own temporary store from a deterministic fixture.
 It never reads or writes a configured Kurultai store.
 
 Examples:
-    python3 scripts/bench/perf-smoke.py --binary target/release/kurultai
+    python3 scripts/bench/perf-smoke.py --size
     python3 scripts/bench/perf-smoke.py --binary target/release/kurultai \
         --baseline /path/to/kurultai-f3b3e80 --json /tmp/perf.json
     python3 scripts/bench/perf-smoke.py --binary target/release/kurultai \
@@ -432,6 +432,201 @@ def validate_binary(path: Path) -> str:
             f"binary --version exited {proc.returncode}: {proc.stderr.strip() or proc.stdout.strip()}"
         )
     return proc.stdout
+
+
+def default_release_binary() -> Path:
+    name = "kurultai.exe" if os.name == "nt" else "kurultai"
+    return Path(os.environ.get("CARGO_TARGET_DIR", "target")) / "release" / name
+
+
+def kill_process_tree(proc: subprocess.Popen[str]) -> None:
+    if os.name == "nt":
+        try:
+            subprocess.run(
+                ["taskkill", "/F", "/T", "/PID", str(proc.pid)],
+                capture_output=True,
+                timeout=10,
+                check=False,
+            )
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+        try:
+            proc.kill()
+        except OSError:
+            pass
+        return
+    try:
+        os.killpg(proc.pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+    except OSError:
+        try:
+            proc.kill()
+        except OSError:
+            pass
+
+
+def run_in_process_tree(command: list[str], timeout: float) -> subprocess.CompletedProcess[str]:
+    kwargs = (
+        {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP}
+        if os.name == "nt"
+        else {"start_new_session": True}
+    )
+    proc = subprocess.Popen(
+        command,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        **kwargs,
+    )
+    try:
+        stdout, stderr = proc.communicate(timeout=timeout)
+    except BaseException:
+        # cargo-bloat spawns cargo build; restore only after the whole tree exits.
+        kill_process_tree(proc)
+        try:
+            proc.communicate(timeout=5)
+        except (OSError, subprocess.SubprocessError):
+            pass
+        raise
+    return subprocess.CompletedProcess(command, proc.returncode, stdout, stderr)
+
+
+def write_json_result(path: Path, payload: dict) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+    print(f"json: {path}")
+
+
+def fail(message: str) -> int:
+    print(f"error: {message}", file=sys.stderr)
+    return 2
+
+
+def mib(byte_count: int) -> float:
+    return round(byte_count / (1024 * 1024), 2)
+
+
+def run_size(args: argparse.Namespace) -> int:
+    if not shutil.which("cargo-bloat"):
+        return fail(
+            "cargo-bloat not found on PATH; install with `cargo install cargo-bloat --locked`"
+        )
+    try:
+        version = validate_binary(args.binary).strip()
+    except HarnessError as exc:
+        return fail(str(exc))
+
+    workspace_binary = default_release_binary()
+    if args.binary.resolve() != workspace_binary.resolve():
+        return fail(
+            f"--binary must resolve to the workspace release binary: {workspace_binary}"
+        )
+    size_bytes = args.binary.stat().st_size
+    # cargo bloat forces CARGO_PROFILE_RELEASE_STRIP=false and overwrites the
+    # workspace release binary. Preserve it so the release artifact stays intact.
+    had_workspace_binary = workspace_binary.is_file()
+    backup = (
+        tempfile.TemporaryDirectory(
+            prefix=".kurultai-size-backup-",
+            dir=workspace_binary.parent,
+            ignore_cleanup_errors=True,
+        )
+        if had_workspace_binary
+        else None
+    )
+    backup_path = Path(backup.name) / workspace_binary.name if backup else None
+    backup_ready = False
+    command = [
+        "cargo",
+        "bloat",
+        "--release",
+        "--locked",
+        "--crates",
+        "--message-format",
+        "json",
+        "-n",
+        "0",
+    ]
+    try:
+        if backup_path is not None:
+            shutil.copy2(workspace_binary, backup_path)
+            backup_ready = True
+        proc = run_in_process_tree(command, args.timeout)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        if backup_path is not None and not backup_ready:
+            return fail(f"could not back up {workspace_binary}: {exc}")
+        return fail(f"cargo bloat failed to run: {exc}")
+    finally:
+        if backup_ready:
+            os.replace(backup_path, workspace_binary)
+        elif not had_workspace_binary and workspace_binary.exists():
+            workspace_binary.unlink()
+        if backup is not None:
+            backup.cleanup()
+    if proc.returncode != 0:
+        detail = (proc.stderr or proc.stdout).strip()[-2000:]
+        return fail(f"cargo bloat exited {proc.returncode}: {detail}")
+    try:
+        bloat = json.loads(proc.stdout)
+        raw_crates = bloat["crates"]
+        if not isinstance(raw_crates, list):
+            raise ValueError("crates is not a list")
+        crates = []
+        for crate in raw_crates:
+            crate_bytes = int(crate["size"])
+            crates.append(
+                {
+                    "name": str(crate["name"]),
+                    "bytes": crate_bytes,
+                    "mib": mib(crate_bytes),
+                }
+            )
+        crates.sort(key=lambda crate: crate["bytes"], reverse=True)
+        bloat_file_size = int(bloat["file-size"])
+        text_section_size = int(bloat["text-section-size"])
+    except (KeyError, TypeError, ValueError) as exc:
+        return fail(f"cargo bloat returned unexpected JSON: {exc}")
+
+    result = {
+        "harness": "kurultai-perf-smoke",
+        "mode": "size",
+        "started_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        "binary": {
+            "path": str(args.binary.resolve()),
+            "version": version,
+            "bytes": size_bytes,
+            "mib": mib(size_bytes),
+        },
+        "host": {
+            "platform": sys.platform,
+            "cpu_count": os.cpu_count(),
+            "load_avg": load_avg(),
+        },
+        "cargo_bloat": {
+            "command": command,
+            "analysis_file_size_bytes": bloat_file_size,
+            "analysis_file_size_mib": mib(bloat_file_size),
+            "text_section_size_bytes": text_section_size,
+            "text_section_size_mib": mib(text_section_size),
+            "crates": crates,
+        },
+        "ok": True,
+    }
+    print(f"binary: {args.binary}")
+    print(f"binary size: {size_bytes} bytes ({mib(size_bytes):.2f} MiB)")
+    print(
+        f"cargo bloat analysis (unstripped): file-size={bloat_file_size} bytes "
+        f"({mib(bloat_file_size):.2f} MiB); "
+        f"text-section={text_section_size} bytes ({mib(text_section_size):.2f} MiB)"
+    )
+    top = crates[:12]
+    print(f"top crates ({len(top)} of {len(crates)}):")
+    for crate in top:
+        print(f"  {crate['name']}: {crate['bytes']} bytes ({crate['mib']:.2f} MiB)")
+    if args.json:
+        write_json_result(args.json, result)
+    return 0
 
 
 def free_port() -> int:
@@ -1285,10 +1480,7 @@ class Harness:
         self.result["ok"] = primary_ok
         print_summary(self.result, self.primary, self.by_tag.keys())
         if self.args.json:
-            out_path = Path(self.args.json)
-            out_path.parent.mkdir(parents=True, exist_ok=True)
-            out_path.write_text(json.dumps(self.result, indent=2), encoding="utf-8")
-            print(f"json: {out_path}")
+            write_json_result(self.args.json, self.result)
         return 0 if primary_ok else 1
 
 
@@ -1335,9 +1527,19 @@ def print_summary(result: dict, primary: str, tags) -> None:
 def parse_args(argv: list[str]) -> argparse.Namespace:
     default_max_load = float(os.cpu_count() or 1)
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("--binary", type=Path, required=True, help="candidate release binary")
+    ap.add_argument(
+        "--binary",
+        type=Path,
+        default=default_release_binary(),
+        help="candidate release binary (default: $CARGO_TARGET_DIR or target / release/kurultai)",
+    )
     ap.add_argument("--baseline", type=Path, help="optional baseline binary")
     ap.add_argument("--json", type=Path, help="write full results to this JSON path")
+    ap.add_argument(
+        "--size",
+        action="store_true",
+        help="report release binary size and cargo bloat per-crate breakdown; no fixture",
+    )
     ap.add_argument(
         "--correctness-only",
         action="store_true",
@@ -1381,6 +1583,8 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
         args.max_load = None
     if args.correctness_only and args.limit_sweep:
         ap.error("--correctness-only and --limit-sweep are mutually exclusive")
+    if args.size and (args.correctness_only or args.limit_sweep or args.baseline):
+        ap.error("--size is mutually exclusive with --correctness-only, --limit-sweep, and --baseline")
     for name in (
         "files",
         "paragraphs",
@@ -1405,16 +1609,16 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
 
 def main(argv: list[str]) -> int:
     args = parse_args(argv)
+    if args.size:
+        return run_size(args)
     try:
         primary_version = validate_binary(args.binary)
         baseline_version = validate_binary(args.baseline) if args.baseline else None
     except HarnessError as exc:
-        print(f"error: {exc}", file=sys.stderr)
-        return 2
+        return fail(str(exc))
 
     if args.binary.resolve() == args.baseline.resolve() if args.baseline else False:
-        print("error: --binary and --baseline point to the same file", file=sys.stderr)
-        return 2
+        return fail("--binary and --baseline point to the same file")
 
     tmp = Path(tempfile.mkdtemp(prefix="kurultai-perf-smoke-"))
     try:
@@ -1468,8 +1672,7 @@ def main(argv: list[str]) -> int:
             print(f"work: {tmp}")
         return code
     except HarnessError as exc:
-        print(f"error: {exc}", file=sys.stderr)
-        return 2
+        return fail(str(exc))
     finally:
         if not args.keep_work:
             shutil.rmtree(tmp, ignore_errors=True)

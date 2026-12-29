@@ -12,7 +12,11 @@ directory unless `--keep-work` is passed.
 ## Requirements
 
 - Python 3.11+ (standard library only).
-- Release binaries to compare. Build the candidate with `cargo build --release --locked`.
+- Release binaries to compare. `--binary` defaults to
+  `$CARGO_TARGET_DIR/release/kurultai` or `target/release/kurultai`
+  (`kurultai.exe` on Windows); build it with `cargo build --release --locked`.
+- `cargo-bloat` for `--size` (`cargo install cargo-bloat --locked`), plus the
+  same release build.
 - No API keys or network access. The child environment strips `KURULTAI_*` and
   common model keys, then sets its own config, home, plain, and log variables.
 
@@ -59,6 +63,34 @@ Full mode reports run count, p50, p95, min, and max. Cold index, no-op index,
 and one-file incremental index use `/usr/bin/time -l` where available for RSS.
 HTTP load reports latency summaries and sampled child RSS.
 
+### Binary size
+
+```bash
+# Size report using the workspace release binary (no fixture or store)
+python3 scripts/bench/perf-smoke.py --size --json /tmp/kurultai-size.json
+
+# Custom target dir (default --binary follows CARGO_TARGET_DIR)
+CARGO_TARGET_DIR=/tmp/kurultai-target python3 scripts/bench/perf-smoke.py --size
+```
+
+Size mode reports the release binary's bytes and MiB, the `cargo bloat
+--release --locked --crates` unstripped analysis file and text-section sizes,
+and crate sizes from largest to smallest. The JSON includes every crate. `cargo
+bloat` forces `strip=false` while analyzing, so the script restores the
+workspace `$CARGO_TARGET_DIR/release/kurultai` afterward. `--timeout` (default
+300s) bounds that build; on timeout the bloat process tree is stopped before
+restoration. The bloat breakdown describes the current workspace release build,
+so `--binary` must resolve to that artifact. It fails with exit 2 if the binary
+is missing, not executable, or does not match the workspace release build, or
+if `cargo-bloat` is not
+installed. `--size` is mutually exclusive with `--correctness-only`,
+`--limit-sweep`, and `--baseline`.
+
+Measured 2026-12-29 on macOS arm64 with `codegen-units = 1`: release binary
+18,512,480 bytes (17.65 MiB), unstripped analysis file 21,513,928 bytes
+(20.52 MiB), text section 11,429,412 bytes (10.90 MiB), top crate `kurultai`
+2,581,288 bytes. Other targets will differ.
+
 ## Host load and correctness
 
 Timing phases are skipped when the 1-minute load average exceeds `--max-load`
@@ -79,5 +111,6 @@ Correctness checks run on the candidate and optional baseline. Full mode checks:
 - pinned HTTP `source=pond&limit=3` returns three results
 
 The exit code is 0 only when the candidate checks pass. Baseline failures are
-recorded for comparison and do not determine the exit code. The script is a
-local measurement and correctness tool. It is not a CI wall-clock gate.
+recorded for comparison and do not determine the exit code. Timings and binary
+size are local measurements, not CI gates; CI runs deterministic correctness
+tests only.
