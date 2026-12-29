@@ -1,0 +1,28 @@
+{
+  "results": [
+    {
+      "id": "c",
+      "matched_by": [
+        "vector"
+      ],
+      "rank": 0,
+      "score": 0.5
+    },
+    {
+      "id": "a",
+      "matched_by": [
+        "fts"
+      ],
+      "rank": 1,
+      "score": 0.2
+    },
+    {
+      "id": "b",
+      "matched_by": [
+        "vector"
+      ],
+      "rank": 2,
+      "score": 0.1
+    }
+  ]
+}

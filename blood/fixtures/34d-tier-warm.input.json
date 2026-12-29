@@ -1,0 +1,9 @@
+{
+  "cold_days": 180,
+  "hot_access_days": 7,
+  "hot_index_hours": 48,
+  "indexed_at": 1999136000,
+  "last_accessed_at": 1999136000,
+  "now": 2000000000,
+  "op": "tier_classify"
+}

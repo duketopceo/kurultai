@@ -1,0 +1,11 @@
+{
+  "actor": "mcp:cursor",
+  "contains_writes": true,
+  "promote_allowed": false,
+  "stamped": {
+    "agent_id": "cursor",
+    "keep": "yes",
+    "project_id": "team-a",
+    "write_transport": "mcp"
+  }
+}

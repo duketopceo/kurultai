@@ -1,0 +1,4 @@
+{
+  "op": "bloodql",
+  "query": "search \"kurultai deploy\" project Team-A limit 5 tags ops,release all"
+}

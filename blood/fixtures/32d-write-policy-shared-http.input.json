@@ -1,0 +1,8 @@
+{
+  "agent_id": null,
+  "metadata": {},
+  "mode": "shared_closed",
+  "namespace": null,
+  "op": "write_policy",
+  "transport": "http"
+}

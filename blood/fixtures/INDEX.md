@@ -1,0 +1,205 @@
+---
+index: kurultai/v1
+folder: blood/fixtures
+updated: 2026-12-28
+version: 1
+---
+
+# `blood/fixtures/`
+
+**Does:** Golden JSON fixtures for Blood-vs-Python-reference parity. Each `*.input.json` has a matching `*.expected.json`; `99-malformed.input.txt` expects a nonzero exit with empty stdout.
+
+**Up:** [`../INDEX.md`](../INDEX.md)
+
+## Files
+
+| File | Does | Needs | Touches | Stamp | Ver | Changelog |
+|------|------|-------|---------|-------|-----|-----------|
+| `01-fts-sanitize.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | initial fixture set |
+| `01-fts-sanitize.input.json` | parity fixture | — | — | 2026-12-28 | 1 | initial fixture set |
+| `02-gate-untagged.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | initial fixture set |
+| `02-gate-untagged.input.json` | parity fixture | — | — | 2026-12-28 | 1 | initial fixture set |
+| `03-gate-duplicate.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | initial fixture set |
+| `03-gate-duplicate.input.json` | parity fixture | — | — | 2026-12-28 | 1 | initial fixture set |
+| `04-gate-too-short.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | initial fixture set |
+| `04-gate-too-short.input.json` | parity fixture | — | — | 2026-12-28 | 1 | initial fixture set |
+| `05-gate-boilerplate.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | initial fixture set |
+| `05-gate-boilerplate.input.json` | parity fixture | — | — | 2026-12-28 | 1 | initial fixture set |
+| `06-gate-low-diversity.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | initial fixture set |
+| `06-gate-low-diversity.input.json` | parity fixture | — | — | 2026-12-28 | 1 | initial fixture set |
+| `07-gate-trusted.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | initial fixture set |
+| `07-gate-trusted.input.json` | parity fixture | — | — | 2026-12-28 | 1 | initial fixture set |
+| `08-normalize-body.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | initial fixture set |
+| `08-normalize-body.input.json` | parity fixture | — | — | 2026-12-28 | 1 | initial fixture set |
+| `09-jaccard.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | initial fixture set |
+| `09-jaccard.input.json` | parity fixture | — | — | 2026-12-28 | 1 | initial fixture set |
+| `10-jaccard-empty.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | initial fixture set |
+| `10-jaccard-empty.input.json` | parity fixture | — | — | 2026-12-28 | 1 | initial fixture set |
+| `11-merge-conflict-case.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | initial fixture set |
+| `11-merge-conflict-case.input.json` | parity fixture | — | — | 2026-12-28 | 1 | initial fixture set |
+| `12-merge-conflict-resolution.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | initial fixture set |
+| `12-merge-conflict-resolution.input.json` | parity fixture | — | — | 2026-12-28 | 1 | initial fixture set |
+| `13-bodies-similar-normalized.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | initial fixture set |
+| `13-bodies-similar-normalized.input.json` | parity fixture | — | — | 2026-12-28 | 1 | initial fixture set |
+| `14-bodies-similar-hash.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | initial fixture set |
+| `14-bodies-similar-hash.input.json` | parity fixture | — | — | 2026-12-28 | 1 | initial fixture set |
+| `15-survivor-trust.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | initial fixture set |
+| `15-survivor-trust.input.json` | parity fixture | — | — | 2026-12-28 | 1 | initial fixture set |
+| `15b-survivor-time.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | initial fixture set |
+| `15b-survivor-time.input.json` | parity fixture | — | — | 2026-12-28 | 1 | initial fixture set |
+| `15c-survivor-id.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | initial fixture set |
+| `15c-survivor-id.input.json` | parity fixture | — | — | 2026-12-28 | 1 | initial fixture set |
+| `16-merge-additive.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | initial fixture set |
+| `16-merge-additive.input.json` | parity fixture | — | — | 2026-12-28 | 1 | initial fixture set |
+| `17-candidate-limit.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | initial fixture set |
+| `17-candidate-limit.input.json` | parity fixture | — | — | 2026-12-28 | 1 | initial fixture set |
+| `17b-candidate-limit-min.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | initial fixture set |
+| `17b-candidate-limit-min.input.json` | parity fixture | — | — | 2026-12-28 | 1 | initial fixture set |
+| `17c-candidate-limit-max.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | initial fixture set |
+| `17c-candidate-limit-max.input.json` | parity fixture | — | — | 2026-12-28 | 1 | initial fixture set |
+| `17d-candidate-limit-overflow.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | initial fixture set |
+| `17d-candidate-limit-overflow.input.json` | parity fixture | — | — | 2026-12-28 | 1 | initial fixture set |
+| `18-rrf.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | initial fixture set |
+| `18-rrf.input.json` | parity fixture | — | — | 2026-12-28 | 1 | initial fixture set |
+| `18b-rrf-duplicate-tie.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | initial fixture set |
+| `18b-rrf-duplicate-tie.input.json` | parity fixture | — | — | 2026-12-28 | 1 | initial fixture set |
+| `20-soft-label-boost.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | initial fixture set |
+| `20-soft-label-boost.input.json` | parity fixture | — | — | 2026-12-28 | 1 | initial fixture set |
+| `21-quality-boost.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | initial fixture set |
+| `21-quality-boost.input.json` | parity fixture | — | — | 2026-12-28 | 1 | initial fixture set |
+| `22-rerank-order.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | initial fixture set |
+| `22-rerank-order.input.json` | parity fixture | — | — | 2026-12-28 | 1 | initial fixture set |
+| `23-quality-score.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | initial fixture set |
+| `23-quality-score.input.json` | parity fixture | — | — | 2026-12-28 | 1 | initial fixture set |
+| `23b-quality-score-empty.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | initial fixture set |
+| `23b-quality-score-empty.input.json` | parity fixture | — | — | 2026-12-28 | 1 | initial fixture set |
+| `23c-quality-score-punct.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | initial fixture set |
+| `23c-quality-score-punct.input.json` | parity fixture | — | — | 2026-12-28 | 1 | initial fixture set |
+| `23d-quality-score-long.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | initial fixture set |
+| `23d-quality-score-long.input.json` | parity fixture | — | — | 2026-12-28 | 1 | initial fixture set |
+| `24-frontmatter.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | initial fixture set |
+| `24-frontmatter.input.json` | parity fixture | — | — | 2026-12-28 | 1 | initial fixture set |
+| `24a-frontmatter-double-bom.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | initial fixture set |
+| `24a-frontmatter-double-bom.input.json` | parity fixture | — | — | 2026-12-28 | 1 | initial fixture set |
+| `24b-frontmatter-unclosed.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | initial fixture set |
+| `24b-frontmatter-unclosed.input.json` | parity fixture | — | — | 2026-12-28 | 1 | initial fixture set |
+| `24c-frontmatter-empty-body.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | initial fixture set |
+| `24c-frontmatter-empty-body.input.json` | parity fixture | — | — | 2026-12-28 | 1 | initial fixture set |
+| `25-parse-tags.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | initial fixture set |
+| `25-parse-tags.input.json` | parity fixture | — | — | 2026-12-28 | 1 | initial fixture set |
+| `25b-parse-tags-none.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | initial fixture set |
+| `25b-parse-tags-none.input.json` | parity fixture | — | — | 2026-12-28 | 1 | initial fixture set |
+| `26-hashtag-tags.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | initial fixture set |
+| `26-hashtag-tags.input.json` | parity fixture | — | — | 2026-12-28 | 1 | initial fixture set |
+| `27-chunk-markdown.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | initial fixture set |
+| `27-chunk-markdown.input.json` | parity fixture | — | — | 2026-12-28 | 1 | initial fixture set |
+| `27b-chunk-markdown-split.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | initial fixture set |
+| `27b-chunk-markdown-split.input.json` | parity fixture | — | — | 2026-12-28 | 1 | initial fixture set |
+| `28-atomize-markdown.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | initial fixture set |
+| `28-atomize-markdown.input.json` | parity fixture | — | — | 2026-12-28 | 1 | initial fixture set |
+| `28b-atomize-markdown-fallback.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | initial fixture set |
+| `28b-atomize-markdown-fallback.input.json` | parity fixture | — | — | 2026-12-28 | 1 | initial fixture set |
+| `28c-atomize-markdown-empty.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | initial fixture set |
+| `28c-atomize-markdown-empty.input.json` | parity fixture | — | — | 2026-12-28 | 1 | initial fixture set |
+| `29-atomize-plain.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | initial fixture set |
+| `29-atomize-plain.input.json` | parity fixture | — | — | 2026-12-28 | 1 | initial fixture set |
+| `29b-atomize-plain-empty.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | initial fixture set |
+| `29b-atomize-plain-empty.input.json` | parity fixture | — | — | 2026-12-28 | 1 | initial fixture set |
+| `30-project-normalize.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | initial fixture set |
+| `30-project-normalize.input.json` | parity fixture | — | — | 2026-12-28 | 1 | initial fixture set |
+| `30b-project-normalize-long.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | initial fixture set |
+| `30b-project-normalize-long.input.json` | parity fixture | — | — | 2026-12-28 | 1 | initial fixture set |
+| `31-resolve-project-explicit.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | initial fixture set |
+| `31-resolve-project-explicit.input.json` | parity fixture | — | — | 2026-12-28 | 1 | initial fixture set |
+| `31b-resolve-project-env.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | initial fixture set |
+| `31b-resolve-project-env.input.json` | parity fixture | — | — | 2026-12-28 | 1 | initial fixture set |
+| `31c-resolve-project-default.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | initial fixture set |
+| `31c-resolve-project-default.input.json` | parity fixture | — | — | 2026-12-28 | 1 | initial fixture set |
+| `32-write-policy-solo-cli.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | initial fixture set |
+| `32-write-policy-solo-cli.input.json` | parity fixture | — | — | 2026-12-28 | 1 | initial fixture set |
+| `32b-write-policy-shared-mcp.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | initial fixture set |
+| `32b-write-policy-shared-mcp.input.json` | parity fixture | — | — | 2026-12-28 | 1 | initial fixture set |
+| `32c-write-policy-shared-cli.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | initial fixture set |
+| `32c-write-policy-shared-cli.input.json` | parity fixture | — | — | 2026-12-28 | 1 | initial fixture set |
+| `32d-write-policy-shared-http.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | initial fixture set |
+| `32d-write-policy-shared-http.input.json` | parity fixture | — | — | 2026-12-28 | 1 | initial fixture set |
+| `33-actor-transport-0.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | initial fixture set |
+| `33-actor-transport-0.input.json` | parity fixture | — | — | 2026-12-28 | 1 | initial fixture set |
+| `33-actor-transport-1.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | initial fixture set |
+| `33-actor-transport-1.input.json` | parity fixture | — | — | 2026-12-28 | 1 | initial fixture set |
+| `33-actor-transport-2.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | initial fixture set |
+| `33-actor-transport-2.input.json` | parity fixture | — | — | 2026-12-28 | 1 | initial fixture set |
+| `33-actor-transport-3.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | initial fixture set |
+| `33-actor-transport-3.input.json` | parity fixture | — | — | 2026-12-28 | 1 | initial fixture set |
+| `33-actor-transport-4.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | initial fixture set |
+| `33-actor-transport-4.input.json` | parity fixture | — | — | 2026-12-28 | 1 | initial fixture set |
+| `33-actor-transport-5.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | initial fixture set |
+| `33-actor-transport-5.input.json` | parity fixture | — | — | 2026-12-28 | 1 | initial fixture set |
+| `33-actor-transport-6.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | initial fixture set |
+| `33-actor-transport-6.input.json` | parity fixture | — | — | 2026-12-28 | 1 | initial fixture set |
+| `34-tier-hot-access.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | initial fixture set |
+| `34-tier-hot-access.input.json` | parity fixture | — | — | 2026-12-28 | 1 | initial fixture set |
+| `34b-tier-hot-index.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | initial fixture set |
+| `34b-tier-hot-index.input.json` | parity fixture | — | — | 2026-12-28 | 1 | initial fixture set |
+| `34c-tier-hot-boundary.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | initial fixture set |
+| `34c-tier-hot-boundary.input.json` | parity fixture | — | — | 2026-12-28 | 1 | initial fixture set |
+| `34d-tier-warm.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | initial fixture set |
+| `34d-tier-warm.input.json` | parity fixture | — | — | 2026-12-28 | 1 | initial fixture set |
+| `34e-tier-cold.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | initial fixture set |
+| `34e-tier-cold.input.json` | parity fixture | — | — | 2026-12-28 | 1 | initial fixture set |
+| `34f-tier-warm-mixed.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | initial fixture set |
+| `34f-tier-warm-mixed.input.json` | parity fixture | — | — | 2026-12-28 | 1 | initial fixture set |
+| `35-bloodql-full.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | initial fixture set |
+| `35-bloodql-full.input.json` | parity fixture | — | — | 2026-12-28 | 1 | initial fixture set |
+| `35b-bloodql-defaults.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | initial fixture set |
+| `35b-bloodql-defaults.input.json` | parity fixture | — | — | 2026-12-28 | 1 | initial fixture set |
+| `35c-bloodql-cite.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | initial fixture set |
+| `35c-bloodql-cite.input.json` | parity fixture | — | — | 2026-12-28 | 1 | initial fixture set |
+| `35d-bloodql-who.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | initial fixture set |
+| `35d-bloodql-who.input.json` | parity fixture | — | — | 2026-12-28 | 1 | initial fixture set |
+| `35e-bloodql-tags-quoted.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | initial fixture set |
+| `35e-bloodql-tags-quoted.input.json` | parity fixture | — | — | 2026-12-28 | 1 | initial fixture set |
+| `35f-bloodql-escaped.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | initial fixture set |
+| `35f-bloodql-escaped.input.json` | parity fixture | — | — | 2026-12-28 | 1 | initial fixture set |
+| `36a-bloodql-empty.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | initial fixture set |
+| `36a-bloodql-empty.input.json` | parity fixture | — | — | 2026-12-28 | 1 | initial fixture set |
+| `36b-bloodql-unknown-op.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | initial fixture set |
+| `36b-bloodql-unknown-op.input.json` | parity fixture | — | — | 2026-12-28 | 1 | initial fixture set |
+| `36c-bloodql-missing-query.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | initial fixture set |
+| `36c-bloodql-missing-query.input.json` | parity fixture | — | — | 2026-12-28 | 1 | initial fixture set |
+| `36d-bloodql-unterminated.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | initial fixture set |
+| `36d-bloodql-unterminated.input.json` | parity fixture | — | — | 2026-12-28 | 1 | initial fixture set |
+| `36e-bloodql-missing-space.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | initial fixture set |
+| `36e-bloodql-missing-space.input.json` | parity fixture | — | — | 2026-12-28 | 1 | initial fixture set |
+| `36f-bloodql-cite-limit.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | initial fixture set |
+| `36f-bloodql-cite-limit.input.json` | parity fixture | — | — | 2026-12-28 | 1 | initial fixture set |
+| `36g-bloodql-cite-tags.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | initial fixture set |
+| `36g-bloodql-cite-tags.input.json` | parity fixture | — | — | 2026-12-28 | 1 | initial fixture set |
+| `36h-bloodql-limit-zero.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | initial fixture set |
+| `36h-bloodql-limit-zero.input.json` | parity fixture | — | — | 2026-12-28 | 1 | initial fixture set |
+| `36i-bloodql-limit-high.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | initial fixture set |
+| `36i-bloodql-limit-high.input.json` | parity fixture | — | — | 2026-12-28 | 1 | initial fixture set |
+| `36j-bloodql-limit-invalid.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | initial fixture set |
+| `36j-bloodql-limit-invalid.input.json` | parity fixture | — | — | 2026-12-28 | 1 | initial fixture set |
+| `36k-bloodql-dup-project.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | initial fixture set |
+| `36k-bloodql-dup-project.input.json` | parity fixture | — | — | 2026-12-28 | 1 | initial fixture set |
+| `36l-bloodql-tags-empty.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | initial fixture set |
+| `36l-bloodql-tags-empty.input.json` | parity fixture | — | — | 2026-12-28 | 1 | initial fixture set |
+| `36m-bloodql-mode-conflict.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | initial fixture set |
+| `36m-bloodql-mode-conflict.input.json` | parity fixture | — | — | 2026-12-28 | 1 | initial fixture set |
+| `36n-bloodql-unknown-clause.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | initial fixture set |
+| `36n-bloodql-unknown-clause.input.json` | parity fixture | — | — | 2026-12-28 | 1 | initial fixture set |
+| `36o-bloodql-dangling-escape.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | initial fixture set |
+| `36o-bloodql-dangling-escape.input.json` | parity fixture | — | — | 2026-12-28 | 1 | initial fixture set |
+| `36p-bloodql-missing-project.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | initial fixture set |
+| `36p-bloodql-missing-project.input.json` | parity fixture | — | — | 2026-12-28 | 1 | initial fixture set |
+| `36q-bloodql-missing-limit.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | initial fixture set |
+| `36q-bloodql-missing-limit.input.json` | parity fixture | — | — | 2026-12-28 | 1 | initial fixture set |
+| `37-ping.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | initial fixture set |
+| `37-ping.input.json` | parity fixture | — | — | 2026-12-28 | 1 | initial fixture set |
+| `99-malformed.expected.json` | parity fixture | — | — | 2026-12-28 | 1 | initial fixture set |
+| `99-malformed.input.txt` | parity fixture | — | — | 2026-12-28 | 1 | initial fixture set |
+
+## Recent
+
+- 2026-12-28 — initial 92-case parity fixture set.

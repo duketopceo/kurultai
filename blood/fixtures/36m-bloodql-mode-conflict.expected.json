@@ -1,0 +1,7 @@
+{
+  "error": {
+    "code": "conflicting_mode",
+    "message": "trusted/all may be specified once"
+  },
+  "ok": false
+}

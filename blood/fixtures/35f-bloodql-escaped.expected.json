@@ -1,0 +1,11 @@
+{
+  "ok": true,
+  "plan": {
+    "limit": 10,
+    "op": "search",
+    "project": null,
+    "query": "say \"hi\"",
+    "tags": [],
+    "trusted_only": true
+  }
+}

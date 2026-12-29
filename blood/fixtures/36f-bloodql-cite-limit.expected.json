@@ -1,0 +1,7 @@
+{
+  "error": {
+    "code": "unsupported_clause",
+    "message": "limit is not supported for cite"
+  },
+  "ok": false
+}

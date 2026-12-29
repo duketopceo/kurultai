@@ -1,0 +1,55 @@
+{
+  "op": "rerank_order",
+  "order": [
+    "c",
+    "missing",
+    "c",
+    "a"
+  ],
+  "results": [
+    {
+      "id": "a",
+      "matched_by": [
+        "fts"
+      ],
+      "metadata": {},
+      "rank": 2,
+      "score": 0.2,
+      "soft_labels": [],
+      "trust_lane": "trusted"
+    },
+    {
+      "id": "b",
+      "matched_by": [
+        "fts"
+      ],
+      "metadata": {},
+      "rank": 0,
+      "score": 0.9,
+      "soft_labels": [],
+      "trust_lane": "trusted"
+    },
+    {
+      "id": "c",
+      "matched_by": [
+        "vector"
+      ],
+      "metadata": {},
+      "rank": 1,
+      "score": 0.5,
+      "soft_labels": [],
+      "trust_lane": "trusted"
+    },
+    {
+      "id": "b",
+      "matched_by": [
+        "vector"
+      ],
+      "metadata": {},
+      "rank": 3,
+      "score": 0.1,
+      "soft_labels": [],
+      "trust_lane": "trusted"
+    }
+  ]
+}

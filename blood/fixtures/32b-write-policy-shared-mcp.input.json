@@ -1,0 +1,13 @@
+{
+  "agent_id": "cursor",
+  "metadata": {
+    "agent_id": "spoof",
+    "keep": "yes",
+    "project_id": "old",
+    "write_transport": "spoof"
+  },
+  "mode": "shared_closed",
+  "namespace": "team-a",
+  "op": "write_policy",
+  "transport": "mcp"
+}

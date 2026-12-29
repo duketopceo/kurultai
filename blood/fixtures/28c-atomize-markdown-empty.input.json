@@ -1,0 +1,6 @@
+{
+  "op": "atomize_markdown",
+  "rel_path": "empty.md",
+  "source": "notes",
+  "text": "---\ntitle: X\n---\n"
+}

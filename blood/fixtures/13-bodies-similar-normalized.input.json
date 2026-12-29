@@ -1,0 +1,34 @@
+{
+  "a": {
+    "content": "Hello, world! Café",
+    "id": "id-1",
+    "indexed_at": "2026-01-01T00:00:00Z",
+    "metadata": {},
+    "resolution": null,
+    "source": "test",
+    "source_id": "src-1",
+    "summary": "",
+    "tags": [
+      "note"
+    ],
+    "title": "Title",
+    "trust_lane": "trusted"
+  },
+  "b": {
+    "content": "hello world café",
+    "id": "id-1",
+    "indexed_at": "2026-01-01T00:00:00Z",
+    "metadata": {},
+    "resolution": null,
+    "source": "test",
+    "source_id": "src-1",
+    "summary": "",
+    "tags": [
+      "note"
+    ],
+    "title": "Title",
+    "trust_lane": "trusted"
+  },
+  "op": "bodies_similar",
+  "threshold": 0.9
+}

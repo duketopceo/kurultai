@@ -1,0 +1,4 @@
+{
+  "op": "fts_sanitize",
+  "query": "  \"Kurultai\" v1.2.3 the AND foo_bar foo-bar -- ??? café 2026  "
+}

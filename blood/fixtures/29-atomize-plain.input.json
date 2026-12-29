@@ -1,0 +1,6 @@
+{
+  "op": "atomize_plain",
+  "rel_path": "dir/alpha-note.md",
+  "source": "notes",
+  "text": "\n  Plain text line one.\nLine two.  \n"
+}

@@ -1,0 +1,21 @@
+{
+  "arms": [
+    {
+      "ids": [
+        "a",
+        "b",
+        "c"
+      ],
+      "method": "fts"
+    },
+    {
+      "ids": [
+        "c",
+        "a",
+        "d"
+      ],
+      "method": "vector"
+    }
+  ],
+  "op": "rrf"
+}

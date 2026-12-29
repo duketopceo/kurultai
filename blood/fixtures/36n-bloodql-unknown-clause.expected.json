@@ -1,0 +1,7 @@
+{
+  "error": {
+    "code": "unknown_clause",
+    "message": "expected project, limit, tags, trusted, or all"
+  },
+  "ok": false
+}

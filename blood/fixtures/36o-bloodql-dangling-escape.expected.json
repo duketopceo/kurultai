@@ -1,0 +1,7 @@
+{
+  "error": {
+    "code": "syntax_error",
+    "message": "unterminated quote, dangling escape, or missing whitespace after quote"
+  },
+  "ok": false
+}

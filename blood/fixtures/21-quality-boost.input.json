@@ -1,0 +1,83 @@
+{
+  "op": "quality_boost",
+  "results": [
+    {
+      "id": "a",
+      "matched_by": [
+        "fts"
+      ],
+      "metadata": {
+        "quality_score": "0.8"
+      },
+      "rank": 0,
+      "score": 0.5,
+      "soft_labels": [],
+      "trust_lane": "trusted"
+    },
+    {
+      "id": "b",
+      "matched_by": [
+        "fts"
+      ],
+      "metadata": {
+        "quality_score": "0.0"
+      },
+      "rank": 1,
+      "score": 0.55,
+      "soft_labels": [],
+      "trust_lane": "trusted"
+    },
+    {
+      "id": "c",
+      "matched_by": [
+        "fts"
+      ],
+      "metadata": {
+        "quality_score": "1.0"
+      },
+      "rank": 2,
+      "score": 0.6,
+      "soft_labels": [],
+      "trust_lane": "quarantine"
+    },
+    {
+      "id": "d",
+      "matched_by": [
+        "fts"
+      ],
+      "metadata": {
+        "quality_score": "not-a-number"
+      },
+      "rank": 3,
+      "score": 0.4,
+      "soft_labels": [],
+      "trust_lane": "trusted"
+    },
+    {
+      "id": "e",
+      "matched_by": [
+        "fts"
+      ],
+      "metadata": {
+        "quality_score": "5"
+      },
+      "rank": 4,
+      "score": 0.2,
+      "soft_labels": [],
+      "trust_lane": "trusted"
+    },
+    {
+      "id": "f",
+      "matched_by": [
+        "fts"
+      ],
+      "metadata": {
+        "quality_score": "1"
+      },
+      "rank": 5,
+      "score": 0.6,
+      "soft_labels": [],
+      "trust_lane": "trusted"
+    }
+  ]
+}

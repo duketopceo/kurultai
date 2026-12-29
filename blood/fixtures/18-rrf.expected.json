@@ -1,0 +1,34 @@
+{
+  "fused": [
+    {
+      "id": "a",
+      "matched_by": [
+        "fts",
+        "vector"
+      ],
+      "score": 0.03252247488101534
+    },
+    {
+      "id": "c",
+      "matched_by": [
+        "fts",
+        "vector"
+      ],
+      "score": 0.032266458495966696
+    },
+    {
+      "id": "b",
+      "matched_by": [
+        "fts"
+      ],
+      "score": 0.016129032258064516
+    },
+    {
+      "id": "d",
+      "matched_by": [
+        "vector"
+      ],
+      "score": 0.015873015873015872
+    }
+  ]
+}

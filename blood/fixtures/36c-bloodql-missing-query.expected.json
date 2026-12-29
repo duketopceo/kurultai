@@ -1,0 +1,7 @@
+{
+  "error": {
+    "code": "missing_query",
+    "message": "operation requires a query"
+  },
+  "ok": false
+}

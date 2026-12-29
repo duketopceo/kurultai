@@ -1,0 +1,19 @@
+{
+  "arms": [
+    {
+      "ids": [
+        "dup",
+        "dup",
+        "z"
+      ],
+      "method": "fts"
+    },
+    {
+      "ids": [
+        "z"
+      ],
+      "method": "vector"
+    }
+  ],
+  "op": "rrf"
+}

@@ -1,0 +1,155 @@
+#!/usr/bin/env python3
+"""Hard-coded sanity checks for reference.py, independent of generated fixtures."""
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+import reference as ref  # noqa: E402
+
+GOOD = "Kurultai stores knowledge atoms with content hashes, tags, project metadata, trusted lanes, and citation excerpts for agents."
+
+
+def atom(**kw):
+    out = {
+        "id": "id-1", "source": "t", "source_id": "s", "title": "Title", "summary": "",
+        "content": GOOD, "resolution": None, "tags": ["note"], "metadata": {},
+        "trust_lane": "trusted", "indexed_at": "2026-01-01T00:00:00Z",
+    }
+    out.update(kw)
+    return out
+
+
+def main() -> int:
+    # Candidate limits from src/query/rrf.rs.
+    assert ref.candidate_limit(1) == 20
+    assert ref.candidate_limit(4) == 20
+    assert ref.candidate_limit(5) == 20
+    assert ref.candidate_limit(10) == 40
+    assert ref.candidate_limit(25) == 100
+    assert ref.candidate_limit(2**64 - 1) == 100
+
+    # RRF: 1/(60+rank), score desc then id asc, both methods render ["fts","vector"].
+    fused = ref.rrf([
+        {"method": "fts", "ids": ["a", "b", "c"]},
+        {"method": "vector", "ids": ["c", "a", "d"]},
+    ], 60.0)
+    assert [f["id"] for f in fused] == ["a", "c", "b", "d"]
+    assert fused[0]["score"] == 1 / 61 + 1 / 62
+    assert fused[0]["matched_by"] == ["fts", "vector"]
+    assert fused[2]["matched_by"] == ["fts"]
+    assert fused[3]["matched_by"] == ["vector"]
+
+    # Gate order: tags, exact trusted duplicate, length, thin/boilerplate.
+    assert ref.gate(atom(tags=[" "]), []) == {"outcome": "quarantine", "reason": "untagged"}
+    assert ref.gate(atom(id="new"), [atom(id="old")]) == {
+        "outcome": "quarantine", "reason": "exact_duplicate:old"}
+    assert ref.gate(atom(content="short"), []) == {
+        "outcome": "quarantine", "reason": "low_quality:too_short"}
+    assert ref.gate(atom(content=("alpha " * 20).strip()), []) == {
+        "outcome": "quarantine", "reason": "low_quality:thin"}
+    assert ref.gate(atom(), []) == {"outcome": "trusted"}
+
+    # Merge rules.
+    assert ref.normalize_body(" Hello, CAFÉ!!\n") == "hello café"
+    assert ref.jaccard("a b a", "b c") == 1 / 3
+    assert ref.jaccard("", "") == 1.0
+    a = atom(id="a", title="Plan", resolution="Use SQLite")
+    b = atom(id="b", title="plan", resolution="Use Postgres")
+    assert ref.has_merge_conflict(a, b) is True
+    a["resolution"] = "use sqlite"
+    b["resolution"] = "USE SQLITE"
+    assert ref.has_merge_conflict(a, b) is False
+    assert ref.survivor_side(atom(id="q", trust_lane="quarantine"), atom(id="t")) == 1
+    merged = ref.merge_additive(
+        atom(tags=["a"], metadata={"x": "1"}),
+        atom(tags=["a", "b"], metadata={"x": "2", "y": "3"}, resolution="Chosen"))
+    assert merged["tags"] == ["a", "b"] and merged["metadata"] == {"x": "1", "y": "3"}
+    assert merged["resolution"] == "Chosen"
+
+    # Hybrid boosts and rerank ordering.
+    results = [
+        ref.parse_ranked({"id": "r2", "score": 0.8, "rank": 0, "matched_by": ["fts"],
+                          "soft_labels": [{"name": "Kurultai", "score": 0.4, "aliases": []}]}),
+        ref.parse_ranked({"id": "r1", "score": 0.9, "rank": 1, "matched_by": ["vector"]}),
+    ]
+    boosted = ref.apply_soft_label_boost("kurultai notes", results)
+    assert [r["id"] for r in boosted] == ["r2", "r1"]
+    assert abs(boosted[0]["score"] - 0.96) < 1e-6 and boosted[0]["rank"] == 0
+    assert boosted[0]["matched_by"] == ["fts", "soft_label"]
+
+    results = [
+        ref.parse_ranked({"id": "a", "score": 0.5, "rank": 0, "matched_by": ["fts"],
+                          "metadata": {"quality_score": "0.8"}}),
+        ref.parse_ranked({"id": "b", "score": 0.6, "rank": 1, "matched_by": ["fts"],
+                          "metadata": {"quality_score": "1.0"}, "trust_lane": "quarantine"}),
+    ]
+    boosted = ref.apply_quality_score_boost(results)
+    assert [r["id"] for r in boosted] == ["b", "a"]
+    assert boosted[1]["score"] == 0.56 and boosted[1]["matched_by"] == ["fts", "quality"]
+    assert boosted[0]["score"] == 0.6 and boosted[0]["matched_by"] == ["fts"]
+
+    results = [
+        ref.parse_ranked({"id": "a", "score": 0.9, "rank": 0, "matched_by": ["fts"]}),
+        ref.parse_ranked({"id": "b", "score": 0.5, "rank": 1, "matched_by": ["fts"]}),
+        ref.parse_ranked({"id": "a", "score": 0.1, "rank": 2, "matched_by": ["vector"]}),
+    ]
+    reranked = ref.apply_rerank_order(results, ["a"])
+    assert [(r["id"], r["score"], r["matched_by"]) for r in reranked] == [
+        ("a", 0.1, ["vector"]), ("b", 0.5, ["fts"])]
+
+    # FTS, project, write policy, tier.
+    assert ref.sanitize_fts_query("How do we run Kubernetes rollout?") == '"run" "Kubernetes" "rollout"'
+    assert ref.sanitize_fts_query("kube-prometheus v1.2.3 foo_bar") == '"kube-prometheus" "v123" "foo_bar"'
+    assert ref.normalize_project("  Team-A  ") == "team-a"
+    assert ref.normalize_project("   ") == "default"
+    assert ref.resolve_project("  ", "Env-Proj") == "env-proj"
+    assert ref.resolve_project(None, None) == "default"
+    wp = ref.write_policy({"mode": "shared_closed", "transport": "mcp", "agent_id": "cursor",
+                           "namespace": "team-a", "metadata": {"write_transport": "spoof"}})
+    assert wp["contains_writes"] is True and wp["promote_allowed"] is False
+    assert wp["actor"] == "mcp:cursor"
+    assert wp["stamped"]["write_transport"] == "mcp" and wp["stamped"]["project_id"] == "team-a"
+    assert ref.promote_allowed("cli", "shared_closed") is True
+    assert ref.actor_transport("CLi:x") == "mcp"
+    assert ref.actor_transport("http:agent") == "http"
+    now = 2_000_000_000
+    assert ref.tier_classify(now - 1000, now - 1_000_000, now, 7, 48, 180) == "hot"
+    assert ref.tier_classify(now - 10 * 86400, now - 10 * 86400, now, 7, 48, 180) == "warm"
+    assert ref.tier_classify(now - 181 * 86400, now - 181 * 86400, now, 7, 48, 180) == "cold"
+
+    # Dump parser/chunker/atomizer.
+    fields, body = ref.split_frontmatter("\ufeff---\ntitle: \"My Note\"\n---\n# Body\n")
+    assert fields == {"title": "My Note"} and body == "# Body\n"
+    assert ref.parse_tags(" [ \"alpha\", 'beta', , gamma ] ") == ["alpha", "beta", "gamma"]
+    assert ref.parse_hashtag_line_tags("#alpha #beta\n#bad-tag\n#good_1 #alpha\n") == [
+        "alpha", "beta", "good_1"]
+    atoms = ref.atomize_markdown("notes", "dir/my-note_v1.md", "## Intro\nHello #alpha world.\n")
+    assert len(atoms) == 1
+    assert atoms[0]["title"] == "my note v1 — Intro"
+    assert atoms[0]["source_id"] == "dir/my-note_v1.md#Intro#c0"
+    assert atoms[0]["metadata"]["heading"] == "Intro"
+    assert atoms[0]["metadata"]["rel_path"] == "dir/my-note_v1.md"
+    assert atoms[0]["id"] == ref.atom_id("notes", atoms[0]["source_id"], atoms[0]["metadata"]["content_hash"])
+    assert ref.atomize_markdown("notes", "empty.md", "---\ntitle: X\n---\n") == []
+
+    # BloodQL.
+    plan = ref.parse_bloodql('search "kurultai deploy" project Team-A limit 5 tags ops,release all')
+    assert plan == {"ok": True, "plan": {
+        "op": "search", "query": "kurultai deploy", "project": "team-a", "limit": 5,
+        "trusted_only": False, "tags": ["ops", "release"]}}
+    assert ref.parse_bloodql("recall onboarding")["plan"] == {
+        "op": "recall", "query": "onboarding", "project": None, "limit": 10,
+        "trusted_only": True, "tags": []}
+    assert ref.parse_bloodql("cite foo limit 2")["error"]["code"] == "unsupported_clause"
+    assert ref.parse_bloodql('search "foo"limit 2')["error"]["code"] == "syntax_error"
+    assert ref.parse_bloodql("search foo limit 51")["error"]["code"] == "limit_out_of_range"
+
+    print("reference selftest: ok")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

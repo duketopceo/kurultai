@@ -1,0 +1,10 @@
+{
+  "agent_id": "cli",
+  "metadata": {
+    "k": "v"
+  },
+  "mode": "solo",
+  "namespace": null,
+  "op": "write_policy",
+  "transport": "cli"
+}

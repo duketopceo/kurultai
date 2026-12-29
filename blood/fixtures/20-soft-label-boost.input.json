@@ -1,0 +1,55 @@
+{
+  "op": "soft_label_boost",
+  "query": "Kurultai deployment notes",
+  "results": [
+    {
+      "id": "r2",
+      "matched_by": [
+        "fts"
+      ],
+      "metadata": {},
+      "rank": 0,
+      "score": 0.8,
+      "soft_labels": [
+        {
+          "aliases": [
+            "deploy"
+          ],
+          "label_id": 1,
+          "name": "Kurultai",
+          "score": 0.4
+        }
+      ],
+      "trust_lane": "trusted"
+    },
+    {
+      "id": "r1",
+      "matched_by": [
+        "vector"
+      ],
+      "metadata": {},
+      "rank": 1,
+      "score": 0.9,
+      "soft_labels": [
+        {
+          "aliases": [],
+          "label_id": 2,
+          "name": "Unrelated",
+          "score": 0.9
+        }
+      ],
+      "trust_lane": "trusted"
+    },
+    {
+      "id": "r3",
+      "matched_by": [
+        "fts"
+      ],
+      "metadata": {},
+      "rank": 2,
+      "score": 0.7,
+      "soft_labels": [],
+      "trust_lane": "trusted"
+    }
+  ]
+}

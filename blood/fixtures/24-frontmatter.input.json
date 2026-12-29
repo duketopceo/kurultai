@@ -1,0 +1,4 @@
+{
+  "op": "frontmatter",
+  "text": "﻿---\ntitle: \"My Note\"\ntags: [a, \"b\"]\n# comment\nempty:\n---\n# Body\n"
+}

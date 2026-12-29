@@ -1,0 +1,7 @@
+{
+  "error": {
+    "code": "empty_query",
+    "message": "expected an operation"
+  },
+  "ok": false
+}

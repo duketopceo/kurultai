@@ -1,0 +1,296 @@
+#!/usr/bin/env python3
+"""Generate golden fixtures from reference.py (independent Python reference)."""
+from __future__ import annotations
+
+import json
+import sys
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+import reference as ref  # noqa: E402
+
+FIXTURES = HERE.parent / "fixtures"
+GOOD = "Kurultai stores knowledge atoms with content hashes, tags, project metadata, trusted lanes, and citation excerpts for agents."
+
+
+def atom(**kw):
+    out = {
+        "id": kw.get("id", "id-1"), "source": kw.get("source", "test"),
+        "source_id": kw.get("source_id", "src-1"), "title": kw.get("title", "Title"),
+        "summary": kw.get("summary", ""), "content": kw.get("content", GOOD),
+        "resolution": kw.get("resolution"), "tags": kw.get("tags", ["note"]),
+        "metadata": kw.get("metadata", {}), "trust_lane": kw.get("trust_lane", "trusted"),
+        "indexed_at": kw.get("indexed_at", "2026-01-01T00:00:00Z"),
+    }
+    return out
+
+
+def ranked(rid, score, rank, matched=None, lane="trusted", metadata=None, labels=None):
+    return {
+        "id": rid, "score": score, "rank": rank, "matched_by": matched or ["fts"],
+        "trust_lane": lane, "metadata": metadata or {}, "soft_labels": labels or [],
+    }
+
+
+def write_case(name, inp):
+    (FIXTURES / f"{name}.input.json").write_text(
+        json.dumps(inp, ensure_ascii=False, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    out = ref.run(inp)
+    (FIXTURES / f"{name}.expected.json").write_text(
+        json.dumps(out, ensure_ascii=False, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+
+
+def main():
+    FIXTURES.mkdir(parents=True, exist_ok=True)
+    for f in FIXTURES.glob("*"):
+        if f.is_file():
+            f.unlink()
+
+    write_case("01-fts-sanitize", {
+        "op": "fts_sanitize",
+        "query": '  "Kurultai" v1.2.3 the AND foo_bar foo-bar -- ??? café 2026  ',
+    })
+
+    write_case("02-gate-untagged", {"op": "gate", "atom": atom(tags=["   "]), "trusted": []})
+    write_case("03-gate-duplicate", {
+        "op": "gate", "atom": atom(id="incoming-1", content=GOOD),
+        "trusted": [atom(id="existing-1", content=GOOD)],
+    })
+    write_case("04-gate-too-short", {"op": "gate", "atom": atom(content="Short but valid tag."), "trusted": []})
+    write_case("05-gate-boilerplate", {
+        "op": "gate",
+        "atom": atom(content="This note contains Lorem ipsum filler plus enough additional words for the minimum length requirement."),
+        "trusted": [],
+    })
+    write_case("06-gate-low-diversity", {
+        "op": "gate", "atom": atom(content=("alpha " * 20).strip()), "trusted": [],
+    })
+    write_case("07-gate-trusted", {"op": "gate", "atom": atom(), "trusted": [atom(id="other", content="different " * 20)]})
+
+    write_case("08-normalize-body", {
+        "op": "normalize_body", "content": "  Hello, CAFÉ!!\tKurultai_v1.2 — 2026\n\nÇa va?  ",
+    })
+    write_case("09-jaccard", {"op": "jaccard", "a": "alpha beta alpha gamma", "b": "gamma delta beta"})
+    write_case("10-jaccard-empty", {"op": "jaccard", "a": "   ", "b": ""})
+    write_case("11-merge-conflict-case", {
+        "op": "merge_conflict", "a": atom(title="Kurultai Plan", summary="", resolution=None),
+        "b": atom(title="kurultai plan", summary="", resolution=None),
+    })
+    write_case("12-merge-conflict-resolution", {
+        "op": "merge_conflict", "a": atom(title="Title", resolution="Use SQLite"),
+        "b": atom(title="Title", resolution="Use Postgres"),
+    })
+    write_case("13-bodies-similar-normalized", {
+        "op": "bodies_similar", "a": atom(content="Hello, world! Café"),
+        "b": atom(content="hello world café"), "threshold": 0.9,
+    })
+    write_case("14-bodies-similar-hash", {
+        "op": "bodies_similar", "a": atom(content="A+B"), "b": atom(content="A+B"), "threshold": 1.1,
+    })
+    write_case("15-survivor-trust", {
+        "op": "survivor", "a": atom(id="q", trust_lane="quarantine", indexed_at="2020-01-01"),
+        "b": atom(id="t", trust_lane="trusted", indexed_at="2027-01-01"),
+    })
+    write_case("15b-survivor-time", {
+        "op": "survivor", "a": atom(id="z", indexed_at="2026-01-01T00:00:00Z"),
+        "b": atom(id="a", indexed_at="2026-01-02T00:00:00Z"),
+    })
+    write_case("15c-survivor-id", {
+        "op": "survivor", "a": atom(id="b", indexed_at="2026-01-01T00:00:00Z"),
+        "b": atom(id="a", indexed_at="2026-01-01T00:00:00Z"),
+    })
+    write_case("16-merge-additive", {
+        "op": "merge_additive",
+        "survivor": atom(id="s", tags=["a", "b"], metadata={"rel_path": "a.md", "x": "1"}, resolution=None),
+        "loser": atom(id="l", tags=["b", "c", "a"], metadata={"x": "2", "y": "3"}, resolution="Chosen"),
+    })
+    write_case("17-candidate-limit", {"op": "candidate_limit", "limit": 10})
+    write_case("17b-candidate-limit-min", {"op": "candidate_limit", "limit": 1})
+    write_case("17c-candidate-limit-max", {"op": "candidate_limit", "limit": 30})
+    write_case("17d-candidate-limit-overflow", {"op": "candidate_limit", "limit": 18446744073709551615})
+
+    write_case("18-rrf", {
+        "op": "rrf",
+        "arms": [
+            {"method": "fts", "ids": ["a", "b", "c"]},
+            {"method": "vector", "ids": ["c", "a", "d"]},
+        ],
+    })
+    write_case("18b-rrf-duplicate-tie", {
+        "op": "rrf",
+        "arms": [
+            {"method": "fts", "ids": ["dup", "dup", "z"]},
+            {"method": "vector", "ids": ["z"]},
+        ],
+    })
+    write_case("20-soft-label-boost", {
+        "op": "soft_label_boost", "query": "Kurultai deployment notes",
+        "results": [
+            ranked("r2", 0.8, 0, ["fts"], labels=[{"label_id": 1, "name": "Kurultai", "score": 0.4, "aliases": ["deploy"]}]),
+            ranked("r1", 0.9, 1, ["vector"], labels=[{"label_id": 2, "name": "Unrelated", "score": 0.9, "aliases": []}]),
+            ranked("r3", 0.7, 2, ["fts"]),
+        ],
+    })
+    write_case("21-quality-boost", {
+        "op": "quality_boost",
+        "results": [
+            ranked("a", 0.5, 0, ["fts"], metadata={"quality_score": "0.8"}),
+            ranked("b", 0.55, 1, ["fts"], metadata={"quality_score": "0.0"}),
+            ranked("c", 0.6, 2, ["fts"], lane="quarantine", metadata={"quality_score": "1.0"}),
+            ranked("d", 0.4, 3, ["fts"], metadata={"quality_score": "not-a-number"}),
+            ranked("e", 0.2, 4, ["fts"], metadata={"quality_score": "5"}),
+            ranked("f", 0.6, 5, ["fts"], metadata={"quality_score": "1"}),
+        ],
+    })
+    write_case("22-rerank-order", {
+        "op": "rerank_order",
+        "results": [
+            ranked("a", 0.2, 2, ["fts"]),
+            ranked("b", 0.9, 0, ["fts"]),
+            ranked("c", 0.5, 1, ["vector"]),
+            ranked("b", 0.1, 3, ["vector"]),
+        ],
+        "order": ["c", "missing", "c", "a"],
+    })
+    write_case("23-quality-score", {"op": "quality_score", "content": GOOD})
+    write_case("23b-quality-score-empty", {"op": "quality_score", "content": "   \n\t"})
+    write_case("23c-quality-score-punct", {"op": "quality_score", "content": "!!!"})
+    write_case("23d-quality-score-long", {"op": "quality_score", "content": " ".join(f"word{i}" for i in range(120))})
+
+    write_case("24-frontmatter", {
+        "op": "frontmatter",
+        "text": "\ufeff---\ntitle: \"My Note\"\ntags: [a, \"b\"]\n# comment\nempty:\n---\n# Body\n",
+    })
+    write_case("24a-frontmatter-double-bom", {
+        "op": "frontmatter", "text": "\ufeff\ufeff---\ntitle: Bom\n---\nBody\n",
+    })
+    write_case("24b-frontmatter-unclosed", {
+        "op": "frontmatter", "text": "---\ntitle: X\nbody without closing delimiter\n",
+    })
+    write_case("24c-frontmatter-empty-body", {
+        "op": "frontmatter", "text": "---\ntitle: X\n---",
+    })
+    write_case("25-parse-tags", {
+        "op": "parse_tags", "raw": " [ \"alpha\", 'beta', , gamma, \"\" ] ",
+    })
+    write_case("25b-parse-tags-none", {"op": "parse_tags", "raw": None})
+    write_case("26-hashtag-tags", {
+        "op": "hashtag_tags",
+        "body": "# Heading\n#alpha #beta\n#gamma\nnot a tag\n#bad-tag\n#good_1 #alpha\n#\n",
+    })
+    write_case("27-chunk-markdown", {
+        "op": "chunk_markdown",
+        "body": "intro line\n## Section One\nline a\n### Sub\nline b\n## Empty\n## Two\nline c\n## Long\n",
+    })
+    write_case("27b-chunk-markdown-split", {
+        "op": "chunk_markdown",
+        "body": "## Long\n" + " ".join(f"w{i}" for i in range(405)) + "\n",
+    })
+    write_case("28-atomize-markdown", {
+        "op": "atomize_markdown", "source": "notes", "rel_path": "notes/file.md",
+        "text": "---\ntitle: My Note\ntags: [alpha, beta]\n---\n## Intro\nHello #ignored world.\n## Details\nMore text #beta\n",
+    })
+    write_case("28b-atomize-markdown-fallback", {
+        "op": "atomize_markdown", "source": "notes", "rel_path": "dir/my-note_v1.md",
+        "text": "Plain body paragraph with #tag_one and #tag_two.\n",
+    })
+    write_case("28c-atomize-markdown-empty", {
+        "op": "atomize_markdown", "source": "notes", "rel_path": "empty.md", "text": "---\ntitle: X\n---\n",
+    })
+    write_case("29-atomize-plain", {
+        "op": "atomize_plain", "source": "notes", "rel_path": "dir/alpha-note.md",
+        "text": "\n  Plain text line one.\nLine two.  \n",
+    })
+    write_case("29b-atomize-plain-empty", {
+        "op": "atomize_plain", "source": "notes", "rel_path": "empty.txt", "text": " \n ",
+    })
+    write_case("30-project-normalize", {"op": "project_normalize", "project": "  Team-Alpha  "})
+    write_case("30b-project-normalize-long", {
+        "op": "project_normalize", "project": "A" * 70 + "tail",
+    })
+    write_case("31-resolve-project-explicit", {
+        "op": "resolve_project", "explicit": " Explicit ", "env": "ENV",
+    })
+    write_case("31b-resolve-project-env", {
+        "op": "resolve_project", "explicit": "  ", "env": "Env-Proj",
+    })
+    write_case("31c-resolve-project-default", {
+        "op": "resolve_project", "explicit": None, "env": None,
+    })
+
+    write_case("32-write-policy-solo-cli", {
+        "op": "write_policy", "mode": "solo", "transport": "cli", "agent_id": "cli",
+        "namespace": None, "metadata": {"k": "v"},
+    })
+    write_case("32b-write-policy-shared-mcp", {
+        "op": "write_policy", "mode": "shared_closed", "transport": "mcp", "agent_id": "cursor",
+        "namespace": "team-a",
+        "metadata": {"write_transport": "spoof", "agent_id": "spoof", "project_id": "old", "keep": "yes"},
+    })
+    write_case("32c-write-policy-shared-cli", {
+        "op": "write_policy", "mode": "shared_closed", "transport": "cli", "agent_id": None,
+        "namespace": None, "metadata": {},
+    })
+    write_case("32d-write-policy-shared-http", {
+        "op": "write_policy", "mode": "shared_closed", "transport": "http", "agent_id": None,
+        "namespace": None, "metadata": {},
+    })
+    for idx, actor in enumerate(["http:agent:x", "ingest:x:y", "mcp:foo", "cli", "CLi :abc", "", "  cli :x"]):
+        write_case(f"33-actor-transport-{idx}", {"op": "actor_transport", "actor": actor})
+
+    now = 2_000_000_000
+    base = {"op": "tier_classify", "now": now, "hot_access_days": 7, "hot_index_hours": 48, "cold_days": 180}
+    write_case("34-tier-hot-access", {**base, "indexed_at": now - 1_000_000, "last_accessed_at": now - 10_000})
+    write_case("34b-tier-hot-index", {**base, "indexed_at": now - 1_000, "last_accessed_at": now - 1_000_000})
+    write_case("34c-tier-hot-boundary", {**base, "indexed_at": now - 1_000_000, "last_accessed_at": now - 7 * 86400})
+    write_case("34d-tier-warm", {**base, "indexed_at": now - 10 * 86400, "last_accessed_at": now - 10 * 86400})
+    write_case("34e-tier-cold", {**base, "indexed_at": now - 181 * 86400, "last_accessed_at": now - 181 * 86400})
+    write_case("34f-tier-warm-mixed", {**base, "indexed_at": now - 200 * 86400, "last_accessed_at": now - 100 * 86400})
+
+    write_case("35-bloodql-full", {
+        "op": "bloodql",
+        "query": 'search "kurultai deploy" project Team-A limit 5 tags ops,release all',
+    })
+    write_case("35b-bloodql-defaults", {"op": "bloodql", "query": "recall onboarding"})
+    write_case("35c-bloodql-cite", {"op": "bloodql", "query": "cite 'some quote' project Default"})
+    write_case("35d-bloodql-who", {"op": "bloodql", "query": 'who_knows "who owns sqlite?" trusted'})
+    write_case("35e-bloodql-tags-quoted", {"op": "bloodql", "query": 'search foo tags "a, b"'})
+    write_case("35f-bloodql-escaped", {"op": "bloodql", "query": 'search "say \\"hi\\""'})
+
+    error_queries = [
+        ("36a-bloodql-empty", "", "empty_query"),
+        ("36b-bloodql-unknown-op", "find foo", "unknown_op"),
+        ("36c-bloodql-missing-query", "search", "missing_query"),
+        ("36d-bloodql-unterminated", 'search "foo', "syntax_error"),
+        ("36e-bloodql-missing-space", 'search "foo"limit 2', "syntax_error"),
+        ("36f-bloodql-cite-limit", "cite foo limit 2", "unsupported_clause"),
+        ("36g-bloodql-cite-tags", "cite foo tags a,b", "unsupported_clause"),
+        ("36h-bloodql-limit-zero", "search foo limit 0", "limit_out_of_range"),
+        ("36i-bloodql-limit-high", "search foo limit 51", "limit_out_of_range"),
+        ("36j-bloodql-limit-invalid", "search foo limit abc", "invalid_limit"),
+        ("36k-bloodql-dup-project", "search foo project a project b", "duplicate_clause"),
+        ("36l-bloodql-tags-empty", 'search foo tags ""', "invalid_tags"),
+        ("36m-bloodql-mode-conflict", "search foo trusted all", "conflicting_mode"),
+        ("36n-bloodql-unknown-clause", "search foo sort asc", "unknown_clause"),
+        ("36o-bloodql-dangling-escape", 'search "foo\\', "syntax_error"),
+        ("36p-bloodql-missing-project", "search foo project", "missing_clause_value"),
+        ("36q-bloodql-missing-limit", "search foo limit", "missing_clause_value"),
+    ]
+    for name, query, expected_code in error_queries:
+        inp = {"op": "bloodql", "query": query}
+        exp = ref.run(inp)
+        assert exp["ok"] is False and exp["error"]["code"] == expected_code, (name, exp)
+        write_case(name, inp)
+
+    write_case("37-ping", {"op": "ping"})
+
+    malformed = FIXTURES / "99-malformed.input.txt"
+    malformed.write_text('{"op": "ping"', encoding="utf-8")
+    (FIXTURES / "99-malformed.expected.json").write_text(
+        json.dumps({"__error__": True}, indent=2) + "\n", encoding="utf-8")
+    print(f"generated {len(list(FIXTURES.glob('*.input.*')))} fixtures")
+
+
+if __name__ == "__main__":
+    main()

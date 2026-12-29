@@ -1,0 +1,4 @@
+{
+  "op": "bloodql",
+  "query": "cite 'some quote' project Default"
+}

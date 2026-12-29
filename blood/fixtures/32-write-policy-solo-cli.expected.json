@@ -1,0 +1,10 @@
+{
+  "actor": "cli:cli",
+  "contains_writes": false,
+  "promote_allowed": true,
+  "stamped": {
+    "agent_id": "cli",
+    "k": "v",
+    "write_transport": "cli"
+  }
+}
