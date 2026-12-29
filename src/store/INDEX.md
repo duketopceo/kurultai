@@ -2,8 +2,8 @@
 index: kurultai/v1
 folder: src/store
 parent: src/INDEX.md
-updated: 2026-12-28
-version: 33
+updated: 2026-12-29
+version: 34
 ---
 
 # `src/store`
@@ -21,11 +21,12 @@ _None._
 |------|------|-------|---------|-------|-----|-----------|
 | [`oauth.rs`](oauth.rs) | OAuth clients, single-use codes and rotating hashed tokens (SQLite) | `src/error` · `rusqlite` | `src/store/mod.rs` · `src/http/oauth/token.rs` · `src/http/oauth/authorize.rs` | 2026-12-27 | 8 | 2026-12-27 schema 28 expectation (#607) · 2026-12-27 migration test expects schema 27 · 2026-12-25 revoked codes stay dead test · 2026-12-25 list and delete OAuth clients |
 | [`migrations.rs`](migrations.rs) | SQLite schema migrations + `ensure_multivec_table` (lazy `atoms_multivec`) | `src/error` | `src/export/mod.rs` · `src/http/ingest.rs` · `src/ontology/mod.rs` · `src/quality/gate.rs` · `src/quality/near_dupe.rs` | 2026-12-27 | 19 | 2026-12-27 migration 28 atom_archive (#607) · 2026-12-27 migration 27 `atom_pending_removal` (#607) · 2026-12-25 a set-up vector table is not rewritten on open (#624) · 2026-12-25 migration 26: vector provenance (#622) |
-| [`mod.rs`](mod.rs) | Store trait, open_store, SqliteVecStore, multivec lane | `src/error` · `src/hashutil` · `src/memory` · `src/types` | `src/export/mod.rs` · `src/http/ingest.rs` · `src/ontology/mod.rs` · `src/quality/gate.rs` · `src/app/context.rs` · `src/http/device_auth.rs` · `src/http/device.rs` · `src/collections.rs` | 2026-12-28 | 44 | 2026-12-28 scan cursors, processor scope invalidation and written IDs from `upsert_changed`; epoch only on change; FTS lookup only for unchanged rows · 2026-12-28 default writer-only reads; lazy HTTP reader pool opens readers on demand · 2026-12-28 source exclusion before SQL limits; SQLite KNN widens until full or exhausted |
-| [`postgres.rs`](postgres.rs) | Optional PostgresStore (--features postgres) | `src/error` · `src/hashutil` · `src/hub/activity.rs` · `src/memory` · `src/types` | `src/export/mod.rs` · `src/http/ingest.rs` · `src/ontology/mod.rs` · `src/quality/gate.rs` · `src/quality/near_dupe.rs` | 2026-12-28 | 32 | 2026-12-28 persisted scan cursors/processor scope and written IDs from `upsert_changed` · 2026-12-28 source exclusion and trusted lane in SQL search predicates · 2026-12-28 weaker row lock, pending lock first, deadlock retry (#607) |
+| [`mod.rs`](mod.rs) | Store trait, open_store, SqliteVecStore, multivec lane | `src/error` · `src/hashutil` · `src/memory` · `src/types` | `src/export/mod.rs` · `src/http/ingest.rs` · `src/ontology/mod.rs` · `src/quality/gate.rs` · `src/app/context.rs` · `src/http/device_auth.rs` · `src/http/device.rs` · `src/collections.rs` | 2026-12-29 | 45 | 2026-12-29 batched `get_chunk_neighbors` grouped IN with 500-index slices; required Store method; multi-chunk test · 2026-12-28 scan cursors, processor scope invalidation and written IDs from `upsert_changed`; epoch only on change; FTS lookup only for unchanged rows · 2026-12-28 default writer-only reads; lazy HTTP reader pool opens readers on demand |
+| [`postgres.rs`](postgres.rs) | Optional PostgresStore (--features postgres) | `src/error` · `src/hashutil` · `src/hub/activity.rs` · `src/memory` · `src/types` | `src/export/mod.rs` · `src/http/ingest.rs` · `src/ontology/mod.rs` · `src/quality/gate.rs` · `src/quality/near_dupe.rs` | 2026-12-29 | 33 | 2026-12-29 batched `get_chunk_neighbors` via UNNEST with team-scope test · 2026-12-28 persisted scan cursors/processor scope and written IDs from `upsert_changed` · 2026-12-28 source exclusion and trusted lane in SQL search predicates |
 
 ## Recent
 
+- 2026-12-29 — perf recovery U6: batched `get_chunk_neighbors` on SQLite (grouped IN, 500-index slices) and Postgres (UNNEST); required Store method; multi-chunk and Postgres team-scope tests
 - 2026-12-28 — perf recovery U5: scan cursor and processor-scope metadata; `upsert_changed` returns written IDs and skips unchanged rows; epoch bumps only on change; FTS lookup deferred
 - 2026-12-28 — `mod.rs`: default store is writer-only; serve opts into lazy fixed-slot reader pool (cap 8), one warning then writer fallback
 - 2026-12-28 — `mod.rs`/`postgres.rs`: excluded sources filtered at SQL limit; SQLite KNN widens without cap

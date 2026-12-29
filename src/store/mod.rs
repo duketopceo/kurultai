@@ -16,7 +16,7 @@ pub use oauth::{
     OAuthCode, OAuthSeat, RefreshGrant, RefreshOutcome,
 };
 use rusqlite::{params, Connection, OptionalExtension};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::ops::Deref;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, OnceLock, PoisonError, TryLockError};
@@ -513,6 +513,49 @@ pub struct IngestionJob {
     pub completed_at: Option<String>,
 }
 
+/// Direction of a markdown chunk neighbor relative to its hit.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ChunkNeighborDirection {
+    Prev,
+    Next,
+}
+
+/// One neighbor chunk needed for a ranked markdown hit.
+#[derive(Debug, Clone)]
+pub struct ChunkNeighborRequest {
+    /// Hit atom id that will receive the neighbor text.
+    pub atom_id: String,
+    pub source: String,
+    pub rel_path: String,
+    pub chunk_index: u32,
+    pub direction: ChunkNeighborDirection,
+}
+
+fn group_chunk_neighbor_requests(
+    requests: &[ChunkNeighborRequest],
+) -> BTreeMap<(&str, &str), Vec<&ChunkNeighborRequest>> {
+    let mut groups: BTreeMap<(&str, &str), Vec<&ChunkNeighborRequest>> = BTreeMap::new();
+    for req in requests {
+        groups
+            .entry((req.source.as_str(), req.rel_path.as_str()))
+            .or_default()
+            .push(req);
+    }
+    groups
+}
+
+fn add_neighbor_matches(
+    group: &[&ChunkNeighborRequest],
+    by_index: &HashMap<u32, KnowledgeAtom>,
+    out: &mut HashMap<(String, ChunkNeighborDirection), KnowledgeAtom>,
+) {
+    for req in group {
+        if let Some(atom) = by_index.get(&req.chunk_index) {
+            out.insert((req.atom_id.clone(), req.direction), atom.clone());
+        }
+    }
+}
+
 /// Storage backend for knowledge atoms and their embeddings.
 #[async_trait::async_trait]
 pub trait Store: Send + Sync {
@@ -876,6 +919,13 @@ pub trait Store: Send + Sync {
             .await?
             .filter(|atom| filter.admits(atom)))
     }
+
+    /// Resolve every markdown chunk neighbor in one store operation.
+    async fn get_chunk_neighbors(
+        &self,
+        requests: &[ChunkNeighborRequest],
+        filter: &SearchFilter,
+    ) -> Result<HashMap<(String, ChunkNeighborDirection), KnowledgeAtom>>;
 
     /// True when atom `id` already has `content_hash` and a stored vector (hash-skip re-embed).
     async fn has_fresh_embedding(
@@ -2128,19 +2178,41 @@ fn same_vector(new: Option<&[f32]>, old: &[f32]) -> bool {
     })
 }
 
-/// Neighbor-chunk lookup. The two `json_extract` expressions must stay
-/// textually equal to `idx_atoms_chunk` (see `migrations::ensure_chunk_index`)
-/// or SQLite scans every atom of the source.
+/// Chunk lookup prefix shared by single-row and batched neighbor lookups.
+/// The `json_extract` expressions must stay textually equal to
+/// `idx_atoms_chunk` (see `migrations::ensure_chunk_index`) or SQLite scans
+/// every atom of the source.
+fn chunk_lookup_prefix() -> &'static str {
+    "source = ?1
+     AND json_extract(metadata_json, '$.rel_path') = ?2
+     AND CAST(json_extract(metadata_json, '$.chunk_index') AS INTEGER)"
+}
+
 fn chunk_meta_sql() -> String {
     format!(
         "SELECT {} FROM knowledge_atoms
-         WHERE source = ?1
-           AND json_extract(metadata_json, '$.rel_path') = ?2
-           AND CAST(json_extract(metadata_json, '$.chunk_index') AS INTEGER) = ?3
+         WHERE {} = ?3
            AND {}
          LIMIT 1",
         ATOM_COLUMNS,
+        chunk_lookup_prefix(),
         sqlite_team_lane_sql(4)
+    )
+}
+
+fn chunk_neighbors_sql(chunk_len: usize) -> String {
+    let placeholders = (0..chunk_len)
+        .map(|i| format!("?{}", i + 3))
+        .collect::<Vec<_>>()
+        .join(", ");
+    format!(
+        "SELECT {}, CAST(json_extract(metadata_json, '$.chunk_index') AS INTEGER)
+           AS matched_chunk_index FROM knowledge_atoms
+         WHERE {} IN ({placeholders})
+           AND {}",
+        ATOM_COLUMNS,
+        chunk_lookup_prefix(),
+        sqlite_team_lane_sql(chunk_len + 3)
     )
 }
 
@@ -2156,6 +2228,8 @@ pub struct SqliteVecStore {
     atom_epoch: std::sync::atomic::AtomicU64,
     /// Access times not yet written because another writer held the lock.
     pending_touches: Mutex<std::collections::HashMap<String, String>>,
+    #[cfg(test)]
+    neighbor_batch_calls: std::sync::atomic::AtomicUsize,
 }
 
 /// Most access times held back while the store is busy.
@@ -2201,6 +2275,8 @@ impl SqliteVecStore {
             embed_dim,
             atom_epoch: std::sync::atomic::AtomicU64::new(0),
             pending_touches: Mutex::default(),
+            #[cfg(test)]
+            neighbor_batch_calls: std::sync::atomic::AtomicUsize::new(0),
         };
         if reader_pool_mode == ReaderPoolMode::Lazy {
             store.enable_lazy_reader_pool();
@@ -2253,6 +2329,8 @@ impl SqliteVecStore {
             embed_dim,
             atom_epoch: std::sync::atomic::AtomicU64::new(0),
             pending_touches: Mutex::default(),
+            #[cfg(test)]
+            neighbor_batch_calls: std::sync::atomic::AtomicUsize::new(0),
         })
     }
 
@@ -2614,6 +2692,12 @@ impl SqliteVecStore {
             }
         }
         Ok(())
+    }
+
+    #[cfg(test)]
+    pub(crate) fn neighbor_batch_calls(&self) -> usize {
+        self.neighbor_batch_calls
+            .load(std::sync::atomic::Ordering::Relaxed)
     }
 
     /// A connection for a read that writes nothing: the first idle or empty
@@ -3926,6 +4010,60 @@ impl Store for SqliteVecStore {
         )
         .optional()
         .map_err(|e| KurultaiError::Store(format!("get_by_chunk_meta: {e}")))
+    }
+
+    async fn get_chunk_neighbors(
+        &self,
+        requests: &[ChunkNeighborRequest],
+        filter: &SearchFilter,
+    ) -> Result<HashMap<(String, ChunkNeighborDirection), KnowledgeAtom>> {
+        #[cfg(test)]
+        self.neighbor_batch_calls
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let mut out = HashMap::new();
+        let groups = group_chunk_neighbor_requests(requests);
+        if groups.is_empty() {
+            return Ok(out);
+        }
+        let conn = self.read()?;
+        for ((source, rel_path), group) in groups {
+            let indices: BTreeSet<u32> = group.iter().map(|req| req.chunk_index).collect();
+            let indices: Vec<u32> = indices.into_iter().collect();
+            let mut by_index: HashMap<u32, KnowledgeAtom> = HashMap::new();
+            for chunk in indices.chunks(IN_CHUNK) {
+                let sql = chunk_neighbors_sql(chunk.len());
+                let mut binds: Vec<rusqlite::types::Value> = Vec::with_capacity(chunk.len() + 4);
+                binds.push(rusqlite::types::Value::Text(source.to_string()));
+                binds.push(rusqlite::types::Value::Text(rel_path.to_string()));
+                binds.extend(
+                    chunk
+                        .iter()
+                        .map(|idx| rusqlite::types::Value::Integer(*idx as i64)),
+                );
+                binds.push(match filter.hub_team_scope() {
+                    Some(team) => rusqlite::types::Value::Text(team.to_string()),
+                    None => rusqlite::types::Value::Null,
+                });
+                let mut stmt = conn.prepare(&sql).map_err(|e| {
+                    KurultaiError::Store(format!("get_chunk_neighbors prepare: {e}"))
+                })?;
+                let rows = stmt
+                    .query_map(rusqlite::params_from_iter(binds.iter()), |row| {
+                        Ok((row_to_atom(row)?, row.get::<_, i64>("matched_chunk_index")?))
+                    })
+                    .map_err(|e| KurultaiError::Store(format!("get_chunk_neighbors query: {e}")))?;
+                for row in rows {
+                    let (atom, matched) = row.map_err(|e| {
+                        KurultaiError::Store(format!("get_chunk_neighbors row: {e}"))
+                    })?;
+                    if let Ok(idx) = u32::try_from(matched) {
+                        by_index.entry(idx).or_insert(atom);
+                    }
+                }
+            }
+            add_neighbor_matches(&group, &by_index, &mut out);
+        }
+        Ok(out)
     }
 
     async fn has_fresh_embedding(
@@ -7053,7 +7191,7 @@ fn restore_atom(conn: &Connection, id: &str, embed_dim: usize) -> Result<bool> {
 
 /// Hub lane for single-row lookups; parameter `n` is the team id, NULL when
 /// unscoped. Mirrors [`SearchFilter::admits`].
-fn sqlite_team_lane_sql(n: u8) -> String {
+fn sqlite_team_lane_sql(n: usize) -> String {
     format!(
         "(?{n} IS NULL OR visibility = 'company' \
          OR (visibility = 'team' AND json_extract(metadata_json, '$.team_id') = ?{n}))"
@@ -7922,6 +8060,64 @@ mod tests {
             plan.contains("idx_atoms_chunk (source=? AND <expr>=? AND <expr>=?)"),
             "neighbor lookup scans the whole source: {plan}"
         );
+    }
+
+    #[test]
+    fn chunk_neighbor_batch_lookup_uses_the_expression_index() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = SqliteVecStore::open(dir.path().join("store.db"), 4).unwrap();
+        let conn = store.read().unwrap();
+        let mut stmt = conn
+            .prepare(&format!("EXPLAIN QUERY PLAN {}", chunk_neighbors_sql(2)))
+            .unwrap();
+        let plan: Vec<String> = stmt
+            .query_map(params!["s", "p", 0_i64, 1_i64, None::<String>], |r| {
+                r.get(3)
+            })
+            .unwrap()
+            .collect::<std::result::Result<_, _>>()
+            .unwrap();
+        let plan = plan.join("\n");
+        assert!(
+            plan.contains("idx_atoms_chunk (source=? AND <expr>=? AND <expr>=?)"),
+            "neighbor batch lookup scans the whole source: {plan}"
+        );
+    }
+
+    #[tokio::test]
+    async fn chunk_neighbors_span_multiple_sqlite_batches() {
+        let store = temp_store(4);
+        let last = IN_CHUNK as u32 + 5;
+        let atoms: Vec<KnowledgeAtom> = (0..=last)
+            .map(|idx| {
+                let mut atom =
+                    sample_atom(&format!("c{idx}"), "big", &format!("neighbor {idx}"), None);
+                atom.visibility = VisibilityScope::Team;
+                atom.metadata.insert("team_id".into(), "eng".into());
+                atom.metadata.insert("rel_path".into(), "big.md".into());
+                atom.metadata.insert("chunk_index".into(), idx.to_string());
+                atom
+            })
+            .collect();
+        store.upsert_batch(&atoms).await.unwrap();
+        let requests: Vec<ChunkNeighborRequest> = (0..=last)
+            .map(|idx| ChunkNeighborRequest {
+                atom_id: format!("hit{idx}"),
+                source: "markdown".into(),
+                rel_path: "big.md".into(),
+                chunk_index: idx,
+                direction: ChunkNeighborDirection::Prev,
+            })
+            .collect();
+        let filter = SearchFilter::default().with_hub_team(Some("eng"));
+        let got = store.get_chunk_neighbors(&requests, &filter).await.unwrap();
+        assert_eq!(got.len(), requests.len());
+        for req in &requests {
+            let atom = got
+                .get(&(req.atom_id.clone(), req.direction))
+                .expect("neighbor returned");
+            assert_eq!(atom.id, format!("c{}", req.chunk_index));
+        }
     }
 
     #[test]

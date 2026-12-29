@@ -3542,6 +3542,18 @@ mod tests {
         ) -> crate::Result<Option<crate::types::KnowledgeAtom>> {
             Ok(None)
         }
+        async fn get_chunk_neighbors(
+            &self,
+            _requests: &[crate::store::ChunkNeighborRequest],
+            _filter: &crate::store::SearchFilter,
+        ) -> crate::Result<
+            std::collections::HashMap<
+                (String, crate::store::ChunkNeighborDirection),
+                crate::types::KnowledgeAtom,
+            >,
+        > {
+            Ok(std::collections::HashMap::new())
+        }
         async fn has_fresh_embedding(
             &self,
             _id: &str,

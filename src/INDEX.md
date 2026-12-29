@@ -2,8 +2,8 @@
 index: kurultai/v1
 folder: src
 parent: INDEX.md
-updated: 2026-12-28
-version: 42
+updated: 2026-12-29
+version: 43
 ---
 
 # `src`
@@ -70,6 +70,7 @@ version: 42
 
 ## Recent
 
+- 2026-12-29 — perf recovery U6: batched markdown neighbor expansion in store/query/brain; required batch method with Postgres team-scope and SQLite multi-chunk tests
 - 2026-12-28 — perf recovery U5: persisted scan cursors, processor-scope invalidation, changed-only pipeline/store writes, scoped near-dupe
 - 2026-12-28 — CLI commands scope index runtime: reads/status avoid connectors; daemon starts serving before lazy ingest init
 - 2026-12-28 — `main.rs`: daemon serve uses lazy reader bootstrap; CLI commands remain writer-only

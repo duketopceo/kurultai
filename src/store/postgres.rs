@@ -4,10 +4,11 @@
 
 use super::{
     demotions, last_per_id, reconcile_kept_key, reconcile_status_key, replacement_is_noop,
-    replacement_set, restorations, restored_lane, upsert_keeps_vector, ArchivedAtom, DueRemoval,
-    GateStanding, IngestionJob, LaneRow, Replacement, SearchFilter, SourceRow, Store,
-    DEFAULT_PROJECT, DUPLICATE_QUARANTINED, GATE_STANDING_COLUMNS, IN_CHUNK, MIN_EMBEDDING_NORM,
-    PURGE_MIN_AGE_HOURS, PURGE_MIN_SCANS, RESTORED_KEY, TRUSTED_HOLDER,
+    replacement_set, restorations, restored_lane, upsert_keeps_vector, ArchivedAtom,
+    ChunkNeighborDirection, ChunkNeighborRequest, DueRemoval, GateStanding, IngestionJob, LaneRow,
+    Replacement, SearchFilter, SourceRow, Store, DEFAULT_PROJECT, DUPLICATE_QUARANTINED,
+    GATE_STANDING_COLUMNS, IN_CHUNK, MIN_EMBEDDING_NORM, PURGE_MIN_AGE_HOURS, PURGE_MIN_SCANS,
+    RESTORED_KEY, TRUSTED_HOLDER,
 };
 use crate::error::{KurultaiError, Result};
 use crate::hashutil::sha256_hex;
@@ -2402,6 +2403,72 @@ impl Store for PostgresStore {
         row.map(|r| Self::atom_from_row(&r)).transpose()
     }
 
+    async fn get_chunk_neighbors(
+        &self,
+        requests: &[ChunkNeighborRequest],
+        filter: &SearchFilter,
+    ) -> Result<HashMap<(String, ChunkNeighborDirection), KnowledgeAtom>> {
+        if requests.is_empty() {
+            return Ok(HashMap::new());
+        }
+        let atom_ids: Vec<&str> = requests.iter().map(|req| req.atom_id.as_str()).collect();
+        let sources: Vec<&str> = requests.iter().map(|req| req.source.as_str()).collect();
+        let rel_paths: Vec<&str> = requests.iter().map(|req| req.rel_path.as_str()).collect();
+        let indices: Vec<i32> = requests.iter().map(|req| req.chunk_index as i32).collect();
+        let directions: Vec<&str> = requests
+            .iter()
+            .map(|req| match req.direction {
+                ChunkNeighborDirection::Prev => "prev",
+                ChunkNeighborDirection::Next => "next",
+            })
+            .collect();
+        let (vis_sql, vis_binds, _) = Self::hub_visibility_sql(filter, 6);
+        let sql = format!(
+            "SELECT {ATOM_SELECT}, r.request_atom_id AS neighbor_atom_id,
+                    r.direction AS neighbor_direction
+             FROM UNNEST($1::text[], $2::text[], $3::text[], $4::int[], $5::text[])
+               AS r(request_atom_id, req_source, req_rel_path, req_chunk_index, direction)
+             JOIN knowledge_atoms ON knowledge_atoms.source = r.req_source
+               AND ({METADATA_JSONB}->>'rel_path') = r.req_rel_path
+               AND ({METADATA_JSONB}->>'chunk_index')::int = r.req_chunk_index
+             WHERE TRUE{vis_sql}"
+        );
+        let mut query = sqlx::query(&sql)
+            .bind(&atom_ids)
+            .bind(&sources)
+            .bind(&rel_paths)
+            .bind(&indices)
+            .bind(&directions);
+        for bind in &vis_binds {
+            query = query.bind(bind);
+        }
+        let rows = query
+            .fetch_all(&self.pool)
+            .await
+            .map_err(|e| KurultaiError::Store(format!("get_chunk_neighbors: {e}")))?;
+        let mut out = HashMap::new();
+        for row in &rows {
+            let atom = Self::atom_from_row(row)?;
+            let atom_id: String = row
+                .try_get("neighbor_atom_id")
+                .map_err(|e| KurultaiError::Store(format!("neighbor_atom_id: {e}")))?;
+            let direction_raw: String = row
+                .try_get("neighbor_direction")
+                .map_err(|e| KurultaiError::Store(format!("neighbor_direction: {e}")))?;
+            let direction = match direction_raw.as_str() {
+                "prev" => ChunkNeighborDirection::Prev,
+                "next" => ChunkNeighborDirection::Next,
+                other => {
+                    return Err(KurultaiError::Store(format!(
+                        "get_chunk_neighbors: unknown direction {other}"
+                    )))
+                }
+            };
+            out.entry((atom_id, direction)).or_insert(atom);
+        }
+        Ok(out)
+    }
+
     async fn has_fresh_embedding(
         &self,
         id: &str,
@@ -3947,6 +4014,68 @@ mod tests {
         }
         for team in ["eng", "sales"] {
             store.delete_atom(&format!("{team}-{run}")).await.unwrap();
+        }
+    }
+
+    #[tokio::test]
+    async fn chunk_neighbors_respect_team_scope_when_teams_share_keys() {
+        let Some(store) = test_store().await else {
+            return;
+        };
+        let run = uuid::Uuid::new_v4();
+        let shared = format!("shared-{run}/README.md");
+        for team in ["sales", "eng"] {
+            for chunk_index in 0..=2 {
+                let id = format!("{team}-{run}-{chunk_index}");
+                let mut atom = sample_scoped(&id, "chunk", VisibilityScope::Team, Some(team));
+                atom.metadata.insert("rel_path".into(), shared.clone());
+                atom.metadata
+                    .insert("chunk_index".into(), chunk_index.to_string());
+                store.upsert(&atom).await.unwrap();
+            }
+        }
+        let filter = SearchFilter::default().with_hub_team(Some("eng"));
+        let requests = [
+            ChunkNeighborRequest {
+                atom_id: "hit-1".into(),
+                source: "markdown".into(),
+                rel_path: shared.clone(),
+                chunk_index: 0,
+                direction: ChunkNeighborDirection::Prev,
+            },
+            ChunkNeighborRequest {
+                atom_id: "hit-1".into(),
+                source: "markdown".into(),
+                rel_path: shared.clone(),
+                chunk_index: 2,
+                direction: ChunkNeighborDirection::Next,
+            },
+        ];
+        let got = store.get_chunk_neighbors(&requests, &filter).await.unwrap();
+        assert_eq!(got.len(), 2);
+        let prev = got
+            .get(&("hit-1".into(), ChunkNeighborDirection::Prev))
+            .expect("eng prev neighbor");
+        assert_eq!(prev.id, format!("eng-{run}-0"));
+        let next = got
+            .get(&("hit-1".into(), ChunkNeighborDirection::Next))
+            .expect("eng next neighbor");
+        assert_eq!(next.id, format!("eng-{run}-2"));
+        assert!(!got
+            .values()
+            .any(|atom| atom.id.starts_with(&format!("sales-{run}"))));
+        assert!(store
+            .get_chunk_neighbors(&[], &filter)
+            .await
+            .unwrap()
+            .is_empty());
+        for team in ["eng", "sales"] {
+            for chunk_index in 0..=2 {
+                store
+                    .delete_atom(&format!("{team}-{run}-{chunk_index}"))
+                    .await
+                    .unwrap();
+            }
         }
     }
 

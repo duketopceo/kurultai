@@ -344,11 +344,11 @@ impl BrainService {
         )
         .await?;
         let degraded = outcome.degraded;
-        let mut results = outcome.results;
+        let mut results =
+            expand_markdown_context_scoped(&self.store, outcome.results, &hub_filter).await?;
         // Hub RBAC (#115): enforce the caller's lane in Rust as well as in the
-        // store's SQL. No-op without a hub team scope.
-        results.retain(|r| hub_filter.admits(&r.atom));
-        let mut results = expand_markdown_context_scoped(&self.store, results, &hub_filter).await?;
+        // store's SQL. No-op without a hub team scope. Summary merges leave the
+        // scope fields unchanged, so one pass after expansion is sufficient.
         results.retain(|r| hub_filter.admits(&r.atom));
         stamp_degraded(&mut results, &degraded);
         Ok((results, degraded))

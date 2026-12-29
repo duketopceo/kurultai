@@ -1,8 +1,8 @@
 ---
 index: kurultai/v1
 folder: .
-updated: 2026-12-28
-version: 57
+updated: 2026-12-29
+version: 58
 ---
 
 # `.`
@@ -75,6 +75,7 @@ Live product queue: [`docs/plans/phase-6-next-work-orders.md`](docs/plans/phase-
 
 ## Recent
 
+- 2026-12-29 — perf recovery U6: batched markdown neighbor expansion with one post-expansion hub lane filter; required batch method and Postgres team-scope test
 - 2026-12-28 — perf recovery U5: persisted incremental scan cursors and processor scope; no-op index returns before gate, changed-only writes and maintenance
 - 2026-12-28 — perf recovery U4: read/status commands build no index runtime or connectors; daemon serves health before lazy ingest init
 - 2026-12-28 — perf recovery U3: default SQLite store opens zero readers; HTTP serve uses a lazy capped reader pool

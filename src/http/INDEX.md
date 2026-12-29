@@ -2,8 +2,8 @@
 index: kurultai/v1
 folder: src/http
 parent: src/INDEX.md
-updated: 2026-12-28
-version: 42
+updated: 2026-12-29
+version: 43
 ---
 
 # `src/http`
@@ -37,7 +37,7 @@ version: 42
 | [`hub_listen.rs`](hub_listen.rs) | Pure bind × auth start-fail (HUB-3) | `src/http/auth.rs` · `src/error` | `src/http/mod.rs` · `src/main.rs` | 2026-09-15 | 2 | 2026-09-15 `resolve_listen_socket_flag` + `resolve_tailscale_ip` for `--bind` (#329) |
 | [`ingest.rs`](ingest.rs) | Opt-in POST /ingest dump; `remote_ingest` flag admits secret-authenticated non-loopback callers | `src/embed` · `src/hashutil` · `src/ingest` · `src/quality` · `src/store` · `src/features` | `src/daemon/mod.rs` · `src/connectors/inbox.rs` · `src/connectors/json.rs` · `src/connectors/markdown.rs` · `src/query/hybrid.rs` | 2026-12-27 | 4 | 2026-12-27 only a trusted copy claims a hash within a batch (#607) · 2026-12-25 vectors record their model (#622) · 2026-10-03 remote_ingest flag + peer audit log |
 | [`mcp.rs`](mcp.rs) | MCP HTTP/SSE transport — shared secret → read-only; seat token → full surface + stamped WriteContext | `src/mcp` · `src/write_policy` | `src/daemon/mod.rs` · `src/doctor.rs` · `src/http/mod.rs` · `src/mcp/server.rs` | 2026-12-25 | 12 | 2026-12-25 team keys: closed-by-default reads, `/mcp` gate, limits after the lane (#606) · 2026-12-25 proposals are attributed to the seat label and codename; stdio keeps the `mcp:` prefix · 2026-12-25 seat instance stamps `device_id` only with `provenance_scope` on · 2026-12-22 OAuth access tokens and 401 resource-metadata challenge · 2026-11-09 `mcp_http_enabled()` flag helper · 2026-09-30 `McpAuth` seat-token auth via `resolve_agent_by_key_hash` + `X-Kurultai-*` stamp headers (plan 2026-09-28-001 U4) · 2026-08-16 indexed (v1 seed) |
-| [`mod.rs`](mod.rs) | Axum daemon: /api/*, /ui/, /auth/*, /connect, optional /mcp SSE | `src/brain` · `src/daemon` · `src/error` · `src/mcp` · `src/metrics` · `src/http/agents.rs` · `src/http/hub_listen.rs` · `src/http/device_auth.rs` · `src/http/device.rs` | `src/daemon/mod.rs` | 2026-12-28 | 35 | 2026-12-28 classifier test passes borrowed atoms · 2026-12-28 serve_with_ready signals after listener bind · 2026-12-28 concurrent search test covers the lazy reader pool |
+| [`mod.rs`](mod.rs) | Axum daemon: /api/*, /ui/, /auth/*, /connect, optional /mcp SSE | `src/brain` · `src/daemon` · `src/error` · `src/mcp` · `src/metrics` · `src/http/agents.rs` · `src/http/hub_listen.rs` · `src/http/device_auth.rs` · `src/http/device.rs` | `src/daemon/mod.rs` | 2026-12-29 | 36 | 2026-12-29 FailCountStore implements required `get_chunk_neighbors` · 2026-12-28 classifier test passes borrowed atoms · 2026-12-28 serve_with_ready signals after listener bind |
 | [`write_guard_tests.rs`](write_guard_tests.rs) | Test-only: admin-write guard, same-origin, `read_only` refusal and `can_write` scenarios | `src/http/auth.rs` · `src/http/cf_access.rs` · `src/http/hey.rs` | `src/http/mod.rs` | 2026-12-25 | 9 | 2026-12-25 model key needs an admin · 2026-12-25 bulk decide guarded under SharedClosed (#540) · 2026-12-25 hub keys refused on activity and note writes, admin token unaffected (#115) · 2026-12-25 hub keys refused on collections routes, admin token unaffected (#115) · 2026-12-25 device approval, hub-key, revoked seat and stale bearer cases |
 | [`provenance_scope_tests.rs`](provenance_scope_tests.rs) | Test-only: two-seat `provenance_scope` REST and `/mcp` cases, flag-off seat write contract | `src/http/mod.rs` · `src/store` · `src/collections` | `src/http/mod.rs` | 2026-12-25 | 5 | 2026-12-25 team keys: closed-by-default reads, `/mcp` gate, limits after the lane (#606) · 2026-12-25 relations cap under a seat scope · 2026-12-25 seat ontology promotes honour the proposal blocklist |
 | [`ui.rs`](ui.rs) | Embedded ui/ static; `/ui/` serves ui-next (new surface), `brain.html` still reachable | — | `src/daemon/mod.rs` | 2026-09-30 | 2 | 2026-09-30 default route → ui-next.html · 2026-08-16 indexed (v1 seed) |
@@ -47,6 +47,7 @@ version: 42
 
 ## Recent
 
+- 2026-12-29 — `mod.rs`: FailCountStore implements required `get_chunk_neighbors` (U6)
 - 2026-12-28 — `mod.rs`: classifier test passes borrowed atoms
 - 2026-12-28 — `mod.rs`: serve_with_ready signals listener readiness for lazy daemon startup
 - 2026-12-28 — `mod.rs`: concurrent `/search` test keeps lazy reader connections within the cap

@@ -2,8 +2,8 @@
 index: kurultai/v1
 folder: src/query
 parent: src/INDEX.md
-updated: 2026-12-25
-version: 4
+updated: 2026-12-29
+version: 5
 ---
 
 # `src/query`
@@ -19,7 +19,7 @@ _None._
 
 | File | Does | Needs | Touches | Stamp | Ver | Changelog |
 |------|------|-------|---------|-------|-----|-----------|
-| [`context.rs`](context.rs) | Ask context assembly | `src/brain` · `src/error` · `src/store` · `src/types` | `src/query/hybrid.rs` | 2026-12-25 | 4 | 2026-12-25 neighbor text follows `atom_visible` · 2026-12-25 neighbor lookups pick the caller's team row (#115) · 2026-12-25 neighbor text respects the hub lane (#115) |
+| [`context.rs`](context.rs) | Ask context assembly | `src/brain` · `src/error` · `src/store` · `src/types` | `src/query/hybrid.rs` | 2026-12-29 | 5 | 2026-12-29 batched `get_chunk_neighbors` expansion · 2026-12-25 neighbor text follows `atom_visible` · 2026-12-25 neighbor lookups pick the caller's team row (#115) |
 | [`gaps.rs`](gaps.rs) | Deterministic ask gap analysis (no/thin/quarantine-only coverage, unmatched terms) | `src/types` | `src/mcp/brain.rs` · `src/query/mod.rs` | 2026-12-25 | 2 | 2026-12-25 test fixture gains `degraded` · 2026-10-02 added |
 | [`hybrid.rs`](hybrid.rs) | FTS + vector hybrid retrieval | `src/brain` · `src/embed` · `src/error` · `src/ingest` · `src/query` | — | 2026-12-25 | 5 | 2026-12-25 queries clipped to 4096 chars (#614) · 2026-12-25 unconfigured live reranker test · 2026-12-25 `HybridOutcome` reports failed retrieval arms |
 | [`mod.rs`](mod.rs) | Query module re-exports | — | `src/query/hybrid.rs` | 2026-12-25 | 5 | 2026-12-25 export `clip_query` · 2026-12-25 remove unused `QueryEngine` / `HybridQueryEngine` · 2026-12-25 export degraded-outcome search |
@@ -27,6 +27,7 @@ _None._
 
 ## Recent
 
+- 2026-12-29 — `context.rs`: batched `get_chunk_neighbors` neighbor expansion (U6)
 - 2026-12-25 — `hybrid.rs`: queries clipped to 4096 chars; `mod.rs`: export `clip_query` (#614)
 - 2026-12-25 — dead code: unused `HybridQueryEngine` removed
 - 2026-12-25 — `hybrid.rs`: unconfigured live reranker test
