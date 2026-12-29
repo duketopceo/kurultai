@@ -601,7 +601,7 @@ async fn search_post(
     let timer = TimedObserve::start(Arc::clone(&state.metrics), MetricOp::Search);
     match state
         .brain
-        .search_scoped(
+        .search_scoped_via_blood(
             &body.query,
             body.limit,
             body.include_quarantine,
@@ -633,7 +633,7 @@ async fn recall_post(
     state.status.touch_client_activity();
     match state
         .brain
-        .recall_for_agent(
+        .recall_for_agent_via_blood(
             &crate::project::resolve_project(body.project.as_deref()),
             &body.query,
             body.limit,
@@ -660,7 +660,7 @@ async fn search_get(
     let timer = TimedObserve::start(Arc::clone(&state.metrics), MetricOp::Search);
     match state
         .brain
-        .search_scoped(
+        .search_scoped_via_blood(
             &query.q,
             query.limit,
             query.include_quarantine,
@@ -749,7 +749,11 @@ async fn cite_post(
     let request_id = Uuid::new_v4().to_string();
     let _span = tracing::info_span!("cite_post", request_id=%request_id);
     let timer = TimedObserve::start(Arc::clone(&state.metrics), MetricOp::Cite);
-    match state.brain.cite(&body.source, &body.source_id).await {
+    match state
+        .brain
+        .cite_via_blood(&body.source, &body.source_id)
+        .await
+    {
         Ok(citation) => {
             timer.success(u64::from(citation.is_some()));
             Ok(Json(citation))
@@ -779,7 +783,11 @@ async fn who_knows_post(
     let request_id = Uuid::new_v4().to_string();
     let _span = tracing::info_span!("who_knows_post", request_id=%request_id);
     let timer = TimedObserve::start(Arc::clone(&state.metrics), MetricOp::WhoKnows);
-    match state.brain.who_knows(&body.topic, body.limit).await {
+    match state
+        .brain
+        .who_knows_via_blood(&body.topic, body.limit)
+        .await
+    {
         Ok(entries) => {
             timer.success(entries.len() as u64);
             Ok(Json(entries))

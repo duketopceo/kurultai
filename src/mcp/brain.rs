@@ -505,6 +505,20 @@ impl BrainService {
         include_quarantine: bool,
         source: Option<&str>,
     ) -> Result<Vec<AgentAtomView>> {
+        Ok(agent_atom_views(
+            self.search_scoped_via_blood(query, limit, include_quarantine, source)
+                .await?,
+        ))
+    }
+
+    /// HTTP/MCP/CLI scoped search read path returning raw store hits.
+    pub async fn search_scoped_via_blood(
+        &self,
+        query: &str,
+        limit: usize,
+        include_quarantine: bool,
+        source: Option<&str>,
+    ) -> Result<Vec<SearchResult>> {
         if let Ok(limit) = u64::try_from(limit) {
             let expected = BloodQlPlan {
                 op: BloodQlOp::Search,
@@ -515,13 +529,12 @@ impl BrainService {
                 tags: Vec::new(),
             };
             if let Some(plan) = self.plan_blood_read(expected).await {
-                let results = self
+                return self
                     .search_scoped_exec(&plan.query, plan.limit as usize, plan.trusted_only, source)
-                    .await?;
-                return Ok(agent_atom_views(results));
+                    .await;
             }
         }
-        self.search_views_scoped(query, limit, include_quarantine, source)
+        self.search_scoped(query, limit, include_quarantine, source)
             .await
     }
 
@@ -626,6 +639,17 @@ impl BrainService {
         source: Option<&str>,
     ) -> Result<Vec<AgentAtomView>> {
         self.search_views_scoped(query, limit, include_quarantine, source)
+            .await
+    }
+
+    pub async fn search_scoped_via_blood(
+        &self,
+        query: &str,
+        limit: usize,
+        include_quarantine: bool,
+        source: Option<&str>,
+    ) -> Result<Vec<SearchResult>> {
+        self.search_scoped(query, limit, include_quarantine, source)
             .await
     }
 
