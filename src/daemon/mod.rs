@@ -864,6 +864,9 @@ root_path = "{}"
         let _env = crate::testutil::EnvGuard::apply(&[
             ("OPENROUTER_API_KEY", None),
             ("KURULTAI_API_KEY", None),
+            ("KURULTAI_FEATURE_HUB", Some("0")),
+            ("DATABASE_URL", None),
+            ("KURULTAI_DATABASE_URL", None),
         ]);
         let app = App::bootstrap_from(&cfg, Some("dev")).await.unwrap();
         let modes = app.configured_reconcile_modes().unwrap();
