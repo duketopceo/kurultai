@@ -468,24 +468,44 @@ pub(super) fn extracted(entity: &OntologyEntity) -> bool {
     entity.attributes.get("auto").and_then(|v| v.as_str()) == Some("extract")
 }
 
-/// Point a document's instance at its current first chunk. Removing that chunk
-/// nulls `atom_id` through the foreign key.
-pub async fn repoint_instance(store: &dyn Store, anchor: &KnowledgeAtom) -> Result<()> {
-    let id = atom_entity_id(anchor);
-    let Some(mut entity) = store.get_ontology_entity(&id).await? else {
+/// Point each document's instance at its current first chunk, writing only
+/// moved or renamed rows in one batch. Removing a chunk nulls `atom_id` through
+/// the foreign key.
+pub async fn repoint_instances(store: &dyn Store, anchors: &[&KnowledgeAtom]) -> Result<()> {
+    if anchors.is_empty() {
         return Ok(());
-    };
-    // An incremental poll keeps the old atoms, so compare rather than probe.
-    let moved = entity.atom_id.as_deref() != Some(anchor.id.as_str());
-    // An approved name stays; an extractor name follows the document.
-    let title = atom_document_title(anchor);
-    let renamed = extracted(&entity) && entity.name != title;
-    if moved || renamed {
-        entity.atom_id = Some(anchor.id.clone());
-        if renamed {
-            entity.name = title;
+    }
+    let ids: Vec<String> = anchors
+        .iter()
+        .map(|anchor| atom_entity_id(anchor))
+        .collect();
+    let existing = store.get_ontology_entities(&ids).await?;
+    let mut updates = Vec::new();
+    let mut seen = HashSet::new();
+    for &anchor in anchors {
+        let id = atom_entity_id(anchor);
+        if !seen.insert(id.clone()) {
+            continue;
         }
-        store.upsert_ontology_entity(&entity).await?;
+        let Some(entity) = existing.get(&id) else {
+            continue;
+        };
+        // An incremental poll keeps the old atoms, so compare rather than probe.
+        let moved = entity.atom_id.as_deref() != Some(anchor.id.as_str());
+        // An approved name stays; an extractor name follows the document.
+        let title = atom_document_title(anchor);
+        let renamed = extracted(entity) && entity.name != title;
+        if moved || renamed {
+            let mut update = entity.clone();
+            update.atom_id = Some(anchor.id.clone());
+            if renamed {
+                update.name = title;
+            }
+            updates.push(update);
+        }
+    }
+    if !updates.is_empty() {
+        store.upsert_ontology_entities(&updates).await?;
     }
     Ok(())
 }
@@ -529,17 +549,17 @@ async fn held_ids(store: &dyn Store) -> Result<std::collections::HashSet<String>
 /// Delete the per-chunk `ent:<atom_id>` instances earlier extraction created,
 /// when nothing but the extractor's own outgoing links touch them.
 pub async fn drop_chunk_instances(store: &dyn Store, atoms: &[&KnowledgeAtom]) -> Result<usize> {
-    let mut found = Vec::new();
-    for atom in atoms {
-        let id = format!("ent:{}", atom.id);
-        if store
-            .get_ontology_entity(&id)
-            .await?
-            .is_some_and(|e| extracted(&e))
-        {
-            found.push(id);
-        }
-    }
+    let mut seen = HashSet::new();
+    let ids: Vec<String> = atoms
+        .iter()
+        .map(|atom| format!("ent:{}", atom.id))
+        .filter(|id| seen.insert(id.clone()))
+        .collect();
+    let existing = store.get_ontology_entities(&ids).await?;
+    let found: Vec<String> = ids
+        .into_iter()
+        .filter(|id| existing.get(id).is_some_and(extracted))
+        .collect();
     if found.is_empty() {
         return Ok(0);
     }

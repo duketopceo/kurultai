@@ -7,7 +7,8 @@ use kurultai::connectors::Connector;
 use kurultai::embed::{Embedder, NullEmbedder};
 use kurultai::hashutil::sha256_hex;
 use kurultai::ontology::classify::{candidates, propose_classes, ClassPicker};
-use kurultai::ontology::document::document_entity_id;
+use kurultai::ontology::document::{atom_document_title, document_entity_id};
+use kurultai::ontology::{drop_chunk_instances, repoint_instances};
 use kurultai::pipeline::IndexPipeline;
 use kurultai::store::{SqliteVecStore, Store};
 use kurultai::types::{
@@ -885,4 +886,186 @@ async fn pending_proposals_expire_when_their_document_goes() {
     f.write("a.md", &note("Alpha", "Text."));
     f.index_with(config, None, SourceKind::Markdown).await;
     assert_eq!(f.proposals(Some("pending")).await.len(), 1);
+}
+
+#[tokio::test]
+async fn chunk_cleanup_batches_lookup_and_keeps_held_or_human_rows() {
+    let f = Fixture::new(&[
+        ("a.md", &note("Alpha", "Text A.")),
+        ("b.md", &note("Bravo", "Text B.")),
+        ("c.md", &note("Charlie", "Text C.")),
+    ]);
+    f.index().await;
+    let rows = f.rows("notes").await;
+    let atom = |path: &str| {
+        rows.iter()
+            .find(|a| a.metadata.get("rel_path").map(String::as_str) == Some(path))
+            .unwrap()
+            .clone()
+    };
+    let (a, b, c) = (atom("a.md"), atom("b.md"), atom("c.md"));
+    for (atom, attributes) in [
+        (&a, serde_json::json!({"auto": "extract"})),
+        (&b, serde_json::json!({"auto": "extract"})),
+        (&c, serde_json::json!({})),
+    ] {
+        f.store
+            .upsert_ontology_entity(&OntologyEntity {
+                id: format!("ent:{}", atom.id),
+                kind: "instance".into(),
+                name: "Legacy chunk".into(),
+                atom_id: Some(atom.id.clone()),
+                attributes,
+            })
+            .await
+            .unwrap();
+    }
+    f.store
+        .upsert_ontology_link(&OntologyLink {
+            id: format!("link:ent:keeper:references:ent:{}", b.id),
+            from_id: "ent:keeper".into(),
+            to_id: format!("ent:{}", b.id),
+            rel: OntologyLinkType::References,
+            confidence: 1.0,
+            status: "approved".into(),
+            actor: "owner".into(),
+        })
+        .await
+        .unwrap();
+
+    let removed = drop_chunk_instances(f.store.as_ref(), &[&a, &b, &c])
+        .await
+        .unwrap();
+    assert_eq!(removed, 1);
+    assert!(f
+        .store
+        .get_ontology_entity(&format!("ent:{}", a.id))
+        .await
+        .unwrap()
+        .is_none());
+    assert!(f
+        .store
+        .get_ontology_entity(&format!("ent:{}", b.id))
+        .await
+        .unwrap()
+        .is_some());
+    assert!(f
+        .store
+        .get_ontology_entity(&format!("ent:{}", c.id))
+        .await
+        .unwrap()
+        .is_some());
+}
+
+#[tokio::test]
+async fn batch_repoint_moves_anchors_renames_extracted_and_skips_unchanged() {
+    let f = Fixture::new(&[
+        ("a.md", &note("Alpha", "Text A.")),
+        ("b.md", &note("Bravo", "Text B.")),
+        ("c.md", &note("Charlie", "Text C.")),
+    ]);
+    f.index().await;
+    let rows = f.rows("notes").await;
+    let atom = |path: &str| {
+        rows.iter()
+            .find(|a| a.metadata.get("rel_path").map(String::as_str) == Some(path))
+            .unwrap()
+            .clone()
+    };
+    let (a, b, c) = (atom("a.md"), atom("b.md"), atom("c.md"));
+    let a_doc = document_entity_id("notes", "a.md");
+    let b_doc = document_entity_id("notes", "b.md");
+    let c_doc = document_entity_id("notes", "c.md");
+    for entity in [
+        OntologyEntity {
+            id: a_doc.clone(),
+            kind: "instance".into(),
+            name: "Old Alpha".into(),
+            atom_id: None,
+            attributes: serde_json::json!({"auto": "extract"}),
+        },
+        OntologyEntity {
+            id: b_doc.clone(),
+            kind: "instance".into(),
+            name: "Approved Bravo".into(),
+            atom_id: None,
+            attributes: serde_json::json!({}),
+        },
+        OntologyEntity {
+            id: c_doc.clone(),
+            kind: "instance".into(),
+            name: atom_document_title(&c),
+            atom_id: Some(c.id.clone()),
+            attributes: serde_json::json!({"auto": "extract"}),
+        },
+    ] {
+        f.store.upsert_ontology_entity(&entity).await.unwrap();
+    }
+    let db = rusqlite::Connection::open(f.dir.path().join("store.db")).unwrap();
+    db.execute_batch(&format!(
+        "CREATE TRIGGER no_noop_update BEFORE UPDATE ON ontology_entities
+         WHEN OLD.id = '{c_doc}'
+         BEGIN SELECT RAISE(ABORT, 'unchanged anchor was updated'); END;"
+    ))
+    .unwrap();
+
+    repoint_instances(f.store.as_ref(), &[&a, &b, &c])
+        .await
+        .unwrap();
+    let a_after = f.store.get_ontology_entity(&a_doc).await.unwrap().unwrap();
+    assert_eq!(a_after.name, atom_document_title(&a));
+    assert_eq!(a_after.atom_id.as_deref(), Some(a.id.as_str()));
+    let b_after = f.store.get_ontology_entity(&b_doc).await.unwrap().unwrap();
+    assert_eq!(b_after.name, "Approved Bravo");
+    assert_eq!(b_after.atom_id.as_deref(), Some(b.id.as_str()));
+    let c_after = f.store.get_ontology_entity(&c_doc).await.unwrap().unwrap();
+    assert_eq!(c_after.atom_id.as_deref(), Some(c.id.as_str()));
+}
+
+#[tokio::test]
+async fn batch_repoint_failure_rolls_back_every_anchor() {
+    let f = Fixture::new(&[
+        ("a.md", &note("Alpha", "Text A.")),
+        ("b.md", &note("Bravo", "Text B.")),
+    ]);
+    f.index().await;
+    let rows = f.rows("notes").await;
+    let atom = |path: &str| {
+        rows.iter()
+            .find(|a| a.metadata.get("rel_path").map(String::as_str) == Some(path))
+            .unwrap()
+            .clone()
+    };
+    let (a, b) = (atom("a.md"), atom("b.md"));
+    let a_doc = document_entity_id("notes", "a.md");
+    let b_doc = document_entity_id("notes", "b.md");
+    for (id, name) in [(&a_doc, "Old Alpha"), (&b_doc, "Old Bravo")] {
+        f.store
+            .upsert_ontology_entity(&OntologyEntity {
+                id: id.clone(),
+                kind: "instance".into(),
+                name: name.into(),
+                atom_id: None,
+                attributes: serde_json::json!({"auto": "extract"}),
+            })
+            .await
+            .unwrap();
+    }
+    let db = rusqlite::Connection::open(f.dir.path().join("store.db")).unwrap();
+    db.execute_batch(&format!(
+        "CREATE TRIGGER fail_repoint BEFORE UPDATE ON ontology_entities
+         WHEN OLD.id = '{b_doc}'
+         BEGIN SELECT RAISE(ABORT, 'forced repoint failure'); END;"
+    ))
+    .unwrap();
+    let err = repoint_instances(f.store.as_ref(), &[&a, &b])
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("forced repoint failure"), "{err}");
+    for (id, name) in [(&a_doc, "Old Alpha"), (&b_doc, "Old Bravo")] {
+        let entity = f.store.get_ontology_entity(id).await.unwrap().unwrap();
+        assert_eq!(entity.name, name);
+        assert_eq!(entity.atom_id, None);
+    }
 }
