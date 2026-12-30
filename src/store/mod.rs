@@ -1185,7 +1185,6 @@ pub trait Store: Send + Sync {
 
     async fn get_ontology_entity(&self, id: &str) -> Result<Option<OntologyEntity>>;
 
-    /// Fetch existing entities by id in one store call.
     async fn get_ontology_entities(
         &self,
         ids: &[String],
@@ -1203,7 +1202,6 @@ pub trait Store: Send + Sync {
         Ok(out)
     }
 
-    /// Persist multiple entity updates in one store call.
     async fn upsert_ontology_entities(&self, entities: &[OntologyEntity]) -> Result<()> {
         for entity in entities {
             self.upsert_ontology_entity(entity).await?;
@@ -2096,6 +2094,33 @@ fn replacement_set<'a>(source: &str, atoms: &'a [KnowledgeAtom]) -> Result<Vec<&
 
 /// Most values bound in one `IN` list.
 const IN_CHUNK: usize = 500;
+
+fn ontology_attributes_json(attributes: &serde_json::Value) -> String {
+    match attributes {
+        serde_json::Value::Object(_) => attributes.to_string(),
+        _ => "{}".into(),
+    }
+}
+
+const UPSERT_ONTOLOGY_ENTITY_SQL: &str = r#"
+    INSERT INTO ontology_entities (id, kind, name, atom_id, attributes_json)
+    VALUES (?1, ?2, ?3, ?4, ?5)
+    ON CONFLICT(id) DO UPDATE SET
+        kind = excluded.kind,
+        name = excluded.name,
+        atom_id = excluded.atom_id,
+        attributes_json = excluded.attributes_json
+"#;
+
+const INSERT_ONTOLOGY_ENTITY_IF_ABSENT_SQL: &str = r#"
+    INSERT INTO ontology_entities (id, kind, name, atom_id, attributes_json)
+    VALUES (?1, ?2, ?3, ?4, ?5)
+    ON CONFLICT DO NOTHING
+"#;
+
+const INSERT_ONTOLOGY_LINK_IF_ABSENT_SQL: &str =
+    "INSERT INTO ontology_links (id, from_id, to_id, rel, confidence, status, actor)
+     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7) ON CONFLICT DO NOTHING";
 
 /// The part of a row that decides a duplicate demotion or its undoing.
 struct LaneRow {
@@ -5361,21 +5386,15 @@ impl Store for SqliteVecStore {
 
     async fn upsert_ontology_entity(&self, e: &OntologyEntity) -> Result<()> {
         let conn = self.lock()?;
-        let attrs = match &e.attributes {
-            serde_json::Value::Object(_) => e.attributes.to_string(),
-            _ => "{}".into(),
-        };
         conn.execute(
-            r#"
-            INSERT INTO ontology_entities (id, kind, name, atom_id, attributes_json)
-            VALUES (?1, ?2, ?3, ?4, ?5)
-            ON CONFLICT(id) DO UPDATE SET
-                kind = excluded.kind,
-                name = excluded.name,
-                atom_id = excluded.atom_id,
-                attributes_json = excluded.attributes_json
-            "#,
-            params![e.id, e.kind, e.name, e.atom_id, attrs],
+            UPSERT_ONTOLOGY_ENTITY_SQL,
+            params![
+                e.id,
+                e.kind,
+                e.name,
+                e.atom_id,
+                ontology_attributes_json(&e.attributes)
+            ],
         )
         .map_err(|e| KurultaiError::Store(format!("upsert_ontology_entity: {e}")))?;
         Ok(())
@@ -5408,17 +5427,14 @@ impl Store for SqliteVecStore {
             .collect();
         let conn = self.read()?;
         let mut out = HashMap::new();
-        for chunk in unique.chunks(500) {
-            let placeholders = (1..=chunk.len())
-                .map(|index| format!("?{index}"))
-                .collect::<Vec<_>>()
-                .join(", ");
+        for chunk in unique.chunks(IN_CHUNK) {
             let sql = format!(
                 "SELECT id, kind, name, atom_id, attributes_json FROM ontology_entities \
-                 WHERE id IN ({placeholders})"
+                 WHERE id IN ({})",
+                Self::placeholders(chunk.len())
             );
             let mut stmt = conn
-                .prepare(&sql)
+                .prepare_cached(&sql)
                 .map_err(|e| KurultaiError::Store(format!("get_ontology_entities prepare: {e}")))?;
             let rows = stmt
                 .query_map(
@@ -5443,24 +5459,20 @@ impl Store for SqliteVecStore {
         let tx = conn
             .transaction()
             .map_err(|e| KurultaiError::Store(format!("upsert_ontology_entities begin tx: {e}")))?;
-        for e in entities {
-            let attrs = match &e.attributes {
-                serde_json::Value::Object(_) => e.attributes.to_string(),
-                _ => "{}".into(),
-            };
-            tx.execute(
-                r#"
-                INSERT INTO ontology_entities (id, kind, name, atom_id, attributes_json)
-                VALUES (?1, ?2, ?3, ?4, ?5)
-                ON CONFLICT(id) DO UPDATE SET
-                    kind = excluded.kind,
-                    name = excluded.name,
-                    atom_id = excluded.atom_id,
-                    attributes_json = excluded.attributes_json
-                "#,
-                params![e.id, e.kind, e.name, e.atom_id, attrs],
-            )
-            .map_err(|e| KurultaiError::Store(format!("upsert_ontology_entities: {e}")))?;
+        {
+            let mut stmt = tx.prepare(UPSERT_ONTOLOGY_ENTITY_SQL).map_err(|e| {
+                KurultaiError::Store(format!("upsert_ontology_entities prepare: {e}"))
+            })?;
+            for e in entities {
+                stmt.execute(params![
+                    e.id,
+                    e.kind,
+                    e.name,
+                    e.atom_id,
+                    ontology_attributes_json(&e.attributes)
+                ])
+                .map_err(|e| KurultaiError::Store(format!("upsert_ontology_entities: {e}")))?;
+            }
         }
         tx.commit()
             .map_err(|e| KurultaiError::Store(format!("upsert_ontology_entities commit: {e}")))?;
@@ -5480,31 +5492,38 @@ impl Store for SqliteVecStore {
             KurultaiError::Store(format!("apply_ontology_graph_if_absent begin tx: {e}"))
         })?;
         let mut inserted_entities = 0;
-        for e in entities {
-            let attrs = match &e.attributes {
-                serde_json::Value::Object(_) => e.attributes.to_string(),
-                _ => "{}".into(),
-            };
-            inserted_entities += tx
-                .execute(
-                    r#"
-                    INSERT INTO ontology_entities (id, kind, name, atom_id, attributes_json)
-                    VALUES (?1, ?2, ?3, ?4, ?5)
-                    ON CONFLICT DO NOTHING
-                    "#,
-                    params![e.id, e.kind, e.name, e.atom_id, attrs],
-                )
-                .map_err(|e| {
-                    KurultaiError::Store(format!("apply_ontology_graph_if_absent entity: {e}"))
-                })?;
-        }
         let mut inserted_links = 0;
-        for l in links {
-            inserted_links += tx
-                .execute(
-                    "INSERT INTO ontology_links (id, from_id, to_id, rel, confidence, status, actor)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7) ON CONFLICT DO NOTHING",
-                    params![
+        {
+            let mut entity_stmt =
+                tx.prepare(INSERT_ONTOLOGY_ENTITY_IF_ABSENT_SQL)
+                    .map_err(|e| {
+                        KurultaiError::Store(format!(
+                            "apply_ontology_graph_if_absent entity prepare: {e}"
+                        ))
+                    })?;
+            for e in entities {
+                inserted_entities += entity_stmt
+                    .execute(params![
+                        e.id,
+                        e.kind,
+                        e.name,
+                        e.atom_id,
+                        ontology_attributes_json(&e.attributes)
+                    ])
+                    .map_err(|e| {
+                        KurultaiError::Store(format!("apply_ontology_graph_if_absent entity: {e}"))
+                    })?;
+            }
+            let mut link_stmt = tx
+                .prepare(INSERT_ONTOLOGY_LINK_IF_ABSENT_SQL)
+                .map_err(|e| {
+                    KurultaiError::Store(format!(
+                        "apply_ontology_graph_if_absent link prepare: {e}"
+                    ))
+                })?;
+            for l in links {
+                inserted_links += link_stmt
+                    .execute(params![
                         l.id,
                         l.from_id,
                         l.to_id,
@@ -5512,11 +5531,11 @@ impl Store for SqliteVecStore {
                         l.confidence as f64,
                         l.status,
                         l.actor
-                    ],
-                )
-                .map_err(|e| {
-                    KurultaiError::Store(format!("apply_ontology_graph_if_absent link: {e}"))
-                })?;
+                    ])
+                    .map_err(|e| {
+                        KurultaiError::Store(format!("apply_ontology_graph_if_absent link: {e}"))
+                    })?;
+            }
         }
         tx.commit().map_err(|e| {
             KurultaiError::Store(format!("apply_ontology_graph_if_absent commit: {e}"))
@@ -5650,8 +5669,7 @@ impl Store for SqliteVecStore {
         let inserted = self
             .lock()?
             .execute(
-                "INSERT INTO ontology_links (id, from_id, to_id, rel, confidence, status, actor)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7) ON CONFLICT DO NOTHING",
+                INSERT_ONTOLOGY_LINK_IF_ABSENT_SQL,
                 params![
                     l.id,
                     l.from_id,
@@ -9722,6 +9740,26 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn ontology_batch_lookup_spans_multiple_in_chunks() {
+        let store = temp_store(4);
+        let entities: Vec<_> = (0..501)
+            .map(|i| ontology_entity(&format!("e-{i:03}"), &format!("Entity {i}"), None))
+            .collect();
+        store
+            .apply_ontology_graph_if_absent(&entities, &[])
+            .await
+            .unwrap();
+
+        let mut ids: Vec<String> = (0..501).map(|i| format!("e-{i:03}")).collect();
+        ids.push("missing".into());
+        ids.extend((0..501).map(|i| format!("e-{i:03}")));
+        let found = store.get_ontology_entities(&ids).await.unwrap();
+        assert_eq!(found.len(), 501);
+        assert_eq!(found["e-000"].name, "Entity 0");
+        assert_eq!(found["e-500"].name, "Entity 500");
+    }
+
+    #[tokio::test]
     async fn ontology_batch_upsert_persists_multiple_changes() {
         let store = temp_store(4);
         for id in ["a", "b", "c", "a2", "b2"] {
@@ -9774,6 +9812,45 @@ mod tests {
         let untouched = store.get_ontology_entity("e-c").await.unwrap().unwrap();
         assert_eq!(untouched.name, "Gamma");
         assert_eq!(untouched.atom_id.as_deref(), Some("c"));
+    }
+
+    #[tokio::test]
+    async fn ontology_graph_batch_rolls_back_on_entity_error() {
+        let store = temp_store(4);
+        {
+            let conn = store.lock().unwrap();
+            conn.execute_batch(
+                "CREATE TRIGGER fail_second_graph_entity
+                 BEFORE INSERT ON ontology_entities
+                 WHEN NEW.id = 'target-fail'
+                 BEGIN SELECT RAISE(ABORT, 'injected graph entity failure'); END;",
+            )
+            .unwrap();
+        }
+
+        let err = store
+            .apply_ontology_graph_if_absent(
+                &[
+                    ontology_entity("doc-1", "Doc One", None),
+                    ontology_entity("target-fail", "Target Fail", None),
+                ],
+                &[ontology_link(
+                    "l-1",
+                    "doc-1",
+                    "target-fail",
+                    "auto: extract",
+                )],
+            )
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("injected graph entity failure"));
+        assert!(store
+            .get_ontology_entities(&["doc-1".into(), "target-fail".into()])
+            .await
+            .unwrap()
+            .is_empty());
+        let links = store.list_ontology_links(None).await.unwrap();
+        assert!(links.iter().all(|l| l.id != "l-1"));
     }
 
     #[tokio::test]

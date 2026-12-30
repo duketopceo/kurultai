@@ -2,8 +2,8 @@
 index: kurultai/v1
 folder: src
 parent: INDEX.md
-updated: 2026-12-29
-version: 46
+updated: 2026-12-30
+version: 47
 ---
 
 # `src`
@@ -70,6 +70,7 @@ version: 46
 
 ## Recent
 
+- 2026-12-30 — `ontology/`, `pipeline/`, `store/`, `tests/`: batched ontology upkeep, one atomic extracted graph write per source run, and rollback/retry coverage
 - 2026-12-29 — `sweep.rs` / `store/`: Postgres sweep skips ontology maintenance when the store has no ontology tables (#630)
 - 2026-12-29 — `blood_core.rs` / `blood_core_tests.rs`: sync main struct fields and Blood fixture counts for the `origin/main` merge.
 - 2026-12-29 — `main.rs`: Blood read dispatch preserved with temporal search filters

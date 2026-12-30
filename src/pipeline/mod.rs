@@ -438,7 +438,7 @@ impl IndexPipeline {
             // An unchanged earlier chunk remains the document anchor.
             .filter(|anchor| !(incremental && chunk_order(anchor).0 > 0))
             .collect();
-        eligible.sort_by_key(|anchor| atom_entity_id(anchor));
+        eligible.sort_by_cached_key(|anchor| atom_entity_id(anchor));
         let upkeep = async {
             crate::ontology::drop_chunk_instances(store, atoms).await?;
             crate::ontology::repoint_instances(store, &eligible).await?;
@@ -2043,9 +2043,12 @@ mod tests {
         )
         .unwrap();
         let db = rusqlite::Connection::open(&db_path).unwrap();
+        // Anchor updates are sorted by document entity id; fail the last one so
+        // the earlier update must actually be rolled back.
+        let last_doc = if a_doc > b_doc { &a_doc } else { &b_doc };
         db.execute_batch(&format!(
             "CREATE TRIGGER fail_repoint BEFORE UPDATE ON ontology_entities
-             WHEN OLD.id = '{b_doc}'
+             WHEN OLD.id = '{last_doc}'
              BEGIN SELECT RAISE(ABORT, 'forced repoint failure'); END;"
         ))
         .unwrap();
@@ -2062,7 +2065,7 @@ mod tests {
                 .unwrap()
                 .atom_id,
             Some(a_anchor.clone()),
-            "first anchor update must roll back"
+            "earlier anchor update must roll back"
         );
         assert_eq!(
             store

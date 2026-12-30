@@ -369,8 +369,6 @@ pub async fn resolve_replacement_supersedes(
     Ok(marks)
 }
 
-/// Collect an atom's wiki-link, mention, and frontmatter targets in the order
-/// existing extraction used.
 fn atom_mentions(atom: &KnowledgeAtom) -> Vec<(String, String, bool)> {
     let mut mentions = if is_code_atom(atom) {
         Vec::new()
@@ -390,7 +388,6 @@ fn atom_mentions(atom: &KnowledgeAtom) -> Vec<(String, String, bool)> {
     mentions
 }
 
-/// Candidate graph rows for one source run, deduplicated by entity and link id.
 #[derive(Default)]
 struct ExtractedGraph {
     entities: Vec<OntologyEntity>,
@@ -401,20 +398,20 @@ struct ExtractedGraph {
 
 impl ExtractedGraph {
     fn push_entity(&mut self, entity: OntologyEntity) {
-        if self.entity_ids.insert(entity.id.clone()) {
+        if !self.entity_ids.contains(&entity.id) {
+            self.entity_ids.insert(entity.id.clone());
             self.entities.push(entity);
         }
     }
 
     fn push_link(&mut self, link: OntologyLink) {
-        if self.link_ids.insert(link.id.clone()) {
+        if !self.link_ids.contains(&link.id) {
+            self.link_ids.insert(link.id.clone());
             self.links.push(link);
         }
     }
 }
 
-/// Plan the extracted graph for a source run in memory. Existing rows are not
-/// read; the batch insert skips ids that exist in the store.
 fn plan_extracted_graph(
     atoms: &[&KnowledgeAtom],
     anchors: &HashMap<String, &KnowledgeAtom>,
@@ -458,7 +455,7 @@ fn plan_extracted_graph(
                 to_id: to_id.clone(),
                 rel: OntologyLinkType::References,
                 confidence: 0.9,
-                status: "approved".into(),
+                status: super::LINK_STATUS_APPROVED.into(),
                 actor: actor.clone(),
             });
 
@@ -469,7 +466,7 @@ fn plan_extracted_graph(
                     to_id: super::CLASS_PERSON.into(),
                     rel: OntologyLinkType::InstanceOf,
                     confidence: 0.7,
-                    status: "approved".into(),
+                    status: super::LINK_STATUS_APPROVED.into(),
                     actor: actor.clone(),
                 });
             }
@@ -521,19 +518,19 @@ pub async fn repoint_instances(store: &dyn Store, anchors: &[&KnowledgeAtom]) ->
     if anchors.is_empty() {
         return Ok(());
     }
-    let ids: Vec<String> = anchors
+    let mut seen = HashSet::new();
+    let keyed: Vec<(String, &KnowledgeAtom)> = anchors
         .iter()
-        .map(|anchor| atom_entity_id(anchor))
+        .filter_map(|&anchor| {
+            let id = atom_entity_id(anchor);
+            seen.insert(id.clone()).then_some((id, anchor))
+        })
         .collect();
+    let ids: Vec<String> = keyed.iter().map(|(id, _)| id.clone()).collect();
     let existing = store.get_ontology_entities(&ids).await?;
     let mut updates = Vec::new();
-    let mut seen = HashSet::new();
-    for &anchor in anchors {
-        let id = atom_entity_id(anchor);
-        if !seen.insert(id.clone()) {
-            continue;
-        }
-        let Some(entity) = existing.get(&id) else {
+    for (id, anchor) in &keyed {
+        let Some(entity) = existing.get(id) else {
             continue;
         };
         // An incremental poll keeps the old atoms, so compare rather than probe.
@@ -598,8 +595,9 @@ pub async fn drop_chunk_instances(store: &dyn Store, atoms: &[&KnowledgeAtom]) -
     let mut seen = HashSet::new();
     let ids: Vec<String> = atoms
         .iter()
-        .map(|atom| format!("ent:{}", atom.id))
-        .filter(|id| seen.insert(id.clone()))
+        .map(|atom| atom.id.as_str())
+        .filter(|id| seen.insert(*id))
+        .map(|id| format!("ent:{id}"))
         .collect();
     let existing = store.get_ontology_entities(&ids).await?;
     let found: Vec<String> = ids
@@ -725,47 +723,5 @@ mod tests {
     fn section_anchor_and_alias_stripped() {
         let refs = extract_references("[[Deploy Runbook#Rollback|rollback]]");
         assert_eq!(refs[0].0, "deploy-runbook");
-    }
-
-    #[test]
-    fn planner_deduplicates_entities_and_links_by_first_occurrence() {
-        let atom = |id: &str, content: &str| KnowledgeAtom {
-            id: id.into(),
-            source: "notes".into(),
-            source_id: format!("{id}.md"),
-            content: content.into(),
-            metadata: HashMap::from([("doc_title".into(), format!("Doc {id}"))]),
-            ..Default::default()
-        };
-        let first = atom("a1", "[[Vector DB]] [[vector-db|alias]] @Alice @alice");
-        let second = atom("b2", "[[Vector DB]] @Alice");
-        let anchors = HashMap::from([
-            (atom_entity_id(&first), &first),
-            (atom_entity_id(&second), &second),
-        ]);
-        let graph = plan_extracted_graph(&[&first, &second], &anchors, "notes");
-        let entity_ids: HashSet<&str> = graph.entities.iter().map(|e| e.id.as_str()).collect();
-        assert_eq!(graph.entities.len(), entity_ids.len());
-        let link_ids: HashSet<&str> = graph.links.iter().map(|l| l.id.as_str()).collect();
-        assert_eq!(graph.links.len(), link_ids.len());
-        assert_eq!(
-            graph.entities.len(),
-            4,
-            "two document entities, one stub, one person"
-        );
-        let vector = graph
-            .entities
-            .iter()
-            .find(|e| e.id == "ent:vector-db")
-            .unwrap();
-        assert_eq!(vector.name, "Vector DB");
-        assert_eq!(
-            graph
-                .links
-                .iter()
-                .filter(|l| l.id == "link:ent:alice:instance_of:class:person")
-                .count(),
-            1
-        );
     }
 }

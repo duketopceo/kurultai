@@ -3,7 +3,7 @@ index: kurultai/v1
 folder: src/pipeline
 parent: src/INDEX.md
 updated: 2026-12-30
-version: 14
+version: 15
 ---
 
 # `src/pipeline`
@@ -20,7 +20,7 @@ _None._
 | File | Does | Needs | Touches | Stamp | Ver | Changelog |
 |------|------|-------|---------|-------|-----|-----------|
 | [`reconcile.rs`](reconcile.rs) | Plan what a full scan may remove: caps, settings, report | `src/connectors` · `src/store` | `src/pipeline/mod.rs` | 2026-12-28 | 3 | 2026-12-28 plan keeps absent paths (#607) · 2026-12-27 mode parsing, preview, status and clear (#607) · 2026-12-27 add (#607) |
-| [`mod.rs`](mod.rs) | Index pipeline (incremental cursor, hash-skip, embed, upsert, zero-LLM edge extraction) | `src/connectors` · `src/embed` · `src/error` · `src/hashutil` · `src/ontology/extract` · `src/quality` · `src/types` | `src/daemon/mod.rs` | 2026-12-30 | 21 | 2026-12-30 one batched instance upkeep and atomic extracted graph per source run; cursor held on failure · 2026-12-28 persisted incremental cursor and processor scope, changed-only writes, full-document upkeep, cursor held on upkeep failure · 2026-12-28 source rows read once per apply index; Partial full index skips unchanged (#607) · 2026-12-28 release kept paths on poll; `drop_restored` releases a held duplicate (#607) |
+| [`mod.rs`](mod.rs) | Index pipeline (incremental cursor, hash-skip, embed, upsert, zero-LLM edge extraction) | `src/connectors` · `src/embed` · `src/error` · `src/hashutil` · `src/ontology/extract` · `src/quality` · `src/types` | `src/daemon/mod.rs` | 2026-12-30 | 21 | 2026-12-30 one batched instance upkeep and atomic extracted graph per source run; cursor held on failure · 2026-12-28 persisted incremental cursor and processor scope, changed-only writes, full-document upkeep, cursor held on upkeep failure · 2026-12-28 source rows read once per apply index; Partial full index skips unchanged (#607) |
 
 ## Recent
 

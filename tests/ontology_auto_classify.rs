@@ -1071,6 +1071,51 @@ async fn batch_repoint_failure_rolls_back_every_anchor() {
 }
 
 #[tokio::test]
+async fn batch_repoint_deduplicates_repeated_anchors() {
+    let f = Fixture::new(&[("a.md", &note("Alpha", "Text A."))]);
+    f.index().await;
+    let atom = f.rows("notes").await.remove(0);
+    let a_doc = document_entity_id("notes", "a.md");
+    f.store
+        .upsert_ontology_entity(&OntologyEntity {
+            id: a_doc.clone(),
+            kind: "instance".into(),
+            name: "Old Alpha".into(),
+            atom_id: None,
+            attributes: serde_json::json!({"auto": "extract"}),
+        })
+        .await
+        .unwrap();
+    let db = rusqlite::Connection::open(f.dir.path().join("store.db")).unwrap();
+    db.execute_batch(&format!(
+        "CREATE TABLE repoint_probe(n INTEGER NOT NULL);
+         INSERT INTO repoint_probe VALUES(0);
+         CREATE TRIGGER count_repoint AFTER UPDATE ON ontology_entities
+         WHEN OLD.id = '{a_doc}'
+         BEGIN UPDATE repoint_probe SET n = n + 1; END;"
+    ))
+    .unwrap();
+
+    repoint_instances(f.store.as_ref(), &[&atom, &atom])
+        .await
+        .unwrap();
+    let updates: i64 = db
+        .query_row("SELECT n FROM repoint_probe", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(updates, 1);
+    assert_eq!(
+        f.store
+            .get_ontology_entity(&a_doc)
+            .await
+            .unwrap()
+            .unwrap()
+            .atom_id
+            .as_deref(),
+        Some(atom.id.as_str())
+    );
+}
+
+#[tokio::test]
 async fn batch_extraction_matches_graph_rules_and_reindex_keeps_existing_rows() {
     let ops = "---\ntags: [ops]\nrelated: [Device Auth]\ndepends_on: [Embed Pipeline]\n---\n# Ops Guide\n\nSee [[Vector DB]] and [[vector-db|alias]], ping @alice. This guide covers deployments, migrations, rollbacks and checksum checks for the cluster.\n";
     let other = "---\ntags: [ops]\n---\n# Other Guide\n\nSee [[Vector DB]] and ping @bob. This guide covers restores, backups, retention and verification steps for the cluster.\n";
