@@ -83,14 +83,17 @@ pub async fn run(
         }
     }
 
-    // 2. Stale ontology links + orphan entities.
-    let (links, entities) = if dry_run {
-        count_stale_ontology(store).await?
-    } else {
-        store.prune_stale_ontology().await?
-    };
-    report.links_pruned = links;
-    report.entities_pruned = entities;
+    // 2. Stale ontology links + orphan entities. Hub stores without ontology
+    //    tables have nothing to prune.
+    if store.has_ontology_tables() {
+        let (links, entities) = if dry_run {
+            count_stale_ontology(store).await?
+        } else {
+            store.prune_stale_ontology().await?
+        };
+        report.links_pruned = links;
+        report.entities_pruned = entities;
+    }
 
     // 3. Census: tier distribution + quarantine depth.
     report.tiers = store.count_by_tier(policy.clone()).await?;

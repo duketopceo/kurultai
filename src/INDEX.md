@@ -3,7 +3,7 @@ index: kurultai/v1
 folder: src
 parent: INDEX.md
 updated: 2026-12-29
-version: 45
+version: 46
 ---
 
 # `src`
@@ -58,7 +58,7 @@ version: 45
 | [`main.rs`](main.rs) |  CLI entry: init, index, search, ask [--web], eval, daemon [--demo], mcp [--broker], connect, login, export, broker, sweep  | — | — | 2026-12-29 | 29 | 2026-12-29 Blood read dispatch preserved with temporal search filters · 2026-12-29 MCP help guard skips --env/--log values · 2026-12-28 command-scoped lazy index runtime; status/search skip connectors · 2026-12-28 serve opts into lazy reader pool; other commands stay writer-only |
 | [`metrics.rs`](metrics.rs) | Prometheus text for GET /api/metrics + client-perf sample store | — | `src/http/mod.rs` | 2026-09-20 | 2 | 2026-09-20 client family: per-metric bounds (fps vs ms), `observe_client` + `ClientReport` for POST /api/metrics/client (#102) · 2026-08-16 indexed (v1 seed) |
 | [`project.rs`](project.rs) | project_id namespacing for shared-store sessions (#184) | — | `src/mcp/server.rs` | 2026-08-14 | 1 | 2026-08-16 indexed (v1 seed) |
-| [`sweep.rs`](sweep.rs) | Consolidation sweep (U5): content-hash dedupe→supersede, stale ontology prune, tier/quarantine census, Hey report post | `src/memory` · `src/store` · `src/types` | `src/main.rs` · `src/daemon/mod.rs` | 2026-10-04 | 1 | 2026-10-04 added (U5) |
+| [`sweep.rs`](sweep.rs) | Consolidation sweep (U5): content-hash dedupe→supersede, stale ontology prune, tier/quarantine census, Hey report post | `src/memory` · `src/store` · `src/types` | `src/main.rs` · `src/daemon/mod.rs` | 2026-12-29 | 2 | 2026-12-29 skip ontology maintenance when the store has no ontology tables (#630) · 2026-10-04 added (U5) |
 | [`types.rs`](types.rs) | KnowledgeAtom, Config, search/ask types, visibility scope, OntologyProposal | `src/environment` | `src/brain/mod.rs` · `src/config/loader.rs` · `src/config/mod.rs` · `src/connectors/appflowy.rs` · `src/connectors/dayflow.rs` · `src/pipeline/mod.rs` · `tests/acceptance_visibility.rs` · `src/ontology/mod.rs` | 2026-12-25 | 9 | 2026-12-25 `KnowledgeAtom.embed_model` (#622) · 2026-12-25 `OntologyConfig`, `ClassifiedMarker` · 2026-12-25 `SearchResult.degraded` |
 | [`testutil.rs`](testutil.rs) | Test-only process-env isolation: `EnvGuard` serializes `set_var` mutations + restores on drop (nextest-safe) | — | `src/http` tests · `src/app` tests | 2026-09-30 | 1 | 2026-09-30 added for parallel env tests |
 | [`selfhost.rs`](selfhost.rs) | `KURULTAI_SELFHOST=1` bootstrap: first-run config (notes source) + minted access key | `src/config` · `src/mcp/init.rs` | `src/main.rs` | 2026-11-07 | 1 | 2026-11-07 added |
@@ -70,6 +70,7 @@ version: 45
 
 ## Recent
 
+- 2026-12-29 — `sweep.rs` / `store/`: Postgres sweep skips ontology maintenance when the store has no ontology tables (#630)
 - 2026-12-29 — `blood_core.rs` / `blood_core_tests.rs`: sync main struct fields and Blood fixture counts for the `origin/main` merge.
 - 2026-12-29 — `main.rs`: Blood read dispatch preserved with temporal search filters
 - 2026-12-28 — add strict Blood ranking validation for soft-label boost, quality boost, and rerank order.

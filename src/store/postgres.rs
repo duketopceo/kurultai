@@ -1840,28 +1840,6 @@ impl Store for PostgresStore {
         Ok(groups)
     }
 
-    async fn prune_stale_ontology(&self) -> Result<(u64, u64)> {
-        let links = sqlx::query(
-            "DELETE FROM ontology_links
-             WHERE from_id NOT IN (SELECT id FROM ontology_entities)
-                OR to_id NOT IN (SELECT id FROM ontology_entities)",
-        )
-        .execute(&self.pool)
-        .await
-        .map_err(|e| KurultaiError::Store(format!("prune links: {e}")))?
-        .rows_affected();
-        let entities = sqlx::query(
-            "DELETE FROM ontology_entities
-             WHERE atom_id IS NOT NULL
-               AND atom_id NOT IN (SELECT id FROM knowledge_atoms)",
-        )
-        .execute(&self.pool)
-        .await
-        .map_err(|e| KurultaiError::Store(format!("prune entities: {e}")))?
-        .rows_affected();
-        Ok((links, entities))
-    }
-
     async fn apply_auto_merge(
         &self,
         survivor: &KnowledgeAtom,
@@ -2863,6 +2841,10 @@ impl Store for PostgresStore {
         Ok(out)
     }
 
+    fn has_ontology_tables(&self) -> bool {
+        false
+    }
+
     async fn upsert_ontology_entity(&self, _e: &OntologyEntity) -> Result<()> {
         Err(KurultaiError::Store("ontology not on hub store yet".into()))
     }
@@ -3025,6 +3007,38 @@ mod tests {
             .execute(&shared.pool)
             .await
             .unwrap();
+    }
+
+    #[tokio::test]
+    async fn sweep_skips_ontology_maintenance_without_tables() {
+        let Some(shared) = test_store().await else {
+            return;
+        };
+        let (name, url) = own_database(&shared).await;
+        let store = PostgresStore::connect(&url, 4).await.unwrap();
+        assert!(!store.has_ontology_tables());
+        store
+            .upsert(&sample_team("sweep-atom", "Sweep", "sweep body", None))
+            .await
+            .unwrap();
+
+        let policy = crate::memory::TierPolicy::default();
+        let dry = crate::sweep::run(&store, &policy, true, false)
+            .await
+            .unwrap();
+        assert!(dry.dry_run);
+        assert_eq!((dry.links_pruned, dry.entities_pruned), (0, 0));
+        assert_eq!(dry.tiers.0 + dry.tiers.1 + dry.tiers.2, 1);
+
+        let real = crate::sweep::run(&store, &policy, false, false)
+            .await
+            .unwrap();
+        assert!(!real.dry_run);
+        assert_eq!((real.links_pruned, real.entities_pruned), (0, 0));
+        assert_eq!(real.tiers.0 + real.tiers.1 + real.tiers.2, 1);
+
+        store.pool.close().await;
+        drop_database(&shared, &name).await;
     }
 
     #[tokio::test]
