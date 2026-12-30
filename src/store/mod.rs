@@ -9892,6 +9892,32 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn ontology_batch_methods_error_without_tables() {
+        let store = temp_store(4);
+        {
+            let conn = store.lock().unwrap();
+            conn.execute_batch(
+                "DROP TABLE ontology_links;
+                 DROP TABLE ontology_entities;",
+            )
+            .unwrap();
+        }
+
+        assert!(store.get_ontology_entities(&["e-a".into()]).await.is_err());
+        assert!(store
+            .upsert_ontology_entities(&[ontology_entity("e-a", "Alpha", None)])
+            .await
+            .is_err());
+        assert!(store
+            .apply_ontology_graph_if_absent(
+                &[ontology_entity("e-a", "Alpha", None)],
+                &[ontology_link("l-1", "e-a", "e-b", "auto: extract")],
+            )
+            .await
+            .is_err());
+    }
+
+    #[tokio::test]
     async fn ontology_graph_batch_rolls_back_on_link_error() {
         let store = temp_store(4);
         store
