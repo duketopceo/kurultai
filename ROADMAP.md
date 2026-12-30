@@ -1,23 +1,23 @@
 # Kurultai Roadmap
 
-Living audience roadmap: **solo → team → company**. Tracks [#122](https://github.com/duketopceo/kurultai/issues/122).
+Living audience roadmap: **solo → team → company**.
 
-This doc sequences *who the product serves next* and what "done" means per stage. It is deliberately thin:
+Snapshot: **2026-12-29**, after **v0.8.0**. Live backlog: **25 open issues, 0 open PRs** on GitHub. GitHub Issues is the work queue; this file records who the product serves next, what has shipped, and the open themes per stage.
 
-- Full program roadmap (current state, Now/Next/Later units, plan classification) → [`docs/plans/2026-10-05-001-docs-program-roadmap-plan.md`](docs/plans/2026-10-05-001-docs-program-roadmap-plan.md)
-- Live work queue → [`docs/plans/phase-6-next-work-orders.md`](docs/plans/phase-6-next-work-orders.md)
-- Dates, revenue targets, work orders → [`docs/plans/YEAR-1-MILESTONES.md`](docs/plans/YEAR-1-MILESTONES.md)
-- Audience spine issues → [#25](https://github.com/duketopceo/kurultai/issues/25) (developer → solo) · [#27](https://github.com/duketopceo/kurultai/issues/27) (team → company) · [#10](https://github.com/duketopceo/kurultai/issues/10) (open-source launch)
-- Program overlay (difficulty, feasibility, simpler alternatives per unit; extends PR #420) → [`docs/plans/2026-10-10-001-docs-program-overlay-plan.md`](docs/plans/2026-10-10-001-docs-program-overlay-plan.md)
-- Active plans → [`docs/plans/2026-11-07-001-feat-brain-v2-explorable-wireframe-plan.md`](docs/plans/2026-11-07-001-feat-brain-v2-explorable-wireframe-plan.md) · [`docs/plans/2026-12-16-001-feat-foundry-inspired-governance-provenance-plan.md`](docs/plans/2026-12-16-001-feat-foundry-inspired-governance-provenance-plan.md)
+Reference material:
 
-Update this file when a stage flips or a scope decision changes — not per PR.
+- Long-form program plan: [`docs/plans/2026-10-05-001-docs-program-roadmap-plan.md`](docs/plans/2026-10-05-001-docs-program-roadmap-plan.md)
+- Program overlay: [`docs/plans/2026-10-10-001-docs-program-overlay-plan.md`](docs/plans/2026-10-10-001-docs-program-overlay-plan.md)
+- Active governance plan: [`docs/plans/2026-12-16-001-feat-foundry-inspired-governance-provenance-plan.md`](docs/plans/2026-12-16-001-feat-foundry-inspired-governance-provenance-plan.md)
+- Brain Explorer plan: [`docs/plans/2026-11-07-001-feat-brain-v2-explorable-wireframe-plan.md`](docs/plans/2026-11-07-001-feat-brain-v2-explorable-wireframe-plan.md)
+
+Update this file when a stage flips or a scope decision changes, not per PR.
 
 ## Stage 1 — Solo: local excellence
 
 *One person, one machine, every agent wired to one brain.* Solo kernel is **SQLite forever**.
 
-### Shipped (v0.4.x–v0.7.x)
+### Shipped (v0.4.x–v0.8.x)
 
 - [x] Hybrid search (FTS5 + optional vectors)
 - [x] 8 MCP tools + MCP HTTP/SSE transport
@@ -34,16 +34,20 @@ Update this file when a stage flips or a scope decision changes — not per PR.
 - [x] Self-host quick start, onboarding, and local embeddings env ([#507](https://github.com/duketopceo/kurultai/pull/507))
 - [x] Optimized Docker image, safe redeploy, GHCR publish, and deploy docs ([#505](https://github.com/duketopceo/kurultai/pull/505))
 - [x] In-UI agent token minting, consolidated menu, and work lane hardening ([#557](https://github.com/duketopceo/kurultai/pull/557))
+- [x] `kurultai connect` and remote MCP relay for Cursor, Claude, Codex, and Hermes ([#638](https://github.com/duketopceo/kurultai/pull/638))
+- [x] Search-limit correctness, lazy SQLite readers, scoped runtime setup, persisted incremental scan cursors, batched neighbor expansion, and local benchmark harness ([#641](https://github.com/duketopceo/kurultai/pull/641))
+- [x] Tono Ring CLI banners with Unicode/ASCII fallbacks and TTY/width/`NO_COLOR` gates ([#641](https://github.com/duketopceo/kurultai/pull/641))
+- [x] Blood hybrid retrieval sidecar behind default-off `blood-core` feature and runtime flag ([#637](https://github.com/duketopceo/kurultai/pull/637))
+- [x] Keep Receipts tombstone sync and shared-helper cleanup ([#634](https://github.com/duketopceo/kurultai/pull/634), [#639](https://github.com/duketopceo/kurultai/pull/639), [#640](https://github.com/duketopceo/kurultai/pull/640))
 
 ### Open work
 
-| Item | Status | Notes |
-|------|--------|-------|
-| Brain viz / Explorer to 100%: layouts, perf, drill-down | Open | [#137](https://github.com/duketopceo/kurultai/issues/137) · [#140](https://github.com/duketopceo/kurultai/issues/140) · [#139](https://github.com/duketopceo/kurultai/issues/139); active plan [`2026-11-07-001`](docs/plans/2026-11-07-001-feat-brain-v2-explorable-wireframe-plan.md) |
-| Cloud Brain UI tunnel (GitHub login → local daemon) — P6-4 | Open | [#101](https://github.com/duketopceo/kurultai/issues/101) |
-| Full metrics + error tracking beyond thin slice — P6-2b | Open | [#102](https://github.com/duketopceo/kurultai/issues/102) |
-| Connectors: AppFlowy, CodeGraph, more sources | Open | [#4](https://github.com/duketopceo/kurultai/issues/4) · [#78](https://github.com/duketopceo/kurultai/issues/78) · [#121](https://github.com/duketopceo/kurultai/issues/121) |
-| Sign in with Anthropic (website account login) | Open | [#79](https://github.com/duketopceo/kurultai/issues/79) |
+| Item | Status | Issues |
+|------|--------|--------|
+| Brain visualization and Explorer completion: layouts, performance, interactions, drill-down | Open | [#137](https://github.com/duketopceo/kurultai/issues/137) · [#139](https://github.com/duketopceo/kurultai/issues/139) · [#140](https://github.com/duketopceo/kurultai/issues/140) |
+| Local connectors: AppFlowy, CodeGraph, additional high-value sources | Open | [#4](https://github.com/duketopceo/kurultai/issues/4) · [#78](https://github.com/duketopceo/kurultai/issues/78) · [#121](https://github.com/duketopceo/kurultai/issues/121) |
+| Sign in with Anthropic for website/account login | Open | [#79](https://github.com/duketopceo/kurultai/issues/79) |
+| In-process ANN candidates (zvec/voyager) only when measurements justify it | Open | [#460](https://github.com/duketopceo/kurultai/issues/460) |
 
 **Exit criteria:** fresh machine runs `init → index → ask → /ui/` without surprises; the owner's agents dogfood it daily without retrieval noise; Brain showcase holds at real corpus size.
 
@@ -51,7 +55,7 @@ Update this file when a stage flips or a scope decision changes — not per PR.
 
 *One hub, many agents + humans; visibility scopes enforced at ingest and query.* Shared tier uses Postgres/pgvector — never a converted personal `store.db`. Hub ships behind `KURULTAI_FEATURE_HUB` (default off).
 
-### Shipped (v0.5.0)
+### Shipped (v0.5.0–v0.8.x)
 
 - [x] HUB-1 `personal|team|company` scopes
 - [x] HUB-2 `PostgresStore`
@@ -59,16 +63,18 @@ Update this file when a stage flips or a scope decision changes — not per PR.
 - [x] HUB-4 device keys + durable write log
 - [x] HUB-5 ingest-time scope tagging
 - [x] HUB-6 acceptance suite AE1–AE5
+- [x] RBAC on search/ask: personal, promoted-shared, and company lanes ([#115](https://github.com/duketopceo/kurultai/issues/115))
+- [x] Hub cross-team read paths closed for activity, ontology, Hey, and MCP ([#606](https://github.com/duketopceo/kurultai/issues/606))
+- [x] Hub schema setup no longer runs ALTERs on every connect ([#624](https://github.com/duketopceo/kurultai/issues/624))
 
 ### Open work
 
-| Item | Status | Notes |
-|------|--------|-------|
-| RBAC on search/ask: personal vs promoted-shared vs company | In Progress | [#115](https://github.com/duketopceo/kurultai/issues/115): slice 1 shipped (roles + lane scoping on read paths, see [`docs/multi-user-kurultai.md`](docs/multi-user-kurultai.md#hub-rbac-115)). Open: personal→shared promote API, company org boundaries, `/mcp` scoping |
-| Connectors: Slack channel allowlist, webhook runtime, Notion sync | Open | [#114](https://github.com/duketopceo/kurultai/issues/114) · [#134](https://github.com/duketopceo/kurultai/issues/134) · [#135](https://github.com/duketopceo/kurultai/issues/135) |
-| Structured source contract (objects+edges+atoms); schema/lineage catalog ingest | Open | [#133](https://github.com/duketopceo/kurultai/issues/133) · [#130](https://github.com/duketopceo/kurultai/issues/130) |
-| Store: Redis L2 hot cache; typed edge index + bulk import | Open | [#112](https://github.com/duketopceo/kurultai/issues/112) · [#131](https://github.com/duketopceo/kurultai/issues/131) |
-| `web/` Next.js + Clerk team app | In Progress | Scaffold shipped; protected routes need keys |
+| Item | Status | Issues |
+|------|--------|--------|
+| Postgres `sweep`: skip ontology prune when ontology tables are absent, or add the tables | Open (bug) | [#630](https://github.com/duketopceo/kurultai/issues/630) |
+| Team connectors and ingest: Notion sync, webhook runtime, Slack channel allowlist + org ACL | Open | [#135](https://github.com/duketopceo/kurultai/issues/135) · [#134](https://github.com/duketopceo/kurultai/issues/134) · [#114](https://github.com/duketopceo/kurultai/issues/114) |
+| Structured source contract (objects + edges + atoms) and schema/lineage catalog ingest | Open | [#133](https://github.com/duketopceo/kurultai/issues/133) · [#130](https://github.com/duketopceo/kurultai/issues/130) |
+| Replayable ingestion and storage: durable reindex outbox, embedding/chunk versioning, Redis L2 hot cache, typed edge index + bulk import | Open | [#326](https://github.com/duketopceo/kurultai/issues/326) · [#323](https://github.com/duketopceo/kurultai/issues/323) · [#112](https://github.com/duketopceo/kurultai/issues/112) · [#131](https://github.com/duketopceo/kurultai/issues/131) |
 
 **Exit criteria:** a second person joins a hub with a per-device key and sees only `team`+`company` atoms; AE suite stays green; onboarding needs no engineer.
 
@@ -78,33 +84,28 @@ Update this file when a stage flips or a scope decision changes — not per PR.
 
 ### Landed
 
-- [x] O1 labeled property graph seed (`src/ontology/` — seeded classes, promote atom→entity, `POST /api/ontology/promote`)
-- [x] O3 proposal + approval queue (`ontology_propose`/`decide`, `/api/ontology/proposals*`, Brain UI review panel; [#313](https://github.com/duketopceo/kurultai/pull/313))
+- [x] O1 labeled property graph primitives: entities, links, metrics, and promote atom→entity ([#116](https://github.com/duketopceo/kurultai/issues/116))
+- [x] O3 proposal + approval queue ([#313](https://github.com/duketopceo/kurultai/pull/313))
+- [x] Interactive knowledge graph view in Brain UI ([#117](https://github.com/duketopceo/kurultai/issues/117))
 - [x] Exact atom provenance schema v18 + Foundry-inspired governance plan ([#559](https://github.com/duketopceo/kurultai/pull/559))
 - [x] Ontology class tree counts and pending proposals queue UI fix ([#564](https://github.com/duketopceo/kurultai/pull/564))
 
 ### Open work
 
-| Item | Status | Notes |
-|------|--------|-------|
-| Finish O1 primitives (entities/links/metrics); promote→typed object with audit | Open | [#116](https://github.com/duketopceo/kurultai/issues/116) · [#132](https://github.com/duketopceo/kurultai/issues/132) |
-| Foundry-inspired governance & provenance follow-ups | In Progress | [`2026-12-16-001`](docs/plans/2026-12-16-001-feat-foundry-inspired-governance-provenance-plan.md): provenance on `ontology_proposals`, `propose_memory_link`, bulk approve, `only_approved_ontology` filter |
-| Atlas: object class registry + corpus stats; projection views (strata/domains/timeline/attention) | Open | [#128](https://github.com/duketopceo/kurultai/issues/128) · [#129](https://github.com/duketopceo/kurultai/issues/129) |
-| Versioned/git-backed knowledge definitions; multi-hop graph retrieval + citations | Open | [#119](https://github.com/duketopceo/kurultai/issues/119) · [#120](https://github.com/duketopceo/kurultai/issues/120) |
-| Interactive graph view; business/ops dashboard; claim-level permissions | Open | [#117](https://github.com/duketopceo/kurultai/issues/117) · [#138](https://github.com/duketopceo/kurultai/issues/138) · [#188](https://github.com/duketopceo/kurultai/issues/188) |
-
-**Brain gate:** ontology *layout* in BrainStage waits on O1 — Slice A (visual) landed, Slice B (O1 primitives) next, Slice C (typed hierarchy mode) after. See [`docs/plans/2026-08-13-004-feat-brain-shape-algorithmic-ontology-plan.md`](docs/plans/2026-08-13-004-feat-brain-shape-algorithmic-ontology-plan.md).
+| Item | Status | Issues |
+|------|--------|--------|
+| Business/ops dashboard for analytics and operational controls | Open | [#138](https://github.com/duketopceo/kurultai/issues/138) |
+| Atlas object class registry + corpus stats API, projection views (strata/domains/timeline/attention) | Open | [#128](https://github.com/duketopceo/kurultai/issues/128) · [#129](https://github.com/duketopceo/kurultai/issues/129) |
+| Governance: claim-level permissions and versioned/git-backed knowledge definitions | Open | [#188](https://github.com/duketopceo/kurultai/issues/188) · [#119](https://github.com/duketopceo/kurultai/issues/119) |
+| Multi-hop graph-augmented retrieval and better citations | Open | [#120](https://github.com/duketopceo/kurultai/issues/120) |
 
 **Exit criteria:** ontology mode browses a typed hierarchy on a real (non-empty) brain; every ontology write is human-decided; multi-hop `ask` answers cite through entities/links.
 
 ## Cross-cutting
 
-| Item | Status | Notes |
-|------|--------|-------|
-| Open-source launch: crates.io, Homebrew, Show HN (Launch F) | Open | [#10](https://github.com/duketopceo/kurultai/issues/10) |
-| Ops: ARC, env hardening | Open | [#20](https://github.com/duketopceo/kurultai/issues/20) · [#29](https://github.com/duketopceo/kurultai/issues/29) |
-| This roadmap — keep it living | In Progress | [#122](https://github.com/duketopceo/kurultai/issues/122) |
-| Repo docs + version reconciliation (v0.7.0) and stale report/plan cleanup | Done | [#457](https://github.com/duketopceo/kurultai/pull/457) · [#458](https://github.com/duketopceo/kurultai/pull/458) · [#462](https://github.com/duketopceo/kurultai/pull/462) · [#504](https://github.com/duketopceo/kurultai/pull/504) |
+| Item | Status | Issues |
+|------|--------|--------|
+| Hosted API access: Cloudflare service token and stale token audit | Open | [#333](https://github.com/duketopceo/kurultai/issues/333) |
 
 ## Non-goals / deferred
 
@@ -112,4 +113,4 @@ Update this file when a stage flips or a scope decision changes — not per PR.
 - **Password/session hub accounts** — v1 is per-device API keys (+ verified CF Access JWT for humans).
 - **Tier-gated UI redesign** — out of scope; Brain doctrine unchanged.
 - **Replacing `.kurultai` export/import** — stays for offline solo; hub supersedes only shared tiers.
-- Year-2 deferrals (managed cloud, centralized marketplace, mobile, HIPAA/FedRAMP, learning-to-rank, v2 graph queries) — see `YEAR-1-MILESTONES.md`.
+- Year-2 deferrals (managed cloud, centralized marketplace, mobile, HIPAA/FedRAMP, learning-to-rank, v2 graph queries) — see [`YEAR-1-MILESTONES.md`](docs/plans/YEAR-1-MILESTONES.md).

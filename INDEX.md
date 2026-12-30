@@ -63,7 +63,7 @@ Live product queue: [`docs/plans/phase-6-next-work-orders.md`](docs/plans/phase-
 | [`LICENSE`](LICENSE) | AGPL-3.0-only license | — | — | 2026-10-15 | 2 | 2026-10-15 MIT → AGPL-3.0-only (#443) · 2026-08-16 indexed (v1 seed) |
 | [`DESIGN.md`](DESIGN.md) | Design direction proposal "Council Ring": tokens, glyphs, motion, surfaces | docs/design/bases/linear.DESIGN.md | website/src/next tokens | 2026-10-10 | 1 | 2026-10-10 created (repo program) |
 | [`README.md`](README.md) | Recruiter-clean product README: what/why/run/architecture/status | — | 2026-12-29 | 8 | 2026-12-29 v0.8.0 release refs and status row · 7 | 2026-12-29 document Tono Ring, banner env override, width fallback · 2026-09-12 link ROADMAP.md in Status · 2026-09-11 v0.6.0 release stack facts |
-| [`ROADMAP.md`](ROADMAP.md) | Living audience roadmap: solo → team → company stages, exit criteria, non-goals | `docs/plans/2026-10-05-001-docs-program-roadmap-plan.md` · `docs/plans/phase-6-next-work-orders.md` · `docs/plans/YEAR-1-MILESTONES.md` | `README.md` | 2026-10-05 | 2 | 2026-10-05 lists program roadmap plan first · 2026-09-12 created — issue #122 |
+| [`ROADMAP.md`](ROADMAP.md) | Living audience roadmap: solo → team → company stages, exit criteria, non-goals | `docs/plans/2026-10-05-001-docs-program-roadmap-plan.md` · `docs/plans/2026-10-10-001-docs-program-overlay-plan.md` · `docs/plans/2026-12-16-001-feat-foundry-inspired-governance-provenance-plan.md` · `docs/plans/2026-11-07-001-feat-brain-v2-explorable-wireframe-plan.md` · `docs/plans/YEAR-1-MILESTONES.md` | `README.md` | 2026-12-29 | 3 | 2026-12-29 refresh live issue state after v0.8.0; 25 open issues, 0 open PRs · 2026-10-05 lists program roadmap plan first · 2026-09-12 created — issue #122 |
 | [`SECURITY.md`](SECURITY.md) | Vulnerability reporting | — | — | 2026-07-22 | 1 | 2026-08-16 indexed (v1 seed) |
 | [`argus-reviewer.config.ts`](argus-reviewer.config.ts) | Argus reviewer config — code-review-only (`run: 'false'`), OpenRouter BYOK, Jev secrets adjudication on | `.github/workflows/argus-reviewer.yml` · `package.json` | — | 2026-09-18 | 1 | 2026-09-18 Argus PR review wiring |
 | [`config.example.toml`](config.example.toml) | Example config.toml for sources and apps | — | — | 2026-12-29 | 7 | 2026-12-29 KURULTAI_BANNER override comment · 2026-12-27 source `reconcile` key (#607) · 2026-12-25 `[ontology]` |
@@ -76,6 +76,7 @@ Live product queue: [`docs/plans/phase-6-next-work-orders.md`](docs/plans/phase-
 
 ## Recent
 
+- 2026-12-29 — `ROADMAP.md` refreshed after v0.8.0: closed items marked landed, live 25 issues grouped by stage, stale issue links removed
 - 2026-12-29 — v0.8.0 release prep: crate/website versions → 0.8.0; CHANGELOG, README, install docs, active indexes; Brain UI rebuilt
 - 2026-12-29 — sync `origin/main` into `feat/blood-core-rewrite`; Blood runtime dispatch preserves main retrieval degradation, scoping, and temporal filters
 - 2026-12-28 — Blood FTS sanitizer runtime wiring, Unicode whitespace fix, and read-test/index coverage.
