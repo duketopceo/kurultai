@@ -3039,11 +3039,11 @@ mod tests {
                 .await
                 .unwrap_err(),
             store
-                .upsert_ontology_entities(&[entity.clone()])
+                .upsert_ontology_entities(std::slice::from_ref(&entity))
                 .await
                 .unwrap_err(),
             store
-                .apply_ontology_graph_if_absent(&[entity.clone()], &[link])
+                .apply_ontology_graph_if_absent(std::slice::from_ref(&entity), &[link])
                 .await
                 .unwrap_err(),
         ] {

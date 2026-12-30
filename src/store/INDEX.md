@@ -3,7 +3,7 @@ index: kurultai/v1
 folder: src/store
 parent: src/INDEX.md
 updated: 2026-12-30
-version: 37
+version: 38
 ---
 
 # `src/store`
@@ -22,10 +22,11 @@ _None._
 | [`oauth.rs`](oauth.rs) | OAuth clients, single-use codes and rotating hashed tokens (SQLite) | `src/error` · `rusqlite` | `src/store/mod.rs` · `src/http/oauth/token.rs` · `src/http/oauth/authorize.rs` | 2026-12-27 | 8 | 2026-12-27 schema 28 expectation (#607) · 2026-12-27 migration test expects schema 27 · 2026-12-25 revoked codes stay dead test · 2026-12-25 list and delete OAuth clients |
 | [`migrations.rs`](migrations.rs) | SQLite schema migrations + `ensure_multivec_table` (lazy `atoms_multivec`) | `src/error` | `src/export/mod.rs` · `src/http/ingest.rs` · `src/ontology/mod.rs` · `src/quality/gate.rs` · `src/quality/near_dupe.rs` | 2026-12-27 | 19 | 2026-12-27 migration 28 atom_archive (#607) · 2026-12-27 migration 27 `atom_pending_removal` (#607) · 2026-12-25 a set-up vector table is not rewritten on open (#624) · 2026-12-25 migration 26: vector provenance (#622) |
 | [`mod.rs`](mod.rs) | Store trait, open_store, SqliteVecStore, multivec lane, FTS sanitizer routing | `src/blood_core.rs` · `src/error` · `src/hashutil` · `src/memory` · `src/types` | `src/export/mod.rs` · `src/http/ingest.rs` · `src/ontology/mod.rs` · `src/quality/gate.rs` · `src/app/context.rs` · `src/http/device_auth.rs` · `src/http/device.rs` · `src/collections.rs` · `tests/blood_fts_sidecar.rs` | 2026-12-30 | 48 | 2026-12-30 batched ontology entity lookup/upsert and atomic graph insert with trait defaults · 2026-12-29 `has_ontology_tables` capability for sweep (#630) · 2026-12-29 batched `get_chunk_neighbors` grouped IN with 500-index slices; required Store method |
-| [`postgres.rs`](postgres.rs) | Optional PostgresStore (--features postgres) | `src/error` · `src/hashutil` · `src/hub/activity.rs` · `src/memory` · `src/types` | `src/export/mod.rs` · `src/http/ingest.rs` · `src/ontology/mod.rs` · `src/quality/gate.rs` · `src/quality/near_dupe.rs` | 2026-12-30 | 35 | 2026-12-30 default batch ontology calls keep unsupported-store errors · 2026-12-29 skip ontology prune on hub store; Postgres sweep regression test (#630) · 2026-12-29 batched `get_chunk_neighbors` via UNNEST with team-scope test |
+| [`postgres.rs`](postgres.rs) | Optional PostgresStore (--features postgres) | `src/error` · `src/hashutil` · `src/hub/activity.rs` · `src/memory` · `src/types` | `src/export/mod.rs` · `src/http/ingest.rs` · `src/ontology/mod.rs` · `src/quality/gate.rs` · `src/quality/near_dupe.rs` | 2026-12-30 | 36 | 2026-12-30 postgres feature clippy for default batch ontology test · 2026-12-30 default batch ontology calls keep unsupported-store errors · 2026-12-29 skip ontology prune on hub store; Postgres sweep regression test (#630) |
 
 ## Recent
 
+- 2026-12-30 — `postgres.rs`: postgres feature clippy for default batch ontology test
 - 2026-12-30 — `postgres.rs`: hub default batch ontology calls keep unsupported-store errors
 - 2026-12-30 — `mod.rs`: batched ontology entity reads/upserts and atomic insert-if-absent graph writes; SQLite overrides with defaults for other stores
 - 2026-12-29 — `mod.rs` / `postgres.rs`: Postgres sweep skips ontology maintenance when tables are absent; regression test covers dry-run and real sweep (#630)
