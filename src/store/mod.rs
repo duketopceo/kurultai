@@ -1185,6 +1185,55 @@ pub trait Store: Send + Sync {
 
     async fn get_ontology_entity(&self, id: &str) -> Result<Option<OntologyEntity>>;
 
+    /// Fetch existing entities by id in one store call.
+    async fn get_ontology_entities(
+        &self,
+        ids: &[String],
+    ) -> Result<HashMap<String, OntologyEntity>> {
+        let mut seen = HashSet::new();
+        let mut out = HashMap::new();
+        for id in ids {
+            if !seen.insert(id.as_str()) {
+                continue;
+            }
+            if let Some(entity) = self.get_ontology_entity(id).await? {
+                out.insert(entity.id.clone(), entity);
+            }
+        }
+        Ok(out)
+    }
+
+    /// Persist multiple entity updates in one store call.
+    async fn upsert_ontology_entities(&self, entities: &[OntologyEntity]) -> Result<()> {
+        for entity in entities {
+            self.upsert_ontology_entity(entity).await?;
+        }
+        Ok(())
+    }
+
+    /// Insert entities and links only when absent. Returns actual inserted
+    /// entity and link counts.
+    async fn apply_ontology_graph_if_absent(
+        &self,
+        entities: &[OntologyEntity],
+        links: &[OntologyLink],
+    ) -> Result<(usize, usize)> {
+        let mut inserted_entities = 0;
+        for entity in entities {
+            if self.get_ontology_entity(&entity.id).await?.is_none() {
+                self.upsert_ontology_entity(entity).await?;
+                inserted_entities += 1;
+            }
+        }
+        let mut inserted_links = 0;
+        for link in links {
+            if self.insert_ontology_link_if_absent(link).await? {
+                inserted_links += 1;
+            }
+        }
+        Ok((inserted_entities, inserted_links))
+    }
+
     async fn list_ontology_entities(&self, limit: usize) -> Result<Vec<OntologyEntity>>;
 
     /// All entities of a kind (e.g. every `class` row — not subject to the graph cap).
@@ -5344,6 +5393,137 @@ impl Store for SqliteVecStore {
             .map_err(|e| KurultaiError::Store(format!("get_ontology_entity: {e}")))
     }
 
+    async fn get_ontology_entities(
+        &self,
+        ids: &[String],
+    ) -> Result<HashMap<String, OntologyEntity>> {
+        if ids.is_empty() {
+            return Ok(HashMap::new());
+        }
+        let mut seen = HashSet::new();
+        let unique: Vec<&str> = ids
+            .iter()
+            .map(String::as_str)
+            .filter(|id| seen.insert(*id))
+            .collect();
+        let conn = self.read()?;
+        let mut out = HashMap::new();
+        for chunk in unique.chunks(500) {
+            let placeholders = (1..=chunk.len())
+                .map(|index| format!("?{index}"))
+                .collect::<Vec<_>>()
+                .join(", ");
+            let sql = format!(
+                "SELECT id, kind, name, atom_id, attributes_json FROM ontology_entities \
+                 WHERE id IN ({placeholders})"
+            );
+            let mut stmt = conn
+                .prepare(&sql)
+                .map_err(|e| KurultaiError::Store(format!("get_ontology_entities prepare: {e}")))?;
+            let rows = stmt
+                .query_map(
+                    rusqlite::params_from_iter(chunk.iter().copied()),
+                    row_to_ontology_entity,
+                )
+                .map_err(|e| KurultaiError::Store(format!("get_ontology_entities query: {e}")))?;
+            for row in rows {
+                let entity = row
+                    .map_err(|e| KurultaiError::Store(format!("get_ontology_entities row: {e}")))?;
+                out.insert(entity.id.clone(), entity);
+            }
+        }
+        Ok(out)
+    }
+
+    async fn upsert_ontology_entities(&self, entities: &[OntologyEntity]) -> Result<()> {
+        if entities.is_empty() {
+            return Ok(());
+        }
+        let mut conn = self.lock()?;
+        let tx = conn
+            .transaction()
+            .map_err(|e| KurultaiError::Store(format!("upsert_ontology_entities begin tx: {e}")))?;
+        for e in entities {
+            let attrs = match &e.attributes {
+                serde_json::Value::Object(_) => e.attributes.to_string(),
+                _ => "{}".into(),
+            };
+            tx.execute(
+                r#"
+                INSERT INTO ontology_entities (id, kind, name, atom_id, attributes_json)
+                VALUES (?1, ?2, ?3, ?4, ?5)
+                ON CONFLICT(id) DO UPDATE SET
+                    kind = excluded.kind,
+                    name = excluded.name,
+                    atom_id = excluded.atom_id,
+                    attributes_json = excluded.attributes_json
+                "#,
+                params![e.id, e.kind, e.name, e.atom_id, attrs],
+            )
+            .map_err(|e| KurultaiError::Store(format!("upsert_ontology_entities: {e}")))?;
+        }
+        tx.commit()
+            .map_err(|e| KurultaiError::Store(format!("upsert_ontology_entities commit: {e}")))?;
+        Ok(())
+    }
+
+    async fn apply_ontology_graph_if_absent(
+        &self,
+        entities: &[OntologyEntity],
+        links: &[OntologyLink],
+    ) -> Result<(usize, usize)> {
+        if entities.is_empty() && links.is_empty() {
+            return Ok((0, 0));
+        }
+        let mut conn = self.lock()?;
+        let tx = conn.transaction().map_err(|e| {
+            KurultaiError::Store(format!("apply_ontology_graph_if_absent begin tx: {e}"))
+        })?;
+        let mut inserted_entities = 0;
+        for e in entities {
+            let attrs = match &e.attributes {
+                serde_json::Value::Object(_) => e.attributes.to_string(),
+                _ => "{}".into(),
+            };
+            inserted_entities += tx
+                .execute(
+                    r#"
+                    INSERT INTO ontology_entities (id, kind, name, atom_id, attributes_json)
+                    VALUES (?1, ?2, ?3, ?4, ?5)
+                    ON CONFLICT DO NOTHING
+                    "#,
+                    params![e.id, e.kind, e.name, e.atom_id, attrs],
+                )
+                .map_err(|e| {
+                    KurultaiError::Store(format!("apply_ontology_graph_if_absent entity: {e}"))
+                })?;
+        }
+        let mut inserted_links = 0;
+        for l in links {
+            inserted_links += tx
+                .execute(
+                    "INSERT INTO ontology_links (id, from_id, to_id, rel, confidence, status, actor)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7) ON CONFLICT DO NOTHING",
+                    params![
+                        l.id,
+                        l.from_id,
+                        l.to_id,
+                        l.rel.as_str(),
+                        l.confidence as f64,
+                        l.status,
+                        l.actor
+                    ],
+                )
+                .map_err(|e| {
+                    KurultaiError::Store(format!("apply_ontology_graph_if_absent link: {e}"))
+                })?;
+        }
+        tx.commit().map_err(|e| {
+            KurultaiError::Store(format!("apply_ontology_graph_if_absent commit: {e}"))
+        })?;
+        Ok((inserted_entities, inserted_links))
+    }
+
     async fn list_ontology_entities(&self, limit: usize) -> Result<Vec<OntologyEntity>> {
         let conn = self.read()?;
         let mut stmt = conn
@@ -9492,5 +9672,267 @@ mod tests {
             .await
             .unwrap()
             .is_empty());
+    }
+
+    fn ontology_entity(id: &str, name: &str, atom_id: Option<&str>) -> OntologyEntity {
+        OntologyEntity {
+            id: id.into(),
+            kind: "instance".into(),
+            name: name.into(),
+            atom_id: atom_id.map(str::to_string),
+            attributes: serde_json::json!({"origin": "test"}),
+        }
+    }
+
+    fn ontology_link(id: &str, from_id: &str, to_id: &str, actor: &str) -> OntologyLink {
+        OntologyLink {
+            id: id.into(),
+            from_id: from_id.into(),
+            to_id: to_id.into(),
+            rel: OntologyLinkType::References,
+            confidence: 1.0,
+            status: "approved".into(),
+            actor: actor.into(),
+        }
+    }
+
+    #[tokio::test]
+    async fn ontology_batch_lookup_handles_known_missing_and_duplicates() {
+        let store = temp_store(4);
+        for id in ["a", "b"] {
+            store.upsert(&sample_atom(id, id, id, None)).await.unwrap();
+        }
+        store
+            .upsert_ontology_entity(&ontology_entity("e-a", "Alpha", Some("a")))
+            .await
+            .unwrap();
+        store
+            .upsert_ontology_entity(&ontology_entity("e-b", "Beta", Some("b")))
+            .await
+            .unwrap();
+
+        let found = store
+            .get_ontology_entities(&["e-b".into(), "missing".into(), "e-a".into(), "e-b".into()])
+            .await
+            .unwrap();
+        assert_eq!(found.len(), 2);
+        assert_eq!(found["e-a"].name, "Alpha");
+        assert_eq!(found["e-b"].name, "Beta");
+        assert!(store.get_ontology_entities(&[]).await.unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn ontology_batch_upsert_persists_multiple_changes() {
+        let store = temp_store(4);
+        for id in ["a", "b", "c", "a2", "b2"] {
+            store.upsert(&sample_atom(id, id, id, None)).await.unwrap();
+        }
+        for entity in [
+            ontology_entity("e-a", "Alpha", Some("a")),
+            ontology_entity("e-b", "Beta", Some("b")),
+            ontology_entity("e-c", "Gamma", Some("c")),
+        ] {
+            store.upsert_ontology_entity(&entity).await.unwrap();
+        }
+
+        store
+            .upsert_ontology_entities(&[
+                ontology_entity("e-a", "Alpha Renamed", Some("a2")),
+                ontology_entity("e-b", "Beta Renamed", Some("b2")),
+            ])
+            .await
+            .unwrap();
+
+        assert_eq!(
+            store
+                .get_ontology_entity("e-a")
+                .await
+                .unwrap()
+                .unwrap()
+                .name,
+            "Alpha Renamed"
+        );
+        assert_eq!(
+            store
+                .get_ontology_entity("e-a")
+                .await
+                .unwrap()
+                .unwrap()
+                .atom_id
+                .as_deref(),
+            Some("a2")
+        );
+        assert_eq!(
+            store
+                .get_ontology_entity("e-b")
+                .await
+                .unwrap()
+                .unwrap()
+                .name,
+            "Beta Renamed"
+        );
+        let untouched = store.get_ontology_entity("e-c").await.unwrap().unwrap();
+        assert_eq!(untouched.name, "Gamma");
+        assert_eq!(untouched.atom_id.as_deref(), Some("c"));
+    }
+
+    #[tokio::test]
+    async fn ontology_batch_upsert_rolls_back_on_error() {
+        let store = temp_store(4);
+        store
+            .upsert_ontology_entity(&ontology_entity("e-a", "Alpha", None))
+            .await
+            .unwrap();
+        store
+            .upsert_ontology_entity(&ontology_entity("e-b", "Beta", None))
+            .await
+            .unwrap();
+        {
+            let conn = store.lock().unwrap();
+            conn.execute_batch(
+                "CREATE TRIGGER fail_second_entity_update
+                 BEFORE UPDATE ON ontology_entities
+                 WHEN NEW.id = 'e-b'
+                 BEGIN SELECT RAISE(ABORT, 'injected entity update failure'); END;",
+            )
+            .unwrap();
+        }
+
+        let err = store
+            .upsert_ontology_entities(&[
+                ontology_entity("e-a", "Alpha Changed", None),
+                ontology_entity("e-b", "Beta Changed", None),
+            ])
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("injected entity update failure"));
+        assert_eq!(
+            store
+                .get_ontology_entity("e-a")
+                .await
+                .unwrap()
+                .unwrap()
+                .name,
+            "Alpha"
+        );
+        assert_eq!(
+            store
+                .get_ontology_entity("e-b")
+                .await
+                .unwrap()
+                .unwrap()
+                .name,
+            "Beta"
+        );
+    }
+
+    #[tokio::test]
+    async fn ontology_graph_batch_counts_inserts_and_preserves_existing_rows() {
+        let store = temp_store(4);
+        store
+            .upsert(&sample_atom("d1", "d1", "d1", None))
+            .await
+            .unwrap();
+        store
+            .upsert_ontology_entity(&ontology_entity("doc-1", "Approved Doc", Some("d1")))
+            .await
+            .unwrap();
+        store
+            .upsert_ontology_entity(&ontology_entity("target-1", "Target One", None))
+            .await
+            .unwrap();
+        store
+            .upsert_ontology_link(&ontology_link("l-existing", "doc-1", "target-1", "human"))
+            .await
+            .unwrap();
+
+        let (entities, links) = store
+            .apply_ontology_graph_if_absent(
+                &[
+                    ontology_entity("doc-1", "Overwrite Attempt", Some("d1")),
+                    ontology_entity("target-2", "Target Two", None),
+                ],
+                &[
+                    ontology_link("l-attempt-existing", "doc-1", "target-1", "auto: extract"),
+                    ontology_link("l-new", "doc-1", "target-2", "auto: extract"),
+                    ontology_link("l-repeat", "doc-1", "target-2", "auto: extract"),
+                ],
+            )
+            .await
+            .unwrap();
+
+        assert_eq!((entities, links), (1, 1));
+        assert_eq!(
+            store
+                .get_ontology_entity("doc-1")
+                .await
+                .unwrap()
+                .unwrap()
+                .name,
+            "Approved Doc"
+        );
+        let all_links = store.list_ontology_links(None).await.unwrap();
+        let relevant: Vec<_> = all_links
+            .iter()
+            .filter(|link| link.from_id == "doc-1" || link.from_id == "target-1")
+            .collect();
+        assert_eq!(relevant.len(), 2);
+        let existing = relevant
+            .iter()
+            .find(|link| link.from_id == "doc-1" && link.to_id == "target-1")
+            .unwrap();
+        assert_eq!(existing.actor, "human");
+        assert_eq!(
+            relevant
+                .iter()
+                .filter(|link| link.from_id == "doc-1" && link.to_id == "target-2")
+                .count(),
+            1
+        );
+    }
+
+    #[tokio::test]
+    async fn ontology_graph_batch_rolls_back_on_link_error() {
+        let store = temp_store(4);
+        store
+            .upsert(&sample_atom("d1", "d1", "d1", None))
+            .await
+            .unwrap();
+        {
+            let conn = store.lock().unwrap();
+            conn.execute_batch(
+                "CREATE TRIGGER fail_second_graph_link
+                 BEFORE INSERT ON ontology_links
+                 WHEN NEW.id = 'l-2'
+                 BEGIN SELECT RAISE(ABORT, 'injected graph link failure'); END;",
+            )
+            .unwrap();
+        }
+
+        let err = store
+            .apply_ontology_graph_if_absent(
+                &[
+                    ontology_entity("doc-1", "Doc One", Some("d1")),
+                    ontology_entity("target-1", "Target One", None),
+                ],
+                &[
+                    ontology_link("l-1", "doc-1", "target-1", "auto: extract"),
+                    ontology_link("l-2", "target-1", "doc-1", "auto: extract"),
+                ],
+            )
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("injected graph link failure"));
+        assert!(store
+            .get_ontology_entities(&["doc-1".into(), "target-1".into()])
+            .await
+            .unwrap()
+            .is_empty());
+        assert!(store
+            .list_ontology_links(None)
+            .await
+            .unwrap()
+            .iter()
+            .all(|link| link.from_id != "doc-1" && link.from_id != "target-1"));
     }
 }
