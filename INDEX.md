@@ -2,7 +2,7 @@
 index: kurultai/v1
 folder: .
 updated: 2026-12-29
-version: 64
+version: 65
 ---
 
 # `.`
@@ -76,6 +76,7 @@ Live product queue: [`docs/plans/phase-6-next-work-orders.md`](docs/plans/phase-
 
 ## Recent
 
+- 2026-12-29 — Postgres `sweep` skips ontology maintenance when the store has no ontology tables (#630)
 - 2026-12-29 — `ROADMAP.md` refreshed after v0.8.0: closed items marked landed, live 25 issues grouped by stage, stale issue links removed
 - 2026-12-29 — v0.8.0 release prep: crate/website versions → 0.8.0; CHANGELOG, README, install docs, active indexes; Brain UI rebuilt
 - 2026-12-29 — sync `origin/main` into `feat/blood-core-rewrite`; Blood runtime dispatch preserves main retrieval degradation, scoping, and temporal filters

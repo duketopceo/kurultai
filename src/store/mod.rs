@@ -823,6 +823,12 @@ pub trait Store: Send + Sync {
         Ok(Vec::new())
     }
 
+    /// Whether this store has ontology tables for sweep maintenance.
+    /// Stores without them skip stale-link and orphan-entity pruning.
+    fn has_ontology_tables(&self) -> bool {
+        true
+    }
+
     /// Delete ontology links/entities whose endpoints no longer exist
     /// (dangling link endpoint, or entity whose `atom_id` atom was deleted).
     /// Returns `(links_removed, entities_removed)`. Default no-op for stubs.
