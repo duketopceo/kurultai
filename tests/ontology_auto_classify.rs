@@ -1069,3 +1069,116 @@ async fn batch_repoint_failure_rolls_back_every_anchor() {
         assert_eq!(entity.atom_id, None);
     }
 }
+
+#[tokio::test]
+async fn batch_extraction_matches_graph_rules_and_reindex_keeps_existing_rows() {
+    let ops = "---\ntags: [ops]\nrelated: [Device Auth]\ndepends_on: [Embed Pipeline]\n---\n# Ops Guide\n\nSee [[Vector DB]] and [[vector-db|alias]], ping @alice. This guide covers deployments, migrations, rollbacks and checksum checks for the cluster.\n";
+    let other = "---\ntags: [ops]\n---\n# Other Guide\n\nSee [[Vector DB]] and ping @bob. This guide covers restores, backups, retention and verification steps for the cluster.\n";
+    let f = Fixture::new(&[("ops.md", ops), ("other.md", other)]);
+    f.index().await;
+
+    let ops_doc = document_entity_id("notes", "ops.md");
+    let other_doc = document_entity_id("notes", "other.md");
+    let entities = f.instances().await;
+    let auto: HashMap<_, _> = entities
+        .into_iter()
+        .filter(|e| e.attributes.get("auto").and_then(|v| v.as_str()) == Some("extract"))
+        .map(|e| (e.id.clone(), e))
+        .collect();
+    let expected_entities: std::collections::HashSet<String> = [
+        ops_doc.clone(),
+        other_doc.clone(),
+        "ent:vector-db".into(),
+        "ent:alice".into(),
+        "ent:bob".into(),
+        "ent:device-auth".into(),
+        "ent:embed-pipeline".into(),
+    ]
+    .into_iter()
+    .collect();
+    let actual_entities: std::collections::HashSet<String> = auto.keys().cloned().collect();
+    assert_eq!(actual_entities, expected_entities);
+    assert_eq!(auto[&ops_doc].name, "Ops Guide");
+    assert_eq!(auto[&other_doc].name, "Other Guide");
+    assert!(auto[&ops_doc].atom_id.is_some());
+    assert_eq!(auto["ent:vector-db"].name, "Vector DB");
+    assert_eq!(auto["ent:vector-db"].atom_id, None);
+    assert_eq!(auto["ent:alice"].name, "alice");
+    assert_eq!(auto["ent:bob"].name, "bob");
+    assert_eq!(auto["ent:device-auth"].name, "Device Auth");
+    assert_eq!(auto["ent:embed-pipeline"].name, "Embed Pipeline");
+
+    let links = f.store.list_ontology_links(None).await.unwrap();
+    let mut extracted: Vec<&OntologyLink> = links
+        .iter()
+        .filter(|l| l.actor == "extract:notes")
+        .collect();
+    extracted.sort_by(|a, b| a.id.cmp(&b.id));
+    let expected_links: std::collections::HashSet<String> = [
+        format!("link:{ops_doc}:references:ent:vector-db"),
+        format!("link:{ops_doc}:references:ent:alice"),
+        format!("link:{ops_doc}:references:ent:device-auth"),
+        format!("link:{ops_doc}:references:ent:embed-pipeline"),
+        format!("link:{other_doc}:references:ent:vector-db"),
+        format!("link:{other_doc}:references:ent:bob"),
+        "link:ent:alice:instance_of:class:person".into(),
+        "link:ent:bob:instance_of:class:person".into(),
+    ]
+    .into_iter()
+    .collect();
+    assert_eq!(extracted.len(), 8);
+    let actual_links: std::collections::HashSet<String> =
+        extracted.iter().map(|l| l.id.clone()).collect();
+    assert_eq!(actual_links, expected_links);
+    let vector_id = format!("link:{ops_doc}:references:ent:vector-db");
+    let vector_link = extracted.iter().find(|l| l.id == vector_id).unwrap();
+    assert_eq!(vector_link.rel, OntologyLinkType::References);
+    assert_eq!(vector_link.confidence, 0.9);
+    assert_eq!(vector_link.status, "approved");
+    let alice_link = extracted
+        .iter()
+        .find(|l| l.id == "link:ent:alice:instance_of:class:person")
+        .unwrap();
+    assert_eq!(alice_link.rel, OntologyLinkType::InstanceOf);
+    assert_eq!(alice_link.confidence, 0.7);
+    assert_eq!(alice_link.status, "approved");
+
+    let mut owner_link = links.iter().find(|l| l.id == vector_id).unwrap().clone();
+    owner_link.actor = "owner:manual".into();
+    f.store.upsert_ontology_link(&owner_link).await.unwrap();
+    let mut custom_entity = f
+        .store
+        .get_ontology_entity("ent:vector-db")
+        .await
+        .unwrap()
+        .unwrap();
+    custom_entity.name = "Vector Database Custom".into();
+    f.store
+        .upsert_ontology_entity(&custom_entity)
+        .await
+        .unwrap();
+
+    f.index().await;
+    let after_links = f.store.list_ontology_links(None).await.unwrap();
+    let preserved: Vec<&OntologyLink> = after_links.iter().filter(|l| l.id == vector_id).collect();
+    assert_eq!(preserved.len(), 1);
+    assert_eq!(preserved[0].actor, "owner:manual");
+    assert_eq!(
+        after_links
+            .iter()
+            .filter(|l| l.actor == "extract:notes")
+            .count(),
+        7
+    );
+    let after_entity = f
+        .store
+        .get_ontology_entity("ent:vector-db")
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(after_entity.name, "Vector Database Custom");
+    assert_eq!(
+        after_entity.attributes.get("auto").and_then(|v| v.as_str()),
+        Some("extract")
+    );
+}

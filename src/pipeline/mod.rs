@@ -1247,37 +1247,31 @@ impl IndexPipeline {
             if !instances_ok {
                 cursor_safe = false;
             }
-            let mut edge_atoms = 0usize;
-            let mut edge_links = 0usize;
-            for &atom in &active {
-                let anchor = anchors.get(&atom_entity_id(atom)).copied().unwrap_or(atom);
-                match crate::ontology::apply_extracted_edges(
-                    self.store.as_ref(),
-                    atom,
-                    anchor,
-                    source_name,
-                )
-                .await
-                {
-                    Ok((_, l)) => {
-                        if l > 0 {
-                            edge_atoms += 1;
-                            edge_links += l;
-                        }
-                    }
-                    Err(e) => {
-                        tracing::warn!(atom = %atom.id, error = %e, "edge extraction failed");
-                        cursor_safe = false;
-                    }
+            match crate::ontology::apply_extracted_graph(
+                self.store.as_ref(),
+                &active,
+                &anchors,
+                source_name,
+            )
+            .await
+            {
+                Ok((entities, links)) if entities > 0 || links > 0 => {
+                    tracing::info!(
+                        source = %source_name,
+                        entities,
+                        links,
+                        "extracted reference graph"
+                    );
                 }
-            }
-            if edge_links > 0 {
-                tracing::info!(
-                    source = %source_name,
-                    atoms = edge_atoms,
-                    links = edge_links,
-                    "extracted references edges"
-                );
+                Ok(_) => {}
+                Err(e) => {
+                    tracing::warn!(
+                        source = %source_name,
+                        error = %e,
+                        "reference graph extraction failed"
+                    );
+                    cursor_safe = false;
+                }
             }
         }
 
@@ -2126,6 +2120,102 @@ mod tests {
                 .atom_id,
             current_b
         );
+        assert_ne!(
+            store.scan_cursor("notes").await.unwrap().as_deref(),
+            Some(cursor_before.as_str())
+        );
+    }
+
+    #[tokio::test]
+    async fn failed_late_link_rolls_back_graph_batch_and_retries_on_next_scan() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("notes");
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("a.md"), note_body("alpha initial")).unwrap();
+
+        let config = notes_config("notes", &root);
+        let connector = notes_connector(&config).await;
+        let db_path = dir.path().join("store.db");
+        let store = Arc::new(SqliteVecStore::open(db_path.clone(), 4).unwrap());
+        let pipeline = notes_pipeline(&store, &config);
+        pipeline
+            .index_connector("notes", &connector, true)
+            .await
+            .unwrap();
+        let cursor_before = store.scan_cursor("notes").await.unwrap().unwrap();
+        let doc_id = crate::ontology::document::document_entity_id("notes", "a.md");
+        let zulu_link = format!("link:{doc_id}:references:ent:zulu-target");
+        assert!(store
+            .get_ontology_entity("ent:alpha-target")
+            .await
+            .unwrap()
+            .is_none());
+
+        std::thread::sleep(Duration::from_millis(20));
+        std::fs::write(
+            root.join("a.md"),
+            format!(
+                "{} See [[Alpha Target]] and [[Zulu Target]].",
+                note_body("alpha linked")
+            ),
+        )
+        .unwrap();
+        let db = rusqlite::Connection::open(&db_path).unwrap();
+        db.execute_batch(&format!(
+            "CREATE TRIGGER fail_late_link BEFORE INSERT ON ontology_links
+             WHEN NEW.id = '{zulu_link}'
+             BEGIN SELECT RAISE(ABORT, 'forced late link failure'); END;"
+        ))
+        .unwrap();
+        let failed = pipeline
+            .index_connector("notes", &connector, false)
+            .await
+            .unwrap();
+        assert_eq!(failed.atoms_fetched, 1);
+        for id in [doc_id.as_str(), "ent:alpha-target", "ent:zulu-target"] {
+            assert!(
+                store.get_ontology_entity(id).await.unwrap().is_none(),
+                "{id} must roll back with the failed graph batch"
+            );
+        }
+        assert_eq!(
+            store
+                .list_ontology_links(None)
+                .await
+                .unwrap()
+                .iter()
+                .filter(|l| l.actor == "extract:notes")
+                .count(),
+            0
+        );
+        assert_eq!(
+            store.scan_cursor("notes").await.unwrap().as_deref(),
+            Some(cursor_before.as_str()),
+            "failed graph batch must hold the cursor"
+        );
+
+        db.execute_batch("DROP TRIGGER fail_late_link").unwrap();
+        let epoch = store.atom_epoch();
+        let retry = pipeline
+            .index_connector("notes", &connector, false)
+            .await
+            .unwrap();
+        assert_eq!(retry.atoms_fetched, 1);
+        assert_eq!(retry.atoms_indexed, 1);
+        assert_eq!(store.atom_epoch(), epoch, "retry must not rewrite atoms");
+        for id in [doc_id.as_str(), "ent:alpha-target", "ent:zulu-target"] {
+            assert!(
+                store.get_ontology_entity(id).await.unwrap().is_some(),
+                "{id} must exist after retry"
+            );
+        }
+        let links = store.list_ontology_links(None).await.unwrap();
+        let retried: Vec<&crate::types::OntologyLink> = links
+            .iter()
+            .filter(|l| l.actor == "extract:notes")
+            .collect();
+        assert_eq!(retried.len(), 2);
+        assert!(retried.iter().any(|l| l.id == zulu_link));
         assert_ne!(
             store.scan_cursor("notes").await.unwrap().as_deref(),
             Some(cursor_before.as_str())
