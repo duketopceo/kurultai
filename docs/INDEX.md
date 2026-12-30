@@ -2,8 +2,8 @@
 index: kurultai/v1
 folder: docs
 parent: INDEX.md
-updated: 2026-12-29
-version: 26
+updated: 2026-12-30
+version: 27
 ---
 
 # `docs`
@@ -36,6 +36,7 @@ version: 26
 | [`AGENT_SETUP_PROMPT.md`](AGENT_SETUP_PROMPT.md) | Copy-paste agent setup prompt | — | 2026-12-29 | 3 | 2026-12-29 install tag v0.8.0 · 2 | 2026-10-19 install tag v0.4.0 → v0.7.0 · 2026-08-16 indexed (v1 seed) |
 | [`PROJECT_SCOPING.md`](PROJECT_SCOPING.md) | Project scoping notes | — | — | 2026-08-14 | 1 | 2026-08-16 indexed (v1 seed) |
 | [`agent-index.md`](agent-index.md) | Agent INDEX.md schema, skip list, update ritual | — | — | 2026-08-16 | 1 | 2026-08-16 indexed (v1 seed) |
+| [`connectors-structured.md`](connectors-structured.md) | Structured connector contract: atoms plus typed objects and edges, catalog format, validation and limits | `src/connectors` · `src/pipeline` | `tests/structured_source.rs` | 2026-12-30 | 1 | 2026-12-30 added (#133) |
 | [`crew-instance-node3.md`](crew-instance-node3.md) | Crew instance notes | — | — | 2026-12-25 | 2 | 2026-12-25 drop references to removed Rust functions · 2026-08-16 indexed (v1 seed) |
 | [`mac-dev.md`](mac-dev.md) | macOS dev setup | — | 2026-12-29 | 3 | 2026-12-29 install tag v0.8.0 · 2 | 2026-10-19 install tag v0.4.1 → v0.7.0 · 2026-08-16 indexed (v1 seed) |
 | [`multi-user-kurultai.md`](multi-user-kurultai.md) | Multi-user / hub product notes | — | — | 2026-12-25 | 7 | 2026-12-25 list scan cap and status allowlist (#606) · 2026-12-25 hub team read scoping (#606) · 2026-12-25 hub keys cannot remember; activity refused; MCP shared secret is operator-only (#115) |
@@ -46,6 +47,7 @@ version: 26
 
 ## Recent
 
+- 2026-12-30 — `connectors-structured.md`: structured source contract, catalog adapter, atoms vs objects guidance (#133)
 - 2026-12-29 — `archive/INSTALL_REPORT.md`: current-release pointer → v0.8.0
 - 2026-12-29 — `plans/phase-6-next-work-orders.md`: current release → v0.8.0
 - 2026-12-29 — `AGENT_SETUP_PROMPT.md` + `mac-dev.md`: cargo install tags → v0.8.0

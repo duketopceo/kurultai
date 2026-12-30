@@ -4,7 +4,10 @@ pub use reconcile::{
     ReconcileMode, ReconcileReport, ReconcileSettings, SourceReconcile,
 };
 
-use crate::connectors::{ConnectorRegistry, DeletionBlock, Listing, Manifest, RootIdentity, Scan};
+use crate::connectors::{
+    ConnectorRegistry, DeletionBlock, Listing, Manifest, RootIdentity, Scan, StructuredBatch,
+    StructuredEdge, StructuredObject, StructuredSync,
+};
 use crate::embed::{embed_input, embed_model_id, Embedder, MultiVectorEmbedder};
 use crate::error::{KurultaiError, Result};
 use crate::hashutil::sha256_hex;
@@ -13,7 +16,10 @@ use crate::ontology::document::{atom_entity_id, chunk_order};
 use crate::quality::gate::{evaluate_replacing, Replaced};
 use crate::quality::{apply_gate, evaluate};
 use crate::store::{Replacement, Retention, Store, ARCHIVE_KEEP_DAYS};
-use crate::types::{CorpusTier, KnowledgeAtom, OntologyConfig, SourceConfig, VisibilityScope};
+use crate::types::{
+    CorpusTier, KnowledgeAtom, OntologyConfig, OntologyEntity, OntologyLink, OntologyLinkType,
+    SourceConfig, VisibilityScope,
+};
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 use std::time::Instant;
@@ -743,6 +749,182 @@ impl IndexPipeline {
         }
     }
 
+    async fn validate_structured(
+        &self,
+        source_name: &str,
+        objects: &[StructuredObject],
+        edges: &[StructuredEdge],
+    ) -> Result<HashMap<String, String>> {
+        if !self.store.has_ontology_tables() {
+            return Err(KurultaiError::connector(
+                source_name,
+                "structured objects and edges require an ontology-capable store",
+            ));
+        }
+
+        let mut namespaced: HashMap<String, String> = HashMap::new();
+        for object in objects {
+            if object.id.trim().is_empty() {
+                return Err(KurultaiError::connector(
+                    source_name,
+                    "structured object id required",
+                ));
+            }
+            if object.kind.trim().is_empty() {
+                return Err(KurultaiError::connector(
+                    source_name,
+                    format!("structured object {}: kind required", object.id),
+                ));
+            }
+            if object.name.trim().is_empty() {
+                return Err(KurultaiError::connector(
+                    source_name,
+                    format!("structured object {}: name required", object.id),
+                ));
+            }
+            if !object.attributes.is_object() {
+                return Err(KurultaiError::connector(
+                    source_name,
+                    format!(
+                        "structured object {}: attributes must be an object",
+                        object.id
+                    ),
+                ));
+            }
+            if namespaced
+                .insert(
+                    object.id.clone(),
+                    structured_object_id(source_name, &object.id),
+                )
+                .is_some()
+            {
+                return Err(KurultaiError::connector(
+                    source_name,
+                    format!("duplicate structured object id: {}", object.id),
+                ));
+            }
+        }
+
+        let mut seen_edges = HashSet::new();
+        let mut missing_endpoints = HashSet::new();
+        for edge in edges {
+            if edge.from_id.trim().is_empty()
+                || edge.to_id.trim().is_empty()
+                || edge.rel.trim().is_empty()
+            {
+                return Err(KurultaiError::connector(
+                    source_name,
+                    "structured edge requires from_id, to_id and rel",
+                ));
+            }
+            if !(0.0..=1.0).contains(&edge.confidence) || !edge.confidence.is_finite() {
+                return Err(KurultaiError::connector(
+                    source_name,
+                    format!(
+                        "structured edge {} -> {}: confidence must be between 0 and 1",
+                        edge.from_id, edge.to_id
+                    ),
+                ));
+            }
+            if OntologyLinkType::parse(edge.rel.trim()).is_none() {
+                return Err(KurultaiError::connector(
+                    source_name,
+                    format!(
+                        "structured edge {} -> {}: unknown relation {}",
+                        edge.from_id, edge.to_id, edge.rel
+                    ),
+                ));
+            }
+            if !seen_edges.insert((edge.from_id.as_str(), edge.to_id.as_str(), edge.rel.trim())) {
+                return Err(KurultaiError::connector(
+                    source_name,
+                    format!(
+                        "duplicate structured edge {} -> {} ({})",
+                        edge.from_id, edge.to_id, edge.rel
+                    ),
+                ));
+            }
+            if !namespaced.contains_key(&edge.from_id) {
+                missing_endpoints.insert(edge.from_id.as_str());
+            }
+            if !namespaced.contains_key(&edge.to_id) {
+                missing_endpoints.insert(edge.to_id.as_str());
+            }
+        }
+        for endpoint in missing_endpoints {
+            let entity_id = structured_object_id(source_name, endpoint);
+            if self.store.get_ontology_entity(&entity_id).await?.is_none() {
+                return Err(KurultaiError::connector(
+                    source_name,
+                    format!("structured edge references unknown object: {endpoint}"),
+                ));
+            }
+        }
+        Ok(namespaced)
+    }
+
+    async fn write_structured(
+        &self,
+        source_name: &str,
+        objects: &[StructuredObject],
+        edges: &[StructuredEdge],
+        namespaced: &HashMap<String, String>,
+    ) -> Result<(usize, usize)> {
+        for object in objects {
+            let entity = OntologyEntity {
+                id: namespaced[&object.id].clone(),
+                kind: object.kind.clone(),
+                name: object.name.clone(),
+                atom_id: None,
+                attributes: object.attributes.clone(),
+            };
+            self.store
+                .upsert_ontology_entity(&entity)
+                .await
+                .map_err(|e| {
+                    KurultaiError::connector(
+                        source_name,
+                        format!("structured object {} upsert failed: {e}", object.id),
+                    )
+                })?;
+        }
+        for edge in edges {
+            let rel = OntologyLinkType::parse(edge.rel.trim()).ok_or_else(|| {
+                KurultaiError::connector(
+                    source_name,
+                    format!("unknown structured relation: {}", edge.rel),
+                )
+            })?;
+            let from_id = namespaced
+                .get(&edge.from_id)
+                .cloned()
+                .unwrap_or_else(|| structured_object_id(source_name, &edge.from_id));
+            let to_id = namespaced
+                .get(&edge.to_id)
+                .cloned()
+                .unwrap_or_else(|| structured_object_id(source_name, &edge.to_id));
+            let link = OntologyLink {
+                id: format!("link:{from_id}:{}:{to_id}", rel.as_str()),
+                from_id,
+                to_id,
+                rel,
+                confidence: edge.confidence,
+                status: "approved".into(),
+                actor: format!("source:{source_name}"),
+            };
+            self.store.upsert_ontology_link(&link).await.map_err(|e| {
+                KurultaiError::connector(
+                    source_name,
+                    format!(
+                        "structured edge {} -> {} upsert failed: {e}",
+                        edge.from_id, edge.to_id
+                    ),
+                )
+            })?;
+        }
+        Ok((objects.len(), edges.len()))
+    }
+
     async fn index_source(
         &self,
         source_name: &str,
@@ -756,15 +938,7 @@ impl IndexPipeline {
         let scan_started = chrono::Utc::now();
         let processor_scope = self.processor_scope();
         let mut stored_cursor = None;
-        let Scan {
-            mut atoms,
-            manifest,
-            cursor: next_cursor,
-        } = if full {
-            connector.scan().await.map_err(|e| {
-                KurultaiError::connector(source_name, format!("full_sync failed: {e}"))
-            })?
-        } else {
+        if !full {
             let scope_matches = match self.store.scan_processor_scope(source_name).await {
                 Ok(stored) => stored.as_deref() == Some(processor_scope.as_str()),
                 Err(e) => {
@@ -795,16 +969,26 @@ impl IndexPipeline {
                 );
                 None
             };
-            let polled = connector
-                .poll_with_cursor(stored_cursor.as_deref())
-                .await
-                .map_err(|e| KurultaiError::connector(source_name, format!("poll failed: {e}")))?;
-            Scan {
-                atoms: polled.atoms,
-                manifest: None,
-                cursor: polled.cursor,
-            }
-        };
+        }
+        let StructuredSync {
+            batch,
+            manifest,
+            cursor: next_cursor,
+        } = connector
+            .structured_sync(full, stored_cursor.as_deref())
+            .await
+            .map_err(|e| {
+                KurultaiError::connector(
+                    source_name,
+                    format!("{} failed: {e}", if full { "full_sync" } else { "poll" }),
+                )
+            })?;
+        let StructuredBatch {
+            atoms,
+            objects,
+            edges,
+        } = batch;
+        let mut atoms = atoms;
 
         let fetched = atoms.len();
         tracing::debug!(source = %source_name, atoms = fetched, "connector returned atoms");
@@ -824,10 +1008,34 @@ impl IndexPipeline {
                 ));
             }
         }
-        if !full && atoms.is_empty() {
-            if let Some(manifest) = &manifest {
-                let _ = self.deletion_block(source_name, manifest).await;
+        let namespaced = if objects.is_empty() && edges.is_empty() {
+            None
+        } else {
+            Some(
+                self.validate_structured(source_name, &objects, &edges)
+                    .await?,
+            )
+        };
+        if atoms.is_empty() && (!full || !objects.is_empty() || !edges.is_empty()) {
+            if !full {
+                if let Some(manifest) = &manifest {
+                    let _ = self.deletion_block(source_name, manifest).await;
+                }
             }
+            let structured_changed = if let Some(namespaced) = &namespaced {
+                let (objects_indexed, edges_indexed) = self
+                    .write_structured(source_name, &objects, &edges, namespaced)
+                    .await?;
+                tracing::info!(
+                    source = %source_name,
+                    objects = objects_indexed,
+                    edges = edges_indexed,
+                    "structured objects indexed"
+                );
+                true
+            } else {
+                false
+            };
             self.record_cursor(
                 source_name,
                 stored_cursor.as_deref(),
@@ -840,6 +1048,7 @@ impl IndexPipeline {
                 source = %source_name,
                 fetched,
                 indexed = 0,
+                structured = structured_changed,
                 duration_ms,
                 "index complete"
             );
@@ -852,7 +1061,7 @@ impl IndexPipeline {
                     full_sync: full,
                     reconcile: None,
                 },
-                false,
+                structured_changed,
                 HashSet::new(),
             ));
         }
@@ -1325,6 +1534,18 @@ impl IndexPipeline {
             tracing::warn!(source = %source_name, error = %e, "inbox tray finalize failed");
             cursor_safe = false;
         }
+        if let Some(namespaced) = &namespaced {
+            let (objects_indexed, edges_indexed) = self
+                .write_structured(source_name, &objects, &edges, namespaced)
+                .await?;
+            changed_work = true;
+            tracing::info!(
+                source = %source_name,
+                objects = objects_indexed,
+                edges = edges_indexed,
+                "structured objects indexed"
+            );
+        }
         if cursor_safe {
             self.record_cursor(
                 source_name,
@@ -1357,6 +1578,10 @@ impl IndexPipeline {
             written_ids,
         ))
     }
+}
+
+fn structured_object_id(source_name: &str, object_id: &str) -> String {
+    format!("object:{source_name}:{object_id}")
 }
 
 #[cfg(test)]

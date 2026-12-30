@@ -6,9 +6,13 @@ pub mod manifest;
 pub mod markdown;
 pub mod pond;
 pub mod registry;
+pub mod structured;
 
 pub use manifest::{DeletionBlock, Manifest, PollResult, RootIdentity, Scan};
 pub use registry::ConnectorRegistry;
+pub use structured::{
+    CatalogConnector, StructuredBatch, StructuredEdge, StructuredObject, StructuredSync,
+};
 
 use crate::error::Result;
 use crate::types::{KnowledgeAtom, SourceConfig};
@@ -59,6 +63,34 @@ pub trait Connector: Send + Sync {
             manifest: None,
             cursor: None,
         })
+    }
+
+    /// Structured sync: optional prose atoms plus typed objects and edges.
+    /// `full` selects a full scan; otherwise `cursor` drives an incremental
+    /// poll. Defaults delegate to the existing atom methods, so existing
+    /// connectors return atoms only and keep their manifest/cursor behavior.
+    async fn structured_sync(&self, full: bool, cursor: Option<&str>) -> Result<StructuredSync> {
+        if full {
+            let scan = self.scan().await?;
+            Ok(StructuredSync {
+                batch: StructuredBatch {
+                    atoms: scan.atoms,
+                    ..Default::default()
+                },
+                manifest: scan.manifest,
+                cursor: scan.cursor,
+            })
+        } else {
+            let poll = self.poll_with_cursor(cursor).await?;
+            Ok(StructuredSync {
+                batch: StructuredBatch {
+                    atoms: poll.atoms,
+                    ..Default::default()
+                },
+                manifest: None,
+                cursor: poll.cursor,
+            })
+        }
     }
 
     /// Whether [`Connector::full_sync`] may replace the stored source. Partial

@@ -4,6 +4,7 @@ use crate::connectors::inbox::InboxConnector;
 use crate::connectors::json::JsonConnector;
 use crate::connectors::markdown::MarkdownConnector;
 use crate::connectors::pond::PondConnector;
+use crate::connectors::structured::CatalogConnector;
 use crate::connectors::Connector;
 use crate::error::{KurultaiError, Result};
 use crate::types::{Config, SourceKind};
@@ -33,6 +34,7 @@ impl ConnectorRegistry {
                 SourceKind::GitHub => GitHubConnector::validate_config(source)?,
                 SourceKind::Json => JsonConnector::validate_config(source)?,
                 SourceKind::Inbox => InboxConnector::validate_config(source)?,
+                SourceKind::Catalog => CatalogConnector::validate_config(source)?,
                 SourceKind::Custom(ref name) => {
                     return Err(KurultaiError::connector(name, "unknown custom connector"));
                 }
@@ -99,6 +101,7 @@ fn build_connector(kind: &SourceKind) -> Result<Box<dyn Connector>> {
         SourceKind::GitHub => Box::new(GitHubConnector::new()),
         SourceKind::Json => Box::new(JsonConnector::new()),
         SourceKind::Inbox => Box::new(InboxConnector::new()),
+        SourceKind::Catalog => Box::new(CatalogConnector::new()),
         SourceKind::Custom(name) => {
             return Err(KurultaiError::connector(name, "unknown custom connector"));
         }
