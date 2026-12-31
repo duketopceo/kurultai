@@ -2,8 +2,8 @@
 index: kurultai/v1
 folder: tests
 parent: INDEX.md
-updated: 2026-12-29
-version: 28
+updated: 2026-12-30
+version: 29
 ---
 
 # `tests`
@@ -58,11 +58,13 @@ version: 28
 | [`sync_repos_script_test.rs`](sync_repos_script_test.rs) | Repo sync script allowlist against stub `git`/`docker`: unset without a list, multi-org write, abort on unlisted owner, bad entries | `bash` | `deploy/server-001/sync-and-reindex-repos.sh` | 2026-12-28 | 3 | 2026-12-28 `reconcile` line survives the config merge (#607) · 2026-12-25 missing-checkout abort and restart decision · 2026-12-25 added |
 | [`retrieval_hybrid.rs`](retrieval_hybrid.rs) | Phase 2 (#23) hybrid retrieval integration — FTS ∥ vector → RRF → stub rerank. | — | — | 2026-12-25 | 2 | 2026-12-25 fixture gains `degraded` · 2026-08-16 indexed (v1 seed) |
 | [`stress_http.rs`](stress_http.rs) | HTTP stress test — 1000 mixed read/write requests against the Axum stack. | `kurultai` crate public HTTP API | — | 2026-08-31 | 1 | 2026-08-31 added stress test |
+| [`structured_source.rs`](structured_source.rs) | Structured source contract: catalog registry, objects/edges indexing, mixed atoms+objects, validation failures, default compatibility | `kurultai::connectors` · `kurultai::pipeline` · `kurultai::store` | — | 2026-12-30 | 1 | 2026-12-30 added (#133) |
 | [`evals_search.rs`](evals_search.rs) |  Eval harness: run_eval over served fixture app, matcher variants, stub-judge nDCG, judge circuit-breaker, ignored live Jev smoke  | `src/eval` · `src/http` | `tests/fixtures/evals/` | 2026-09-18 | 3 | 2026-09-18 review_commits flagging-judge test · 2026-09-18 review_commits flagging-judge test · 2026-09-18 judge circuit-breaker test (FailingJudge → 3 calls then disabled) · 2026-09-17 added |
 | [`acceptance_ask_web.rs`](acceptance_ask_web.rs) | `ask_with_web` acceptance — sufficiency gate, source=web citations, null-searcher degrade | `src/web` · `src/mcp` | — | 2026-09-17 | 1 | 2026-09-17 added |
 
 ## Recent
 
+- 2026-12-30 — `structured_source.rs`: catalog adapter, structured-only and mixed batches, validation and existing-connector default coverage (#133)
 - 2026-12-29 — `blood_reads_mcp.rs` keeps the temp store alive; `blood_reads_http.rs` sends hub auth on gated legacy aliases after main sync.
 - 2026-12-29 — sync `origin/main`; Blood read suites cover main scoping and degraded outcomes
 - 2026-12-28 — add ranking runtime sidecar test and assert ranking dispatch in read suites.

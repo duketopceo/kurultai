@@ -313,6 +313,7 @@ fn parse_source_kind(kind: &str) -> SourceKind {
         "github" => SourceKind::GitHub,
         "json" => SourceKind::Json,
         "inbox" => SourceKind::Inbox,
+        "catalog" | "structured" => SourceKind::Catalog,
         other => SourceKind::Custom(other.to_string()),
     }
 }

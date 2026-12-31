@@ -667,6 +667,8 @@ pub enum SourceKind {
     Json,
     /// Inbox tray: dump files at `root_path`, successes → `processed/`, failures → `failed/`.
     Inbox,
+    /// Structured JSON catalog (`path`): typed objects and edges.
+    Catalog,
     Custom(String),
 }
 
