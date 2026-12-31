@@ -2,8 +2,8 @@
 index: kurultai/v1
 folder: src/config
 parent: src/INDEX.md
-updated: 2026-12-29
-version: 7
+updated: 2026-12-30
+version: 8
 ---
 
 # `src/config`
@@ -20,11 +20,12 @@ _None._
 | File | Does | Needs | Touches | Stamp | Ver | Changelog |
 |------|------|-------|---------|-------|-----|-----------|
 | [`file.rs`](file.rs) | config.toml serde structs | `src/art` | `src/app/context.rs` · `src/config/loader.rs` · `src/doctor.rs` · `src/export/mod.rs` · `src/mcp/init.rs` | 2026-12-25 | 6 | 2026-12-25 `[ontology]` section · 2026-10-07 `[embed.late]` `FileLateEmbedConfig` (#424) · 2026-10-02 embed.backend doc — `perplexity` variant · 2026-09-30 `FileBrokerConfig` · 2026-09-18 `FileJudgeConfig` |
-| [`loader.rs`](loader.rs) | Load/merge config from file + env | `src/art` · `src/config` · `src/environment` · `src/error` · `src/types` | `src/app/context.rs` · `src/doctor.rs` · `src/export/mod.rs` · `src/mcp/init.rs` | 2026-12-28 | 7 | 2026-12-28 temp roots in source load tests · 2026-12-25 `[ontology]` section · 2026-10-07 `embed.late` → `Config.embed_late` (backend validation, http-requires-url) (#424) |
+| [`loader.rs`](loader.rs) | Load/merge config from file + env | `src/art` · `src/config` · `src/environment` · `src/error` · `src/types` | `src/app/context.rs` · `src/doctor.rs` · `src/export/mod.rs` · `src/mcp/init.rs` | 2026-12-30 | 8 | 2026-12-30 parse `catalog`/`structured` source kind (#133) · 2026-12-28 temp roots in source load tests · 2026-12-25 `[ontology]` section |
 | [`mod.rs`](mod.rs) | Config module exports | `src/error` · `src/types` | `src/app/context.rs` · `src/config/loader.rs` · `src/doctor.rs` · `src/export/mod.rs` · `src/mcp/init.rs` | 2026-12-29 | 7 | 2026-12-29 config template docs KURULTAI_BANNER override · 2026-12-28 validate connector config as configuration error · 2026-12-27 validate the source `reconcile` key (#607) |
 
 ## Recent
 
+- 2026-12-30 — `loader.rs`: `catalog` and `structured` map to `SourceKind::Catalog` (#133)
 - 2026-12-29 — `mod.rs`: config template documents KURULTAI_BANNER override
 - 2026-12-29 — `mod.rs`: default config comment documents Tono Ring art and banner controls
 - 2026-12-28 — `mod.rs`: malformed enabled connector config fails validation as a configuration error

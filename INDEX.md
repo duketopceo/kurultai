@@ -2,7 +2,7 @@
 index: kurultai/v1
 folder: .
 updated: 2026-12-30
-version: 67
+version: 68
 ---
 
 # `.`
@@ -78,6 +78,7 @@ Live product queue: [`docs/plans/phase-6-next-work-orders.md`](docs/plans/phase-
 
 - 2026-12-30 — `src/store/postgres.rs`: postgres feature clippy for default batch ontology test
 - 2026-12-30 — `src/ontology/`, `src/pipeline/`, `src/store/`, `tests/`: batched ontology upkeep, one atomic extracted graph write per source run, and rollback/retry coverage
+- 2026-12-30 — structured source contract (#133): optional atoms plus typed objects/edges, JSON catalog adapter, validation, docs and tests
 - 2026-12-29 — Postgres `sweep` skips ontology maintenance when the store has no ontology tables (#630)
 - 2026-12-29 — `ROADMAP.md` refreshed after v0.8.0: closed items marked landed, live 25 issues grouped by stage, stale issue links removed
 - 2026-12-29 — v0.8.0 release prep: crate/website versions → 0.8.0; CHANGELOG, README, install docs, active indexes; Brain UI rebuilt
