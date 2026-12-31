@@ -7,7 +7,8 @@ use kurultai::connectors::Connector;
 use kurultai::embed::{Embedder, NullEmbedder};
 use kurultai::hashutil::sha256_hex;
 use kurultai::ontology::classify::{candidates, propose_classes, ClassPicker};
-use kurultai::ontology::document::document_entity_id;
+use kurultai::ontology::document::{atom_document_title, document_entity_id};
+use kurultai::ontology::{drop_chunk_instances, repoint_instances};
 use kurultai::pipeline::IndexPipeline;
 use kurultai::store::{SqliteVecStore, Store};
 use kurultai::types::{
@@ -885,4 +886,344 @@ async fn pending_proposals_expire_when_their_document_goes() {
     f.write("a.md", &note("Alpha", "Text."));
     f.index_with(config, None, SourceKind::Markdown).await;
     assert_eq!(f.proposals(Some("pending")).await.len(), 1);
+}
+
+#[tokio::test]
+async fn chunk_cleanup_batches_lookup_and_keeps_held_or_human_rows() {
+    let f = Fixture::new(&[
+        ("a.md", &note("Alpha", "Text A.")),
+        ("b.md", &note("Bravo", "Text B.")),
+        ("c.md", &note("Charlie", "Text C.")),
+    ]);
+    f.index().await;
+    let rows = f.rows("notes").await;
+    let atom = |path: &str| {
+        rows.iter()
+            .find(|a| a.metadata.get("rel_path").map(String::as_str) == Some(path))
+            .unwrap()
+            .clone()
+    };
+    let (a, b, c) = (atom("a.md"), atom("b.md"), atom("c.md"));
+    for (atom, attributes) in [
+        (&a, serde_json::json!({"auto": "extract"})),
+        (&b, serde_json::json!({"auto": "extract"})),
+        (&c, serde_json::json!({})),
+    ] {
+        f.store
+            .upsert_ontology_entity(&OntologyEntity {
+                id: format!("ent:{}", atom.id),
+                kind: "instance".into(),
+                name: "Legacy chunk".into(),
+                atom_id: Some(atom.id.clone()),
+                attributes,
+            })
+            .await
+            .unwrap();
+    }
+    f.store
+        .upsert_ontology_link(&OntologyLink {
+            id: format!("link:ent:keeper:references:ent:{}", b.id),
+            from_id: "ent:keeper".into(),
+            to_id: format!("ent:{}", b.id),
+            rel: OntologyLinkType::References,
+            confidence: 1.0,
+            status: "approved".into(),
+            actor: "owner".into(),
+        })
+        .await
+        .unwrap();
+
+    let removed = drop_chunk_instances(f.store.as_ref(), &[&a, &b, &c])
+        .await
+        .unwrap();
+    assert_eq!(removed, 1);
+    assert!(f
+        .store
+        .get_ontology_entity(&format!("ent:{}", a.id))
+        .await
+        .unwrap()
+        .is_none());
+    assert!(f
+        .store
+        .get_ontology_entity(&format!("ent:{}", b.id))
+        .await
+        .unwrap()
+        .is_some());
+    assert!(f
+        .store
+        .get_ontology_entity(&format!("ent:{}", c.id))
+        .await
+        .unwrap()
+        .is_some());
+}
+
+#[tokio::test]
+async fn batch_repoint_moves_anchors_renames_extracted_and_skips_unchanged() {
+    let f = Fixture::new(&[
+        ("a.md", &note("Alpha", "Text A.")),
+        ("b.md", &note("Bravo", "Text B.")),
+        ("c.md", &note("Charlie", "Text C.")),
+    ]);
+    f.index().await;
+    let rows = f.rows("notes").await;
+    let atom = |path: &str| {
+        rows.iter()
+            .find(|a| a.metadata.get("rel_path").map(String::as_str) == Some(path))
+            .unwrap()
+            .clone()
+    };
+    let (a, b, c) = (atom("a.md"), atom("b.md"), atom("c.md"));
+    let a_doc = document_entity_id("notes", "a.md");
+    let b_doc = document_entity_id("notes", "b.md");
+    let c_doc = document_entity_id("notes", "c.md");
+    for entity in [
+        OntologyEntity {
+            id: a_doc.clone(),
+            kind: "instance".into(),
+            name: "Old Alpha".into(),
+            atom_id: None,
+            attributes: serde_json::json!({"auto": "extract"}),
+        },
+        OntologyEntity {
+            id: b_doc.clone(),
+            kind: "instance".into(),
+            name: "Approved Bravo".into(),
+            atom_id: None,
+            attributes: serde_json::json!({}),
+        },
+        OntologyEntity {
+            id: c_doc.clone(),
+            kind: "instance".into(),
+            name: atom_document_title(&c),
+            atom_id: Some(c.id.clone()),
+            attributes: serde_json::json!({"auto": "extract"}),
+        },
+    ] {
+        f.store.upsert_ontology_entity(&entity).await.unwrap();
+    }
+    let db = rusqlite::Connection::open(f.dir.path().join("store.db")).unwrap();
+    db.execute_batch(&format!(
+        "CREATE TRIGGER no_noop_update BEFORE UPDATE ON ontology_entities
+         WHEN OLD.id = '{c_doc}'
+         BEGIN SELECT RAISE(ABORT, 'unchanged anchor was updated'); END;"
+    ))
+    .unwrap();
+
+    repoint_instances(f.store.as_ref(), &[&a, &b, &c])
+        .await
+        .unwrap();
+    let a_after = f.store.get_ontology_entity(&a_doc).await.unwrap().unwrap();
+    assert_eq!(a_after.name, atom_document_title(&a));
+    assert_eq!(a_after.atom_id.as_deref(), Some(a.id.as_str()));
+    let b_after = f.store.get_ontology_entity(&b_doc).await.unwrap().unwrap();
+    assert_eq!(b_after.name, "Approved Bravo");
+    assert_eq!(b_after.atom_id.as_deref(), Some(b.id.as_str()));
+    let c_after = f.store.get_ontology_entity(&c_doc).await.unwrap().unwrap();
+    assert_eq!(c_after.atom_id.as_deref(), Some(c.id.as_str()));
+}
+
+#[tokio::test]
+async fn batch_repoint_failure_rolls_back_every_anchor() {
+    let f = Fixture::new(&[
+        ("a.md", &note("Alpha", "Text A.")),
+        ("b.md", &note("Bravo", "Text B.")),
+    ]);
+    f.index().await;
+    let rows = f.rows("notes").await;
+    let atom = |path: &str| {
+        rows.iter()
+            .find(|a| a.metadata.get("rel_path").map(String::as_str) == Some(path))
+            .unwrap()
+            .clone()
+    };
+    let (a, b) = (atom("a.md"), atom("b.md"));
+    let a_doc = document_entity_id("notes", "a.md");
+    let b_doc = document_entity_id("notes", "b.md");
+    for (id, name) in [(&a_doc, "Old Alpha"), (&b_doc, "Old Bravo")] {
+        f.store
+            .upsert_ontology_entity(&OntologyEntity {
+                id: id.clone(),
+                kind: "instance".into(),
+                name: name.into(),
+                atom_id: None,
+                attributes: serde_json::json!({"auto": "extract"}),
+            })
+            .await
+            .unwrap();
+    }
+    let db = rusqlite::Connection::open(f.dir.path().join("store.db")).unwrap();
+    db.execute_batch(&format!(
+        "CREATE TRIGGER fail_repoint BEFORE UPDATE ON ontology_entities
+         WHEN OLD.id = '{b_doc}'
+         BEGIN SELECT RAISE(ABORT, 'forced repoint failure'); END;"
+    ))
+    .unwrap();
+    let err = repoint_instances(f.store.as_ref(), &[&a, &b])
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("forced repoint failure"), "{err}");
+    for (id, name) in [(&a_doc, "Old Alpha"), (&b_doc, "Old Bravo")] {
+        let entity = f.store.get_ontology_entity(id).await.unwrap().unwrap();
+        assert_eq!(entity.name, name);
+        assert_eq!(entity.atom_id, None);
+    }
+}
+
+#[tokio::test]
+async fn batch_repoint_deduplicates_repeated_anchors() {
+    let f = Fixture::new(&[("a.md", &note("Alpha", "Text A."))]);
+    f.index().await;
+    let atom = f.rows("notes").await.remove(0);
+    let a_doc = document_entity_id("notes", "a.md");
+    f.store
+        .upsert_ontology_entity(&OntologyEntity {
+            id: a_doc.clone(),
+            kind: "instance".into(),
+            name: "Old Alpha".into(),
+            atom_id: None,
+            attributes: serde_json::json!({"auto": "extract"}),
+        })
+        .await
+        .unwrap();
+    let db = rusqlite::Connection::open(f.dir.path().join("store.db")).unwrap();
+    db.execute_batch(&format!(
+        "CREATE TABLE repoint_probe(n INTEGER NOT NULL);
+         INSERT INTO repoint_probe VALUES(0);
+         CREATE TRIGGER count_repoint AFTER UPDATE ON ontology_entities
+         WHEN OLD.id = '{a_doc}'
+         BEGIN UPDATE repoint_probe SET n = n + 1; END;"
+    ))
+    .unwrap();
+
+    repoint_instances(f.store.as_ref(), &[&atom, &atom])
+        .await
+        .unwrap();
+    let updates: i64 = db
+        .query_row("SELECT n FROM repoint_probe", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(updates, 1);
+    assert_eq!(
+        f.store
+            .get_ontology_entity(&a_doc)
+            .await
+            .unwrap()
+            .unwrap()
+            .atom_id
+            .as_deref(),
+        Some(atom.id.as_str())
+    );
+}
+
+#[tokio::test]
+async fn batch_extraction_matches_graph_rules_and_reindex_keeps_existing_rows() {
+    let ops = "---\ntags: [ops]\nrelated: [Device Auth]\ndepends_on: [Embed Pipeline]\n---\n# Ops Guide\n\nSee [[Vector DB]] and [[vector-db|alias]], ping @alice. This guide covers deployments, migrations, rollbacks and checksum checks for the cluster.\n";
+    let other = "---\ntags: [ops]\n---\n# Other Guide\n\nSee [[Vector DB]] and ping @bob. This guide covers restores, backups, retention and verification steps for the cluster.\n";
+    let f = Fixture::new(&[("ops.md", ops), ("other.md", other)]);
+    f.index().await;
+
+    let ops_doc = document_entity_id("notes", "ops.md");
+    let other_doc = document_entity_id("notes", "other.md");
+    let entities = f.instances().await;
+    let auto: HashMap<_, _> = entities
+        .into_iter()
+        .filter(|e| e.attributes.get("auto").and_then(|v| v.as_str()) == Some("extract"))
+        .map(|e| (e.id.clone(), e))
+        .collect();
+    let expected_entities: std::collections::HashSet<String> = [
+        ops_doc.clone(),
+        other_doc.clone(),
+        "ent:vector-db".into(),
+        "ent:alice".into(),
+        "ent:bob".into(),
+        "ent:device-auth".into(),
+        "ent:embed-pipeline".into(),
+    ]
+    .into_iter()
+    .collect();
+    let actual_entities: std::collections::HashSet<String> = auto.keys().cloned().collect();
+    assert_eq!(actual_entities, expected_entities);
+    assert_eq!(auto[&ops_doc].name, "Ops Guide");
+    assert_eq!(auto[&other_doc].name, "Other Guide");
+    assert!(auto[&ops_doc].atom_id.is_some());
+    assert_eq!(auto["ent:vector-db"].name, "Vector DB");
+    assert_eq!(auto["ent:vector-db"].atom_id, None);
+    assert_eq!(auto["ent:alice"].name, "alice");
+    assert_eq!(auto["ent:bob"].name, "bob");
+    assert_eq!(auto["ent:device-auth"].name, "Device Auth");
+    assert_eq!(auto["ent:embed-pipeline"].name, "Embed Pipeline");
+
+    let links = f.store.list_ontology_links(None).await.unwrap();
+    let mut extracted: Vec<&OntologyLink> = links
+        .iter()
+        .filter(|l| l.actor == "extract:notes")
+        .collect();
+    extracted.sort_by(|a, b| a.id.cmp(&b.id));
+    let expected_links: std::collections::HashSet<String> = [
+        format!("link:{ops_doc}:references:ent:vector-db"),
+        format!("link:{ops_doc}:references:ent:alice"),
+        format!("link:{ops_doc}:references:ent:device-auth"),
+        format!("link:{ops_doc}:references:ent:embed-pipeline"),
+        format!("link:{other_doc}:references:ent:vector-db"),
+        format!("link:{other_doc}:references:ent:bob"),
+        "link:ent:alice:instance_of:class:person".into(),
+        "link:ent:bob:instance_of:class:person".into(),
+    ]
+    .into_iter()
+    .collect();
+    assert_eq!(extracted.len(), 8);
+    let actual_links: std::collections::HashSet<String> =
+        extracted.iter().map(|l| l.id.clone()).collect();
+    assert_eq!(actual_links, expected_links);
+    let vector_id = format!("link:{ops_doc}:references:ent:vector-db");
+    let vector_link = extracted.iter().find(|l| l.id == vector_id).unwrap();
+    assert_eq!(vector_link.rel, OntologyLinkType::References);
+    assert_eq!(vector_link.confidence, 0.9);
+    assert_eq!(vector_link.status, "approved");
+    let alice_link = extracted
+        .iter()
+        .find(|l| l.id == "link:ent:alice:instance_of:class:person")
+        .unwrap();
+    assert_eq!(alice_link.rel, OntologyLinkType::InstanceOf);
+    assert_eq!(alice_link.confidence, 0.7);
+    assert_eq!(alice_link.status, "approved");
+
+    let mut owner_link = links.iter().find(|l| l.id == vector_id).unwrap().clone();
+    owner_link.actor = "owner:manual".into();
+    f.store.upsert_ontology_link(&owner_link).await.unwrap();
+    let mut custom_entity = f
+        .store
+        .get_ontology_entity("ent:vector-db")
+        .await
+        .unwrap()
+        .unwrap();
+    custom_entity.name = "Vector Database Custom".into();
+    f.store
+        .upsert_ontology_entity(&custom_entity)
+        .await
+        .unwrap();
+
+    f.index().await;
+    let after_links = f.store.list_ontology_links(None).await.unwrap();
+    let preserved: Vec<&OntologyLink> = after_links.iter().filter(|l| l.id == vector_id).collect();
+    assert_eq!(preserved.len(), 1);
+    assert_eq!(preserved[0].actor, "owner:manual");
+    assert_eq!(
+        after_links
+            .iter()
+            .filter(|l| l.actor == "extract:notes")
+            .count(),
+        7
+    );
+    let after_entity = f
+        .store
+        .get_ontology_entity("ent:vector-db")
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(after_entity.name, "Vector Database Custom");
+    assert_eq!(
+        after_entity.attributes.get("auto").and_then(|v| v.as_str()),
+        Some("extract")
+    );
 }

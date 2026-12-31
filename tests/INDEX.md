@@ -39,7 +39,7 @@ version: 29
 | [`acceptance_ingest.rs`](acceptance_ingest.rs) | Acceptance tests — ingest surface (KHAN-251). | — | — | 2026-08-14 | 1 | 2026-08-16 indexed (v1 seed) |
 | [`acceptance_mcp.rs`](acceptance_mcp.rs) | Acceptance tests — MCP tool surface (KHAN-251). | — | — | 2026-12-22 | 5 | 2026-09-11 `ontology_proposals` in read-only surface list (#118) · 2026-09-04 include hey_* tools in read-only surface list · 2026-08-14 indexed (v1 seed) · 2026-12-22 read-only list adds `collection_list`/`collection_query` |
 | [`full_index_replace.rs`](full_index_replace.rs) | Full index swaps a source atomically, on SQLite and Postgres | `src/pipeline` · `src/store` · `src/connectors` | — | 2026-12-25 | 4 | 2026-12-25 per-vector provenance cases (#622) · 2026-12-25 embedder calls only for changed atoms (#622) · 2026-12-25 unchanged rows, concurrent writes, non-blocking touch (#622) |
-| [`ontology_auto_classify.rs`](ontology_auto_classify.rs) | Classification at index time: proposals only, caps, blocklist, no entities from code, upgrade cleanup, overhead measurement | `src/ontology` · `src/pipeline` | — | 2026-12-28 | 5 | 2026-12-28 multi-chunk incremental candidate and anchor tests · 2026-12-28 concurrency test passes borrowed atoms · 2026-12-25 removals keep the source non-empty (#622) |
+| [`ontology_auto_classify.rs`](ontology_auto_classify.rs) | Classification at index time: proposals only, caps, blocklist, no entities from code, upgrade cleanup, overhead measurement | `src/ontology` · `src/pipeline` | — | 2026-12-30 | 6 | 2026-12-30 batched ontology graph rollback, atomic retry, and duplicate-anchor coverage · 2026-12-28 multi-chunk incremental candidate and anchor tests · 2026-12-28 concurrency test passes borrowed atoms |
 | [`acceptance_ontology.rs`](acceptance_ontology.rs) | Acceptance tests — ontology O1+O3 (KHAN-251, #118). | — | — | 2026-12-27 | 12 | 2026-12-27 schema 28 expectation (#607) · 2026-12-27 expects schema 27 · 2026-12-25 schema version 26 (#622) · 2026-09-06 sync schema version assertion to v14 |
 | [`acceptance_search.rs`](acceptance_search.rs) | Acceptance tests — search surface (KHAN-251). | — | — | 2026-08-14 | 1 | 2026-08-16 indexed (v1 seed) |
 | [`acceptance_visibility.rs`](acceptance_visibility.rs) | Acceptance tests — visibility / tiered access (KHAN-251). | — | — | 2026-09-01 | 2 | 2026-09-01 HUB-5 default_visibility_scope source + pipeline tests · 2026-08-16 indexed (v1 seed) |
@@ -64,6 +64,7 @@ version: 29
 
 ## Recent
 
+- 2026-12-30 — `ontology_auto_classify.rs`: batched ontology graph rollback, atomic retry, and duplicate-anchor upkeep coverage
 - 2026-12-30 — `structured_source.rs`: catalog adapter, structured-only and mixed batches, validation and existing-connector default coverage (#133)
 - 2026-12-29 — `blood_reads_mcp.rs` keeps the temp store alive; `blood_reads_http.rs` sends hub auth on gated legacy aliases after main sync.
 - 2026-12-29 — sync `origin/main`; Blood read suites cover main scoping and degraded outcomes

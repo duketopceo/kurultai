@@ -438,15 +438,16 @@ impl IndexPipeline {
             }
         }
         let store = self.store.as_ref();
+        let mut eligible: Vec<&KnowledgeAtom> = anchors
+            .values()
+            .copied()
+            // An unchanged earlier chunk remains the document anchor.
+            .filter(|anchor| !(incremental && chunk_order(anchor).0 > 0))
+            .collect();
+        eligible.sort_by_cached_key(|anchor| atom_entity_id(anchor));
         let upkeep = async {
             crate::ontology::drop_chunk_instances(store, atoms).await?;
-            for anchor in anchors.values() {
-                // An unchanged earlier chunk remains the document anchor.
-                if incremental && chunk_order(anchor).0 > 0 {
-                    continue;
-                }
-                crate::ontology::repoint_instance(store, anchor).await?;
-            }
+            crate::ontology::repoint_instances(store, &eligible).await?;
             Result::Ok(())
         };
         let ok = match upkeep.await {
@@ -1455,37 +1456,31 @@ impl IndexPipeline {
             if !instances_ok {
                 cursor_safe = false;
             }
-            let mut edge_atoms = 0usize;
-            let mut edge_links = 0usize;
-            for &atom in &active {
-                let anchor = anchors.get(&atom_entity_id(atom)).copied().unwrap_or(atom);
-                match crate::ontology::apply_extracted_edges(
-                    self.store.as_ref(),
-                    atom,
-                    anchor,
-                    source_name,
-                )
-                .await
-                {
-                    Ok((_, l)) => {
-                        if l > 0 {
-                            edge_atoms += 1;
-                            edge_links += l;
-                        }
-                    }
-                    Err(e) => {
-                        tracing::warn!(atom = %atom.id, error = %e, "edge extraction failed");
-                        cursor_safe = false;
-                    }
+            match crate::ontology::apply_extracted_graph(
+                self.store.as_ref(),
+                &active,
+                &anchors,
+                source_name,
+            )
+            .await
+            {
+                Ok((entities, links)) if entities > 0 || links > 0 => {
+                    tracing::info!(
+                        source = %source_name,
+                        entities,
+                        links,
+                        "extracted reference graph"
+                    );
                 }
-            }
-            if edge_links > 0 {
-                tracing::info!(
-                    source = %source_name,
-                    atoms = edge_atoms,
-                    links = edge_links,
-                    "extracted references edges"
-                );
+                Ok(_) => {}
+                Err(e) => {
+                    tracing::warn!(
+                        source = %source_name,
+                        error = %e,
+                        "reference graph extraction failed"
+                    );
+                    cursor_safe = false;
+                }
             }
         }
 
@@ -2218,6 +2213,237 @@ mod tests {
                 .is_some(),
             "retry replays edge extraction for already-written atoms"
         );
+        assert_ne!(
+            store.scan_cursor("notes").await.unwrap().as_deref(),
+            Some(cursor_before.as_str())
+        );
+    }
+
+    #[tokio::test]
+    async fn failed_repoint_rolls_back_and_retries_on_next_scan() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("notes");
+        std::fs::create_dir_all(&root).unwrap();
+        let first_a = format!("{} See [[Deploy Runbook]].", note_body("alpha initial"));
+        let first_b = format!("{} See [[Rollback Guide]].", note_body("bravo initial"));
+        std::fs::write(root.join("a.md"), first_a).unwrap();
+        std::fs::write(root.join("b.md"), first_b).unwrap();
+
+        let config = notes_config("notes", &root);
+        let connector = notes_connector(&config).await;
+        let db_path = dir.path().join("store.db");
+        let store = Arc::new(SqliteVecStore::open(db_path.clone(), 4).unwrap());
+        let pipeline = notes_pipeline(&store, &config);
+        pipeline
+            .index_connector("notes", &connector, true)
+            .await
+            .unwrap();
+        let cursor_before = store.scan_cursor("notes").await.unwrap().unwrap();
+        let a_doc = crate::ontology::document::document_entity_id("notes", "a.md");
+        let b_doc = crate::ontology::document::document_entity_id("notes", "b.md");
+        let a_anchor = store
+            .get_ontology_entity(&a_doc)
+            .await
+            .unwrap()
+            .unwrap()
+            .atom_id
+            .unwrap();
+        let b_anchor = store
+            .get_ontology_entity(&b_doc)
+            .await
+            .unwrap()
+            .unwrap()
+            .atom_id
+            .unwrap();
+
+        std::thread::sleep(Duration::from_millis(20));
+        std::fs::write(
+            root.join("a.md"),
+            format!("{} See [[Deploy Runbook]].", note_body("alpha revised")),
+        )
+        .unwrap();
+        std::fs::write(
+            root.join("b.md"),
+            format!("{} See [[Rollback Guide]].", note_body("bravo revised")),
+        )
+        .unwrap();
+        let db = rusqlite::Connection::open(&db_path).unwrap();
+        // Anchor updates are sorted by document entity id; fail the last one so
+        // the earlier update must actually be rolled back.
+        let last_doc = if a_doc > b_doc { &a_doc } else { &b_doc };
+        db.execute_batch(&format!(
+            "CREATE TRIGGER fail_repoint BEFORE UPDATE ON ontology_entities
+             WHEN OLD.id = '{last_doc}'
+             BEGIN SELECT RAISE(ABORT, 'forced repoint failure'); END;"
+        ))
+        .unwrap();
+        let failed = pipeline
+            .index_connector("notes", &connector, false)
+            .await
+            .unwrap();
+        assert_eq!(failed.atoms_fetched, 2);
+        assert_eq!(
+            store
+                .get_ontology_entity(&a_doc)
+                .await
+                .unwrap()
+                .unwrap()
+                .atom_id,
+            Some(a_anchor.clone()),
+            "earlier anchor update must roll back"
+        );
+        assert_eq!(
+            store
+                .get_ontology_entity(&b_doc)
+                .await
+                .unwrap()
+                .unwrap()
+                .atom_id,
+            Some(b_anchor.clone())
+        );
+        assert_eq!(
+            store.scan_cursor("notes").await.unwrap().as_deref(),
+            Some(cursor_before.as_str()),
+            "failed upkeep must hold the cursor"
+        );
+
+        db.execute_batch("DROP TRIGGER fail_repoint").unwrap();
+        let retry = pipeline
+            .index_connector("notes", &connector, false)
+            .await
+            .unwrap();
+        assert_eq!(retry.atoms_fetched, 2);
+        let mut current_a = None;
+        let mut current_b = None;
+        for row in store.source_rows("notes").await.unwrap() {
+            let Some(atom) = store.get(&row.id).await.unwrap() else {
+                continue;
+            };
+            if atom.metadata.get("rel_path").map(String::as_str) == Some("a.md")
+                && atom.content.contains("alpha revised")
+            {
+                current_a = Some(atom.id.clone());
+            }
+            if atom.metadata.get("rel_path").map(String::as_str) == Some("b.md")
+                && atom.content.contains("bravo revised")
+            {
+                current_b = Some(atom.id.clone());
+            }
+        }
+        assert_eq!(
+            store
+                .get_ontology_entity(&a_doc)
+                .await
+                .unwrap()
+                .unwrap()
+                .atom_id,
+            current_a
+        );
+        assert_eq!(
+            store
+                .get_ontology_entity(&b_doc)
+                .await
+                .unwrap()
+                .unwrap()
+                .atom_id,
+            current_b
+        );
+        assert_ne!(
+            store.scan_cursor("notes").await.unwrap().as_deref(),
+            Some(cursor_before.as_str())
+        );
+    }
+
+    #[tokio::test]
+    async fn failed_late_link_rolls_back_graph_batch_and_retries_on_next_scan() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("notes");
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("a.md"), note_body("alpha initial")).unwrap();
+
+        let config = notes_config("notes", &root);
+        let connector = notes_connector(&config).await;
+        let db_path = dir.path().join("store.db");
+        let store = Arc::new(SqliteVecStore::open(db_path.clone(), 4).unwrap());
+        let pipeline = notes_pipeline(&store, &config);
+        pipeline
+            .index_connector("notes", &connector, true)
+            .await
+            .unwrap();
+        let cursor_before = store.scan_cursor("notes").await.unwrap().unwrap();
+        let doc_id = crate::ontology::document::document_entity_id("notes", "a.md");
+        let zulu_link = format!("link:{doc_id}:references:ent:zulu-target");
+        assert!(store
+            .get_ontology_entity("ent:alpha-target")
+            .await
+            .unwrap()
+            .is_none());
+
+        std::thread::sleep(Duration::from_millis(20));
+        std::fs::write(
+            root.join("a.md"),
+            format!(
+                "{} See [[Alpha Target]] and [[Zulu Target]].",
+                note_body("alpha linked")
+            ),
+        )
+        .unwrap();
+        let db = rusqlite::Connection::open(&db_path).unwrap();
+        db.execute_batch(&format!(
+            "CREATE TRIGGER fail_late_link BEFORE INSERT ON ontology_links
+             WHEN NEW.id = '{zulu_link}'
+             BEGIN SELECT RAISE(ABORT, 'forced late link failure'); END;"
+        ))
+        .unwrap();
+        let failed = pipeline
+            .index_connector("notes", &connector, false)
+            .await
+            .unwrap();
+        assert_eq!(failed.atoms_fetched, 1);
+        for id in [doc_id.as_str(), "ent:alpha-target", "ent:zulu-target"] {
+            assert!(
+                store.get_ontology_entity(id).await.unwrap().is_none(),
+                "{id} must roll back with the failed graph batch"
+            );
+        }
+        assert_eq!(
+            store
+                .list_ontology_links(None)
+                .await
+                .unwrap()
+                .iter()
+                .filter(|l| l.actor == "extract:notes")
+                .count(),
+            0
+        );
+        assert_eq!(
+            store.scan_cursor("notes").await.unwrap().as_deref(),
+            Some(cursor_before.as_str()),
+            "failed graph batch must hold the cursor"
+        );
+
+        db.execute_batch("DROP TRIGGER fail_late_link").unwrap();
+        let epoch = store.atom_epoch();
+        let retry = pipeline
+            .index_connector("notes", &connector, false)
+            .await
+            .unwrap();
+        assert_eq!(retry.atoms_fetched, 1);
+        assert_eq!(retry.atoms_indexed, 1);
+        assert_eq!(store.atom_epoch(), epoch, "retry must not rewrite atoms");
+        for id in [doc_id.as_str(), "ent:alpha-target", "ent:zulu-target"] {
+            assert!(
+                store.get_ontology_entity(id).await.unwrap().is_some(),
+                "{id} must exist after retry"
+            );
+        }
+        let links = store.list_ontology_links(None).await.unwrap();
+        let retried: Vec<&crate::types::OntologyLink> = links
+            .iter()
+            .filter(|l| l.actor == "extract:notes")
+            .collect();
+        assert_eq!(retried.len(), 2);
+        assert!(retried.iter().any(|l| l.id == zulu_link));
         assert_ne!(
             store.scan_cursor("notes").await.unwrap().as_deref(),
             Some(cursor_before.as_str())

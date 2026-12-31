@@ -369,16 +369,7 @@ pub async fn resolve_replacement_supersedes(
     Ok(marks)
 }
 
-/// Materialize extracted references for one atom as entities + `references`
-/// links, from the instance of the atom's document (`anchor` is its first
-/// chunk). Code files are not scanned: `@name` and `[[x]]` there are syntax.
-/// Existing links are never touched. Returns (entities_created, links_inserted).
-pub async fn apply_extracted_edges(
-    store: &dyn Store,
-    atom: &KnowledgeAtom,
-    anchor: &KnowledgeAtom,
-    actor: &str,
-) -> Result<(usize, usize)> {
+fn atom_mentions(atom: &KnowledgeAtom) -> Vec<(String, String, bool)> {
     let mut mentions = if is_code_atom(atom) {
         Vec::new()
     } else {
@@ -394,98 +385,170 @@ pub async fn apply_extracted_edges(
             }
         }
     }
-    if mentions.is_empty() {
-        return Ok((0, 0));
+    mentions
+}
+
+#[derive(Default)]
+struct ExtractedGraph {
+    entities: Vec<OntologyEntity>,
+    links: Vec<OntologyLink>,
+    entity_ids: HashSet<String>,
+    link_ids: HashSet<String>,
+}
+
+impl ExtractedGraph {
+    fn push_entity(&mut self, entity: OntologyEntity) {
+        if !self.entity_ids.contains(&entity.id) {
+            self.entity_ids.insert(entity.id.clone());
+            self.entities.push(entity);
+        }
     }
 
-    let from_id = atom_entity_id(atom);
-    if store.get_ontology_entity(&from_id).await?.is_none() {
-        store
-            .upsert_ontology_entity(&OntologyEntity {
-                id: from_id.clone(),
-                kind: "instance".into(),
-                name: atom_document_title(anchor),
-                atom_id: Some(anchor.id.clone()),
-                attributes: serde_json::json!({"auto": "extract"}),
-            })
-            .await?;
+    fn push_link(&mut self, link: OntologyLink) {
+        if !self.link_ids.contains(&link.id) {
+            self.link_ids.insert(link.id.clone());
+            self.links.push(link);
+        }
     }
+}
 
+fn plan_extracted_graph(
+    atoms: &[&KnowledgeAtom],
+    anchors: &HashMap<String, &KnowledgeAtom>,
+    actor: &str,
+) -> ExtractedGraph {
+    let mut graph = ExtractedGraph::default();
     let actor = format!("{EXTRACT_ACTOR_PREFIX}{actor}");
-    let mut entities = 0usize;
-    let mut links = 0usize;
-    for (slug, name, is_person) in mentions {
-        if slug.is_empty() {
+    for &atom in atoms {
+        let mentions = atom_mentions(atom);
+        if mentions.is_empty() {
             continue;
         }
-        let to_id = format!("ent:{slug}");
-        if to_id == from_id {
-            continue; // self-reference
-        }
-        if store.get_ontology_entity(&to_id).await?.is_none() {
-            store
-                .upsert_ontology_entity(&OntologyEntity {
-                    id: to_id.clone(),
-                    kind: "instance".into(),
-                    name: name.clone(),
-                    atom_id: None,
-                    attributes: serde_json::json!({"auto": "extract"}),
-                })
-                .await?;
-            entities += 1;
-        }
-        let inserted = store
-            .insert_ontology_link_if_absent(&OntologyLink {
+        let from_id = atom_entity_id(atom);
+        let anchor = anchors.get(&from_id).copied().unwrap_or(atom);
+        graph.push_entity(OntologyEntity {
+            id: from_id.clone(),
+            kind: "instance".into(),
+            name: atom_document_title(anchor),
+            atom_id: Some(anchor.id.clone()),
+            attributes: serde_json::json!({"auto": "extract"}),
+        });
+
+        for (slug, name, is_person) in mentions {
+            if slug.is_empty() {
+                continue;
+            }
+            let to_id = format!("ent:{slug}");
+            if to_id == from_id {
+                continue; // self-reference
+            }
+            graph.push_entity(OntologyEntity {
+                id: to_id.clone(),
+                kind: "instance".into(),
+                name,
+                atom_id: None,
+                attributes: serde_json::json!({"auto": "extract"}),
+            });
+            graph.push_link(OntologyLink {
                 id: format!("link:{from_id}:references:{to_id}"),
                 from_id: from_id.clone(),
                 to_id: to_id.clone(),
                 rel: OntologyLinkType::References,
                 confidence: 0.9,
-                status: "approved".into(),
+                status: super::LINK_STATUS_APPROVED.into(),
                 actor: actor.clone(),
-            })
-            .await?;
-        links += usize::from(inserted);
+            });
 
-        if is_person {
-            store
-                .insert_ontology_link_if_absent(&OntologyLink {
+            if is_person {
+                graph.push_link(OntologyLink {
                     id: format!("link:{to_id}:instance_of:{}", super::CLASS_PERSON),
                     from_id: to_id.clone(),
                     to_id: super::CLASS_PERSON.into(),
                     rel: OntologyLinkType::InstanceOf,
                     confidence: 0.7,
-                    status: "approved".into(),
+                    status: super::LINK_STATUS_APPROVED.into(),
                     actor: actor.clone(),
-                })
-                .await?;
+                });
+            }
         }
     }
-    Ok((entities, links))
+    graph
+}
+
+/// Materialize extracted references for all active atoms in one store call,
+/// from each atom's document instance (`anchors` maps document ids to first
+/// chunks). Returns total inserted entities and links.
+pub async fn apply_extracted_graph(
+    store: &dyn Store,
+    atoms: &[&KnowledgeAtom],
+    anchors: &HashMap<String, &KnowledgeAtom>,
+    actor: &str,
+) -> Result<(usize, usize)> {
+    let graph = plan_extracted_graph(atoms, anchors, actor);
+    if graph.entities.is_empty() && graph.links.is_empty() {
+        return Ok((0, 0));
+    }
+    store
+        .apply_ontology_graph_if_absent(&graph.entities, &graph.links)
+        .await
+}
+
+/// Materialize extracted references for one atom as entities + `references`
+/// links, from the instance of the atom's document (`anchor` is its first
+/// chunk). Code files are not scanned: `@name` and `[[x]]` there are syntax.
+/// Existing rows are never overwritten. Returns total inserted entities/links.
+pub async fn apply_extracted_edges(
+    store: &dyn Store,
+    atom: &KnowledgeAtom,
+    anchor: &KnowledgeAtom,
+    actor: &str,
+) -> Result<(usize, usize)> {
+    let anchors = HashMap::from([(atom_entity_id(atom), anchor)]);
+    apply_extracted_graph(store, &[atom], &anchors, actor).await
 }
 
 pub(super) fn extracted(entity: &OntologyEntity) -> bool {
     entity.attributes.get("auto").and_then(|v| v.as_str()) == Some("extract")
 }
 
-/// Point a document's instance at its current first chunk. Removing that chunk
-/// nulls `atom_id` through the foreign key.
-pub async fn repoint_instance(store: &dyn Store, anchor: &KnowledgeAtom) -> Result<()> {
-    let id = atom_entity_id(anchor);
-    let Some(mut entity) = store.get_ontology_entity(&id).await? else {
+/// Point each document's instance at its current first chunk, writing only
+/// moved or renamed rows in one batch. Removing a chunk nulls `atom_id` through
+/// the foreign key.
+pub async fn repoint_instances(store: &dyn Store, anchors: &[&KnowledgeAtom]) -> Result<()> {
+    if anchors.is_empty() {
         return Ok(());
-    };
-    // An incremental poll keeps the old atoms, so compare rather than probe.
-    let moved = entity.atom_id.as_deref() != Some(anchor.id.as_str());
-    // An approved name stays; an extractor name follows the document.
-    let title = atom_document_title(anchor);
-    let renamed = extracted(&entity) && entity.name != title;
-    if moved || renamed {
-        entity.atom_id = Some(anchor.id.clone());
-        if renamed {
-            entity.name = title;
+    }
+    let mut seen = HashSet::new();
+    let keyed: Vec<(String, &KnowledgeAtom)> = anchors
+        .iter()
+        .filter_map(|&anchor| {
+            let id = atom_entity_id(anchor);
+            seen.insert(id.clone()).then_some((id, anchor))
+        })
+        .collect();
+    let ids: Vec<String> = keyed.iter().map(|(id, _)| id.clone()).collect();
+    let existing = store.get_ontology_entities(&ids).await?;
+    let mut updates = Vec::new();
+    for (id, anchor) in &keyed {
+        let Some(entity) = existing.get(id) else {
+            continue;
+        };
+        // An incremental poll keeps the old atoms, so compare rather than probe.
+        let moved = entity.atom_id.as_deref() != Some(anchor.id.as_str());
+        // An approved name stays; an extractor name follows the document.
+        let title = atom_document_title(anchor);
+        let renamed = extracted(entity) && entity.name != title;
+        if moved || renamed {
+            let mut update = entity.clone();
+            update.atom_id = Some(anchor.id.clone());
+            if renamed {
+                update.name = title;
+            }
+            updates.push(update);
         }
-        store.upsert_ontology_entity(&entity).await?;
+    }
+    if !updates.is_empty() {
+        store.upsert_ontology_entities(&updates).await?;
     }
     Ok(())
 }
@@ -529,17 +592,18 @@ async fn held_ids(store: &dyn Store) -> Result<std::collections::HashSet<String>
 /// Delete the per-chunk `ent:<atom_id>` instances earlier extraction created,
 /// when nothing but the extractor's own outgoing links touch them.
 pub async fn drop_chunk_instances(store: &dyn Store, atoms: &[&KnowledgeAtom]) -> Result<usize> {
-    let mut found = Vec::new();
-    for atom in atoms {
-        let id = format!("ent:{}", atom.id);
-        if store
-            .get_ontology_entity(&id)
-            .await?
-            .is_some_and(|e| extracted(&e))
-        {
-            found.push(id);
-        }
-    }
+    let mut seen = HashSet::new();
+    let ids: Vec<String> = atoms
+        .iter()
+        .map(|atom| atom.id.as_str())
+        .filter(|id| seen.insert(*id))
+        .map(|id| format!("ent:{id}"))
+        .collect();
+    let existing = store.get_ontology_entities(&ids).await?;
+    let found: Vec<String> = ids
+        .into_iter()
+        .filter(|id| existing.get(id).is_some_and(extracted))
+        .collect();
     if found.is_empty() {
         return Ok(0);
     }

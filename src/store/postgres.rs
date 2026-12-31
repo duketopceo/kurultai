@@ -3010,6 +3010,48 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn ontology_batch_defaults_keep_hub_errors() {
+        let Some(store) = test_store().await else {
+            return;
+        };
+        let entity = OntologyEntity {
+            id: "ent:batch-default".into(),
+            kind: "instance".into(),
+            name: "Batch Default".into(),
+            atom_id: None,
+            attributes: serde_json::json!({}),
+        };
+        let link = OntologyLink {
+            id: "link:batch-default".into(),
+            from_id: "ent:batch-default".into(),
+            to_id: "ent:other".into(),
+            rel: crate::types::OntologyLinkType::References,
+            confidence: 1.0,
+            status: "approved".into(),
+            actor: "auto: extract".into(),
+        };
+
+        assert!(store.get_ontology_entities(&[]).await.unwrap().is_empty());
+        assert!(store.upsert_ontology_entities(&[]).await.is_ok());
+        for err in [
+            store
+                .get_ontology_entities(&["ent:batch-default".into()])
+                .await
+                .unwrap_err(),
+            store
+                .upsert_ontology_entities(std::slice::from_ref(&entity))
+                .await
+                .unwrap_err(),
+            store
+                .apply_ontology_graph_if_absent(std::slice::from_ref(&entity), &[link])
+                .await
+                .unwrap_err(),
+        ] {
+            assert!(err.to_string().contains("ontology not on hub store yet"));
+        }
+    }
+
+    #[tokio::test]
     async fn sweep_skips_ontology_maintenance_without_tables() {
         let Some(shared) = test_store().await else {
             return;

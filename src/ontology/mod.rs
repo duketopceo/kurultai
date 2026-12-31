@@ -15,8 +15,8 @@ pub mod classify;
 pub mod document;
 mod extract;
 pub use extract::{
-    apply_extracted_edges, drop_chunk_instances, extract_references, extract_supersedes,
-    prune_orphan_stubs, repoint_instance, resolve_replacement_supersedes,
+    apply_extracted_edges, apply_extracted_graph, drop_chunk_instances, extract_references,
+    extract_supersedes, prune_orphan_stubs, repoint_instances, resolve_replacement_supersedes,
     resolve_supersede_targets,
 };
 
