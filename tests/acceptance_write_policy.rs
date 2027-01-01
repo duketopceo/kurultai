@@ -73,6 +73,7 @@ fn ctx(mode: WriteMode, transport: WriteTransport, agent: &str, ns: &str) -> Wri
         conversation_id: None,
         message_id: None,
         proposer: None,
+        governor_bypass: false,
     }
 }
 

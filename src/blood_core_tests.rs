@@ -684,6 +684,7 @@ async fn rust_oracle(input: &Value) -> Value {
                 conversation_id: None,
                 message_id: None,
                 proposer: None,
+                governor_bypass: false,
             };
             let contains_writes = ctx.contains_writes();
             let actor = ctx.actor();

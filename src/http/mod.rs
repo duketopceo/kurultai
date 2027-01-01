@@ -1682,6 +1682,8 @@ struct RecallBody {
     limit: usize,
     #[serde(default)]
     include_quarantine: bool,
+    #[serde(default)]
+    bypass_governor: bool,
 }
 
 /// JSON hits plus an `X-Kurultai-Degraded` header (comma-separated arms) so an
@@ -1695,6 +1697,26 @@ fn degraded_response<T: serde::Serialize>(
     if !degraded.is_empty() {
         if let Ok(v) = axum::http::HeaderValue::from_str(&degraded.join(",")) {
             resp.headers_mut().insert("x-kurultai-degraded", v);
+        }
+    }
+    resp
+}
+
+fn governor_recall_response(
+    hits: Vec<crate::brain::AgentAtomView>,
+    degraded: &[String],
+    gov: &crate::governor::GovernorHttpMeta,
+) -> axum::response::Response {
+    let mut resp = degraded_response(hits, degraded);
+    if let Ok(v) = axum::http::HeaderValue::from_str(gov.outcome.header_value()) {
+        resp.headers_mut().insert("x-kurultai-governor", v);
+    }
+    if let Some(c) = gov.counts {
+        if let Ok(v) = axum::http::HeaderValue::from_str(&format!(
+            "active={},shadow={},unused={}",
+            c.active, c.shadow, c.unused
+        )) {
+            resp.headers_mut().insert("x-kurultai-governor-counts", v);
         }
     }
     resp
@@ -1755,10 +1777,11 @@ async fn recall_post(
             body.include_quarantine,
             principal.team_id(),
             Some(&caller_ctx),
+            body.bypass_governor || caller_ctx.governor_bypass,
         )
         .await
     {
-        Ok((views, degraded)) => Ok(degraded_response(views, &degraded)),
+        Ok((views, degraded, gov)) => Ok(governor_recall_response(views, &degraded, &gov)),
         Err(e) => Err(json_error(
             StatusCode::INTERNAL_SERVER_ERROR,
             e.to_string(),

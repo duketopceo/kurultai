@@ -697,6 +697,8 @@ struct RecallArgs {
     limit: usize,
     #[serde(default)]
     include_quarantine: bool,
+    #[serde(default)]
+    bypass_governor: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -913,14 +915,19 @@ async fn call_tool(
             let args: RecallArgs = serde_json::from_value(call.arguments)
                 .map_err(|e| KurultaiError::Other(anyhow::anyhow!("bad recall args: {e}")))?;
             let project = resolve_project(args.project.as_deref());
-            let (views, degraded) = brain
+            let mut call_ctx = ctx.clone();
+            if args.bypass_governor {
+                call_ctx.governor_bypass = true;
+            }
+            let (views, degraded, _gov) = brain
                 .recall_for_agent_ctx_via_blood(
                     &project,
                     &args.query,
                     args.limit,
                     args.include_quarantine,
                     None,
-                    Some(ctx),
+                    Some(&call_ctx),
+                    call_ctx.governor_bypass,
                 )
                 .await?;
             if views.is_empty() {

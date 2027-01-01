@@ -36,6 +36,11 @@ pub const ENV_AGENT_ID: &str = "KURULTAI_AGENT_ID";
 /// Env var for the write/recall namespace (CLI `--namespace` takes precedence).
 pub const ENV_NAMESPACE: &str = "KURULTAI_NAMESPACE";
 
+/// Skip the memory governor on this process (stdio / CLI).
+pub const ENV_GOVERNOR_BYPASS: &str = "KURULTAI_GOVERNOR_BYPASS";
+/// MemOrch-compatible alias for [`ENV_GOVERNOR_BYPASS`].
+pub const ENV_MEMORCH_BYPASS: &str = "MEMORCH_BYPASS";
+
 /// Metadata key holding the self-asserted writer identity.
 pub const META_AGENT_ID: &str = "agent_id";
 
@@ -116,6 +121,8 @@ pub struct WriteContext {
     /// Authenticated seat label (`codename` or `codename@instance`) for
     /// ontology proposals. `None` on unauthenticated transports.
     pub proposer: Option<String>,
+    /// When true, skip the pre-injection memory governor (inbound header/env or tool flag).
+    pub governor_bypass: bool,
 }
 
 impl WriteContext {
@@ -130,6 +137,7 @@ impl WriteContext {
             conversation_id: None,
             message_id: None,
             proposer: None,
+            governor_bypass: governor_bypass_from_env(),
         }
     }
 
@@ -148,6 +156,7 @@ impl WriteContext {
             conversation_id: None,
             message_id: None,
             proposer: None,
+            governor_bypass: governor_bypass_from_env(),
         }
     }
 
@@ -213,6 +222,31 @@ pub fn actor_transport(actor: &str) -> WriteTransport {
 ///
 /// Under [`WriteMode::SharedClosed`] only the operator-run CLI may promote: otherwise a
 /// session could self-promote the atom it just wrote and defeat containment entirely.
+pub fn governor_bypass_from_env() -> bool {
+    env_flag_set(ENV_GOVERNOR_BYPASS) || env_flag_set(ENV_MEMORCH_BYPASS)
+}
+
+fn env_flag_set(key: &str) -> bool {
+    std::env::var(key)
+        .ok()
+        .map(|v| matches!(v.trim(), "1" | "true" | "on" | "yes"))
+        .unwrap_or(false)
+}
+
+/// Inbound HTTP bypass headers for the memory governor recursion guard.
+pub fn governor_bypass_from_headers(headers: &axum::http::HeaderMap) -> bool {
+    header_flag_set(headers, "x-kurultai-governor-bypass")
+        || header_flag_set(headers, "x-memorch-bypass")
+}
+
+fn header_flag_set(headers: &axum::http::HeaderMap, name: &str) -> bool {
+    headers
+        .get(name)
+        .and_then(|v| v.to_str().ok())
+        .map(|v| matches!(v.trim(), "1" | "true" | "on" | "yes"))
+        .unwrap_or(false)
+}
+
 pub fn promote_allowed(actor: &str, mode: WriteMode) -> bool {
     mode != WriteMode::SharedClosed || !actor_transport(actor).is_agent_reachable()
 }
@@ -258,6 +292,7 @@ mod tests {
                 conversation_id: None,
                 message_id: None,
                 proposer: None,
+                governor_bypass: false,
             };
             assert_eq!(ctx.contains_writes(), contained, "{transport:?}");
         }
@@ -274,6 +309,7 @@ mod tests {
             conversation_id: None,
             message_id: None,
             proposer: None,
+            governor_bypass: false,
         };
         assert_eq!(ctx.actor(), "mcp:session-3");
     }
@@ -289,6 +325,7 @@ mod tests {
             conversation_id: None,
             message_id: None,
             proposer: None,
+            governor_bypass: false,
         };
         let mut meta = HashMap::new();
         meta.insert(META_AGENT_ID.to_string(), "forged".to_string());

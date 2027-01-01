@@ -34,6 +34,8 @@ where
 }
 
 fn write_context_from_parts(parts: &Parts) -> WriteContext {
+    let header_bypass = crate::write_policy::governor_bypass_from_headers(&parts.headers);
+    let bypass = header_bypass || crate::write_policy::governor_bypass_from_env();
     if let Some(cred) = parts.extensions.get::<AgentCredential>() {
         let scope = cred.provenance_scope();
         return WriteContext {
@@ -45,6 +47,7 @@ fn write_context_from_parts(parts: &Parts) -> WriteContext {
             conversation_id: None,
             message_id: None,
             proposer: None,
+            governor_bypass: bypass,
         };
     }
     #[cfg(feature = "postgres")]
@@ -58,9 +61,14 @@ fn write_context_from_parts(parts: &Parts) -> WriteContext {
             conversation_id: None,
             message_id: None,
             proposer: None,
+            governor_bypass: bypass,
         };
     }
-    WriteContext::from_env(WriteTransport::Http)
+    let mut ctx = WriteContext::from_env(WriteTransport::Http);
+    if header_bypass {
+        ctx.governor_bypass = true;
+    }
+    ctx
 }
 
 impl MaybeHubPrincipal {

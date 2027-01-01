@@ -8102,6 +8102,7 @@ mod tests {
             conversation_id: None,
             message_id: None,
             proposer: None,
+            governor_bypass: false,
         };
         let filter = SearchFilter::default().with_provenance_caller(None, Some(&ctx));
         assert!(!filter.atom_visible(&atom));

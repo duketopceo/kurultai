@@ -195,6 +195,8 @@ fn agent_write_ctx(
         conversation_id: None,
         message_id: None,
         proposer: None,
+        governor_bypass: crate::write_policy::governor_bypass_from_headers(headers)
+            || crate::write_policy::governor_bypass_from_env(),
     };
     apply_hints(&mut ctx, &hints_from_headers(headers));
     ctx
