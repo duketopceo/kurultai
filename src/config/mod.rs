@@ -147,7 +147,7 @@ mod tests {
             broker: Default::default(),
             embed_late: Default::default(),
             ontology: Default::default(),
-        governor: Default::default(),
+            governor: Default::default(),
         };
         assert!(validate(&config).is_err());
     }

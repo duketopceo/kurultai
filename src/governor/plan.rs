@@ -83,10 +83,7 @@ impl RawMemoryPlan {
         let mut unused_count = 0usize;
 
         for id in known_ids {
-            let role = role_by_id
-                .get(id)
-                .copied()
-                .unwrap_or(GovernorRole::Unused);
+            let role = role_by_id.get(id).copied().unwrap_or(GovernorRole::Unused);
             match role {
                 GovernorRole::Active => active_count += 1,
                 GovernorRole::Shadow => shadow_count += 1,
@@ -148,10 +145,7 @@ mod tests {
         let raw = RawMemoryPlan::default();
         let plan = raw.reconcile(&["x".into(), "y".into()]);
         assert_eq!(plan.unused_count, 2);
-        assert!(plan
-            .ordered
-            .iter()
-            .all(|(_, r)| *r == GovernorRole::Unused));
+        assert!(plan.ordered.iter().all(|(_, r)| *r == GovernorRole::Unused));
     }
 
     #[test]

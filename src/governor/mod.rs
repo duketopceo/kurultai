@@ -202,7 +202,11 @@ pub fn partition_hits(
 }
 
 /// Build governor candidates from hits with default excerpt cap.
-pub fn candidates_from_hits(hits: &[SearchResult], max: usize, excerpt_cap: usize) -> Vec<GovernorCandidate> {
+pub fn candidates_from_hits(
+    hits: &[SearchResult],
+    max: usize,
+    excerpt_cap: usize,
+) -> Vec<GovernorCandidate> {
     hits.iter()
         .take(max)
         .map(|r| GovernorCandidate::from_result(r, excerpt_cap))

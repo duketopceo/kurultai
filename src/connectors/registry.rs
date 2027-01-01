@@ -155,7 +155,7 @@ mod tests {
             broker: Default::default(),
             embed_late: Default::default(),
             ontology: Default::default(),
-        governor: Default::default(),
+            governor: Default::default(),
         };
 
         let registry = ConnectorRegistry::from_config(&config).await.unwrap();
@@ -192,7 +192,7 @@ mod tests {
             broker: Default::default(),
             embed_late: Default::default(),
             ontology: Default::default(),
-        governor: Default::default(),
+            governor: Default::default(),
         };
         ConnectorRegistry::validate_config(&config).unwrap();
         config.sources[0].enabled = true;
@@ -227,7 +227,7 @@ mod tests {
             broker: Default::default(),
             embed_late: Default::default(),
             ontology: Default::default(),
-        governor: Default::default(),
+            governor: Default::default(),
         };
         let registry = ConnectorRegistry::from_config(&config).await.unwrap();
         assert_eq!(registry.len(), 1);
@@ -261,7 +261,7 @@ mod tests {
             broker: Default::default(),
             embed_late: Default::default(),
             ontology: Default::default(),
-        governor: Default::default(),
+            governor: Default::default(),
         };
         match ConnectorRegistry::from_config(&config).await {
             Ok(_) => panic!("expected unimplemented connector error"),

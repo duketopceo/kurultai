@@ -77,7 +77,7 @@ fn config() -> Config {
             ..Default::default()
         },
         embed_late: Default::default(),
-    governor: Default::default(),
+        governor: Default::default(),
     }
 }
 
