@@ -33,6 +33,10 @@ pub struct FileConfig {
     #[serde(default)]
     pub judge: FileJudgeConfig,
 
+    /// `[governor]` — MemOrch-style pre-injection memory partition judge.
+    #[serde(default)]
+    pub governor: FileGovernorConfig,
+
     /// `[broker]` — local device broker (`kurultai broker`).
     #[serde(default)]
     pub broker: FileBrokerConfig,
@@ -166,6 +170,33 @@ pub struct FileJudgeConfig {
     pub enabled: Option<bool>,
     /// Judge model override; default is the pinned `typesafe/jev-1.13`.
     pub model: Option<String>,
+}
+
+/// `[governor]` — recall/ask memory partition via OpenRouter (default off via feature flag).
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct FileGovernorConfig {
+    pub model: Option<String>,
+    pub timeout_ms: Option<u64>,
+    pub max_candidates: Option<usize>,
+    #[serde(default = "default_true")]
+    pub govern_recall: bool,
+    #[serde(default)]
+    pub govern_search: bool,
+    #[serde(default = "default_true")]
+    pub govern_ask: bool,
+}
+
+impl Default for FileGovernorConfig {
+    fn default() -> Self {
+        Self {
+            model: None,
+            timeout_ms: None,
+            max_candidates: None,
+            govern_recall: true,
+            govern_search: false,
+            govern_ask: true,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Deserialize, Default)]

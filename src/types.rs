@@ -718,6 +718,9 @@ pub struct Config {
     /// `[ontology]` — classification at index time.
     #[serde(default)]
     pub ontology: OntologyConfig,
+    /// `[governor]` — pre-injection memory partition (feature `memory_governor`).
+    #[serde(default)]
+    pub governor: crate::config::FileGovernorConfig,
 }
 
 /// Runtime `[embed.late]` config (resolved from `FileLateEmbedConfig`).

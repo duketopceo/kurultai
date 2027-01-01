@@ -362,6 +362,7 @@ async fn json_connector_from_registry_via_config() {
         broker: Default::default(),
         embed_late: Default::default(),
         ontology: Default::default(),
+        governor: Default::default(),
     };
 
     let registry = ConnectorRegistry::from_config(&config).await.unwrap();

@@ -14,6 +14,7 @@ version: 1
 ## Children
 
 - [`evals/`](evals/INDEX.md) — Offline golden subset for `tests/evals_search.rs`
+- [`governor/`](governor/INDEX.md) — Governor partition golden cases
 
 ## Skip interiors
 

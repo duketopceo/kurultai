@@ -302,6 +302,7 @@ mod tests {
             broker: Default::default(),
             embed_late: Default::default(),
             ontology: Default::default(),
+            governor: Default::default(),
         };
         assert!(crate::config::validate(&cfg).is_ok());
         cfg.embed_backend = Some("cloud".into());

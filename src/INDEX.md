@@ -22,6 +22,7 @@ version: 49
 - [`daemon/`](daemon/INDEX.md) — Poll + fs watch
 - [`embed/`](embed/INDEX.md) — Embeddings (cloud / local / null)
 - [`export/`](export/INDEX.md) — Export/import packs
+- [`governor/`](governor/INDEX.md) — MemOrch-style pre-injection memory governor
 - [`hub/`](hub/INDEX.md) — HUB-4 issued keys + write activity (postgres)
 - [`http/`](http/INDEX.md) — Daemon HTTP + Brain UI + MCP SSE
 - [`ingest/`](ingest/INDEX.md) — Ingest jobs

@@ -685,6 +685,7 @@ poll_interval_secs = 300
             broker: Default::default(),
             embed_late: Default::default(),
             ontology: Default::default(),
+            governor: Default::default(),
         };
 
         let pack = tmp.path().join("fb.kurultai");
