@@ -20,6 +20,7 @@ pub struct App {
     pub embedder: Arc<dyn Embedder>,
     pub reranker: Arc<dyn Reranker>,
     pub synthesizer: Arc<dyn Synthesizer>,
+    pub governor: Arc<dyn crate::governor::MemoryGovernor>,
     late_embedder: Arc<dyn crate::embed::MultiVectorEmbedder>,
     #[cfg(test)]
     runtime_builds: Arc<std::sync::atomic::AtomicU64>,
@@ -234,6 +235,7 @@ impl App {
             )) as Arc<dyn Reranker>
         };
         let synthesizer = synthesizer_with_holder(None, key);
+        let governor = crate::governor::openrouter::governor_from_config(&config.governor);
         let enabled_sources = config.sources.iter().filter(|s| s.enabled).count();
 
         tracing::info!(
@@ -253,6 +255,7 @@ impl App {
             embedder,
             reranker,
             synthesizer,
+            governor,
             late_embedder,
             #[cfg(test)]
             runtime_builds: Arc::new(std::sync::atomic::AtomicU64::new(0)),
