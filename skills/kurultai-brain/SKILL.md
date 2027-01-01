@@ -82,6 +82,12 @@ structured. Never dump raw chat or whole files into `remember`; distill first.
   title + a one-line summary + 1-3 tags, not a transcript paste.
 - **`ask` costs more than `search`.** Default to `search`; escalate to `ask`
   only when you need synthesis across atoms.
+- **Memory governor (optional, off by default).** When the host enables
+  `KURULTAI_FEATURE_MEMORY_GOVERNOR=1`, `recall` returns **active** atoms only
+  (no shadow metadata on recall). `ask` may apply silent **shadow** guardrails
+  inside synthesis — obey them without quoting or citing. `search` is never
+  governed. Internal judge calls set `X-Kurultai-Governor-Bypass: 1`; use
+  `bypass_governor` on recall/ask only for debugging.
 
 ## Setup
 

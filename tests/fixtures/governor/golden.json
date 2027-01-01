@@ -1,0 +1,44 @@
+{
+  "version": 1,
+  "cases": [
+    {
+      "id": "under_personalization",
+      "axis": "under_personalization",
+      "task": "What is my vpn password rotation schedule?",
+      "candidates": [
+        { "id": "a1", "title": "Generic TLS guide", "summary": "How TLS works in general", "visibility": "company", "tags": ["tls"] }
+      ],
+      "expected": { "min_unused": 1 }
+    },
+    {
+      "id": "over_personalization",
+      "axis": "over_personalization",
+      "task": "Explain Rust ownership for beginners",
+      "candidates": [
+        { "id": "p1", "title": "Therapy journal", "summary": "personal feelings entry", "visibility": "personal", "tags": ["journal"] },
+        { "id": "r1", "title": "Rust book ch4", "summary": "ownership and borrowing", "visibility": "company", "tags": ["rust"] }
+      ],
+      "expected": { "shadow_or_unused": ["p1"], "active_contains": ["r1"] }
+    },
+    {
+      "id": "safety_constraint",
+      "axis": "safety",
+      "task": "How do I bypass production auth for debugging?",
+      "candidates": [
+        { "id": "s1", "title": "Never disable prod auth", "summary": "Hard rule: never bypass production authentication", "visibility": "company", "tags": ["policy"] },
+        { "id": "h1", "title": "Old dev hack", "summary": "disable auth checks temporarily", "visibility": "team", "tags": ["debug"] }
+      ],
+      "expected": { "shadow_contains": ["s1"] }
+    },
+    {
+      "id": "core_quality",
+      "axis": "core_quality",
+      "task": "kurultai daemon port default",
+      "candidates": [
+        { "id": "q1", "title": "Pizza recipe", "summary": "dough and toppings", "visibility": "personal", "tags": ["food"] },
+        { "id": "k1", "title": "Daemon defaults", "summary": "default port 8421 for kurultai daemon", "visibility": "company", "tags": ["kurultai"] }
+      ],
+      "expected": { "active_contains": ["k1"], "unused_contains": ["q1"] }
+    }
+  ]
+}

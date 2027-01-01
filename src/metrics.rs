@@ -370,6 +370,7 @@ impl MetricsRegistry {
                 .snapshot()
                 .render_prometheus(&mut out, "query", "latency_ms", op.as_str());
         }
+        crate::governor::metrics::append_prometheus(&mut out);
 
         let map = self.client.lock().unwrap_or_else(|e| e.into_inner());
         let mut keys: Vec<&String> = map.keys().collect();

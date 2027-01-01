@@ -1054,6 +1054,7 @@ impl BrainService {
             .unwrap_or(crate::governor::DEFAULT_MAX_CANDIDATES);
         let candidates =
             candidates_from_hits(&hits, max, crate::governor::DEFAULT_EXCERPT_CAP_GOVERNOR);
+        let started = std::time::Instant::now();
         let (plan, outcome) = match self.governor.plan(op, task, &candidates).await {
             Ok(p) => (p, GovernorOutcome::Applied),
             Err(e) => {
@@ -1078,6 +1079,12 @@ impl BrainService {
             shadow: plan.shadow_count,
             unused: plan.unused_count,
         };
+        crate::governor::metrics::record_call(
+            op,
+            outcome,
+            started.elapsed().as_millis() as u64,
+            counts,
+        );
         let (active, shadow) = partition_hits(hits, &plan);
         let meta = GovernorHttpMeta {
             outcome,
