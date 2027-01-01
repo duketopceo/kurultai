@@ -23,9 +23,11 @@ version: 2
 | [`metrics.rs`](metrics.rs) | Pure metrics: recall_at_k, precision_at_k, mrr, ndcg_at_k, mean | — | `src/eval/mod.rs` | 2026-09-17 | 1 | 2026-09-17 added |
 | [`review.rs`](review.rs) | Pre-merge commit review: `collect_commits` (git rev-list, bot-excluded) + `review_commits` (11-question Jev suite) + hard/advisory flag thresholds | `git` CLI · `src/eval/judge` | `src/main.rs` | 2026-09-18 | 1 | 2026-09-18 added |
 | [`judge.rs`](judge.rs) | `Judge` trait + `OpenRouterJudge` (decisions API, pinned `typesafe/jev-1.13`) + `NullJudge` + `judge_from_env` | `reqwest` · `src/security` | `src/eval/mod.rs` · `src/mcp/brain.rs` | 2026-12-25 | 4 | 2026-12-25 remove unused `judge_from_config` · X-OpenRouter-Title → canonical `X-Title` app header ·2026-09-18 `judge_from_config` honors `[judge] enabled`/`model` · 2026-09-17 added |
+| [`governor.rs`](governor.rs) | Offline 4-axis governor golden eval + stub judge for CI | `governor` | `tests/fixtures/governor` | 2027-01-01 | 1 | 2027-01-01 WO-5 eval |
 
 ## Recent
 
+- 2027-01-01 — `governor.rs` offline eval fixture runner (WO-5)
 - 2026-12-25 — dead code: `judge.rs` drops unused `judge_from_config`
 - 2026-10-02 — judge.rs: X-OpenRouter-Title → canonical `X-Title` app header
 
