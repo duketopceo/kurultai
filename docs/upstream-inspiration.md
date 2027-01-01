@@ -15,6 +15,14 @@ How we use external repos while building Kurultai. Tracked in [#40](https://gith
 
 **Cerebras reference (no repo):** [How Cerebras built a 15K-query/day KB](https://mer.vin/2026/07/how-cerebras-built-a-15k-query-day-internal-knowledge-base/) — one embeddings table, hybrid Slack ranking (FTS + embed + IDF + age decay → RRF → rerank), MCP retrieval primitives, CocoIndex for code at scale.
 
+### MemOrch memory governor (Kurultai `src/governor/`)
+
+| Repo | Action | Pull |
+|------|--------|------|
+| [sermakarevich/memorch](https://github.com/sermakarevich/memorch) (UNLICENSE) | **Inspire** | Fast-mode `pre_plan` 4-axis rubric, `MemoryPlan.reconcile()` precedence (`unused > shadow > active`), golden test ideas. Rebuilt in Rust behind `KURULTAI_FEATURE_MEMORY_GOVERNOR` (default off). Paper: Sheth et al., [arXiv:2612.45291](https://arxiv.org/abs/2612.45291). |
+
+**Binding product choices:** govern `recall` + `ask` only (not `search`); recall returns **active** atoms only; shadow guardrails apply inside `ask` synthesis only; judge default `mistralai/mistral-small-3.2-24b-instruct` via OpenRouter with fail-open.
+
 ---
 
 ## Phase 1 — Foundation

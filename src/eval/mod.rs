@@ -6,6 +6,7 @@
 //! when the underlying text is edited). Optional [`judge`] grading adds nDCG
 //! and groundedness; without it the run is labels-only.
 
+pub mod governor;
 pub mod judge;
 pub mod metrics;
 pub mod review;
