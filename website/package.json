@@ -12,14 +12,14 @@
   },
   "dependencies": {
     "@mshafiqyajid/react-kanban": "^1.0.0",
-    "@openrouter/sdk": "1.5.273",
+    "@openrouter/sdk": "1.5.291",
     "@xyflow/react": "^13.1.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "three": "^0.188.0"
   },
   "devDependencies": {
-    "@types/react": "^19.3.0",
+    "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
     "@types/three": "^0.188.0",
     "@vitejs/plugin-react": "^6.4.0",
