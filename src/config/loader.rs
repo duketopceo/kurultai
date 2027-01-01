@@ -148,6 +148,7 @@ fn default_config(env: Environment) -> Result<Config> {
         broker: crate::config::file::FileBrokerConfig::default(),
         embed_late: Default::default(),
         ontology: Default::default(),
+        governor: crate::config::file::FileGovernorConfig::default(),
     })
 }
 
@@ -226,6 +227,7 @@ fn file_to_runtime(file: FileConfig, env: Environment, explicit_storage: bool) -
         judge_model: file.judge.model,
         broker: file.broker,
         ontology: file.ontology,
+        governor: file.governor,
         embed_late: {
             let late = file.embed.late;
             let backend = late

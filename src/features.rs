@@ -78,6 +78,12 @@ pub const ALL: &[FeatureSpec] = &[
         default_on: false,
         summary: "Experimental Blood deterministic sidecar (no storage/network change)",
     },
+    FeatureSpec {
+        id: "memory_governor",
+        since: "0.9.0",
+        default_on: false,
+        summary: "MemOrch-style pre-injection memory governor on recall and ask",
+    },
 ];
 
 /// Whether `id` is on after env overlay.
@@ -147,6 +153,9 @@ mod tests {
         assert!(ALL
             .iter()
             .any(|f| f.id == "blood_core" && !f.default_on && f.since == "0.5.2"));
+        assert!(ALL
+            .iter()
+            .any(|f| f.id == "memory_governor" && !f.default_on && f.since == "0.9.0"));
     }
 
     #[test]
