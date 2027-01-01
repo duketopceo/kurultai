@@ -2,7 +2,10 @@
 //!
 //! Rubric and reconciliation rules adapted from `sermakarevich/memorch` (UNLICENSE).
 
+pub mod metrics;
+pub mod openrouter;
 pub mod plan;
+pub mod prompts;
 
 pub use plan::{GovernorRole, RawMemoryPlan, ReconciledPlan};
 
