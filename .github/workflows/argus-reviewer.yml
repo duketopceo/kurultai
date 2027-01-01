@@ -19,7 +19,7 @@ jobs:
       statuses: write
     steps:
       # Don't persist the token into .git/config.
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
           # Argus binds findings to the PR head, not GitHub's merge commit.
