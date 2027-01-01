@@ -617,12 +617,24 @@ impl BrainService {
         let primary = self.apply_retrieval_policy(primary, 8, None);
         let hits = multi_hop_expand(self, primary, 8, filter.clone()).await?;
         let hits = self.apply_retrieval_policy(hits, 8, None);
-        let mut answer = self.synthesizer.synthesize(question, &hits).await?;
+        let (governed, _gov_meta) = self
+            .govern_hits(GovernorOp::Ask, question, hits, None, false)
+            .await;
+        let kept: Vec<SearchResult> = governed
+            .active
+            .iter()
+            .chain(governed.shadow.iter())
+            .cloned()
+            .collect();
+        let mut answer = self
+            .synthesizer
+            .synthesize_governed(question, &governed.active, &governed.shadow)
+            .await?;
         if answer.graph_chain.is_empty() {
-            answer.graph_chain = crate::synthesize::graph_chain_from_hits(&hits);
+            answer.graph_chain = crate::synthesize::graph_chain_from_hits(&governed.active);
         }
-        answer.gaps = crate::query::analyze_gaps(question, &hits);
-        let ids: Vec<String> = hits.iter().map(|r| r.atom.id.clone()).collect();
+        answer.gaps = crate::query::analyze_gaps(question, &governed.active);
+        let ids: Vec<String> = kept.iter().map(|r| r.atom.id.clone()).collect();
         let detail: Option<String> = {
             let t: String = answer.answer.chars().take(160).collect();
             if t.is_empty() {
@@ -631,7 +643,7 @@ impl BrainService {
                 Some(t)
             }
         };
-        self.touch_non_noisy(&hits).await;
+        self.touch_non_noisy(&kept).await;
         self.activity.record("ask", question, ids, detail);
         Ok(answer)
     }
@@ -669,9 +681,13 @@ impl BrainService {
         let primary = self.apply_retrieval_policy(primary, 8, None);
         let hits = multi_hop_expand(self, primary, 8, filter.clone()).await?;
         let hits = self.apply_retrieval_policy(hits, 8, None);
+        let (governed, _) = self
+            .govern_hits(GovernorOp::Ask, question, hits, None, false)
+            .await;
+        let local_active = governed.active.clone();
 
         let sufficient = self
-            .local_context_sufficient(question, &hits, min_local_hits)
+            .local_context_sufficient(question, &local_active, min_local_hits)
             .await;
         let mut web_hits: Vec<crate::web::WebHit> = Vec::new();
         if !sufficient && self.web_searcher.is_live() {
@@ -685,15 +701,24 @@ impl BrainService {
             tracing::info!("local context thin but no PERPLEXITY_API_KEY — answering locally");
         }
 
-        let mut merged = hits.clone();
-        merged.extend(web_hits.iter().map(web_hit_to_result));
-        let mut answer = self.synthesizer.synthesize(question, &merged).await?;
+        let mut citable = local_active.clone();
+        citable.extend(web_hits.iter().map(web_hit_to_result));
+        let mut answer = self
+            .synthesizer
+            .synthesize_governed(question, &citable, &governed.shadow)
+            .await?;
         // Provenance and gaps are local-only: web pseudo-hits never enter
         // graph_chain, and gaps describe what *the brain* lacks — web hits
         // patched over them but nothing was learned.
-        answer.graph_chain = crate::synthesize::graph_chain_from_hits(&hits);
-        answer.gaps = crate::query::analyze_gaps(question, &hits);
-        let ids: Vec<String> = hits.iter().map(|r| r.atom.id.clone()).collect();
+        answer.graph_chain = crate::synthesize::graph_chain_from_hits(&local_active);
+        answer.gaps = crate::query::analyze_gaps(question, &local_active);
+        let kept: Vec<SearchResult> = governed
+            .active
+            .iter()
+            .chain(governed.shadow.iter())
+            .cloned()
+            .collect();
+        let ids: Vec<String> = kept.iter().map(|r| r.atom.id.clone()).collect();
         let detail: Option<String> = {
             let t: String = answer.answer.chars().take(160).collect();
             if t.is_empty() {
@@ -702,7 +727,7 @@ impl BrainService {
                 Some(format!("web={} {}", web_hits.len(), t))
             }
         };
-        self.touch_non_noisy(&hits).await;
+        self.touch_non_noisy(&kept).await;
         self.activity.record("ask_web", question, ids, detail);
         Ok(answer)
     }
