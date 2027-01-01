@@ -1732,6 +1732,7 @@ fn brain_from_app(app: &App) -> BrainService {
         kurultai::settings::Overrides::global(),
     )))
     .with_config(Arc::new(app.config.clone()))
+    .with_governor(Arc::clone(&app.governor))
 }
 
 fn describe_report(r: &ReconcileReport) -> String {

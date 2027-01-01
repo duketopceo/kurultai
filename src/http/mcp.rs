@@ -232,6 +232,8 @@ async fn mcp_post(
                 conversation_id: None,
                 message_id: None,
                 proposer,
+                governor_bypass: crate::write_policy::governor_bypass_from_env()
+                    || crate::write_policy::governor_bypass_from_headers(&headers),
             };
             let hints = crate::provenance::hints_from_headers(&headers);
             crate::provenance::apply_hints(&mut ctx, &hints);

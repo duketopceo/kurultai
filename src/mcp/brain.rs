@@ -6,6 +6,10 @@ use crate::blood_core::{BloodCore, BloodQlOp, BloodQlPlan};
 use crate::brain::{AgentAtomView, DEFAULT_EXCERPT_CAP};
 use crate::embed::Embedder;
 use crate::error::{KurultaiError, Result};
+use crate::governor::{
+    candidates_from_hits, partition_hits, GovernedHits, GovernorHttpMeta, GovernorOp,
+    GovernorOutcome, MemoryGovernor,
+};
 use crate::hashutil::atom_id;
 use crate::mcp::interface::{AgentRead, AgentWrite};
 use crate::memory::{classify_atom, GraphNode, MemoryTier, TierPolicy};
@@ -23,6 +27,16 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
 static REMEMBER_SEQ: AtomicU64 = AtomicU64::new(1);
+
+fn gov_activity_detail(meta: &GovernorHttpMeta) -> String {
+    match meta.outcome {
+        GovernorOutcome::Applied => meta.counts.map_or(String::new(), |c| {
+            format!(" gov={}a/{}s/{}u", c.active, c.shadow, c.unused)
+        }),
+        GovernorOutcome::FailOpen => " gov=fail_open".into(),
+        _ => String::new(),
+    }
+}
 
 /// `hybrid_search_outcome` clamps its fetch window to this value.
 const HYBRID_MAX_FETCH: usize = 50;
@@ -48,6 +62,8 @@ pub struct BrainService {
     judge: Arc<dyn crate::eval::judge::Judge>,
     /// Loaded config, for the settings page. `None` for embedded test brains.
     config: Option<Arc<crate::types::Config>>,
+    /// Pre-injection memory governor (default [`crate::governor::NullGovernor`]).
+    governor: Arc<dyn MemoryGovernor>,
 }
 
 /// Second-hop expansion: search shared tags from primary hits, merge unique atoms (#74).
@@ -215,6 +231,7 @@ impl BrainService {
             web_searcher: Arc::new(crate::web::NullWebSearcher),
             judge: Arc::new(crate::eval::judge::NullJudge),
             config: None,
+            governor: Arc::new(crate::governor::NullGovernor),
         }
     }
 
@@ -236,6 +253,11 @@ impl BrainService {
     /// Optional Jev judge for the ask-web sufficiency gate.
     pub fn with_judge(mut self, judge: Arc<dyn crate::eval::judge::Judge>) -> Self {
         self.judge = judge;
+        self
+    }
+
+    pub fn with_governor(mut self, governor: Arc<dyn MemoryGovernor>) -> Self {
+        self.governor = governor;
         self
     }
 
@@ -872,11 +894,22 @@ impl BrainService {
         include_quarantine: bool,
         hub_team_id: Option<&str>,
     ) -> Result<(Vec<AgentAtomView>, Vec<String>)> {
-        self.recall_for_agent_ctx(project, query, limit, include_quarantine, hub_team_id, None)
-            .await
+        let (views, degraded, _) = self
+            .recall_for_agent_ctx(
+                project,
+                query,
+                limit,
+                include_quarantine,
+                hub_team_id,
+                None,
+                false,
+            )
+            .await?;
+        Ok((views, degraded))
     }
 
     /// Like [`Self::recall_for_agent_outcome`] with the caller's provenance scope.
+    #[allow(clippy::too_many_arguments)]
     pub async fn recall_for_agent_ctx(
         &self,
         project: &str,
@@ -885,23 +918,155 @@ impl BrainService {
         include_quarantine: bool,
         hub_team_id: Option<&str>,
         caller_ctx: Option<&WriteContext>,
-    ) -> Result<(Vec<AgentAtomView>, Vec<String>)> {
+        bypass_governor: bool,
+    ) -> Result<(Vec<AgentAtomView>, Vec<String>, GovernorHttpMeta)> {
         let project = normalize_project(project);
         let filter = SearchFilter::trusted(!include_quarantine)
             .with_project(Some(&project))
             .with_hub_team(hub_team_id)
             .with_provenance_caller(None, caller_ctx);
         let limit = limit.max(1);
-        let (mut results, degraded) = self
+        let (mut results, mut degraded) = self
             .hybrid_hits_with_policy(query, limit, None, filter)
             .await?;
         // Belt and braces: SQL already scoped, this catches any store impl that ignores it.
         results.retain(|r| r.atom.project_id() == project);
+        let (governed, gov_meta) = self
+            .govern_recall_hits(query, results, &mut degraded, caller_ctx, bypass_governor)
+            .await;
+        let results = governed.active;
         let ids: Vec<String> = results.iter().map(|r| r.atom.id.clone()).collect();
+        let detail = gov_activity_detail(&gov_meta);
         self.touch_non_noisy(&results).await;
-        self.activity
-            .record("recall", query, ids, Some(format!("project={project}")));
-        Ok((results.iter().map(view_from_result).collect(), degraded))
+        self.activity.record(
+            "recall",
+            query,
+            ids,
+            Some(format!("project={project}{detail}")),
+        );
+        Ok((
+            results.iter().map(view_from_result).collect(),
+            degraded,
+            gov_meta,
+        ))
+    }
+
+    async fn govern_recall_hits(
+        &self,
+        task: &str,
+        hits: Vec<SearchResult>,
+        degraded: &mut Vec<String>,
+        caller_ctx: Option<&WriteContext>,
+        bypass_arg: bool,
+    ) -> (GovernedHits, GovernorHttpMeta) {
+        let (governed, meta) = self
+            .govern_hits(GovernorOp::Recall, task, hits, caller_ctx, bypass_arg)
+            .await;
+        if meta.outcome == GovernorOutcome::FailOpen {
+            degraded.push("governor".into());
+        }
+        // Recall surfaces return active atoms only (shadow stays internal to ask).
+        let active_only = GovernedHits {
+            active: governed.active,
+            shadow: Vec::new(),
+            outcome: governed.outcome,
+            counts: governed.counts,
+        };
+        (active_only, meta)
+    }
+
+    async fn govern_hits(
+        &self,
+        op: GovernorOp,
+        task: &str,
+        hits: Vec<SearchResult>,
+        caller_ctx: Option<&WriteContext>,
+        bypass_arg: bool,
+    ) -> (GovernedHits, GovernorHttpMeta) {
+        let cfg = self
+            .config
+            .as_deref()
+            .map(|c| c.governor.clone())
+            .unwrap_or_default();
+        let op_enabled = match op {
+            GovernorOp::Recall => cfg.govern_recall,
+            GovernorOp::Ask => cfg.govern_ask,
+        };
+        if !crate::features::enabled("memory_governor") || !op_enabled {
+            return (
+                GovernedHits::passthrough(hits, GovernorOutcome::Off),
+                GovernorHttpMeta::off(),
+            );
+        }
+        let bypass = bypass_arg || caller_ctx.map(|c| c.governor_bypass).unwrap_or(false);
+        if bypass {
+            return (
+                GovernedHits::passthrough(hits, GovernorOutcome::Bypassed),
+                GovernorHttpMeta {
+                    outcome: GovernorOutcome::Bypassed,
+                    counts: None,
+                },
+            );
+        }
+        if hits.is_empty() {
+            return (
+                GovernedHits::passthrough(hits, GovernorOutcome::SkippedEmpty),
+                GovernorHttpMeta {
+                    outcome: GovernorOutcome::SkippedEmpty,
+                    counts: Some(Default::default()),
+                },
+            );
+        }
+        if !self.governor.is_live() {
+            return (
+                GovernedHits::passthrough(hits, GovernorOutcome::Off),
+                GovernorHttpMeta::off(),
+            );
+        }
+
+        let max = cfg
+            .max_candidates
+            .unwrap_or(crate::governor::DEFAULT_MAX_CANDIDATES);
+        let candidates =
+            candidates_from_hits(&hits, max, crate::governor::DEFAULT_EXCERPT_CAP_GOVERNOR);
+        let (plan, outcome) = match self.governor.plan(op, task, &candidates).await {
+            Ok(p) => (p, GovernorOutcome::Applied),
+            Err(e) => {
+                tracing::warn!(
+                    op = op.as_str(),
+                    governor = self.governor.name(),
+                    error = %e,
+                    "memory governor fail-open"
+                );
+                let ids: Vec<String> = candidates.iter().map(|c| c.id.clone()).collect();
+                let p = crate::governor::RawMemoryPlan {
+                    active: ids.clone(),
+                    shadow: vec![],
+                    unused: vec![],
+                }
+                .reconcile(&ids);
+                (p, GovernorOutcome::FailOpen)
+            }
+        };
+        let counts = crate::governor::GovernorCounts {
+            active: plan.active_count,
+            shadow: plan.shadow_count,
+            unused: plan.unused_count,
+        };
+        let (active, shadow) = partition_hits(hits, &plan);
+        let meta = GovernorHttpMeta {
+            outcome,
+            counts: Some(counts),
+        };
+        (
+            GovernedHits {
+                active,
+                shadow,
+                outcome,
+                counts,
+            },
+            meta,
+        )
     }
 
     /// The configured memory-tier policy.
@@ -1199,12 +1364,21 @@ impl BrainService {
         include_quarantine: bool,
     ) -> Result<Vec<AgentAtomView>> {
         Ok(self
-            .recall_for_agent_ctx_via_blood(project, query, limit, include_quarantine, None, None)
+            .recall_for_agent_ctx_via_blood(
+                project,
+                query,
+                limit,
+                include_quarantine,
+                None,
+                None,
+                false,
+            )
             .await?
             .0)
     }
 
     /// Recall with caller lane/provenance scope and BloodQL validation.
+    #[allow(clippy::too_many_arguments)]
     pub async fn recall_for_agent_ctx_via_blood(
         &self,
         project: &str,
@@ -1213,7 +1387,8 @@ impl BrainService {
         include_quarantine: bool,
         hub_team_id: Option<&str>,
         caller_ctx: Option<&WriteContext>,
-    ) -> Result<(Vec<AgentAtomView>, Vec<String>)> {
+        bypass_governor: bool,
+    ) -> Result<(Vec<AgentAtomView>, Vec<String>, GovernorHttpMeta)> {
         let normalized_project = normalize_project(project);
         let effective_limit = limit.max(1);
         if let Ok(plan_limit) = u64::try_from(effective_limit) {
@@ -1235,6 +1410,7 @@ impl BrainService {
                         !plan.trusted_only,
                         hub_team_id,
                         caller_ctx,
+                        bypass_governor,
                     )
                     .await;
             }
@@ -1246,6 +1422,7 @@ impl BrainService {
             include_quarantine,
             hub_team_id,
             caller_ctx,
+            bypass_governor,
         )
         .await
     }
@@ -1413,6 +1590,7 @@ impl BrainService {
             .await
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub async fn recall_for_agent_ctx_via_blood(
         &self,
         project: &str,
@@ -1421,7 +1599,8 @@ impl BrainService {
         include_quarantine: bool,
         hub_team_id: Option<&str>,
         caller_ctx: Option<&WriteContext>,
-    ) -> Result<(Vec<AgentAtomView>, Vec<String>)> {
+        bypass_governor: bool,
+    ) -> Result<(Vec<AgentAtomView>, Vec<String>, GovernorHttpMeta)> {
         self.recall_for_agent_ctx(
             project,
             query,
@@ -1429,6 +1608,7 @@ impl BrainService {
             include_quarantine,
             hub_team_id,
             caller_ctx,
+            bypass_governor,
         )
         .await
     }
