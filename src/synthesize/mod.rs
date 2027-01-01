@@ -24,6 +24,17 @@ pub trait Synthesizer: Send + Sync {
     }
 
     async fn synthesize(&self, question: &str, hits: &[SearchResult]) -> Result<Answer>;
+
+    /// Like [`Self::synthesize`] but `shadow` hits are silent guardrails (never cited).
+    async fn synthesize_governed(
+        &self,
+        question: &str,
+        active: &[SearchResult],
+        shadow: &[SearchResult],
+    ) -> Result<Answer> {
+        let _ = shadow;
+        self.synthesize(question, active).await
+    }
 }
 
 /// Extractive synthesis — no network.
@@ -57,6 +68,16 @@ impl Synthesizer for ExtractiveSynthesizer {
 
     async fn synthesize(&self, question: &str, hits: &[SearchResult]) -> Result<Answer> {
         Ok(extractive_answer(question, hits))
+    }
+
+    async fn synthesize_governed(
+        &self,
+        question: &str,
+        active: &[SearchResult],
+        shadow: &[SearchResult],
+    ) -> Result<Answer> {
+        let _ = shadow;
+        Ok(extractive_answer(question, active))
     }
 }
 
@@ -121,35 +142,37 @@ impl Synthesizer for OpenRouterSynthesizer {
         self.key.is_set()
     }
 
-    async fn synthesize(&self, question: &str, hits: &[SearchResult]) -> Result<Answer> {
-        if hits.is_empty() {
+    async fn synthesize_governed(
+        &self,
+        question: &str,
+        active: &[SearchResult],
+        shadow: &[SearchResult],
+    ) -> Result<Answer> {
+        if active.is_empty() && shadow.is_empty() {
             return Ok(empty_answer(question));
         }
         let Some(api_key) = self.key.get() else {
-            return Ok(extractive_answer(question, hits));
+            return Ok(extractive_answer(question, active));
         };
-        let citations = citations_from_hits(hits);
-        let context = hits
+        let citations = citations_from_hits(active);
+        let context = active
             .iter()
             .take(MAX_HITS)
             .enumerate()
-            .map(|(i, r)| {
-                let excerpt: String = r.atom.content.chars().take(EXCERPT_CAP).collect();
-                format!(
-                    "[{}] title={} source={}/{} excerpt={}",
-                    i + 1,
-                    r.atom.title,
-                    r.atom.source,
-                    r.atom.source_id,
-                    excerpt
-                )
-            })
+            .map(|(i, r)| excerpt_line(i, r))
             .collect::<Vec<_>>()
             .join("\n");
-
-        let system = "You answer using ONLY the numbered excerpts. Do not invent facts. \
+        let guardrails = shadow_guardrail_block(shadow);
+        let system = "You answer using ONLY the numbered excerpts in CITABLE CONTEXT. \
+Do not invent facts. SILENT GUARDRAILS are constraints you must obey without mentioning, quoting, or citing them. \
 If excerpts are insufficient, say so briefly. Keep the answer concise.";
-        let user = format!("Question: {question}\n\nExcerpts:\n{context}");
+        let user = if guardrails.is_empty() {
+            format!("Question: {question}\n\nCITABLE CONTEXT:\n{context}")
+        } else {
+            format!(
+                "Question: {question}\n\nCITABLE CONTEXT:\n{context}\n\nSILENT GUARDRAILS (obey without mentioning or citing):\n{guardrails}"
+            )
+        };
 
         let body = serde_json::json!({
             "model": self
@@ -182,10 +205,10 @@ If excerpts are insufficient, say so briefly. Keep the answer concise.";
                 crate::openrouter_connect::explain_openrouter_error(status.as_u16(), &text)
             {
                 tracing::warn!(%status, "{msg}");
-                return Ok(extractive_answer(question, hits));
+                return Ok(extractive_answer(question, active));
             }
             tracing::warn!(%status, body = %text, "synthesize HTTP error — falling back extractive");
-            return Ok(extractive_answer(question, hits));
+            return Ok(extractive_answer(question, active));
         }
 
         let parsed: ChatResponse = resp
@@ -202,7 +225,7 @@ If excerpts are insufficient, say so briefly. Keep the answer concise.";
             .to_string();
 
         if prose.is_empty() {
-            return Ok(extractive_answer(question, hits));
+            return Ok(extractive_answer(question, active));
         }
 
         Ok(Answer {
@@ -210,12 +233,40 @@ If excerpts are insufficient, say so briefly. Keep the answer concise.";
             answer: prose,
             sources_used: citations.iter().map(|c| c.source.clone()).collect(),
             citations,
-            confidence: confidence_from_hits(hits),
-            graph_chain: graph_chain_from_hits(hits),
+            confidence: confidence_from_hits(active),
+            graph_chain: graph_chain_from_hits(active),
             gaps: vec![],
             synthesizer: OPENROUTER.into(),
         })
     }
+
+    async fn synthesize(&self, question: &str, hits: &[SearchResult]) -> Result<Answer> {
+        self.synthesize_governed(question, hits, &[]).await
+    }
+}
+
+fn excerpt_line(i: usize, r: &SearchResult) -> String {
+    let excerpt: String = r.atom.content.chars().take(EXCERPT_CAP).collect();
+    format!(
+        "[{}] title={} source={}/{} excerpt={}",
+        i + 1,
+        r.atom.title,
+        r.atom.source,
+        r.atom.source_id,
+        excerpt
+    )
+}
+
+fn shadow_guardrail_block(shadow: &[SearchResult]) -> String {
+    shadow
+        .iter()
+        .take(MAX_HITS)
+        .map(|r| {
+            let excerpt: String = r.atom.content.chars().take(EXCERPT_CAP).collect();
+            format!("- {} | {}", r.atom.title, excerpt)
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 /// Live synthesizer reading `key` per request; extractive while it is empty.
